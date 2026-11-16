@@ -26,6 +26,8 @@ mod text;
 use text::{LogFont, TextState};
 mod wmf;
 pub use wmf::{is_wmf, parse_wmf};
+mod raster;
+pub use raster::rasterize;
 
 /// A parsed metafile: what to draw, in order.
 #[derive(Debug, Clone, Default)]
