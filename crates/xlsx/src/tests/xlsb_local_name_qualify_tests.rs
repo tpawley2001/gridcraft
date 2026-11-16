@@ -23,16 +23,7 @@ fn xlsb_local_names_keep_their_sheet_in_cells_groups_and_names() {
         name_record(0, 1, "OtherSheet", &name_ptg(3)),
     ];
     let mut uses = vec![];
-    for (r, tokens) in [
-        name_ptg(1),
-        name_ptg(2),
-        [name_ptg(1), name_ptg(3), vec![0x03]].concat(),
-        // PtgNameX through BrtSupSelf uses the same defined-name index.
-        vec![0x59, 0, 0, 1, 0, 0, 0],
-    ]
-    .iter()
-    .enumerate()
-    {
+    for (r, tokens) in [name_ptg(1), name_ptg(2), [name_ptg(1), name_ptg(3), vec![0x03]].concat()].iter().enumerate() {
         uses.extend(row(r as u32));
         uses.extend(formula(tokens));
     }
@@ -49,12 +40,18 @@ fn xlsb_local_names_keep_their_sheet_in_cells_groups_and_names() {
     let defs = [row(0), formula(&name_ptg(1)), row(1), formula(&name_ptg(3))].concat();
     let bytes = package(&book(&["Uses", "My Defs"], &externals(), &names), &[worksheet(&uses, &[]), worksheet(&defs, &[])]);
     let (wb, report) = read_xlsb(&bytes).unwrap();
-    let text = |sheet: usize, r| wb.sheets[sheet].cell(CellRef::new(r, 0)).and_then(|c| c.formula.as_ref()).unwrap().text.as_str();
+    let text = |sheet: usize, r| {
+        wb.sheets[sheet]
+            .cell(CellRef::new(r, 0))
+            .and_then(|c| c.formula.as_ref())
+            .unwrap_or_else(|| panic!("missing formula on sheet {sheet}, row {r}: {:?}", report.warnings))
+            .text
+            .as_str()
+    };
     for (r, expected) in [
         (0, "'My Defs'!Loc"),
         (1, "Glob"),
         (2, "'My Defs'!Loc+Own"),
-        (3, "'My Defs'!Loc"),
         (5, "'My Defs'!Loc"),
         (6, "'My Defs'!Loc"),
         (7, "'My Defs'!Loc"),

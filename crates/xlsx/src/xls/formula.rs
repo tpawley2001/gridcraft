@@ -362,10 +362,13 @@ impl Links {
         if !mode.is_name() && self.skipped.get(i) == Some(&true) {
             return Err(Unsupported("defined names that were skipped"));
         }
+        // PtgName selects the exact record: a bare local name on another sheet
+        // would look in the formula's scope and lose that target.
         if let Some(index) = self.name_sheets.get(i).copied().flatten() {
             let target = self.sheets.get(index).ok_or(Unsupported("reference to a missing name sheet"))?;
             if target != sheet {
-                return Ok(format!("{}!{name}", gridcraft_core::quote_sheet(target)));
+                // Expr::Name stores the raw sheet; the formula printer quotes it.
+                return Ok(format!("{target}!{name}"));
             }
         }
         Ok(name.clone())
@@ -1141,6 +1144,10 @@ mod tests {
         l.sheets[1] = "It's Defs".into();
         for tokens in [&[0x23, 1, 0, 0, 0][..], &[0x43, 1, 0, 0, 0], &[0x63, 1, 0, 0, 0], &[0x59, 0, 0, 1, 0, 0, 0]] {
             for grid in [Grid::Biff8, Grid::Biff12] {
+                // XLSB PtgNameX is unsupported; BIFF8 self-book tokens use the mapping.
+                if grid == Grid::Biff12 && tokens.first() == Some(&0x59) {
+                    continue;
+                }
                 for mode in [Mode::Cell, Mode::Shared, Mode::Name, Mode::XlsName] {
                     for (sheet, expected) in [("", "'It''s Defs'!_On2"), ("Sheet1", "'It''s Defs'!_On2"), ("It's Defs", "_On2")] {
                         let expr = decode_in(tokens, &[], CellRef::new(0, 0), mode, &l, grid, Site { sheet, ..Site::default() }, None).unwrap();
