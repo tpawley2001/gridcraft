@@ -293,7 +293,7 @@ fn definition(rgce: &[u8], links: &Links, number: usize) -> Option<String> {
     if rgce.is_empty() {
         return None;
     }
-    let expr = decode_name(rgce, &[], links, None).ok()?;
+    let expr = decode_name(rgce, &[], links, None, None).ok()?;
     let prefix = format!("[{number}]");
     let own = |s: &mut String| match s.strip_prefix(&prefix) {
         Some(rest) if !rest.is_empty() => {

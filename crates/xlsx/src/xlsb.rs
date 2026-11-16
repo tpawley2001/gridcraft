@@ -36,7 +36,7 @@ use quick_xml::name::ResolveResult;
 
 use crate::package::{Package, Rel, normalize, resolve, split_dir};
 use crate::tables::{col_width_to_px, pt_to_px};
-use crate::xls::formula::{Links, Mode, Site, SupBook, Xti, decode_xlsb, decode_xlsb_at, external_sheet_text};
+use crate::xls::formula::{Links, Mode, Site, SupBook, Xti, decode_xlsb_at, external_sheet_text};
 use crate::xls::macro_sheet::{MacroSheet, UNREAD_FORMULAS, add_macro_sheets, kept_warning};
 use crate::xls::{
     BUILTIN_NAMES, ChartSheet, FormulaGroups, Lbl, MAX_SHARED_ATTACHES, Parsed, Pending, add_chart_sheets, add_defined_names, blank_array_followers,
@@ -168,8 +168,21 @@ pub fn read_xlsb_with(bytes: &[u8], functions: crate::FunctionInfo) -> Result<(W
     package = external_links::read(package, &types, &rels, &mut links, &mut wb, &mut report);
     links.lists = tables::scan_lists(&mut package, &types, &rels, &sheets);
     // Cells using a name the import drops would calculate to #NAME?: they keep their saved result.
-    links.skipped =
-        names.iter().map(|l| !l.rgce.is_empty() && decode_xlsb(&l.rgce, &l.rgcb, CellRef::new(0, 0), Mode::Name, &links).is_err()).collect();
+    links.skipped = names
+        .iter()
+        .map(|l| {
+            !l.rgce.is_empty()
+                && decode_xlsb_at(
+                    &l.rgce,
+                    &l.rgcb,
+                    CellRef::new(0, 0),
+                    Mode::Name,
+                    &links,
+                    Site { sheet: l.scope.and_then(|i| links.sheets.get(i)).map(String::as_str).unwrap_or_default(), ..Site::default() },
+                )
+                .is_err()
+        })
+        .collect();
     if let Some(rel) = rels.iter().find(|r| r.kind == "theme") {
         let theme = (|| -> Result<_, IoError> {
             if rel.external {
@@ -396,7 +409,15 @@ pub fn read_xlsb_with(bytes: &[u8], functions: crate::FunctionInfo) -> Result<(W
     });
     add_defined_names(&names, &model_index, &mut wb, &mut report, |l| {
         // References into other workbooks don't decode here, so no name points into one.
-        decode_xlsb(&l.rgce, &l.rgcb, CellRef::new(0, 0), Mode::Name, &links).map(|e| (gridcraft_formula::print(&e), false))
+        decode_xlsb_at(
+            &l.rgce,
+            &l.rgcb,
+            CellRef::new(0, 0),
+            Mode::Name,
+            &links,
+            Site { sheet: l.scope.and_then(|i| links.sheets.get(i)).map(String::as_str).unwrap_or_default(), ..Site::default() },
+        )
+        .map(|e| (gridcraft_formula::print(&e), false))
     });
     // Legacy formulas read as dynamic-array formulas with Excel's implicit `@`, as from an .xlsx
     // without `cm` or an .xls, once names and tables are loaded.
@@ -1042,6 +1063,7 @@ fn workbook(
                     }
                 });
                 links.names.push(lbl.name.clone());
+                links.name_sheets.push(lbl.scope);
                 names.push(lbl);
             }
             _ => {}
