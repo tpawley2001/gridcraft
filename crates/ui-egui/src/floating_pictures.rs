@@ -174,7 +174,8 @@ fn decode(data: &[u8], side: u32) -> Option<Decoded> {
 
 /// Paints an EMF or WMF picture's shapes and bitmaps into a texture whose longer side is
 /// `side`, in the shape of its frame; its unrotated text runs are kept to be drawn over it.
-/// Vector pictures are drawn at any size, so the texture is always complete.
+/// Vector pictures can be drawn at any size, so the texture is only complete at the largest
+/// side allowed: drawn larger later, the picture is painted again at the new size.
 fn decode_metafile(data: &[u8], side: u32) -> Option<Decoded> {
     let drawing = if metafile::is_wmf(data) { metafile::parse_wmf(data)? } else { metafile::parse_emf(data)? };
     let (w, h) = fit(metafile_aspect(data), side.clamp(1, MAX_TEXTURE_SIDE));
@@ -190,7 +191,7 @@ fn decode_metafile(data: &[u8], side: u32) -> Option<Decoded> {
             _ => None,
         })
         .collect();
-    Some(Decoded { image, complete: true, texts: Arc::from(texts) })
+    Some(Decoded { image, complete: side >= MAX_TEXTURE_SIDE, texts: Arc::from(texts) })
 }
 
 /// Width over height of a metafile's frame: the EMF header's frame (0.01 mm), or a WMF
@@ -390,11 +391,13 @@ mod tests {
         let data = emf_rectangle();
         let d = decode(&data, 256).expect("an EMF decodes");
         assert_eq!(d.image.size, [256, 128], "1000 x 500 frame: twice as wide as tall");
-        assert!(d.complete, "vector pictures are drawn at any size");
+        assert!(!d.complete, "vector pictures are painted again when drawn larger");
         assert_eq!(d.image.pixels[64 * 256 + 128], egui::Color32::WHITE, "the white rectangle fills the middle");
         let ctx = egui::Context::default();
         let mut cache = Cache::default();
         assert_eq!(cache.texture(&ctx, key(1, 1, &data), &data, 100).unwrap().texture.size(), [128, 64]);
+        // Zoomed in: painted again at the larger size, not stretched from the small texture.
+        assert_eq!(cache.texture(&ctx, key(1, 1, &data), &data, 400).unwrap().texture.size(), [512, 256]);
         // Not an EMF after all: refused, not drawn as an empty picture.
         let mut broken = data.clone();
         broken[0] = 9;
