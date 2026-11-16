@@ -8,6 +8,7 @@ use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 
 use egui::TextureHandle;
+use gridcraft_engine::metafile::{self, Item};
 use gridcraft_engine::model::Image;
 
 /// Larger pictures are not decoded: the header is read first, so nothing is allocated for them.
@@ -40,9 +41,33 @@ struct Cache {
     docs: Vec<u64>,
 }
 
+/// A decoded picture: its texture, and for a metafile the text runs drawn over it (the texture
+/// holds its shapes and bitmaps only).
+#[derive(Clone)]
+pub(crate) struct Picture {
+    pub(crate) texture: TextureHandle,
+    texts: Arc<[TextRun]>,
+}
+
+/// A metafile text run, in picture-relative coordinates (see [`metafile::Item::Text`]).
+#[derive(Clone, Debug, PartialEq)]
+struct TextRun {
+    origin: [f32; 2],
+    size: f32,
+    text: String,
+    color: [u8; 3],
+}
+
+/// What [`decode`] gives: the image, whether it is the whole picture, and its text runs.
+struct Decoded {
+    image: egui::ColorImage,
+    complete: bool,
+    texts: Arc<[TextRun]>,
+}
+
 struct Entry {
     /// `None` when the picture can't be decoded: kept, so it isn't tried again every frame.
-    texture: Option<TextureHandle>,
+    picture: Option<Picture>,
     bytes: usize,
     /// The longest side it was decoded for; `u32::MAX` when it holds all there is (the source
     /// size or the largest texture allowed), or when it can't be decoded.
@@ -67,13 +92,13 @@ impl Cache {
     }
 
     /// The texture for picture `key` drawn with its longer side `want` pixels long.
-    fn texture(&mut self, ctx: &egui::Context, key: Key, data: &[u8], want: u32) -> Option<TextureHandle> {
+    fn texture(&mut self, ctx: &egui::Context, key: Key, data: &[u8], want: u32) -> Option<Picture> {
         let frame = ctx.cumulative_frame_nr();
         let side = texture_side(want, ctx.input(|i| i.max_texture_side));
         if let Some(entry) = self.entries.get_mut(&key) {
             entry.used = frame;
             if entry.side >= side {
-                return entry.texture.clone();
+                return entry.picture.clone();
             }
         }
         // Not cached, or drawn larger than it was decoded for: decode it again at the new size.
@@ -81,7 +106,7 @@ impl Cache {
             self.bytes = self.bytes.saturating_sub(old.bytes);
         }
         let decoded = decode(data, side);
-        let bytes = decoded.as_ref().map_or(0, |(image, _)| image.pixels.len().saturating_mul(4));
+        let bytes = decoded.as_ref().map_or(0, |d| d.image.pixels.len().saturating_mul(4));
         while self.entries.len() >= MAX_CACHE_ITEMS || self.bytes.saturating_add(bytes) > MAX_CACHE_BYTES {
             let oldest = self.entries.iter().filter(|(_, e)| e.used.saturating_add(1) < frame).min_by_key(|(_, e)| e.used).map(|(key, _)| *key);
             let Some(oldest) = oldest else { break };
@@ -89,9 +114,10 @@ impl Cache {
                 self.bytes = self.bytes.saturating_sub(entry.bytes);
             }
         }
-        let (texture, side) = match decoded {
-            Some((image, complete)) => {
-                (Some(ctx.load_texture(format!("img{}", key.id), image, egui::TextureOptions::LINEAR)), if complete { u32::MAX } else { side })
+        let (picture, side) = match decoded {
+            Some(Decoded { image, complete, texts }) => {
+                let texture = ctx.load_texture(format!("img{}", key.id), image, egui::TextureOptions::LINEAR);
+                (Some(Picture { texture, texts }), if complete { u32::MAX } else { side })
             }
             None => (None, u32::MAX),
         };
@@ -100,11 +126,11 @@ impl Cache {
         // retaining it: the handle is dropped at the end of the frame and the GPU memory goes
         // with it, instead of the budget being outflanked (finding: cache admission).
         if self.entries.len() >= MAX_CACHE_ITEMS || self.bytes.saturating_add(bytes) > MAX_CACHE_BYTES {
-            return texture;
+            return picture;
         }
         self.bytes = self.bytes.saturating_add(bytes);
-        self.entries.insert(key, Entry { texture: texture.clone(), bytes, side, used: frame });
-        texture
+        self.entries.insert(key, Entry { picture: picture.clone(), bytes, side, used: frame });
+        picture
     }
 }
 
@@ -121,7 +147,10 @@ fn texture_side(want: u32, gpu_max: usize) -> u32 {
 
 /// Decodes a picture to fit a `side` × `side` square, and says whether that is the whole picture
 /// (it was no larger, or `side` is as large as a texture may be).
-fn decode(data: &[u8], side: u32) -> Option<(egui::ColorImage, bool)> {
+fn decode(data: &[u8], side: u32) -> Option<Decoded> {
+    if data.get(40..44) == Some(b" EMF") || metafile::is_wmf(data) {
+        return decode_metafile(data, side);
+    }
     let format = image::guess_format(data).ok()?;
     let (w, h) = image::ImageReader::with_format(Cursor::new(data), format).into_dimensions().ok()?;
     if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE || u64::from(w) * u64::from(h) > MAX_PIXELS {
@@ -139,7 +168,72 @@ fn decode(data: &[u8], side: u32) -> Option<(egui::ColorImage, bool)> {
         picture = picture.thumbnail(side, side);
     }
     let rgba = picture.into_rgba8();
-    Some((egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()), complete))
+    let image = egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw());
+    Some(Decoded { image, complete, texts: Arc::from(Vec::new()) })
+}
+
+/// Paints an EMF or WMF picture's shapes and bitmaps into a texture whose longer side is
+/// `side`, in the shape of its frame; its unrotated text runs are kept to be drawn over it.
+/// Vector pictures are drawn at any size, so the texture is always complete.
+fn decode_metafile(data: &[u8], side: u32) -> Option<Decoded> {
+    let drawing = if metafile::is_wmf(data) { metafile::parse_wmf(data)? } else { metafile::parse_emf(data)? };
+    let (w, h) = fit(metafile_aspect(data), side.clamp(1, MAX_TEXTURE_SIDE));
+    let rgba = metafile::rasterize(&drawing, w, h)?;
+    let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+    let texts: Vec<TextRun> = drawing
+        .items
+        .into_iter()
+        .filter_map(|item| match item {
+            Item::Text { origin, size, angle, text, color, .. } if angle == 0.0 && !text.trim().is_empty() => {
+                Some(TextRun { origin, size, text, color })
+            }
+            _ => None,
+        })
+        .collect();
+    Some(Decoded { image, complete: true, texts: Arc::from(texts) })
+}
+
+/// Width over height of a metafile's frame: the EMF header's frame (0.01 mm), or a WMF
+/// placeable header's bounding box; 1 when neither says.
+fn metafile_aspect(data: &[u8]) -> f32 {
+    let i32_at = |at: usize| data.get(at..at + 4).and_then(|b| b.try_into().ok()).map(i32::from_le_bytes).map(f64::from);
+    let i16_at = |at: usize| data.get(at..at + 2).and_then(|b| b.try_into().ok()).map(i16::from_le_bytes).map(f64::from);
+    let bounds = if data.get(40..44) == Some(b" EMF") {
+        [24, 28, 32, 36].map(i32_at)
+    } else if data.get(0..4) == Some(&[0xD7, 0xCD, 0xC6, 0x9A]) {
+        [6, 8, 10, 12].map(i16_at)
+    } else {
+        [None; 4]
+    };
+    let [Some(l), Some(t), Some(r), Some(b)] = bounds else { return 1.0 };
+    let aspect = ((r - l) / (b - t)).abs() as f32;
+    if aspect.is_finite() && aspect > 0.0 { aspect.clamp(1.0 / 64.0, 64.0) } else { 1.0 }
+}
+
+/// The bitmap size of `aspect` (width over height) whose longer side is `side`.
+fn fit(aspect: f32, side: u32) -> (u32, u32) {
+    let short = |a: f32| ((side as f32 * a).round() as u32).clamp(1, side);
+    if aspect >= 1.0 { (side, short(1.0 / aspect)) } else { (short(aspect), side) }
+}
+
+/// Draws a metafile picture's text runs over it, drawn in `rect`: each at its baseline origin,
+/// its em height scaled by the picture's on-screen height, clipped to the picture.
+pub(crate) fn paint_texts(p: &egui::Painter, rect: egui::Rect, picture: &Picture) {
+    if picture.texts.is_empty() {
+        return;
+    }
+    let p = p.with_clip_rect(rect.intersect(p.clip_rect()));
+    for run in picture.texts.iter() {
+        let size = run.size * rect.height();
+        if !size.is_finite() || !(1.0..=2000.0).contains(&size) || !run.origin.iter().all(|v| v.is_finite()) {
+            continue;
+        }
+        let baseline = rect.min + egui::vec2(run.origin[0] * rect.width(), run.origin[1] * rect.height());
+        let color = egui::Color32::from_rgb(run.color[0], run.color[1], run.color[2]);
+        let galley = p.layout_no_wrap(run.text.clone(), egui::FontId::proportional(size), color);
+        // The em box sits about nine tenths of the em above the baseline.
+        p.galley(egui::pos2(baseline.x, baseline.y - size * 0.9), galley, color);
+    }
 }
 
 /// Returns the context-local shared cache of floating-picture textures.
@@ -156,7 +250,7 @@ pub(crate) fn forget_closed(ctx: &egui::Context, open: &[u64]) {
 
 /// The texture of picture `image` of workbook `doc`, drawn in `rect` (points); `None` when it
 /// can't be decoded or is too large to be.
-pub(crate) fn texture(ctx: &egui::Context, doc: u64, image: &Image, rect: egui::Rect) -> Option<TextureHandle> {
+pub(crate) fn texture(ctx: &egui::Context, doc: u64, image: &Image, rect: egui::Rect) -> Option<Picture> {
     let px = (rect.width().max(rect.height()) * ctx.pixels_per_point()).ceil();
     let want = if px.is_finite() && px > 0.0 { px.min(u32::MAX as f32) as u32 } else { 1 };
     let key = Key { doc, id: image.id, len: image.data.len() };
@@ -190,10 +284,10 @@ mod tests {
         let mut cache = Cache::default();
         let data = png(3000, 1000, [10, 120, 200, 255]);
         let k = key(1, 1, &data);
-        let small = cache.texture(&ctx, k, &data, 300).unwrap();
+        let small = cache.texture(&ctx, k, &data, 300).unwrap().texture;
         assert_eq!(small.size(), [384, 128], "drawn 300 px long: decoded for 384");
-        assert_eq!(cache.texture(&ctx, k, &data, 380).unwrap().id(), small.id(), "still within its size: not decoded again");
-        let larger = cache.texture(&ctx, k, &data, 900).unwrap();
+        assert_eq!(cache.texture(&ctx, k, &data, 380).unwrap().texture.id(), small.id(), "still within its size: not decoded again");
+        let larger = cache.texture(&ctx, k, &data, 900).unwrap().texture;
         assert_eq!(larger.size(), [1024, 341], "drawn larger: decoded again for 1024");
         assert_eq!(cache.entries.len(), 1);
         assert_eq!(cache.bytes, 1024 * 341 * 4, "the smaller texture's bytes are given back");
@@ -202,9 +296,9 @@ mod tests {
         assert_eq!(texture_side(1, 8192), MIN_TEXTURE_SIDE);
         assert_eq!(texture_side(u32::MAX, 8192), MAX_TEXTURE_SIDE);
         // Never past the GPU's limit (2048 in a default context) nor the source.
-        assert_eq!(cache.texture(&ctx, k, &data, 50_000).unwrap().size(), [2048, 683]);
+        assert_eq!(cache.texture(&ctx, k, &data, 50_000).unwrap().texture.size(), [2048, 683]);
         let tiny = png(40, 20, [0, 0, 0, 255]);
-        assert_eq!(cache.texture(&ctx, key(1, 2, &tiny), &tiny, 4000).unwrap().size(), [40, 20]);
+        assert_eq!(cache.texture(&ctx, key(1, 2, &tiny), &tiny, 4000).unwrap().texture.size(), [40, 20]);
         assert_eq!(cache.entries.get(&key(1, 2, &tiny)).map(|e| e.side), Some(u32::MAX), "the whole picture: never decoded again");
     }
 
@@ -227,11 +321,12 @@ mod tests {
         // Two frames pass so the rehearsal's entries are old enough to be evictable.
         frame(&ctx);
         frame(&ctx);
-        let shown: Vec<_> = data.iter().enumerate().take(12).map(|(i, d)| cache.texture(&ctx, key(1, i as u32, d), d, 2048).unwrap().id()).collect();
+        let shown: Vec<_> =
+            data.iter().enumerate().take(12).map(|(i, d)| cache.texture(&ctx, key(1, i as u32, d), d, 2048).unwrap().texture.id()).collect();
         for _ in 0..3 {
             frame(&ctx);
             for (i, d) in data.iter().enumerate().take(12) {
-                let id = cache.texture(&ctx, key(1, i as u32, d), d, 2048).unwrap().id();
+                let id = cache.texture(&ctx, key(1, i as u32, d), d, 2048).unwrap().texture.id();
                 if i < 8 {
                     assert_eq!(id, shown[i], "a picture that fits keeps its texture");
                 }
@@ -246,11 +341,11 @@ mod tests {
         let ctx = egui::Context::default();
         let mut cache = Cache::default();
         let data = png(64, 64, [0, 200, 0, 255]);
-        let first = cache.texture(&ctx, key(1, 1, &data), &data, 64).unwrap();
+        let first = cache.texture(&ctx, key(1, 1, &data), &data, 64).unwrap().texture;
         // Another workbook's picture 1, of the same size: a texture of its own.
         let other = png(64, 64, [200, 0, 0, 255]);
         assert_eq!(other.len(), data.len());
-        assert_ne!(cache.texture(&ctx, key(2, 1, &other), &other, 64).unwrap().id(), first.id());
+        assert_ne!(cache.texture(&ctx, key(2, 1, &other), &other, 64).unwrap().texture.id(), first.id());
         cache.forget_closed(&[1, 2]);
         assert_eq!(cache.entries.len(), 2);
         cache.forget_closed(&[2]);
@@ -277,7 +372,35 @@ mod tests {
         huge[ihdr + 17..ihdr + 21].copy_from_slice(&crc.to_be_bytes());
         assert_eq!(image::ImageReader::with_format(Cursor::new(&huge), image::ImageFormat::Png).into_dimensions().unwrap(), (20_000, 20_000));
         assert!(decode(&huge, 64).is_none());
-        assert!(decode(&png(4, 2, [255, 0, 0, 255]), 64).is_some_and(|(i, complete)| i.size == [4, 2] && complete));
+        assert!(decode(&png(4, 2, [255, 0, 0, 255]), 64).is_some_and(|d| d.image.size == [4, 2] && d.complete));
+    }
+
+    /// A 1000 x 500 (0.01 mm) EMF on a 100 x 50 pixel frame holding one rectangle over all of
+    /// it, drawn with the default white brush and black pen.
+    fn emf_rectangle() -> Vec<u8> {
+        let le = |v: &[u32]| -> Vec<u8> { v.iter().flat_map(|x| x.to_le_bytes()).collect() };
+        let rec = |ty: u32, body: &[u8]| [&ty.to_le_bytes()[..], &((body.len() + 8) as u32).to_le_bytes(), body].concat();
+        let mut head = le(&[0, 0, 99, 49, 0, 0, 1000, 500]);
+        head.extend(le(&[0x464D_4520, 0x0001_0000, 0, 0, 0, 0, 0, 0, 1000, 1000, 100, 100]));
+        [rec(1, &head), rec(43, &le(&[0, 0, 100, 50])), rec(14, &le(&[0, 16, 20]))].concat()
+    }
+
+    #[test]
+    fn emf_pictures_are_drawn_in_the_shape_of_their_frame() {
+        let data = emf_rectangle();
+        let d = decode(&data, 256).expect("an EMF decodes");
+        assert_eq!(d.image.size, [256, 128], "1000 x 500 frame: twice as wide as tall");
+        assert!(d.complete, "vector pictures are drawn at any size");
+        assert_eq!(d.image.pixels[64 * 256 + 128], egui::Color32::WHITE, "the white rectangle fills the middle");
+        let ctx = egui::Context::default();
+        let mut cache = Cache::default();
+        assert_eq!(cache.texture(&ctx, key(1, 1, &data), &data, 100).unwrap().texture.size(), [128, 64]);
+        // Not an EMF after all: refused, not drawn as an empty picture.
+        let mut broken = data.clone();
+        broken[0] = 9;
+        assert!(decode(&broken, 64).is_none());
+        assert_eq!(fit(0.25, 64), (16, 64));
+        assert_eq!(fit(1.0e9, 64), (64, 1));
     }
 
     fn crc32(bytes: &[u8]) -> u32 {
