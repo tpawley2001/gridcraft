@@ -2,7 +2,8 @@
 //!
 //! Filled paths are scanline-filled (nonzero or even-odd winding, sampled at pixel centres),
 //! strokes are drawn as one filled quad per segment, and bitmaps are stretched with
-//! nearest-neighbour sampling and blended over what is below. Text runs are left to the caller,
+//! nearest-neighbour sampling and blended over what is below. Every pixel is painted only inside
+//! the current clip region (`Item::Clip`), tested at its centre. Text runs are left to the caller,
 //! which has the fonts.
 
 use super::{Drawing, Item, MAX_POINTS};
@@ -18,7 +19,7 @@ pub fn rasterize(d: &Drawing, width: u32, height: u32) -> Option<Vec<u8>> {
         return None;
     }
     let len = usize::try_from(u64::from(width) * u64::from(height) * 4).ok()?;
-    let mut canvas = Canvas { w: width as usize, h: height as usize, px: vec![0; len] };
+    let mut canvas = Canvas { w: width as usize, h: height as usize, px: vec![0; len], clip: None };
     let (sx, sy) = (width as f32, height as f32);
     let mut budget = MAX_POINTS;
     for item in &d.items {
@@ -52,9 +53,14 @@ pub fn rasterize(d: &Drawing, width: u32, height: u32) -> Option<Vec<u8>> {
                 canvas.image([rect[0] * sx, rect[1] * sy, rect[2] * sx, rect[3] * sy], rgba, *size);
             }
             Item::Text { .. } => {}
-            // Variants added later (clipping, say) are not painted until handled here.
-            #[allow(unreachable_patterns)]
-            _ => {}
+            Item::Clip(None) => canvas.clip = None,
+            Item::Clip(Some(rects)) => {
+                if rects.len() > budget {
+                    break;
+                }
+                budget -= rects.len();
+                canvas.clip = Some(clip_mask(rects, canvas.w, canvas.h));
+            }
         }
     }
     Some(canvas.px)
@@ -98,6 +104,29 @@ struct Canvas {
     w: usize,
     h: usize,
     px: Vec<u8>,
+    /// One flag per pixel, set where drawing is allowed; `None` = no clip.
+    clip: Option<Vec<bool>>,
+}
+
+/// The pixels (row-major, `w` x `h`) whose centres lie in the union of the picture-relative
+/// `rects` ([x, y, w, h], half-open). A rect with a non-finite value or no area holds no pixel.
+fn clip_mask(rects: &[[f32; 4]], w: usize, h: usize) -> Vec<bool> {
+    let mut mask = vec![false; w.saturating_mul(h)];
+    let (sx, sy) = (w as f32, h as f32);
+    for r in rects {
+        let [x, y, rw, rh] = *r;
+        if !r.iter().all(|v| v.is_finite()) || rw <= 0.0 || rh <= 0.0 {
+            continue;
+        }
+        let (c0, c1) = (row_from(x * sx - 0.5, w), row_from((x + rw) * sx - 0.5, w));
+        let (r0, r1) = (row_from(y * sy - 0.5, h), row_from((y + rh) * sy - 0.5, h));
+        for row in r0..r1 {
+            if let Some(cells) = mask.get_mut(row * w + c0..row * w + c1.max(c0)) {
+                cells.fill(true);
+            }
+        }
+    }
+    mask
 }
 
 impl Canvas {
@@ -148,9 +177,17 @@ impl Canvas {
         let x1 = row_from(xb - 0.5, self.w);
         let start = (row * self.w + x0) * 4;
         let end = (row * self.w + x1) * 4;
-        if let Some(px) = self.px.get_mut(start..end.max(start)) {
-            for p in px.as_chunks_mut::<4>().0 {
-                *p = [rgb[0], rgb[1], rgb[2], 255];
+        let Some(px) = self.px.get_mut(start..end.max(start)) else { return };
+        let pixels = px.as_chunks_mut::<4>().0;
+        match &self.clip {
+            None => pixels.fill([rgb[0], rgb[1], rgb[2], 255]),
+            Some(mask) => {
+                let Some(allowed) = mask.get(row * self.w + x0..row * self.w + x1.max(x0)) else { return };
+                for (p, ok) in pixels.iter_mut().zip(allowed) {
+                    if *ok {
+                        *p = [rgb[0], rgb[1], rgb[2], 255];
+                    }
+                }
             }
         }
     }
@@ -218,7 +255,13 @@ impl Canvas {
                 let u = ((col as f32 + 0.5 - x) / w * iw as f32).floor();
                 let sx = (u.max(0.0) as u32).min(iw - 1);
                 let si = ((u64::from(sy) * u64::from(iw) + u64::from(sx)) * 4) as usize;
-                let di = (row * self.w + col) * 4;
+                let at = row * self.w + col;
+                if let Some(mask) = &self.clip
+                    && !mask.get(at).copied().unwrap_or(false)
+                {
+                    continue;
+                }
+                let di = at * 4;
                 let (Some(src), Some(dst)) = (rgba.get(si..si + 4), self.px.get_mut(di..di + 4)) else { continue };
                 blend(dst, src);
             }

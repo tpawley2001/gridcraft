@@ -56,6 +56,9 @@ struct TextRun {
     size: f32,
     text: String,
     color: [u8; 3],
+    /// The clip region current when the run was drawn (see [`metafile::Item::Clip`]): `None` =
+    /// the whole picture, `Some(empty)` = hidden.
+    clip: Option<Arc<[[f32; 4]]>>,
 }
 
 /// What [`decode`] gives: the image, whether it is the whole picture, and its text runs.
@@ -181,17 +184,24 @@ fn decode_metafile(data: &[u8], side: u32) -> Option<Decoded> {
     let (w, h) = fit(metafile_aspect(data), side.clamp(1, MAX_TEXTURE_SIDE));
     let rgba = metafile::rasterize(&drawing, w, h)?;
     let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-    let texts: Vec<TextRun> = drawing
-        .items
-        .into_iter()
-        .filter_map(|item| match item {
+    Some(Decoded { image, complete: side >= MAX_TEXTURE_SIDE, texts: Arc::from(text_runs(drawing.items)) })
+}
+
+/// The unrotated, non-blank text runs of a drawing, each with the clip region current where it
+/// was drawn.
+fn text_runs(items: Vec<Item>) -> Vec<TextRun> {
+    let mut clip: Option<Arc<[[f32; 4]]>> = None;
+    let mut texts = Vec::new();
+    for item in items {
+        match item {
+            Item::Clip(c) => clip = c.map(Arc::from),
             Item::Text { origin, size, angle, text, color, .. } if angle == 0.0 && !text.trim().is_empty() => {
-                Some(TextRun { origin, size, text, color })
+                texts.push(TextRun { origin, size, text, color, clip: clip.clone() });
             }
-            _ => None,
-        })
-        .collect();
-    Some(Decoded { image, complete: side >= MAX_TEXTURE_SIDE, texts: Arc::from(texts) })
+            _ => {}
+        }
+    }
+    texts
 }
 
 /// Width over height of a metafile's frame: the EMF header's frame (0.01 mm), or a WMF
@@ -218,23 +228,45 @@ fn fit(aspect: f32, side: u32) -> (u32, u32) {
 }
 
 /// Draws a metafile picture's text runs over it, drawn in `rect`: each at its baseline origin,
-/// its em height scaled by the picture's on-screen height, clipped to the picture.
+/// its em height scaled by the picture's on-screen height, clipped to the picture and to the
+/// run's clip region.
 pub(crate) fn paint_texts(p: &egui::Painter, rect: egui::Rect, picture: &Picture) {
     if picture.texts.is_empty() {
         return;
     }
     let p = p.with_clip_rect(rect.intersect(p.clip_rect()));
     for run in picture.texts.iter() {
-        let size = run.size * rect.height();
-        if !size.is_finite() || !(1.0..=2000.0).contains(&size) || !run.origin.iter().all(|v| v.is_finite()) {
-            continue;
+        match &run.clip {
+            None => paint_run(&p, rect, run),
+            Some(rects) => {
+                // Region rects do not overlap, so the run is drawn once inside each.
+                for &[x, y, w, h] in rects.iter() {
+                    if ![x, y, w, h].iter().all(|v| v.is_finite()) || w <= 0.0 || h <= 0.0 {
+                        continue;
+                    }
+                    let min = rect.min + egui::vec2(x * rect.width(), y * rect.height());
+                    let area = egui::Rect::from_min_size(min, egui::vec2(w * rect.width(), h * rect.height()));
+                    let clip = area.intersect(p.clip_rect());
+                    if clip.is_positive() {
+                        paint_run(&p.with_clip_rect(clip), rect, run);
+                    }
+                }
+            }
         }
-        let baseline = rect.min + egui::vec2(run.origin[0] * rect.width(), run.origin[1] * rect.height());
-        let color = egui::Color32::from_rgb(run.color[0], run.color[1], run.color[2]);
-        let galley = p.layout_no_wrap(run.text.clone(), egui::FontId::proportional(size), color);
-        // The em box sits about nine tenths of the em above the baseline.
-        p.galley(egui::pos2(baseline.x, baseline.y - size * 0.9), galley, color);
     }
+}
+
+/// Draws one text run of a picture drawn in `rect`.
+fn paint_run(p: &egui::Painter, rect: egui::Rect, run: &TextRun) {
+    let size = run.size * rect.height();
+    if !size.is_finite() || !(1.0..=2000.0).contains(&size) || !run.origin.iter().all(|v| v.is_finite()) {
+        return;
+    }
+    let baseline = rect.min + egui::vec2(run.origin[0] * rect.width(), run.origin[1] * rect.height());
+    let color = egui::Color32::from_rgb(run.color[0], run.color[1], run.color[2]);
+    let galley = p.layout_no_wrap(run.text.clone(), egui::FontId::proportional(size), color);
+    // The em box sits about nine tenths of the em above the baseline.
+    p.galley(egui::pos2(baseline.x, baseline.y - size * 0.9), galley, color);
 }
 
 /// Returns the context-local shared cache of floating-picture textures.
@@ -261,6 +293,25 @@ pub(crate) fn texture(ctx: &egui::Context, doc: u64, image: &Image, rect: egui::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_runs_keep_the_clip_they_were_drawn_in() {
+        let text = |t: &str| Item::Text {
+            origin: [0.1, 0.5],
+            size: 0.2,
+            angle: 0.0,
+            text: t.to_string(),
+            face: String::new(),
+            bold: false,
+            italic: false,
+            color: [0, 0, 0],
+        };
+        let runs = text_runs(vec![text("A"), Item::Clip(Some(vec![])), text("B"), Item::Clip(None), text("C")]);
+        let got: Vec<(&str, Option<usize>)> = runs.iter().map(|r| (r.text.as_str(), r.clip.as_ref().map(|c| c.len()))).collect();
+        assert_eq!(got, vec![("A", None), ("B", Some(0)), ("C", None)]);
+        let runs = text_runs(vec![Item::Clip(Some(vec![[0.0, 0.0, 0.5, 1.0]])), text("D")]);
+        assert_eq!(runs.first().and_then(|r| r.clip.as_deref()), Some(&[[0.0, 0.0, 0.5, 1.0]][..]));
+    }
 
     fn png(w: u32, h: u32, color: [u8; 4]) -> Vec<u8> {
         let image = image::RgbaImage::from_pixel(w, h, image::Rgba(color));
