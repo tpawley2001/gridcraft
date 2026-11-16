@@ -17,7 +17,7 @@ impl<'h> Evaluator<'h> {
                     let [c, v] = pair else { break };
                     let cv = self.value(c);
                     match cv.scalar().to_bool() {
-                        Ok(true) => return self.eval(v),
+                        Ok(true) => return self.chosen_result(v),
                         Ok(false) => {}
                         Err(e) => return err(e),
                     }
@@ -236,6 +236,15 @@ impl<'h> Evaluator<'h> {
         self.eval(&args[index as usize])
     }
 
+    /// The result IFS or SWITCH picked. Unlike IF and CHOOSE, which hand back an empty value for an
+    /// omitted argument, these two return the number 0 (`=IFS(TRUE,)&"x"` is `0x` in Excel).
+    fn chosen_result(&mut self, result: &Expr) -> Ev {
+        match result {
+            Expr::Missing => Ev::V(Value::Number(0.0)),
+            result => self.eval(result),
+        }
+    }
+
     fn switch_call(&mut self, args: &[Expr]) -> Ev {
         if args.len() < 3 {
             return err(CellError::Value);
@@ -249,11 +258,11 @@ impl<'h> Evaluator<'h> {
             let (candidate, result) = (&pair[0], &pair[1]);
             let candidate = self.value(candidate).scalar();
             if !candidate.is_error() && compare(&value, &candidate) == std::cmp::Ordering::Equal && same_kind(&value, &candidate) {
-                return self.eval(result);
+                return self.chosen_result(result);
             }
         }
         if let Some(default) = choices.get(choices.len().saturating_sub(1)).filter(|_| choices.len() % 2 == 1) {
-            self.eval(default)
+            self.chosen_result(default)
         } else {
             err(CellError::NA)
         }
@@ -534,7 +543,10 @@ impl<'h> Evaluator<'h> {
                 Ev::R(areas) => (areas.iter().map(|area| self.aggregate_area(kind, area, &mut acc)).collect::<Vec<_>>(), &mut ref_error),
                 ev => {
                     let value = self.deref(ev);
-                    (vec![self.aggregate_value(kind, value, false, &mut acc)], &mut computed_error)
+                    // An empty value from a formula argument (`COUNT(IF(TRUE,))`) counts as a
+                    // number; a blank cell or an omitted argument does not.
+                    let blank = kind == Agg::Count && value == Value::Empty && !matches!(a, Expr::Missing);
+                    (vec![self.aggregate_value(kind, value, false, blank, &mut acc)], &mut computed_error)
                 }
             };
             if slot.is_none() {
@@ -575,19 +587,19 @@ impl<'h> Evaluator<'h> {
             }
         }
         let value = self.area_value(a);
-        self.aggregate_value(kind, value, true, acc)
+        self.aggregate_value(kind, value, true, false, acc)
     }
 
     /// Adds one argument's value by calling `SUM` and `COUNT` on it, so coercion and error rules
     /// stay in one place (`AVERAGE` of an argument is its `SUM` over its `COUNT`).
-    fn aggregate_value(&mut self, kind: Agg, value: Value, from_ref: bool, acc: &mut Acc) -> Result<(), Ev> {
+    fn aggregate_value(&mut self, kind: Agg, value: Value, from_ref: bool, blank_value: bool, acc: &mut Acc) -> Result<(), Ev> {
         if !from_ref && !self.spend_on(&value) {
             return Err(err(CellError::Calc));
         }
         let (Some(sum), Some(count)) = (gridcraft_functions::lookup("SUM"), gridcraft_functions::lookup("COUNT")) else {
             return Err(err(CellError::Name));
         };
-        let args = [Arg { value, from_ref, blank_value: false }];
+        let args = [Arg { value, from_ref, blank_value }];
         if kind != Agg::Count {
             match gridcraft_functions::call(sum, &args, &mut FnCtx { ev: self, criteria: None, lambda: None }) {
                 Value::Number(n) => acc.sum += n,
