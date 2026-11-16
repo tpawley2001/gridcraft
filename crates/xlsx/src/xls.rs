@@ -2081,20 +2081,29 @@ fn filter_database(g: &Globals, sheet: usize) -> Option<RangeRef> {
 fn defined_names(names: &[Lbl], links: &Links, biff5: Option<&Biff5>, model_index: &[Option<usize>], wb: &mut Workbook, report: &mut ReadReport) {
     // References into other workbooks keep the `.xlsx` text (`[1]Data!$B$2`), as cells do.
     add_defined_names(names, model_index, wb, report, |l| {
-        decode_name(&l.rgce, &l.rgcb, links, biff5).map(|e| external_sheet_text(&gridcraft_formula::print(&e)).0)
+        let text = decode_name(&l.rgce, &l.rgcb, links, biff5).map(|e| external_sheet_text(&gridcraft_formula::print(&e)).0)?;
+        // Only print areas and titles need to know (see `add_defined_names`).
+        let external = matches!(l.builtin, Some(6 | 7)) && formula::name_refers_to_other_workbook(&l.rgce, &l.rgcb, links, biff5);
+        Ok((text, external))
     });
 }
 
 /// Adds the defined names to `wb`: print areas and print titles go to their sheet's page setup,
 /// other built-in names and macro names are skipped. `model_index` maps file sheet positions to
-/// imported sheets; `decode` turns a name's formula into text.
+/// imported sheets; `decode` turns a name's formula into text and tells whether it refers to
+/// another workbook.
+///
+/// A sheet's Print_Area or Print_Titles name that points into another workbook never replaces
+/// one of the same kind that points into this workbook, whatever their order in the file; a sheet
+/// with only external ones applies their cell range to itself.
 pub(crate) fn add_defined_names(
     names: &[Lbl],
     model_index: &[Option<usize>],
     wb: &mut Workbook,
     report: &mut ReadReport,
-    decode: impl Fn(&Lbl) -> Result<String, Unsupported>,
+    decode: impl Fn(&Lbl) -> Result<(String, bool), Unsupported>,
 ) {
+    let mut decoded = Vec::with_capacity(names.len());
     for lbl in names {
         let scope = match lbl.scope {
             None => None,
@@ -2106,19 +2115,29 @@ pub(crate) fn add_defined_names(
         if lbl.future_function || lbl.skip {
             continue;
         }
-        let text = match decode(lbl) {
-            Ok(text) => text,
-            Err(_) if lbl.rgce.is_empty() => continue,
-            Err(Unsupported(why)) => {
-                report.warn(format!("Some defined names use {why} and were skipped."));
-                continue;
-            }
-        };
+        match decode(lbl) {
+            Ok((text, external)) => decoded.push((lbl, scope, text, external)),
+            Err(_) if lbl.rgce.is_empty() => {}
+            Err(Unsupported(why)) => report.warn(format!("Some defined names use {why} and were skipped.")),
+        }
+    }
+    // (sheet, built-in) pairs with a print area or titles name into this workbook.
+    let local: std::collections::HashSet<(usize, u8)> = decoded
+        .iter()
+        .filter_map(|&(lbl, scope, _, external)| match (lbl.builtin, scope) {
+            (Some(b @ (6 | 7)), Some(si)) if !external => Some((si, b)),
+            _ => None,
+        })
+        .collect();
+    for (lbl, scope, text, external) in decoded {
         match lbl.builtin {
-            Some(6 | 7) => {
+            Some(b @ (6 | 7)) => {
                 let Some(si) = scope else { continue };
+                if external && local.contains(&(si, b)) {
+                    continue;
+                }
                 let Some(sheet) = wb.sheet_mut(si) else { continue };
-                if lbl.builtin == Some(6) {
+                if b == 6 {
                     sheet.print.set_print_areas(crate::read::parse_print_areas(&text));
                 } else {
                     let (rows, cols) = crate::read::parse_print_titles(&text);

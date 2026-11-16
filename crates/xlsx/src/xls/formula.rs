@@ -483,6 +483,14 @@ pub(super) fn decode_name(rgce: &[u8], rgcb: &[u8], links: &Links, biff5: Option
     decode_cell(rgce, rgcb, CellRef::new(0, 0), Mode::XlsName, links, biff5, false)
 }
 
+/// Whether a defined name's formula that [`decode_name`] reads refers to another workbook: a 3-D
+/// reference through an XTI whose SupBook is not this workbook's own. Such a formula only decodes
+/// while references into other workbooks are allowed.
+pub(super) fn name_refers_to_other_workbook(rgce: &[u8], rgcb: &[u8], links: &Links, biff5: Option<&Biff5>) -> bool {
+    let grid = if biff5.is_some() { Grid::Biff5 } else { Grid::Biff8 };
+    decode_in(rgce, rgcb, CellRef::new(0, 0), Mode::XlsName, links, grid, Site::default(), biff5).is_err()
+}
+
 /// Decodes an XLSB cell, shared, array or name formula's `rgce` and `rgcb` at `base`. Shared
 /// formulas' `PtgRefN` / `PtgAreaN` hold offsets from it; defined names and other sheets resolve
 /// through `links`. `PtgArray` and `PtgMemArea` consume their corresponding extra data.
