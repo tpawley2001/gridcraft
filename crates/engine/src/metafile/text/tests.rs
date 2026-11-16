@@ -20,9 +20,14 @@ fn emf(records: &[Vec<u8>]) -> Vec<u8> {
 }
 
 fn font(height: i32, face: &str) -> Vec<u8> {
+    font_in_charset(height, face, 0)
+}
+
+/// [`font`] with the LOGFONT CharSet byte set.
+fn font_in_charset(height: i32, face: &str, charset: u8) -> Vec<u8> {
     let mut b = 1u32.to_le_bytes().to_vec();
     b.extend(i32s(&[height, 0, 0, 0, 400]));
-    b.extend([0u8; 8]);
+    b.extend([0, 0, 0, charset, 0, 0, 0, 0]);
     let mut name = [0u16; 32];
     for (i, u) in face.encode_utf16().take(31).enumerate() {
         name[i] = u;
@@ -82,6 +87,20 @@ fn ansi_text_is_windows_1252() {
     assert_eq!(r.len(), 1);
     assert_eq!(r[0].2, "Caf\u{e9} \u{20ac}", "control characters dropped");
     assert!(close(r[0].0[0], 0.1) && close(r[0].0[1], 0.6), "{r:?}");
+}
+
+#[test]
+fn ansi_text_in_a_russian_font_is_windows_1251() {
+    let r = runs(&[font_in_charset(-20, "Arial", 204), text_out(83, 10, 30, b"\xCF\xF0\xE8", 3, None)]);
+    assert_eq!(r.len(), 1, "{r:?}");
+    assert_eq!(r[0].2, "\u{41F}\u{440}\u{438}");
+}
+
+#[test]
+fn ansi_text_in_an_ansi_charset_font_stays_windows_1252() {
+    let r = runs(&[font_in_charset(-20, "Arial", 0), text_out(83, 10, 30, b"\xCF\xF0\xE8", 3, None)]);
+    assert_eq!(r.len(), 1, "{r:?}");
+    assert_eq!(r[0].2, "\u{CF}\u{F0}\u{E8}");
 }
 
 #[test]

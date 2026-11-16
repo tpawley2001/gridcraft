@@ -146,18 +146,19 @@ fn bare_dibstretchblt_whiteness_fills_white() {
 }
 
 #[test]
-fn textout_draws_ansi_text_and_skips_other_charsets() {
+fn textout_draws_ansi_text_and_ascii_in_other_charsets() {
     let mut r = window();
     r.push(font(-50, 0));
     r.push(select(0));
     r.extend(transparent_baseline());
     r.push(rec(0x0521, &[&i16s(&[4])[..], b"A\x80\x01b", &i16s(&[100, 250])].concat()));
-    r.push(font(-50, 128)); // SHIFTJIS: not decoded
+    r.push(font(-50, 128)); // SHIFTJIS: ASCII bytes still draw
     r.push(select(1));
     r.push(rec(0x0521, &[&i16s(&[2])[..], b"zz", &i16s(&[100, 250])].concat()));
     let items = draw(r);
     let t = texts(&items);
-    assert_eq!(t.len(), 1, "{t:?}");
+    assert_eq!(t.len(), 2, "{t:?}");
+    assert_eq!(t[1].2, "zz");
     assert_eq!(t[0].2, "A\u{20AC}b", "Windows-1252, control characters dropped");
     assert!(near(&t[0].0, &[0.25, 0.2]), "{:?}", t[0].0);
     assert!((t[0].1 - 0.1).abs() < 0.001);
@@ -253,4 +254,50 @@ fn hostile_headers_and_records_do_not_crash() {
     let got = paths(&draw(r));
     assert_eq!(got.len(), 1);
     assert!(near(&bbox(&got[0].0), &[0.0, 0.0, 1.0, 1.0]));
+}
+
+/// One META_EXTTEXTOUT (no rectangle, no Dx) of `bytes` at (10, 50) in a font of `charset`.
+fn text_in_charset(charset: u8, bytes: &[u8]) -> Vec<String> {
+    let mut r = window();
+    r.push(font(-48, charset));
+    r.push(select(0));
+    r.extend(transparent_baseline());
+    let mut s = bytes.to_vec();
+    if s.len() % 2 == 1 {
+        s.push(0);
+    }
+    r.push(rec(0x0A32, &[&i16s(&[50, 10, bytes.len() as i16, 0])[..], &s].concat()));
+    texts(&draw(r)).into_iter().map(|t| t.2).collect()
+}
+
+#[test]
+fn exttextout_ascii_caption_in_a_shiftjis_font_draws() {
+    assert_eq!(text_in_charset(128, b"This is wmf file test...."), vec!["This is wmf file test....".to_string()]);
+}
+
+#[test]
+fn double_byte_charsets_keep_ascii_and_drop_double_byte_characters() {
+    // GB2312, CHINESEBIG5, HANGUL: a lead byte 0x81..=0xFE and the byte after it are one character, dropped.
+    assert_eq!(text_in_charset(134, b"A\xB0\xA1B"), vec!["AB".to_string()]);
+    assert_eq!(text_in_charset(136, b"\xA4\x40x1"), vec!["x1".to_string()]);
+    assert_eq!(text_in_charset(129, b"k\xB0\xA1\xB0\xA2z"), vec!["kz".to_string()]);
+    // A trail byte below 0x80 still belongs to its lead byte; a lone lead byte at the end is dropped.
+    assert_eq!(text_in_charset(128, b"a\x82\x41b\x83"), vec!["ab".to_string()]);
+}
+
+#[test]
+fn single_byte_charsets_decode_in_their_code_page() {
+    // RUSSIAN = Windows-1251, GREEK = 1253, EASTEUROPE = 1250, ANSI unchanged (1252).
+    assert_eq!(text_in_charset(204, b"\xCF\xF0\xE8"), vec!["\u{41F}\u{440}\u{438}".to_string()]);
+    assert_eq!(text_in_charset(161, b"\xC1\xE2"), vec!["\u{391}\u{3B2}".to_string()]);
+    assert_eq!(text_in_charset(238, b"\x8A"), vec!["\u{160}".to_string()]);
+    assert_eq!(text_in_charset(0, b"\x8A"), vec!["\u{160}".to_string()]);
+    assert_eq!(text_in_charset(0, b"\xE8"), vec!["\u{E8}".to_string()]);
+}
+
+#[test]
+fn charsets_without_a_table_keep_ascii_only() {
+    // HEBREW (177) and THAI (222) have no table here: high bytes are dropped, ASCII stays.
+    assert_eq!(text_in_charset(177, b"a\xE0b"), vec!["ab".to_string()]);
+    assert_eq!(text_in_charset(222, b"\xA1\xA2ok"), vec!["ok".to_string()]);
 }

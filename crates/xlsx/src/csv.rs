@@ -113,9 +113,9 @@ pub(crate) fn codepage_supported(codepage: u16) -> bool {
     matches!(codepage, 367 | 1250 | 1251 | 1252 | 1253 | 1254 | 1256 | 1257 | 10000)
 }
 
-/// Decodes 8-bit text in a Windows code page; code pages [`codepage_supported`] doesn't know
-/// read as Windows-1252.
-pub(crate) fn decode_codepage(bytes: &[u8], codepage: u16) -> String {
+/// Decodes 8-bit text in a Windows code page: 1250, 1251, 1252, 1253, 1254, 1256, 1257 or
+/// 10000 (Mac Roman). Bytes below 0x80 are ASCII; other code pages read as Windows-1252.
+pub fn decode_codepage(bytes: &[u8], codepage: u16) -> String {
     let high = |table: &[u32], b: u8| char::from_u32(table.get(usize::from(b - 0x80)).copied().unwrap_or(0xFFFD)).unwrap_or('\u{FFFD}');
     bytes
         .iter()

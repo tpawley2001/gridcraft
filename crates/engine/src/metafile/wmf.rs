@@ -17,7 +17,7 @@
 
 use std::collections::BTreeSet;
 
-use super::text::{ETO_GLYPH_INDEX, ETO_OPAQUE, windows_1252};
+use super::text::{ETO_GLYPH_INDEX, ETO_OPAQUE, decode_ansi, windows_1252};
 use super::{Dib, Drawing, Interp, LogFont, MAX_POINTS, MAX_RECORDS, Obj, Pen, colorref, copies_source, ellipse, i16_at, points_at, u16_at, u32_at};
 
 /// The placeable header's key, and its length (the META_HEADER follows it).
@@ -401,15 +401,14 @@ impl Wmf {
         it.bitmap(r, &dib, b.src, b.dest, b.size)
     }
 
-    /// A text run: Windows-1252 for the ANSI, DEFAULT and SYMBOL charsets; other charsets are
-    /// not decoded and the run is skipped.
+    /// A text run, decoded by the selected font's CharSet ([`decode_ansi`]).
     fn text(&mut self, t: TextRec<'_>) -> Option<()> {
         let options = u32::from(t.options);
-        if options & ETO_GLYPH_INDEX != 0 || self.it.dc.text.font.charset() > 2 {
+        if options & ETO_GLYPH_INDEX != 0 {
             return None;
         }
         let opaque_rect = t.rect.filter(|_| options & ETO_OPAQUE != 0);
-        self.it.draw_run(t.reference, &windows_1252(t.bytes), options, opaque_rect, t.advances)
+        self.it.draw_run(t.reference, &decode_ansi(t.bytes, self.it.dc.text.font.charset()), options, opaque_rect, t.advances)
     }
 }
 
