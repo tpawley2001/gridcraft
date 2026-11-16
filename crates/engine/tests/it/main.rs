@@ -123,6 +123,7 @@ mod xlsx_linked_book_values;
 mod xlsx_orphan_pivot_cache;
 mod xlsx_this_book_names;
 
+mod emf_alpha_blend;
 mod emf_compressed_dibs;
 mod emf_masked_bitmaps;
 mod emf_render;
