@@ -162,6 +162,15 @@ const SHEET_SLOTS_MID: &[&str] = &["customSheetViews"];
 const SHEET_SLOT_CONSOLIDATE: &str = "dataConsolidate";
 /// The relationship kind of a `<dataRef r:id>`: a source range in another workbook.
 const EXTERNAL_LINK_PATH: &str = "externalLinkPath";
+
+/// Workbook-path relationship kinds, including Excel's base-folder hints and long paths
+/// ([MS-OI29500] 2.1.13). Recognition does not change the original Type URI or rebase policy.
+pub(crate) fn is_workbook_path_rel(kind: &str) -> bool {
+    [EXTERNAL_LINK_PATH, "xlPathMissing", "xlStartup", "xlAlternateStartup", "xlLibrary", "externalLinkLongPath"]
+        .iter()
+        .any(|candidate| candidate.eq_ignore_ascii_case(kind))
+}
+
 /// Attributes of `<customWorkbookView>` (CT_CustomWorkbookView, ECMA-376 Part 1 §18.2.3).
 const CUSTOM_WORKBOOK_VIEW_ATTRS: &[&str] = &[
     "name",

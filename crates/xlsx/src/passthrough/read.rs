@@ -951,7 +951,7 @@ impl KeptReader {
         seen: &mut HashSet<String>,
     ) -> Result<String, String> {
         let x = self.transitional(cx, &format!("sheet \"{name}\": Consolidate settings"), x)?;
-        let source = |id: &str| rels.iter().find(|r| r.id == id && r.external && is_kind(r, &[EXTERNAL_LINK_PATH]));
+        let source = |id: &str| rels.iter().find(|r| r.id == id && r.external && is_workbook_path_rel(kind(&r.rel_type)));
         let mut roots: Vec<PreservedRel> = vec![];
         let mut missing = false;
         map_rel_ids(&x, &mut |id| {

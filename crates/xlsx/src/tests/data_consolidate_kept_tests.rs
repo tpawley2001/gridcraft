@@ -144,3 +144,30 @@ fn data_consolidate_kept_writes_nothing_for_a_sheet_without_it() {
     assert!(!sheet.contains("dataConsolidate"), "{sheet}");
     assert!(!rels.contains("externalLinkPath"), "{rels}");
 }
+
+/// Excel's own "no base path is inferred" type for a path to another workbook ([MS-OI29500] 2.1.13).
+const PATH_MISSING: &str = "http://schemas.microsoft.com/office/2006/relationships/xlExternalLinkPath/xlPathMissing";
+
+#[test]
+fn data_consolidate_kept_with_an_xl_path_missing_source() {
+    let body = format!(
+        r#"{DATA}<dataConsolidate topLabels="1"><dataRefs count="2"><dataRef ref="B2:C5" sheet="Jan" r:id="rId1"/><dataRef ref="A1:B1" sheet="Data"/></dataRefs></dataConsolidate>{MARGINS}"#
+    );
+    let rx = format!(
+        r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{PATH_MISSING}" Target="north.xlsx" TargetMode="External"/></Relationships>"#
+    );
+    let (wb, _) = read_xlsx(&minimal(&body, &[("xl/worksheets/_rels/sheet1.xml.rels", rx.as_str())], "", "")).unwrap();
+    for saved in [write_xlsx(&wb).unwrap(), write_xlsx(&read_xlsx(&write_xlsx(&wb).unwrap()).unwrap().0).unwrap()] {
+        let (sheet, rels) = sheet_of(&saved);
+        let refs = tags(&sheet, "dataRef");
+        assert_eq!(refs.len(), 2, "{sheet}");
+        assert_eq!(attr(refs[0], "ref").as_deref(), Some("B2:C5"), "{sheet}");
+        assert_eq!(attr(refs[0], "sheet").as_deref(), Some("Jan"), "{sheet}");
+        let id = attr(refs[0], "r:id").unwrap_or_else(|| panic!("the linked source keeps its r:id: {sheet}"));
+        let rel = tags(&rels, "Relationship").into_iter().find(|r| attr(r, "Id").as_deref() == Some(id.as_str())).unwrap_or_else(|| panic!("{rels}"));
+        assert_eq!(attr(rel, "Type").as_deref(), Some(PATH_MISSING), "{rel}");
+        assert_eq!(attr(rel, "Target").as_deref(), Some("north.xlsx"), "{rel}");
+        assert_eq!(attr(rel, "TargetMode").as_deref(), Some("External"), "{rel}");
+        assert_eq!(attr(refs[1], "r:id"), None, "{sheet}");
+    }
+}

@@ -1404,6 +1404,49 @@ fn written_pivot_caches_do_not_reuse_kept_cache_ids() {
     assert_eq!(written_pivot_tables(&Unpacked::new(&write_xlsx(&back).unwrap()), "Report").len(), 1);
 }
 
+/// Every relationship type Excel writes for a path to another workbook ([MS-OI29500] 2.1.13): the
+/// ISO type plus Excel's own startup / alternate startup / library / "no base path" types and their
+/// long-path variants.
+const WORKBOOK_PATH_TYPES: &[&str] = &[
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLinkPath",
+    "http://schemas.microsoft.com/office/2006/relationships/xlExternalLinkPath/xlPathMissing",
+    "http://schemas.microsoft.com/office/2006/relationships/xlExternalLinkPath/xlStartup",
+    "http://schemas.microsoft.com/office/2006/relationships/xlExternalLinkPath/xlAlternateStartup",
+    "http://schemas.microsoft.com/office/2006/relationships/xlExternalLinkPath/xlLibrary",
+    "http://schemas.microsoft.com/office/2019/04/relationships/externalLinkLongPath",
+    "http://schemas.microsoft.com/office/2009/04/relationships/xlExternalLinkLongPath/xlPathMissing",
+    "http://schemas.microsoft.com/office/2019/04/relationships/xlExternalLinkLongPath/xlStartup",
+    "http://schemas.microsoft.com/office/2019/04/relationships/xlExternalLinkLongPath/xlAlternateStartup",
+    "http://schemas.microsoft.com/office/2009/04/relationships/xlExternalLinkLongPath/xlLibrary",
+];
+
+#[test]
+fn pivot_tables_on_a_workbook_link_of_any_excel_path_type_survive_a_save() {
+    for ty in WORKBOOK_PATH_TYPES {
+        let (wb, rep) = read_xlsx(&ext_pivot_package(true, false, ty)).unwrap();
+        assert!(rep.warnings.iter().any(|w| w.contains("Ext1") && w.contains("another workbook")), "{ty}: {:?}", rep.warnings);
+        assert!(!rep.warnings.iter().any(|w| w.contains("dropped") || w.contains("plain cells")), "{ty}: {:?}", rep.warnings);
+        let first = write_xlsx(&wb).unwrap();
+        let (again, _) = read_xlsx(&first).unwrap();
+        for saved in [first, write_xlsx(&again).unwrap()] {
+            let u = Unpacked::new(&saved);
+            u.assert_valid();
+            let caches = written_pivot_caches(&u);
+            assert_eq!(caches.len(), 1, "{ty}: {caches:?}");
+            let (id, cache_part) = &caches[0];
+            assert_eq!(id, "1", "{ty}");
+            assert_eq!(u.text(cache_part), ext_cache(EXT_CACHE_NAME), "{ty}");
+            let cache_rels = u.rels(cache_part);
+            // The link keeps Excel's own type: written back unchanged, not as `externalLinkPath`.
+            assert!(cache_rels.iter().any(|r| r.0 == "rId2" && r.1 == *ty && r.2 == EXT_LINK_TARGET && r.3), "{ty}: {cache_rels:?}");
+            let tables = written_pivot_tables(&u, "Report");
+            assert_eq!(tables.len(), 1, "{ty}");
+            assert_eq!(u.rels(&tables[0]).iter().find(|r| r.1.ends_with("/pivotCacheDefinition")).unwrap().2, *cache_part, "{ty}");
+            assert!(u.text(&tables[0]).contains(r#"name="Ext1" cacheId="1""#), "{ty}");
+        }
+    }
+}
+
 #[test]
 fn a_pivot_cache_naming_no_linked_workbook_is_not_kept() {
     // The source `r:id` resolves to something other than a link to a workbook's path.
