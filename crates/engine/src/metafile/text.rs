@@ -99,6 +99,40 @@ pub(super) fn windows_1252(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// Decodes an 8-bit text run by its font's LOGFONT CharSet ([MS-WMF] 2.1.1.5): Windows-1252 for
+/// ANSI, DEFAULT and SYMBOL, the matching single-byte code page for MAC, EASTEUROPE, RUSSIAN, GREEK,
+/// TURKISH, ARABIC and BALTIC. In the double-byte charsets (SHIFTJIS, HANGUL, JOHAB, GB2312,
+/// CHINESEBIG5) ASCII bytes are kept and a lead byte 0x81..=0xFE with its trail byte is dropped;
+/// other charsets keep ASCII and drop bytes 0x80..=0xFF.
+pub(super) fn decode_ansi(bytes: &[u8], charset: u8) -> String {
+    let codepage = match charset {
+        0..=2 => return windows_1252(bytes),
+        77 => 10000,
+        238 => 1250,
+        204 => 1251,
+        161 => 1253,
+        162 => 1254,
+        178 => 1256,
+        186 => 1257,
+        128 | 129 | 130 | 134 | 136 => {
+            let mut out = String::with_capacity(bytes.len());
+            let mut it = bytes.iter();
+            while let Some(&b) = it.next() {
+                match b {
+                    0x00..=0x7F => out.push(char::from(b)),
+                    0x81..=0xFE => {
+                        it.next();
+                    }
+                    _ => {}
+                }
+            }
+            return out;
+        }
+        _ => return bytes.iter().filter(|b| b.is_ascii()).map(|&b| char::from(b)).collect(),
+    };
+    gridcraft_xlsx::decode_codepage(bytes, codepage)
+}
+
 impl Interp {
     /// Text state and text output records.
     pub(super) fn text_record(&mut self, ty: u32, r: &[u8]) -> Option<()> {
@@ -113,10 +147,12 @@ impl Interp {
                 let escapement = i32_at(r, 20)?;
                 let weight = i32_at(r, 28)?;
                 let italic = *r.get(32)? != 0;
+                // LOGFONT CharSet: the byte after Italic, Underline and StrikeOut.
+                let charset = r.get(35).copied().unwrap_or(0);
                 let units: Vec<u16> = (0..32).map_while(|i| u16_at(r, 40 + 2 * i)).take_while(|u| *u != 0).collect();
                 let face = String::from_utf16_lossy(&units).trim().to_string();
                 let face = if face.is_empty() { "Arial".to_string() } else { face };
-                self.objects.insert(ih, Obj::Font(LogFont { height, escapement, bold: weight >= 600, italic, face, charset: 0 }));
+                self.objects.insert(ih, Obj::Font(LogFont { height, escapement, bold: weight >= 600, italic, face, charset }));
             }
             83 | 84 => self.text_out(ty == 84, r)?,
             _ => {}
@@ -142,7 +178,7 @@ impl Interp {
             let units: Vec<u16> = raw.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
             String::from_utf16_lossy(&units)
         } else {
-            windows_1252(raw)
+            decode_ansi(raw, self.dc.text.font.charset())
         };
         let opaque_rect =
             if options & ETO_OPAQUE != 0 { Some([i32_at(r, 56)?, i32_at(r, 60)?, i32_at(r, 64)?, i32_at(r, 68)?].map(f64::from)) } else { None };
