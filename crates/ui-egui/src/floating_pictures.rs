@@ -54,6 +54,9 @@ pub(crate) struct Picture {
 struct TextRun {
     origin: [f32; 2],
     size: f32,
+    /// Degrees, counter-clockwise (the font's escapement, as in [`metafile::Item::Text`]).
+    #[allow(dead_code)] // read by run_placement once implemented
+    angle: f32,
     text: String,
     color: [u8; 3],
     /// The clip region current when the run was drawn (see [`metafile::Item::Clip`]): `None` =
@@ -205,7 +208,7 @@ fn text_runs(items: Vec<Item>) -> Vec<TextRun> {
                 clip = run_clip(region.as_deref(), shapes);
             }
             Item::Text { origin, size, angle, text, color, .. } if angle == 0.0 && !text.trim().is_empty() => {
-                texts.push(TextRun { origin, size, text, color, clip: clip.clone() });
+                texts.push(TextRun { origin, size, angle, text, color, clip: clip.clone() });
             }
             _ => {}
         }
@@ -304,6 +307,14 @@ pub(crate) fn paint_texts(p: &egui::Painter, rect: egui::Rect, picture: &Picture
     }
 }
 
+/// Where a text run of a picture drawn in `rect` goes: the galley's top-left, the font size in
+/// pixels and egui's rotation in radians; `None` when the run can't be drawn.
+/// Stub for the acceptance tests in `rotated_text_tests.rs`; not implemented yet.
+#[allow(dead_code)] // used by paint_run once implemented
+fn run_placement(_rect: egui::Rect, _run: &TextRun) -> Option<(egui::Pos2, f32, f32)> {
+    None
+}
+
 /// Draws one text run of a picture drawn in `rect`.
 fn paint_run(p: &egui::Painter, rect: egui::Rect, run: &TextRun) {
     let size = run.size * rect.height();
@@ -337,6 +348,10 @@ pub(crate) fn texture(ctx: &egui::Context, doc: u64, image: &Image, rect: egui::
     let key = Key { doc, id: image.id, len: image.data.len() };
     cache(ctx).lock().unwrap_or_else(std::sync::PoisonError::into_inner).texture(ctx, key, &image.data, want)
 }
+
+#[cfg(test)]
+#[path = "floating_pictures/rotated_text_tests.rs"]
+mod rotated_text_tests;
 
 #[cfg(test)]
 mod tests {
