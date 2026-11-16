@@ -724,6 +724,27 @@ impl Page {
         self.op(&s);
     }
 
+    /// Intersects the clip with the union of rectangles until [`Page::restore`].
+    /// An empty slice clips everything away. Rectangles use top-left page coordinates.
+    pub fn clip_rects(&mut self, rects: &[Rect]) {
+        if self.full() {
+            return;
+        }
+        let mut path = String::new();
+        for r in rects {
+            if finite(&[r.x, r.y, r.width, r.height, r.y + r.height]) && r.width > 0.0 && r.height > 0.0 {
+                let _ = writeln!(path, "{} {} {} {} re", n(r.x), n(self.y(r.y + r.height)), n(r.width), n(r.height));
+            }
+            if path.len() > MAX_PAGE_CONTENT {
+                // Preserve the page size guard even for hostile rectangle lists.
+                self.content.push_str(&path);
+                return;
+            }
+        }
+        path.push_str("W n");
+        self.op(&path);
+    }
+
     pub fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Rgb) {
         if !(extent(w) && extent(h) && finite(&[x, y])) || self.full() {
             return;

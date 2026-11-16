@@ -10,7 +10,8 @@
 //! Covered: pens, brushes and stock objects, rectangles, ellipses, polygons, polylines and
 //! Béziers (32- and 16-bit point forms), path brackets with fill/stroke, `SAVEDC`/`RESTOREDC`,
 //! device-independent bitmaps (1/4/8/16/24/32 bpp, uncompressed), and text runs (fonts, text
-//! colour and alignment, `EXTTEXTOUTW`/`EXTTEXTOUTA`; see [`text`]). Clipping, EMF+ comments and
+//! colour and alignment, `EXTTEXTOUTW`/`EXTTEXTOUTA`; see [`text`]), and rectangle/region clipping.
+//! Clip paths, EMF+ comments and
 //! raster operations other than plain copies are not drawn. Every other record is
 //! skipped by its size; a malformed record is skipped, and a malformed record size ends the
 //! picture (what was drawn so far is kept).
@@ -20,6 +21,7 @@
 
 use std::collections::HashMap;
 
+mod clip;
 mod text;
 use text::{LogFont, TextState};
 mod wmf;
@@ -180,6 +182,7 @@ enum Obj {
 /// The device context state that `SAVEDC` saves.
 #[derive(Debug, Clone)]
 struct Dc {
+    clip: Option<Vec<[f32; 4]>>,
     map_mode: u32,
     win_org: [f64; 2],
     win_ext: [f64; 2],
@@ -197,6 +200,7 @@ struct Dc {
 impl Default for Dc {
     fn default() -> Self {
         Dc {
+            clip: None,
             map_mode: 1,
             win_org: [0.0; 2],
             win_ext: [1.0; 2],
@@ -257,6 +261,7 @@ struct Interp {
     items: Vec<Item>,
     points: usize,
     bitmap_pixels: u64,
+    emitted_clip: Option<Vec<[f32; 4]>>,
 }
 
 impl Interp {
@@ -271,6 +276,7 @@ impl Interp {
             items: Vec::new(),
             points: 0,
             bitmap_pixels: 0,
+            emitted_clip: None,
         }
     }
 
@@ -302,6 +308,7 @@ impl Interp {
             return;
         }
         self.points = self.points.saturating_add(subpaths.iter().map(Vec::len).sum());
+        self.emit_clip();
         self.items.push(Item::Path { subpaths, closed, fill, stroke, even_odd: self.dc.even_odd });
     }
 
@@ -455,6 +462,12 @@ impl Interp {
             17 => self.dc.map_mode = u32_at(r, 8)?,
             19 => self.dc.even_odd = u32_at(r, 8)? != 2,
             27 => self.move_to(point_at(r, 8)?),
+            29 | 30 => {
+                let a = point_at(r, 8)?;
+                let b = point_at(r, 16)?;
+                self.clip_rect([a[0], a[1], b[0], b[1]], ty == 30)?;
+            }
+            75 => self.select_clip_region(r)?,
             33 => self.save_dc(),
             34 => self.restore_dc(i64::from(i32_at(r, 8)?))?,
             35 => self.dc.world = xform_at(r, 8)?,
@@ -677,6 +690,7 @@ impl Interp {
         if !rect.iter().all(|v| v.is_finite()) {
             return None;
         }
+        self.emit_clip();
         self.items.push(Item::Image { rect, rgba, size: [cw, ch] });
         Some(())
     }

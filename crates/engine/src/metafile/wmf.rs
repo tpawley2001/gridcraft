@@ -11,7 +11,7 @@
 //! (0, 0, |width|, |height|) and the page transform maps the window onto it, so pen widths, font
 //! heights and text orientation follow the EMF rules unchanged.
 //!
-//! Objects take the lowest free slot of the object table ([MS-WMF] §3.1.4.1). Clipping and ROP2
+//! Objects take the lowest free slot of the object table ([MS-WMF] §3.1.4.1). Rectangle clipping is applied; clip paths and ROP2
 //! modes are not drawn; every record not listed is skipped by its size; a record size below 3
 //! words or past the end ends the picture (what was drawn so far is kept).
 
@@ -305,6 +305,7 @@ impl Wmf {
             0x0201 => it.dc.text.bk_color = colorref(u32_at(r, 6)?),
             0x0209 => it.dc.text.color = colorref(u32_at(r, 6)?),
             0x012E => it.dc.text.align = u32::from(u16_at(r, 6)?),
+            0x0415 | 0x0416 => it.clip_rect(ltrb(r, 6)?, func == 0x0416)?,
             0x001E => it.save_dc(),
             0x0127 => it.restore_dc(i64::from(i16_at(r, 6)?))?,
             0x0214 => it.move_to(yx(r, 6)?),

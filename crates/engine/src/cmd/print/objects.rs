@@ -87,7 +87,12 @@ pub(super) fn draw_metafile(pg: &mut Page, d: &crate::metafile::Drawing, frame: 
     use crate::metafile::Item;
     let (x, y, w, h) = frame;
     let map = |p: &[f32; 2]| [x + p[0] * w, y + p[1] * h];
+    let mut clip_saved = false;
+    let mut clipped_away = false;
     for item in &d.items {
+        if clipped_away && !matches!(item, Item::Clip(_)) {
+            continue;
+        }
         match item {
             Item::Path { subpaths, closed, fill, stroke, even_odd } => {
                 let stroke = stroke.map(|(c, f)| (c, (f * w).max(0.1)));
@@ -113,8 +118,19 @@ pub(super) fn draw_metafile(pg: &mut Page, d: &crate::metafile::Drawing, frame: 
                     pg.image_rgba(Rect::new(x + rect[0] * w, y + rect[1] * h, rect[2] * w, rect[3] * h), rgba, *size);
                 }
             }
-            // Stub: clipping is not applied yet.
-            Item::Clip(_) => {}
+            Item::Clip(region) => {
+                if clip_saved {
+                    pg.restore();
+                    clip_saved = false;
+                }
+                clipped_away = region.as_ref().is_some_and(Vec::is_empty);
+                if let Some(rects) = region {
+                    pg.save();
+                    clip_saved = true;
+                    let rects: Vec<Rect> = rects.iter().map(|r| Rect::new(x + r[0] * w, y + r[1] * h, r[2] * w, r[3] * h)).collect();
+                    pg.clip_rects(&rects);
+                }
+            }
             Item::Text { origin, size, angle, text, face, bold, italic, color } => {
                 // `size` is the em height as a fraction of the frame height.
                 let size_pt = size * h;
@@ -131,6 +147,9 @@ pub(super) fn draw_metafile(pg: &mut Page, d: &crate::metafile::Drawing, frame: 
                 }
             }
         }
+    }
+    if clip_saved {
+        pg.restore();
     }
 }
 
