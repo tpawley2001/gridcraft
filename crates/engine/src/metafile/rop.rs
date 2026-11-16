@@ -86,9 +86,10 @@ impl Pending {
 
 impl Interp {
     /// Adds a decoded bitmap drawn with `op` at `rect`: to the pending group when it has the same
-    /// destination, pixel size and clip; otherwise the group is drawn and a new one starts.
+    /// destination, pixel size, clip and clip paths; otherwise the group is drawn and a new one starts.
     pub(super) fn blend_bitmap(&mut self, rect: [f32; 4], size: [u32; 2], rgba: &[u8], op: RopFn) {
         if self.dc.clip == self.emitted_clip
+            && self.dc.clip_paths == self.emitted_clip_paths
             && let Some(p) = self.pending.as_mut().filter(|p| p.matches(&rect, size))
         {
             p.apply(rgba, op);

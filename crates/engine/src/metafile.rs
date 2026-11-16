@@ -10,10 +10,11 @@
 //! Covered: pens, brushes and stock objects, rectangles, ellipses, polygons, polylines and
 //! Béziers (32- and 16-bit point forms), path brackets with fill/stroke, `SAVEDC`/`RESTOREDC`,
 //! device-independent bitmaps (1/4/8/16/24/32 bpp, uncompressed), and text runs (fonts, text
-//! colour and alignment, `EXTTEXTOUTW`/`EXTTEXTOUTA`; see [`text`]), and rectangle/region clipping.
+//! colour and alignment, `EXTTEXTOUTW`/`EXTTEXTOUTA`; see [`text`]), rectangle/region clipping,
+//! and clip paths (`EMR_SELECTCLIPPATH`, emitted as [`Item::ClipPath`]; see `clip`).
 //! Bitmaps drawn with source raster operations (SRCAND, SRCPAINT, SRCINVERT, ...) are combined
 //! at their destination into one image with transparency (the mask idioms; see [`rop`]).
-//! Clip paths, EMF+ comments and pattern raster operations on bitmaps are not drawn. Every other
+//! EMF+ comments and pattern raster operations on bitmaps are not drawn. Every other
 //! record is skipped by its size; a malformed record is skipped, and a malformed record size ends the
 //! picture (what was drawn so far is kept).
 //!
@@ -54,6 +55,18 @@ pub enum Item {
     /// ([x, y, w, h], picture-relative like `Image::rect`). `None` = no clip (the whole picture).
     /// `Some(vec![])` = everything is clipped away.
     Clip(Option<Vec<[f32; 4]>>),
+    /// Clip paths for every drawing item after it, until the next `ClipPath`, applied on top of
+    /// the rectangle region of `Clip`: a point is drawn only if it is inside the `Clip` region and
+    /// inside every shape in the list. Empty list = no path clip.
+    ClipPath(Vec<ClipShape>),
+}
+
+/// One clip shape: the interior of `subpaths` (picture-relative points, curves flattened, each
+/// subpath implicitly closed) under the fill rule `even_odd` (false = nonzero winding).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClipShape {
+    pub subpaths: Vec<Vec<[f32; 2]>>,
+    pub even_odd: bool,
 }
 
 /// Most records interpreted; the rest of a longer picture is not drawn.
@@ -188,6 +201,8 @@ enum Obj {
 #[derive(Debug, Clone)]
 struct Dc {
     clip: Option<Vec<[f32; 4]>>,
+    /// Clip paths on top of `clip` (all must contain a point).
+    clip_paths: Vec<ClipShape>,
     map_mode: u32,
     win_org: [f64; 2],
     win_ext: [f64; 2],
@@ -206,6 +221,7 @@ impl Default for Dc {
     fn default() -> Self {
         Dc {
             clip: None,
+            clip_paths: Vec::new(),
             map_mode: 1,
             win_org: [0.0; 2],
             win_ext: [1.0; 2],
@@ -269,6 +285,7 @@ struct Interp {
     emitted_clip: Option<Vec<[f32; 4]>>,
     /// Bitmaps at one destination waiting to be combined ([`rop`]).
     pending: Option<Pending>,
+    emitted_clip_paths: Vec<ClipShape>,
 }
 
 impl Interp {
@@ -285,6 +302,7 @@ impl Interp {
             bitmap_pixels: 0,
             emitted_clip: None,
             pending: None,
+            emitted_clip_paths: Vec::new(),
         }
     }
 
@@ -408,7 +426,7 @@ impl Interp {
         match ty {
             2..=8 | 85..=91 => self.poly_record(ty, r),
             37..=40 | 93..=95 => self.object_record(ty, r),
-            59..=68 => self.path_record(ty),
+            59..=68 => self.path_record(ty, r),
             76 | 77 | 80 | 81 => self.bitmap_record(ty, r),
             18 | 22 | 24 | 25 | 82..=84 => self.text_record(ty, r),
             _ => self.state_record(ty, r),
@@ -550,7 +568,7 @@ impl Interp {
     }
 
     /// Path brackets and the records that fill or stroke them.
-    fn path_record(&mut self, ty: u32) -> Option<()> {
+    fn path_record(&mut self, ty: u32, r: &[u8]) -> Option<()> {
         match ty {
             59 => {
                 self.path = Some(PathBuf::default());
@@ -581,8 +599,13 @@ impl Interp {
                 self.emit(closed.into_iter().map(|f| f.0).collect(), true, None, stroke);
                 self.emit(open.into_iter().map(|f| f.0).collect(), false, None, stroke);
             }
-            // EMR_ABORTPATH, EMR_SELECTCLIPPATH: the path is discarded.
-            67 | 68 => {
+            // EMR_SELECTCLIPPATH: the path (consumed) becomes part of the clip.
+            67 => {
+                let path = self.take_path()?;
+                self.select_clip_path(path, u32_at(r, 8)?);
+            }
+            // EMR_ABORTPATH: the path is discarded.
+            68 => {
                 self.take_path();
             }
             _ => {}

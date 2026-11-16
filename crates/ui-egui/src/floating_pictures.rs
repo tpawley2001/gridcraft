@@ -188,13 +188,22 @@ fn decode_metafile(data: &[u8], side: u32) -> Option<Decoded> {
 }
 
 /// The unrotated, non-blank text runs of a drawing, each with the clip region current where it
-/// was drawn.
+/// was drawn. Clip paths (`Item::ClipPath`) narrow a run's region to their bounding boxes.
 fn text_runs(items: Vec<Item>) -> Vec<TextRun> {
+    let mut region: Option<Vec<[f32; 4]>> = None;
+    let mut shapes: Option<[f32; 4]> = None;
     let mut clip: Option<Arc<[[f32; 4]]>> = None;
     let mut texts = Vec::new();
     for item in items {
         match item {
-            Item::Clip(c) => clip = c.map(Arc::from),
+            Item::Clip(c) => {
+                region = c;
+                clip = run_clip(region.as_deref(), shapes);
+            }
+            Item::ClipPath(list) => {
+                shapes = shapes_bounds(&list);
+                clip = run_clip(region.as_deref(), shapes);
+            }
             Item::Text { origin, size, angle, text, color, .. } if angle == 0.0 && !text.trim().is_empty() => {
                 texts.push(TextRun { origin, size, text, color, clip: clip.clone() });
             }
@@ -202,6 +211,45 @@ fn text_runs(items: Vec<Item>) -> Vec<TextRun> {
         }
     }
     texts
+}
+
+/// The intersection of the clip shapes' bounding boxes ([x, y, w, h], possibly empty); `None`
+/// when there is no shape.
+fn shapes_bounds(shapes: &[metafile::ClipShape]) -> Option<[f32; 4]> {
+    let mut out: Option<[f32; 4]> = None;
+    for shape in shapes {
+        let pts = shape.subpaths.iter().flatten().filter(|p| p[0].is_finite() && p[1].is_finite());
+        let (mut l, mut t, mut r, mut b) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+        for p in pts {
+            l = l.min(p[0]);
+            t = t.min(p[1]);
+            r = r.max(p[0]);
+            b = b.max(p[1]);
+        }
+        let bounds = if l <= r && t <= b { [l, t, r - l, b - t] } else { [0.0; 4] };
+        out = Some(match out {
+            None => bounds,
+            Some(prev) => rect_overlap(prev, bounds).unwrap_or([0.0; 4]),
+        });
+    }
+    out
+}
+
+fn rect_overlap(a: [f32; 4], b: [f32; 4]) -> Option<[f32; 4]> {
+    let (l, t) = (a[0].max(b[0]), a[1].max(b[1]));
+    let (r, btm) = ((a[0] + a[2]).min(b[0] + b[2]), (a[1] + a[3]).min(b[1] + b[3]));
+    (r > l && btm > t).then_some([l, t, r - l, btm - t])
+}
+
+/// A text run's clip: the rectangle `region` (`None` = whole picture) narrowed to `shapes`, the
+/// clip paths' bounding box.
+fn run_clip(region: Option<&[[f32; 4]]>, shapes: Option<[f32; 4]>) -> Option<Arc<[[f32; 4]]>> {
+    let Some(bounds) = shapes else { return region.map(Arc::from) };
+    let rects: Vec<[f32; 4]> = match region {
+        None => rect_overlap(bounds, bounds).into_iter().collect(),
+        Some(rects) => rects.iter().filter_map(|r| rect_overlap(*r, bounds)).collect(),
+    };
+    Some(Arc::from(rects))
 }
 
 /// Width over height of a metafile's frame: the EMF header's frame (0.01 mm), or a WMF
@@ -311,6 +359,36 @@ mod tests {
         assert_eq!(got, vec![("A", None), ("B", Some(0)), ("C", None)]);
         let runs = text_runs(vec![Item::Clip(Some(vec![[0.0, 0.0, 0.5, 1.0]])), text("D")]);
         assert_eq!(runs.first().and_then(|r| r.clip.as_deref()), Some(&[[0.0, 0.0, 0.5, 1.0]][..]));
+    }
+
+    #[test]
+    fn text_runs_are_clipped_to_the_clip_paths_bounds() {
+        let text = |t: &str| Item::Text {
+            origin: [0.1, 0.5],
+            size: 0.2,
+            angle: 0.0,
+            text: t.to_string(),
+            face: String::new(),
+            bold: false,
+            italic: false,
+            color: [0, 0, 0],
+        };
+        let shape = |pts: Vec<[f32; 2]>| metafile::ClipShape { subpaths: vec![pts], even_odd: true };
+        let tri = shape(vec![[0.0, 0.0], [0.5, 0.0], [0.0, 0.5]]);
+        let right = shape(vec![[0.25, 0.0], [1.0, 0.0], [1.0, 1.0]]);
+        let runs = text_runs(vec![
+            Item::ClipPath(vec![tri.clone()]),
+            text("A"),
+            Item::Clip(Some(vec![[0.0, 0.0, 0.25, 1.0], [0.75, 0.0, 0.25, 1.0]])),
+            text("B"),
+            Item::ClipPath(vec![tri, right]),
+            Item::Clip(None),
+            text("C"),
+            Item::ClipPath(vec![]),
+            text("D"),
+        ]);
+        let clips: Vec<Option<Vec<[f32; 4]>>> = runs.iter().map(|r| r.clip.as_deref().map(<[_]>::to_vec)).collect();
+        assert_eq!(clips, vec![Some(vec![[0.0, 0.0, 0.5, 0.5]]), Some(vec![[0.0, 0.0, 0.25, 0.5]]), Some(vec![[0.25, 0.0, 0.25, 0.5]]), None,]);
     }
 
     fn png(w: u32, h: u32, color: [u8; 4]) -> Vec<u8> {

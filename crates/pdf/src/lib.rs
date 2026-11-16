@@ -749,6 +749,29 @@ impl Page {
         self.op(&path);
     }
 
+    /// Intersects the clip with the interior of closed `rings` (top-left page coordinates) under
+    /// the even-odd (`W*`) or nonzero (`W`) rule, until [`Page::restore`]. Rings with fewer than 2
+    /// points or a non-finite point are skipped; with none left, everything is clipped away.
+    pub fn clip_polygons(&mut self, rings: &[Vec<[f32; 2]>], even_odd: bool) {
+        if self.full() {
+            return;
+        }
+        let mut path = String::new();
+        for ring in rings.iter().filter(|r| r.len() >= 2 && r.iter().all(|p| finite(p))) {
+            self.path(&mut path, ring, true);
+            path.push('\n');
+            if self.content.len().saturating_add(path.len()).saturating_add(5) > MAX_PAGE_CONTENT {
+                self.error.get_or_insert_with(|| Error("PDF page clipping exceeds the size limit".into()));
+                return;
+            }
+        }
+        if path.is_empty() {
+            path.push_str("0 0 0 0 re\n");
+        }
+        path.push_str(if even_odd { "W* n" } else { "W n" });
+        self.op(&path);
+    }
+
     pub fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Rgb) {
         if !(extent(w) && extent(h) && finite(&[x, y])) || self.full() {
             return;

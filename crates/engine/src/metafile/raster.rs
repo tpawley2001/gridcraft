@@ -3,10 +3,11 @@
 //! Filled paths are scanline-filled (nonzero or even-odd winding, sampled at pixel centres),
 //! strokes are drawn as one filled quad per segment, and bitmaps are stretched with
 //! nearest-neighbour sampling and blended over what is below. Every pixel is painted only inside
-//! the current clip region (`Item::Clip`), tested at its centre. Text runs are left to the caller,
+//! the current clip region (`Item::Clip`) and inside every current clip path (`Item::ClipPath`),
+//! tested at its centre. Text runs are left to the caller,
 //! which has the fonts.
 
-use super::{Drawing, Item, MAX_POINTS};
+use super::{ClipShape, Drawing, Item, MAX_POINTS};
 
 /// Most pixels in the bitmap (4096 x 4096).
 const MAX_PIXELS: u64 = 16_777_216;
@@ -22,6 +23,9 @@ pub fn rasterize(d: &Drawing, width: u32, height: u32) -> Option<Vec<u8>> {
     let mut canvas = Canvas { w: width as usize, h: height as usize, px: vec![0; len], clip: None };
     let (sx, sy) = (width as f32, height as f32);
     let mut budget = MAX_POINTS;
+    // The rectangle mask and the path masks, combined into `canvas.clip` whenever one changes.
+    let mut rect_mask: Option<Vec<bool>> = None;
+    let mut path_mask: Option<Vec<bool>> = None;
     for item in &d.items {
         if budget == 0 {
             break;
@@ -53,13 +57,26 @@ pub fn rasterize(d: &Drawing, width: u32, height: u32) -> Option<Vec<u8>> {
                 canvas.image([rect[0] * sx, rect[1] * sy, rect[2] * sx, rect[3] * sy], rgba, *size);
             }
             Item::Text { .. } => {}
-            Item::Clip(None) => canvas.clip = None,
+            Item::ClipPath(shapes) => {
+                let points: usize = shapes.iter().flat_map(|s| &s.subpaths).map(Vec::len).fold(0, usize::saturating_add);
+                if points > budget {
+                    break;
+                }
+                budget -= points;
+                path_mask = (!shapes.is_empty()).then(|| path_clip_mask(shapes, canvas.w, canvas.h));
+                canvas.clip = combine_masks(&rect_mask, &path_mask);
+            }
+            Item::Clip(None) => {
+                rect_mask = None;
+                canvas.clip = combine_masks(&rect_mask, &path_mask);
+            }
             Item::Clip(Some(rects)) => {
                 if rects.len() > budget {
                     break;
                 }
                 budget -= rects.len();
-                canvas.clip = Some(clip_mask(rects, canvas.w, canvas.h));
+                rect_mask = Some(clip_mask(rects, canvas.w, canvas.h));
+                canvas.clip = combine_masks(&rect_mask, &path_mask);
             }
         }
     }
@@ -129,46 +146,88 @@ fn clip_mask(rects: &[[f32; 4]], w: usize, h: usize) -> Vec<bool> {
     mask
 }
 
+/// Both masks (a pixel is allowed when every present mask allows it); `None` when neither is set.
+fn combine_masks(a: &Option<Vec<bool>>, b: &Option<Vec<bool>>) -> Option<Vec<bool>> {
+    match (a, b) {
+        (None, None) => None,
+        (Some(m), None) | (None, Some(m)) => Some(m.clone()),
+        (Some(a), Some(b)) => Some(a.iter().zip(b).map(|(x, y)| *x && *y).collect()),
+    }
+}
+
+/// The pixels (row-major, `w` x `h`) whose centres lie inside every one of `shapes`
+/// (picture-relative, each subpath closed, under the shape's fill rule).
+fn path_clip_mask(shapes: &[ClipShape], w: usize, h: usize) -> Vec<bool> {
+    let (sx, sy) = (w as f32, h as f32);
+    let mut mask = vec![true; w.saturating_mul(h)];
+    let mut inside = vec![false; w.saturating_mul(h)];
+    for shape in shapes {
+        inside.fill(false);
+        let mut edges = Vec::new();
+        for sp in &shape.subpaths {
+            let scaled: Vec<[f32; 2]> = sp.iter().map(|p| [p[0] * sx, p[1] * sy]).collect();
+            ring_edges(&scaled, &mut edges);
+        }
+        scan(&mut edges, shape.even_odd, h, |row, xa, xb| {
+            let (x0, x1) = (row_from(xa - 0.5, w), row_from(xb - 0.5, w));
+            if let Some(cells) = inside.get_mut(row * w + x0..row * w + x1.max(x0)) {
+                cells.fill(true);
+            }
+        });
+        for (m, i) in mask.iter_mut().zip(&inside) {
+            *m = *m && *i;
+        }
+    }
+    mask
+}
+
+/// Scanline-fills the polygon made of `edges` over rows `0..h`, sampling pixel centres: calls
+/// `span(row, xa, xb)` for every inside run of `row` between the crossings `xa` and `xb`.
+fn scan(edges: &mut [Edge], even_odd: bool, h: usize, mut span: impl FnMut(usize, f32, f32)) {
+    if edges.is_empty() {
+        return;
+    }
+    edges.sort_by(|a, b| a.y0.total_cmp(&b.y0));
+    let top = edges.iter().map(|e| e.y0).fold(f32::INFINITY, f32::min);
+    let bottom = edges.iter().map(|e| e.y1).fold(f32::NEG_INFINITY, f32::max);
+    let first = row_from(top - 0.5, h);
+    let last = row_from(bottom - 0.5, h);
+    let mut next = 0;
+    let mut active: Vec<Edge> = Vec::new();
+    let mut hits: Vec<(f32, i32)> = Vec::new();
+    for row in first..last {
+        let yc = row as f32 + 0.5;
+        while let Some(e) = edges.get(next) {
+            if e.y0 > yc {
+                break;
+            }
+            active.push(*e);
+            next += 1;
+        }
+        active.retain(|e| e.y1 > yc);
+        hits.clear();
+        for e in active.iter().filter(|e| e.y0 <= yc) {
+            let t = (yc - e.y0) / (e.y1 - e.y0);
+            hits.push((e.x0 + (e.x1 - e.x0) * t, e.dir));
+        }
+        hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut winding = 0;
+        for pair in hits.windows(2) {
+            let [(xa, d), (xb, _)] = *pair else { continue };
+            winding += d;
+            let inside = if even_odd { winding % 2 != 0 } else { winding != 0 };
+            if inside {
+                span(row, xa, xb);
+            }
+        }
+    }
+}
+
 impl Canvas {
     /// Fills the polygon made of `edges` with `rgb`, sampling pixel centres.
     fn fill(&mut self, edges: &mut [Edge], even_odd: bool, rgb: [u8; 3]) {
-        if edges.is_empty() {
-            return;
-        }
-        edges.sort_by(|a, b| a.y0.total_cmp(&b.y0));
-        let top = edges.iter().map(|e| e.y0).fold(f32::INFINITY, f32::min);
-        let bottom = edges.iter().map(|e| e.y1).fold(f32::NEG_INFINITY, f32::max);
-        let first = row_from(top - 0.5, self.h);
-        let last = row_from(bottom - 0.5, self.h);
-        let mut next = 0;
-        let mut active: Vec<Edge> = Vec::new();
-        let mut hits: Vec<(f32, i32)> = Vec::new();
-        for row in first..last {
-            let yc = row as f32 + 0.5;
-            while let Some(e) = edges.get(next) {
-                if e.y0 > yc {
-                    break;
-                }
-                active.push(*e);
-                next += 1;
-            }
-            active.retain(|e| e.y1 > yc);
-            hits.clear();
-            for e in active.iter().filter(|e| e.y0 <= yc) {
-                let t = (yc - e.y0) / (e.y1 - e.y0);
-                hits.push((e.x0 + (e.x1 - e.x0) * t, e.dir));
-            }
-            hits.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let mut winding = 0;
-            for pair in hits.windows(2) {
-                let [(xa, d), (xb, _)] = *pair else { continue };
-                winding += d;
-                let inside = if even_odd { winding % 2 != 0 } else { winding != 0 };
-                if inside {
-                    self.span(row, xa, xb, rgb);
-                }
-            }
-        }
+        let h = self.h;
+        scan(edges, even_odd, h, |row, xa, xb| self.span(row, xa, xb, rgb));
     }
 
     /// Paints the pixels of `row` whose centres lie in `[xa, xb)`.
