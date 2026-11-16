@@ -9,6 +9,7 @@ mod binary_custom_props_tests;
 mod binary_doc_props;
 mod binary_workbook_view_tests;
 mod camera_picture_vml_tests;
+mod cell_style_link_tests;
 mod cellmetadata;
 mod chart_3d;
 mod chart_3d_series_shape;
