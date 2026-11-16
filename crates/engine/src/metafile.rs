@@ -9,9 +9,9 @@
 //!
 //! Covered: pens, brushes and stock objects, rectangles, ellipses, polygons, polylines and
 //! Béziers (32- and 16-bit point forms), path brackets with fill/stroke, `SAVEDC`/`RESTOREDC`,
-//! device-independent bitmaps (1/4/8/16/24/32 bpp, uncompressed), and text runs (fonts, text
-//! colour and alignment, `EXTTEXTOUTW`/`EXTTEXTOUTA`; see [`text`]), rectangle/region clipping,
-//! and clip paths (`EMR_SELECTCLIPPATH`, emitted as [`Item::ClipPath`]; see `clip`).
+//! device-independent bitmaps (1/4/8/16/24/32 bpp, uncompressed, BI_BITFIELDS, RLE8/RLE4), and text
+//! runs (fonts, text colour and alignment, `EXTTEXTOUTW`/`EXTTEXTOUTA`; see [`text`]), rectangle/region
+//! clipping, and clip paths (`EMR_SELECTCLIPPATH`, emitted as [`Item::ClipPath`]; see `clip`).
 //! Bitmaps drawn with source raster operations (SRCAND, SRCPAINT, SRCINVERT, ...) are combined
 //! at their destination into one image with transparency (the mask idioms; see [`rop`]).
 //! EMF+ comments and pattern raster operations on bitmaps are not drawn. Every other
@@ -771,8 +771,10 @@ fn bezier(start: Option<[f64; 2]>, pts: &[[f64; 2]]) -> Vec<[f64; 2]> {
 }
 
 /// Decodes a BITMAPINFOHEADER (or BITMAPCOREHEADER) DIB to top-down RGBA. Returns the pixels,
-/// width, height and whether the source rows were stored bottom-up. Compressed DIBs, and
-/// DIBs over `budget` pixels, are not decoded.
+/// width, height and whether the source rows were stored bottom-up. Handles BI_RGB, BI_BITFIELDS
+/// (16/32 bpp with colour masks) and BI_RLE8/BI_RLE4 ([MS-WMF] 2.1.1.7); pixels an RLE stream
+/// never writes are transparent. Other compressions (JPEG, PNG, CMYK), and DIBs over `budget`
+/// pixels, are not decoded.
 fn decode_dib(bmi: &[u8], bits: &[u8], budget: u64) -> Option<(Vec<u8>, u32, u32, bool)> {
     let header = u32_at(bmi, 0)? as usize;
     let (width, height, bpp, compression, used, entry) = if header == 12 {
@@ -782,7 +784,7 @@ fn decode_dib(bmi: &[u8], bits: &[u8], budget: u64) -> Option<(Vec<u8>, u32, u32
     } else {
         return None;
     };
-    if compression != 0 || width <= 0 || height == 0 {
+    if !matches!(compression, BI_RGB | BI_RLE8 | BI_RLE4 | BI_BITFIELDS) || width <= 0 || height == 0 {
         return None;
     }
     let (w, h) = (width.unsigned_abs(), height.unsigned_abs());
@@ -804,6 +806,23 @@ fn decode_dib(bmi: &[u8], bits: &[u8], budget: u64) -> Option<(Vec<u8>, u32, u32
     if !matches!(bpp, 1 | 4 | 8 | 16 | 24 | 32) {
         return None;
     }
+    let masks = match compression {
+        BI_RLE8 | BI_RLE4 => {
+            if height < 0 || bpp != if compression == BI_RLE8 { 8 } else { 4 } {
+                return None;
+            }
+            let out = decode_rle(bits, w as usize, h as usize, &palette, compression == BI_RLE4)?;
+            return Some((out, w, h, true));
+        }
+        BI_BITFIELDS => {
+            if !matches!(bpp, 16 | 32) {
+                return None;
+            }
+            // The masks follow a 40-byte header; BITMAPV4/V5 headers hold them at the same offsets.
+            Some([u32_at(bmi, 40)?, u32_at(bmi, 44)?, u32_at(bmi, 48)?])
+        }
+        _ => None,
+    };
     let stride = (u64::from(w) * u64::from(bpp)).div_ceil(32) * 4;
     if stride.checked_mul(u64::from(h))? > bits.len() as u64 {
         return None;
@@ -815,26 +834,122 @@ fn decode_dib(bmi: &[u8], bits: &[u8], budget: u64) -> Option<(Vec<u8>, u32, u32
         let src_row = if bottom_up { h as usize - 1 - row } else { row };
         let line = bits.get(src_row * stride..(src_row + 1) * stride)?;
         for x in 0..w as usize {
-            let rgb = match bpp {
-                1 | 4 | 8 => {
-                    let bit = x * bpp as usize;
-                    let byte = *line.get(bit / 8)?;
-                    let shift = 8 - bpp as usize - (bit % 8);
-                    let idx = (byte >> shift) & ((1u16 << bpp) - 1) as u8;
-                    palette.get(idx as usize).copied().unwrap_or([0, 0, 0])
+            let rgb = match (bpp, masks) {
+                (16, Some(m)) => {
+                    let v = u32::from(u16_at(line, x * 2)?);
+                    [mask_channel(v, m[0]), mask_channel(v, m[1]), mask_channel(v, m[2])]
                 }
-                16 => {
-                    let v = u16_at(line, x * 2)?;
-                    let c = |s: u16| (((v >> s) & 0x1F) as u32 * 255 / 31) as u8;
-                    [c(10), c(5), c(0)]
+                (_, Some(m)) => {
+                    let v = u32_at(line, x * 4)?;
+                    [mask_channel(v, m[0]), mask_channel(v, m[1]), mask_channel(v, m[2])]
                 }
-                24 => [*line.get(x * 3 + 2)?, *line.get(x * 3 + 1)?, *line.get(x * 3)?],
-                _ => [*line.get(x * 4 + 2)?, *line.get(x * 4 + 1)?, *line.get(x * 4)?],
+                _ => match bpp {
+                    1 | 4 | 8 => {
+                        let bit = x * bpp as usize;
+                        let byte = *line.get(bit / 8)?;
+                        let shift = 8 - bpp as usize - (bit % 8);
+                        let idx = (byte >> shift) & ((1u16 << bpp) - 1) as u8;
+                        palette.get(idx as usize).copied().unwrap_or([0, 0, 0])
+                    }
+                    16 => {
+                        let v = u16_at(line, x * 2)?;
+                        let c = |s: u16| (((v >> s) & 0x1F) as u32 * 255 / 31) as u8;
+                        [c(10), c(5), c(0)]
+                    }
+                    24 => [*line.get(x * 3 + 2)?, *line.get(x * 3 + 1)?, *line.get(x * 3)?],
+                    _ => [*line.get(x * 4 + 2)?, *line.get(x * 4 + 1)?, *line.get(x * 4)?],
+                },
             };
             out.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
         }
     }
     Some((out, w, h, bottom_up))
+}
+
+/// DIB compression values ([MS-WMF] 2.1.1.7).
+const BI_RGB: u32 = 0;
+const BI_RLE8: u32 = 1;
+const BI_RLE4: u32 = 2;
+const BI_BITFIELDS: u32 = 3;
+
+/// One BI_BITFIELDS channel: the masked bits shifted down and scaled from their width to 8 bits,
+/// rounded to nearest. A zero mask gives 0.
+fn mask_channel(pixel: u32, mask: u32) -> u8 {
+    if mask == 0 {
+        return 0;
+    }
+    let shift = mask.trailing_zeros();
+    let max = u64::from(mask >> shift);
+    let v = u64::from((pixel & mask) >> shift);
+    ((v * 255 + max / 2) / max).min(255) as u8
+}
+
+/// Decodes a BI_RLE8 (`four_bit` false) or BI_RLE4 stream of a bottom-up `w` x `h` DIB to
+/// top-down RGBA. Pixels the stream never writes (delta skips, rows ended early, data ending
+/// before the end-of-bitmap escape) stay transparent; writes past a row end are clipped, and
+/// malformed or truncated data ends decoding with what was decoded so far.
+fn decode_rle(bits: &[u8], w: usize, h: usize, palette: &[[u8; 3]], four_bit: bool) -> Option<Vec<u8>> {
+    let mut out = vec![0u8; w.checked_mul(h)?.checked_mul(4)?];
+    // `y` counts rows from the bottom of the bitmap.
+    let (mut x, mut y) = (0usize, 0usize);
+    let put = |out: &mut [u8], x: usize, y: usize, idx: u8| {
+        if x < w && y < h {
+            let rgb = palette.get(usize::from(idx)).copied().unwrap_or([0, 0, 0]);
+            let at = ((h - 1 - y) * w + x) * 4;
+            if let Some(p) = out.get_mut(at..at + 4) {
+                p.copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+            }
+        }
+    };
+    let mut i = 0usize;
+    while y < h {
+        let (Some(&n), Some(&b)) = (bits.get(i), bits.get(i + 1)) else { break };
+        i += 2;
+        if n > 0 {
+            for k in 0..usize::from(n) {
+                let idx = if !four_bit {
+                    b
+                } else if k % 2 == 0 {
+                    b >> 4
+                } else {
+                    b & 0x0F
+                };
+                put(&mut out, x, y, idx);
+                x = x.saturating_add(1);
+            }
+            continue;
+        }
+        match b {
+            0 => {
+                x = 0;
+                y += 1;
+            }
+            1 => break,
+            2 => {
+                let (Some(&dx), Some(&dy)) = (bits.get(i), bits.get(i + 1)) else { break };
+                i += 2;
+                x = x.saturating_add(usize::from(dx));
+                y = y.saturating_add(usize::from(dy));
+            }
+            count => {
+                let count = usize::from(count);
+                let len = if four_bit { count.div_ceil(2) } else { count };
+                let Some(data) = bits.get(i..i + len) else { break };
+                for k in 0..count {
+                    let idx = if !four_bit {
+                        data.get(k).copied().unwrap_or(0)
+                    } else {
+                        let byte = data.get(k / 2).copied().unwrap_or(0);
+                        if k % 2 == 0 { byte >> 4 } else { byte & 0x0F }
+                    };
+                    put(&mut out, x, y, idx);
+                    x = x.saturating_add(1);
+                }
+                i += len + len % 2;
+            }
+        }
+    }
+    Some(out)
 }
 
 /// The `src` = [x, y, w, h] part of a top-down RGBA bitmap. For a bottom-up DIB the source y is

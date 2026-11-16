@@ -6,7 +6,8 @@
 //! rectangle and pixel size form a group; the group becomes one RGBA image. Each pixel's channels
 //! are run through the group's operations twice, over a black (0) and over a white (255)
 //! destination: equal results are an opaque colour, black-over-black and white-over-white is a
-//! transparent pixel, and anything else is drawn as its result over the white page.
+//! transparent pixel, and anything else is drawn as its result over the white page. Source
+//! pixels with alpha 0 (never written by an RLE-compressed DIB) leave the destination unchanged.
 
 use super::{Interp, Item};
 
@@ -50,8 +51,11 @@ impl Pending {
         let (mut lo, mut hi) = (Vec::with_capacity(n), Vec::with_capacity(n));
         for p in rgba.as_chunks::<4>().0 {
             for &s in &p[..3] {
-                lo.push(op(0, s));
-                hi.push(op(255, s));
+                // A pixel the source never wrote (alpha 0, e.g. skipped by an RLE delta) leaves
+                // the destination as it was: black over black, white over white.
+                let drawn = p[3] != 0;
+                lo.push(if drawn { op(0, s) } else { 0 });
+                hi.push(if drawn { op(255, s) } else { 255 });
             }
         }
         Pending { rect, size, lo, hi }
@@ -62,10 +66,13 @@ impl Pending {
     }
 
     fn apply(&mut self, rgba: &[u8], op: RopFn) {
-        let sources = rgba.as_chunks::<4>().0.iter().flat_map(|p| p[..3].iter().copied());
-        for ((lo, hi), s) in self.lo.iter_mut().zip(self.hi.iter_mut()).zip(sources) {
-            *lo = op(*lo, s);
-            *hi = op(*hi, s);
+        let sources = rgba.as_chunks::<4>().0.iter().flat_map(|p| p[..3].iter().map(move |&s| (s, p[3] != 0)));
+        for ((lo, hi), (s, drawn)) in self.lo.iter_mut().zip(self.hi.iter_mut()).zip(sources) {
+            // Unwritten source pixels (alpha 0) leave the destination unchanged.
+            if drawn {
+                *lo = op(*lo, s);
+                *hi = op(*hi, s);
+            }
         }
     }
 
