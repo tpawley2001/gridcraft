@@ -1,5 +1,12 @@
-//! Rectangle regions for the device context ([MS-EMF] §2.3.2).
-use super::{IDENTITY, Interp, i32_at, u32_at};
+//! Rectangle regions and clip paths for the device context ([MS-EMF] §2.3.2).
+//!
+//! The clip is a rectangle region (`Dc::clip`, emitted as `Item::Clip`) plus a list of path
+//! shapes (`Dc::clip_paths`, emitted as `Item::ClipPath`) that must all contain a point.
+//! `EMR_SELECTCLIPPATH` (§2.3.2.5) with `RGN_COPY` replaces the whole clip with the path; with
+//! `RGN_AND` it adds the path to the list. `RGN_OR`, `RGN_XOR` and `RGN_DIFF` are approximated:
+//! the path's bounding box is combined into the rectangle region as a rectangle of that mode, and
+//! the shape list is unchanged. `EMR_EXTSELECTCLIPRGN` with `RGN_COPY` drops the clip paths.
+use super::{ClipShape, IDENTITY, Interp, PathBuf, i32_at, u32_at};
 
 type Rect = [f32; 4];
 const MAX_RECTS: usize = 4096;
@@ -139,6 +146,35 @@ impl Interp {
             self.emitted_clip.clone_from(&self.dc.clip);
             self.push_item(super::Item::Clip(self.dc.clip.clone()));
         }
+        if self.dc.clip_paths != self.emitted_clip_paths {
+            self.emitted_clip_paths.clone_from(&self.dc.clip_paths);
+            self.items.push(super::Item::ClipPath(self.dc.clip_paths.clone()));
+        }
+    }
+
+    /// EMR_SELECTCLIPPATH: `path` (already picture-relative) combined into the clip by `mode`.
+    /// A path without points, or an unknown mode, changes nothing.
+    pub(super) fn select_clip_path(&mut self, path: PathBuf, mode: u32) {
+        let subpaths: Vec<Vec<[f32; 2]>> = path
+            .figures
+            .into_iter()
+            .map(|(f, _)| f.into_iter().filter(|p| p[0].is_finite() && p[1].is_finite()).collect::<Vec<_>>())
+            .filter(|f| !f.is_empty())
+            .collect();
+        let Some(bounds) = bounding_box(&subpaths) else { return };
+        let shape = ClipShape { subpaths, even_odd: self.dc.even_odd };
+        match mode {
+            5 => {
+                self.dc.clip = None;
+                self.dc.clip_paths = vec![shape];
+            }
+            1 => self.dc.clip_paths.push(shape),
+            2..=4 => {
+                let rects = if bounds[2] > 0.0 && bounds[3] > 0.0 { vec![bounds] } else { Vec::new() };
+                self.dc.clip = combine(self.dc.clip.take(), rects, mode);
+            }
+            _ => {}
+        }
     }
 
     fn mapped_clip_rect(&self, [l, t, r, b]: [f64; 4], device: bool) -> Option<Rect> {
@@ -174,6 +210,7 @@ impl Interp {
         if size == 0 {
             if mode == 5 {
                 self.dc.clip = None;
+                self.dc.clip_paths.clear();
             }
             return Some(());
         }
@@ -197,9 +234,27 @@ impl Interp {
                 region.insert(r);
             }
         }
+        if mode == 5 {
+            self.dc.clip_paths.clear();
+        }
         self.dc.clip = combine(self.dc.clip.take(), region.finish(), mode);
         Some(())
     }
+}
+
+/// The bounding box [x, y, w, h] of every point; `None` without points.
+pub(super) fn bounding_box(subpaths: &[Vec<[f32; 2]>]) -> Option<Rect> {
+    let mut pts = subpaths.iter().flatten();
+    let first = pts.next()?;
+    let (mut l, mut t, mut r, mut b) = (first[0], first[1], first[0], first[1]);
+    for p in pts {
+        l = l.min(p[0]);
+        t = t.min(p[1]);
+        r = r.max(p[0]);
+        b = b.max(p[1]);
+    }
+    let rect = [l, t, r - l, b - t];
+    rect.iter().all(|v| v.is_finite()).then_some(rect)
 }
 
 #[cfg(test)]

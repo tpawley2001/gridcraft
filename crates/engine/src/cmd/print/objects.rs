@@ -87,10 +87,13 @@ pub(super) fn draw_metafile(pg: &mut Page, d: &crate::metafile::Drawing, frame: 
     use crate::metafile::Item;
     let (x, y, w, h) = frame;
     let map = |p: &[f32; 2]| [x + p[0] * w, y + p[1] * h];
+    // The rectangle region and the clip paths in force, applied together inside one q/Q pair.
     let mut clip_saved = false;
     let mut clipped_away = false;
+    let mut region: Option<&Vec<[f32; 4]>> = None;
+    let mut shapes: &[crate::metafile::ClipShape] = &[];
     for item in &d.items {
-        if clipped_away && !matches!(item, Item::Clip(_)) {
+        if clipped_away && !matches!(item, Item::Clip(_) | Item::ClipPath(_)) {
             continue;
         }
         match item {
@@ -118,18 +121,28 @@ pub(super) fn draw_metafile(pg: &mut Page, d: &crate::metafile::Drawing, frame: 
                     pg.image_rgba(Rect::new(x + rect[0] * w, y + rect[1] * h, rect[2] * w, rect[3] * h), rgba, *size);
                 }
             }
-            Item::ClipPath(_) => {}
-            Item::Clip(region) => {
+            Item::Clip(_) | Item::ClipPath(_) => {
+                match item {
+                    Item::Clip(r) => region = r.as_ref(),
+                    Item::ClipPath(s) => shapes = s,
+                    _ => {}
+                }
                 if clip_saved {
                     pg.restore();
                     clip_saved = false;
                 }
-                clipped_away = region.as_ref().is_some_and(Vec::is_empty);
-                if let Some(rects) = region {
+                clipped_away = region.is_some_and(Vec::is_empty);
+                if region.is_some() || !shapes.is_empty() {
                     pg.save();
                     clip_saved = true;
+                }
+                if let Some(rects) = region {
                     let rects: Vec<Rect> = rects.iter().map(|r| Rect::new(x + r[0] * w, y + r[1] * h, r[2] * w, r[3] * h)).collect();
                     pg.clip_rects(&rects);
+                }
+                for shape in shapes {
+                    let rings: Vec<Vec<[f32; 2]>> = shape.subpaths.iter().map(|s| s.iter().map(map).collect()).collect();
+                    pg.clip_polygons(&rings, shape.even_odd);
                 }
             }
             Item::Text { origin, size, angle, text, face, bold, italic, color } => {
@@ -841,5 +854,67 @@ mod metafile_clip_tests {
         assert!(pdf.contains("(last) Tj"));
         assert_eq!(pdf.lines().filter(|line| *line == "q").count(), 4);
         assert_eq!(pdf.lines().filter(|line| *line == "Q").count(), 4);
+    }
+
+    fn triangle(even_odd: bool) -> crate::metafile::ClipShape {
+        crate::metafile::ClipShape { subpaths: vec![vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]], even_odd }
+    }
+
+    fn render(items: Vec<Item>) -> String {
+        let mut doc = PdfDoc::new();
+        let pg = doc.add_page(200.0, 100.0);
+        let mut image_bytes = 0;
+        draw_metafile(pg, &Drawing { items }, (10.0, 20.0, 100.0, 50.0), &mut image_bytes);
+        String::from_utf8_lossy(&doc.finish().unwrap()).into_owned()
+    }
+
+    fn mark(name: &str) -> Item {
+        Item::Text {
+            origin: [0.1, 0.1],
+            size: 0.1,
+            angle: 0.0,
+            text: name.into(),
+            face: "Arial".into(),
+            bold: false,
+            italic: false,
+            color: [0, 0, 0],
+        }
+    }
+
+    #[test]
+    fn clip_paths_add_polygon_clips_inside_balanced_saves() {
+        let pdf = render(vec![
+            Item::Clip(Some(vec![[0.0, 0.0, 0.5, 1.0]])),
+            Item::ClipPath(vec![triangle(true), triangle(false)]),
+            mark("both"),
+            Item::Clip(None),
+            mark("paths"),
+            Item::ClipPath(vec![]),
+            mark("none"),
+        ]);
+        // Frame (10, 20) 100 x 50 on a 100 pt high page: (0,0) -> (10, 80), (1,0) -> (110, 80), (0,1) -> (10, 30).
+        assert!(pdf.contains("10 80 m 110 80 l 10 30 l h\nW* n"), "{pdf}");
+        assert!(pdf.contains("10 80 m 110 80 l 10 30 l h\nW n"), "{pdf}");
+        let before = |a: &str, b: &str| pdf.find(a).zip(pdf.find(b)).is_some_and(|(x, y)| x < y);
+        // The rect clip comes first, then the shapes; each change restores before re-clipping.
+        assert!(before("re\nW n", "W* n"));
+        assert_eq!(pdf.matches("W* n").count(), 2, "both the rect+paths and the paths-only state clip: {pdf}");
+        assert!(before("(paths) Tj", "(none) Tj"));
+        // Each of the first three clip items opens one save; the empty path list closes the last.
+        assert_eq!(pdf.lines().filter(|line| *line == "q").count(), 3);
+        assert_eq!(pdf.lines().filter(|line| *line == "Q").count(), 3);
+        let none = pdf.find("(none) Tj").unwrap_or(0);
+        assert!(pdf.get(..none).is_some_and(|head| head.rfind("Q\n") > head.rfind("W* n")), "{pdf}");
+    }
+
+    #[test]
+    fn clip_paths_survive_an_empty_rect_region() {
+        let pdf = render(vec![Item::Clip(Some(vec![])), Item::ClipPath(vec![triangle(true)]), mark("hidden"), Item::Clip(None), mark("shown")]);
+        assert!(!pdf.contains("hidden"));
+        assert!(pdf.contains("(shown) Tj"));
+        // The path clip set while everything was clipped away still applies afterwards.
+        let shown = pdf.find("(shown) Tj").unwrap_or(0);
+        assert!(pdf.get(..shown).is_some_and(|head| head.rfind("W* n") > head.rfind("Q\n")), "{pdf}");
+        assert_eq!(pdf.lines().filter(|line| *line == "q").count(), pdf.lines().filter(|line| *line == "Q").count());
     }
 }
