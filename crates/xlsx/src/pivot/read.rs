@@ -188,7 +188,11 @@ fn read_cache(cx: &mut Ctx<'_>, part: &str, sheet_name: &str, connections: &Hash
     let ws = src.and_then(|s| s.child("worksheetSource"));
     // A source in another workbook: `r:id` names the cache's link to that workbook's path.
     if let Some(rid) = ws.and_then(|w| w.attr("id")) {
-        let linked = cx.pkg.rels(part).ok().is_some_and(|rels| rels.iter().any(|r| r.id == rid && r.external && r.kind == "externalLinkPath"));
+        let linked = cx
+            .pkg
+            .rels(part)
+            .ok()
+            .is_some_and(|rels| rels.iter().any(|r| r.id == rid && r.external && crate::passthrough::is_workbook_path_rel(&r.kind)));
         if !linked {
             cx.warn("a PivotTable's source is in another workbook that its cache doesn't name; kept as plain cells");
             return None;
