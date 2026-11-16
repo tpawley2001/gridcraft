@@ -149,8 +149,8 @@ impl Canvas {
         let start = (row * self.w + x0) * 4;
         let end = (row * self.w + x1) * 4;
         if let Some(px) = self.px.get_mut(start..end.max(start)) {
-            for p in px.chunks_exact_mut(4) {
-                p.copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+            for p in px.as_chunks_mut::<4>().0 {
+                *p = [rgb[0], rgb[1], rgb[2], 255];
             }
         }
     }
@@ -159,10 +159,10 @@ impl Canvas {
     fn polyline(&mut self, pts: &[[f32; 2]], closed: bool, lw: f32, rgb: [u8; 3]) {
         let n = pts.len();
         let segments = if closed && n > 2 { n } else { n.saturating_sub(1) };
-        if n == 1 {
-            if let Some(p) = pts.first() {
-                self.segment(*p, *p, lw, rgb);
-            }
+        if n == 1
+            && let Some(p) = pts.first()
+        {
+            self.segment(*p, *p, lw, rgb);
         }
         for i in 0..segments {
             let (Some(a), Some(b)) = (pts.get(i), pts.get((i + 1) % n)) else { continue };
