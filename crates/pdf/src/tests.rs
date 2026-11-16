@@ -1293,5 +1293,5 @@ fn clip_rects_emits_one_union_path_inside_saved_state() {
     p.restore();
     assert_eq!(p.content, "q\n10 40 30 40 re\n80 60 20 30 re\nW n\nQ\n");
     p.clip_rects(&[]);
-    assert!(p.content.ends_with("Q\nW n\n"));
+    assert!(p.content.ends_with("Q\n0 0 0 0 re\nW n\n"));
 }

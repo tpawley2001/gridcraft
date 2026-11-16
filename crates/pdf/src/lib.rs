@@ -741,6 +741,10 @@ impl Page {
                 return;
             }
         }
+        if path.is_empty() {
+            // `W` needs a current path: an empty rectangle clips everything away.
+            path.push_str("0 0 0 0 re\n");
+        }
         path.push_str("W n");
         self.op(&path);
     }
