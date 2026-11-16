@@ -11,9 +11,10 @@
 //! Béziers (32- and 16-bit point forms), path brackets with fill/stroke, `SAVEDC`/`RESTOREDC`,
 //! device-independent bitmaps (1/4/8/16/24/32 bpp, uncompressed), and text runs (fonts, text
 //! colour and alignment, `EXTTEXTOUTW`/`EXTTEXTOUTA`; see [`text`]), and rectangle/region clipping.
-//! Clip paths, EMF+ comments and
-//! raster operations other than plain copies are not drawn. Every other record is
-//! skipped by its size; a malformed record is skipped, and a malformed record size ends the
+//! Bitmaps drawn with source raster operations (SRCAND, SRCPAINT, SRCINVERT, ...) are combined
+//! at their destination into one image with transparency (the mask idioms; see [`rop`]).
+//! Clip paths, EMF+ comments and pattern raster operations on bitmaps are not drawn. Every other
+//! record is skipped by its size; a malformed record is skipped, and a malformed record size ends the
 //! picture (what was drawn so far is kept).
 //!
 //! Windows Metafiles ([MS-WMF]) play through the same interpreter (see [`wmf`]): their logical
@@ -22,6 +23,8 @@
 use std::collections::HashMap;
 
 mod clip;
+mod rop;
+use rop::{Pending, source_rop};
 mod text;
 use text::{LogFont, TextState};
 mod wmf;
@@ -106,7 +109,7 @@ pub fn parse_emf(data: &[u8]) -> Option<Drawing> {
         off += size;
         count += 1;
     }
-    Some(Drawing { items: it.items })
+    Some(Drawing { items: it.finish() })
 }
 
 fn u32_at(d: &[u8], at: usize) -> Option<u32> {
@@ -264,6 +267,8 @@ struct Interp {
     points: usize,
     bitmap_pixels: u64,
     emitted_clip: Option<Vec<[f32; 4]>>,
+    /// Bitmaps at one destination waiting to be combined ([`rop`]).
+    pending: Option<Pending>,
 }
 
 impl Interp {
@@ -279,6 +284,7 @@ impl Interp {
             points: 0,
             bitmap_pixels: 0,
             emitted_clip: None,
+            pending: None,
         }
     }
 
@@ -311,7 +317,7 @@ impl Interp {
         }
         self.points = self.points.saturating_add(subpaths.iter().map(Vec::len).sum());
         self.emit_clip();
-        self.items.push(Item::Path { subpaths, closed, fill, stroke, even_odd: self.dc.even_odd });
+        self.push_item(Item::Path { subpaths, closed, fill, stroke, even_odd: self.dc.even_odd });
     }
 
     /// A closed shape: a figure of the path under construction, or filled and outlined now.
@@ -595,19 +601,17 @@ impl Interp {
                 let dib =
                     Dib { off_bmi: u32_at(r, 48)?, cb_bmi: u32_at(r, 52)?, off_bits: u32_at(r, 56)?, cb_bits: u32_at(r, 60)?, usage: u32_at(r, 64)? };
                 let size = [f64::from(src[2]), f64::from(src[3])];
-                self.bitmap(r, &dib, src, dest, size)?;
+                self.bitmap(r, &dib, src, dest, size, 0x00CC_0020)?;
             }
             81 => {
                 // EMR_STRETCHDIBITS
-                if !copies_source(u32_at(r, 68)?) {
-                    return None;
-                }
+                let rop = u32_at(r, 68)?;
                 let dest = point_at(r, 24)?;
                 let src = [i32_at(r, 32)?, i32_at(r, 36)?, i32_at(r, 40)?, i32_at(r, 44)?];
                 let dib =
                     Dib { off_bmi: u32_at(r, 48)?, cb_bmi: u32_at(r, 52)?, off_bits: u32_at(r, 56)?, cb_bits: u32_at(r, 60)?, usage: u32_at(r, 64)? };
                 let size = point_at(r, 72)?;
-                self.bitmap(r, &dib, src, dest, size)?;
+                self.bitmap(r, &dib, src, dest, size, rop)?;
             }
             _ => {}
         }
@@ -660,20 +664,19 @@ impl Interp {
             self.emit(vec![rect], true, fill, None);
             return Some(());
         }
-        if !copies_source(rop) {
-            return None;
-        }
         let (sx, sy) = (i32_at(r, 44)?, i32_at(r, 48)?);
         let (cx, cy) = if ty == 77 { (i32_at(r, 100)?, i32_at(r, 104)?) } else { (size[0] as i32, size[1] as i32) };
-        self.bitmap(r, &dib, [sx, sy, cx, cy], dest, size)
+        self.bitmap(r, &dib, [sx, sy, cx, cy], dest, size, rop)
     }
 
     /// Decodes the record's DIB, crops it to `src` = [x, y, w, h] and places it at `dest`
-    /// (logical), `size` logical units large.
-    fn bitmap(&mut self, r: &[u8], dib: &Dib, src: [i32; 4], dest: [f64; 2], size: [f64; 2]) -> Option<()> {
+    /// (logical), `size` logical units large, combined with what is below by the raster
+    /// operation `rop` (see [`rop`]); an operation without a per-channel rule is not drawn.
+    fn bitmap(&mut self, r: &[u8], dib: &Dib, src: [i32; 4], dest: [f64; 2], size: [f64; 2], rop: u32) -> Option<()> {
         if self.building {
             return None;
         }
+        let op = source_rop(rop)?;
         let bmi = r.get(dib.off_bmi as usize..(dib.off_bmi as usize).checked_add(dib.cb_bmi as usize)?)?;
         let bits = r.get(dib.off_bits as usize..(dib.off_bits as usize).checked_add(dib.cb_bits as usize)?)?;
         if dib.usage != 0 {
@@ -692,8 +695,7 @@ impl Interp {
         if !rect.iter().all(|v| v.is_finite()) {
             return None;
         }
-        self.emit_clip();
-        self.items.push(Item::Image { rect, rgba, size: [cw, ch] });
+        self.blend_bitmap(rect, [cw, ch], &rgba, op);
         Some(())
     }
 }
@@ -704,11 +706,6 @@ struct Dib {
     off_bits: u32,
     cb_bits: u32,
     usage: u32,
-}
-
-/// Raster operations drawn as a plain copy of the source; masks and inversions are not drawn.
-fn copies_source(rop: u32) -> bool {
-    !matches!(rop, 0x0088_00C6 | 0x00EE_0086 | 0x0066_0046 | 0x0044_0328 | 0x0055_0009 | 0x00AA_0029 | 0x0022_0326 | 0x00BB_0226)
 }
 
 fn xform_at(r: &[u8], at: usize) -> Option<Xform> {
