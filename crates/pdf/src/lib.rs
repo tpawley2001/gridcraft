@@ -724,6 +724,31 @@ impl Page {
         self.op(&s);
     }
 
+    /// Intersects the clip with the union of rectangles until [`Page::restore`].
+    /// An empty slice clips everything away. Rectangles use top-left page coordinates.
+    pub fn clip_rects(&mut self, rects: &[Rect]) {
+        if self.full() {
+            return;
+        }
+        let mut path = String::new();
+        for r in rects {
+            if finite(&[r.x, r.y, r.width, r.height, r.y + r.height]) && r.width > 0.0 && r.height > 0.0 {
+                let _ = writeln!(path, "{} {} {} {} re", n(r.x), n(self.y(r.y + r.height)), n(r.width), n(r.height));
+            }
+            if self.content.len().saturating_add(path.len()).saturating_add(4) > MAX_PAGE_CONTENT {
+                // Report failure rather than leaving a partial path or dropping its clip.
+                self.error.get_or_insert_with(|| Error("PDF page clipping exceeds the size limit".into()));
+                return;
+            }
+        }
+        if path.is_empty() {
+            // `W` needs a current path: an empty rectangle clips everything away.
+            path.push_str("0 0 0 0 re\n");
+        }
+        path.push_str("W n");
+        self.op(&path);
+    }
+
     pub fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Rgb) {
         if !(extent(w) && extent(h) && finite(&[x, y])) || self.full() {
             return;

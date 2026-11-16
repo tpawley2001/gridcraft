@@ -87,7 +87,12 @@ pub(super) fn draw_metafile(pg: &mut Page, d: &crate::metafile::Drawing, frame: 
     use crate::metafile::Item;
     let (x, y, w, h) = frame;
     let map = |p: &[f32; 2]| [x + p[0] * w, y + p[1] * h];
+    let mut clip_saved = false;
+    let mut clipped_away = false;
     for item in &d.items {
+        if clipped_away && !matches!(item, Item::Clip(_)) {
+            continue;
+        }
         match item {
             Item::Path { subpaths, closed, fill, stroke, even_odd } => {
                 let stroke = stroke.map(|(c, f)| (c, (f * w).max(0.1)));
@@ -113,6 +118,19 @@ pub(super) fn draw_metafile(pg: &mut Page, d: &crate::metafile::Drawing, frame: 
                     pg.image_rgba(Rect::new(x + rect[0] * w, y + rect[1] * h, rect[2] * w, rect[3] * h), rgba, *size);
                 }
             }
+            Item::Clip(region) => {
+                if clip_saved {
+                    pg.restore();
+                    clip_saved = false;
+                }
+                clipped_away = region.as_ref().is_some_and(Vec::is_empty);
+                if let Some(rects) = region {
+                    pg.save();
+                    clip_saved = true;
+                    let rects: Vec<Rect> = rects.iter().map(|r| Rect::new(x + r[0] * w, y + r[1] * h, r[2] * w, r[3] * h)).collect();
+                    pg.clip_rects(&rects);
+                }
+            }
             Item::Text { origin, size, angle, text, face, bold, italic, color } => {
                 // `size` is the em height as a fraction of the frame height.
                 let size_pt = size * h;
@@ -129,6 +147,9 @@ pub(super) fn draw_metafile(pg: &mut Page, d: &crate::metafile::Drawing, frame: 
                 }
             }
         }
+    }
+    if clip_saved {
+        pg.restore();
     }
 }
 
@@ -761,4 +782,63 @@ pub(super) fn shape_shadow(wb: &gridcraft_model::Workbook, shp: &gridcraft_model
     let scale = if scale.is_finite() { scale } else { 1.0 };
     let over_white = |c: u8| (255.0 - alpha * (255.0 - f32::from(c))).round().clamp(0.0, 255.0) as u8;
     Some(((dx * scale, dy * scale), rgb.map(over_white)))
+}
+
+#[cfg(test)]
+mod metafile_clip_tests {
+    use super::*;
+    use crate::metafile::{Drawing, Item};
+    use gridcraft_pdf::PdfDoc;
+
+    #[test]
+    fn picture_clips_are_balanced_and_empty_regions_skip_all_drawing() {
+        let text = |value: &str| Item::Text {
+            origin: [0.0, 0.5],
+            size: 0.1,
+            angle: 0.0,
+            text: value.into(),
+            face: "Arial".into(),
+            bold: false,
+            italic: false,
+            color: [0, 0, 0],
+        };
+        let drawing = Drawing {
+            items: vec![
+                Item::Clip(Some(vec![[0.0, 0.0, 0.2, 1.0], [0.8, 0.0, 0.2, 1.0]])),
+                text("bands"),
+                Item::Clip(Some(vec![])),
+                text("hidden"),
+                Item::Image { rect: [0.0, 0.0, 1.0, 1.0], rgba: vec![255; 4], size: [1, 1] },
+                Item::Path {
+                    subpaths: vec![vec![[0.0, 0.0], [1.0, 1.0]]],
+                    closed: false,
+                    fill: None,
+                    stroke: Some(([0, 0, 0], 1.0)),
+                    even_odd: false,
+                },
+                Item::Clip(None),
+                text("reset"),
+                Item::Clip(Some(vec![[0.0, 0.0, 0.5, 0.5]])),
+                text("last"),
+            ],
+        };
+        let mut doc = PdfDoc::new();
+        let pg = doc.add_page(200.0, 100.0);
+        pg.save();
+        pg.clip_rect(0.0, 0.0, 200.0, 100.0);
+        let mut image_bytes = 0;
+        draw_metafile(pg, &drawing, (10.0, 20.0, 100.0, 50.0), &mut image_bytes);
+        pg.restore();
+        assert_eq!(image_bytes, 0);
+        let bytes = doc.finish().unwrap();
+        let pdf = String::from_utf8_lossy(&bytes);
+        assert!(pdf.contains("10 30 20 50 re\n90 30 20 50 re\nW n"));
+        assert!(!pdf.contains("hidden"));
+        assert!(!pdf.contains("/Subtype /Image"));
+        assert!(pdf.contains("(bands) Tj"));
+        assert!(pdf.contains("(reset) Tj"));
+        assert!(pdf.contains("(last) Tj"));
+        assert_eq!(pdf.lines().filter(|line| *line == "q").count(), 4);
+        assert_eq!(pdf.lines().filter(|line| *line == "Q").count(), 4);
+    }
 }

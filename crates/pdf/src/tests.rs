@@ -1283,3 +1283,15 @@ fn shared_images_are_written_once() -> Result<(), Box<dyn Error>> {
     assert!(!text.contains("/Sh2"));
     Ok(())
 }
+
+#[test]
+fn clip_rects_emits_one_union_path_inside_saved_state() {
+    let mut doc = PdfDoc::new();
+    let p = doc.add_page(200.0, 100.0);
+    p.save();
+    p.clip_rects(&[Rect::new(10.0, 20.0, 30.0, 40.0), Rect::new(80.0, 10.0, 20.0, 30.0)]);
+    p.restore();
+    assert_eq!(p.content, "q\n10 40 30 40 re\n80 60 20 30 re\nW n\nQ\n");
+    p.clip_rects(&[]);
+    assert!(p.content.ends_with("Q\n0 0 0 0 re\nW n\n"));
+}

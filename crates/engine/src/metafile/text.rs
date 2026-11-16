@@ -269,6 +269,7 @@ impl Interp {
         if !(origin.iter().all(|v| v.is_finite()) && size.is_finite() && size > 0.0 && angle.is_finite()) {
             return None;
         }
+        self.emit_clip();
         self.items.push(Item::Text {
             origin,
             size,
