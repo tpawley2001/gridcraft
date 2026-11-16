@@ -1,5 +1,5 @@
-//! EMF ([MS-EMF]) pictures for print: the records Excel's printouts need, turned into vector
-//! paths and bitmaps in picture-relative coordinates.
+//! EMF ([MS-EMF]) pictures for print and the screen ([`rasterize`]): the records Excel's
+//! printouts need, turned into vector paths and bitmaps in picture-relative coordinates.
 //!
 //! The interpreter follows the playback model of [MS-EMF] §3.1: a device context holds the
 //! selected pen and brush, the polygon fill mode, the current position and the world and page
@@ -26,6 +26,8 @@ mod text;
 use text::{LogFont, TextState};
 mod wmf;
 pub use wmf::{is_wmf, parse_wmf};
+mod raster;
+pub use raster::rasterize;
 
 /// A parsed metafile: what to draw, in order.
 #[derive(Debug, Clone, Default)]
