@@ -14,7 +14,11 @@ pub(super) fn rgb(rgb: u32) -> [u8; 8] {
 }
 /// A BrtXF with the given number format, font and fill; bottom-aligned and locked as Excel writes it.
 pub(super) fn xf(fmt: u16, font: u16, fill: u16) -> Vec<u8> {
-    let mut d = 0u16.to_le_bytes().to_vec();
+    xf_based_on(0, fmt, font, fill)
+}
+/// A BrtXF like [`xf`] whose ixfeParent is `parent`.
+fn xf_based_on(parent: u16, fmt: u16, font: u16, fill: u16) -> Vec<u8> {
+    let mut d = parent.to_le_bytes().to_vec();
     for v in [fmt, font, fill, 0] {
         d.extend(v.to_le_bytes());
     }
@@ -41,6 +45,10 @@ fn brt_style(ixf: u32, builtin: Option<u8>, name: &str) -> Vec<u8> {
 /// Formats (164 `#,##0.00`), fonts (0 plain, 1 bold, 2 green), fills (0 none, 1 gray125, 2 solid
 /// green), cell style XFs `style_xfs`, cell XFs [0 default, 1 bold] and the BrtStyle records.
 pub(super) fn styles_part(style_xfs: &[Vec<u8>], styles: &[Vec<u8>]) -> Vec<u8> {
+    styles_part_with_a1(style_xfs, xf(0, 1, 0), styles)
+}
+/// [`styles_part`] with `a1` as cell XF 1 (the one A1 uses).
+fn styles_part_with_a1(style_xfs: &[Vec<u8>], a1: Vec<u8>, styles: &[Vec<u8>]) -> Vec<u8> {
     let mut out = record(278, &[]);
     out.extend(record(615, &1u32.to_le_bytes()));
     let mut fmt = 164u16.to_le_bytes().to_vec();
@@ -64,7 +72,7 @@ pub(super) fn styles_part(style_xfs: &[Vec<u8>], styles: &[Vec<u8>]) -> Vec<u8> 
     }
     out.extend(record(617, &2u32.to_le_bytes()));
     out.extend(xf(0, 0, 0));
-    out.extend(xf(0, 1, 0));
+    out.extend(a1);
     out.extend(record(618, &[]));
     if !styles.is_empty() {
         out.extend(record(619, &(styles.len() as u32).to_le_bytes()));
@@ -168,4 +176,17 @@ fn xlsb_cell_styles_survive_saving_as_xlsx() {
     let (wb, _) = read(&styles_part(&xfs, &styles));
     let (back, _) = read_xlsx(&write_xlsx(&wb).unwrap()).unwrap();
     assert_eq!(back.cell_styles, wb.cell_styles);
+}
+
+#[test]
+fn xlsb_cell_xf_parent_is_the_named_style_it_is_based_on() {
+    let (xfs, styles) = money();
+    let a1 = |parent: u16| -> Option<String> {
+        let (wb, _) = read(&styles_part_with_a1(&xfs, xf_based_on(parent, 0, 1, 0), &styles));
+        wb.styles.get(wb.sheets[0].style_id(CellRef::new(0, 0))).cell_style.clone()
+    };
+    assert_eq!(a1(1).as_deref(), Some("Money"));
+    assert_eq!(a1(0), None, "Normal is no link");
+    assert_eq!(a1(7), None, "past the cell style XFs");
+    assert_eq!(a1(u16::MAX), None);
 }

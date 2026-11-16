@@ -1,7 +1,9 @@
 //! [MS-XLSB] styles part (2.1.7.50): number formats, fonts, fills, borders and the cell XFs that
 //! combine them with alignment and protection, plus the named cell styles (BrtStyle) and the cell
 //! style XFs (BrtBeginCellStyleXFs) they point at. Cell style XFs are a separate list and never
-//! contribute to cell style indices; ixfeParent inheritance and dxfs are not imported. Gradient
+//! contribute to cell style indices. A cell XF's ixfeParent is imported as the named style it is
+//! based on (`Style::cell_style`); its attributes need no inheritance because BrtXF holds the full
+//! look. Dxfs are not imported. Gradient
 //! fills open as a solid fill in their first stop's colour, as in the XLSX reader.
 
 use std::collections::HashMap;
@@ -21,6 +23,8 @@ const MAX_FONT_FAMILY: u8 = 14;
 
 /// A BrtXF from the cell XF list, with its alignment and protection decoded.
 struct Xf {
+    /// ixfeParent: the cell style XF this cell XF is based on.
+    parent: u16,
     fmt: u16,
     font: u16,
     fill: u16,
@@ -150,7 +154,8 @@ pub(super) fn build(parsed: Parsed, wb: &mut Workbook, report: &mut ReadReport) 
         .xfs
         .iter()
         .map(|xf| {
-            let style = style(&parsed, xf);
+            let mut style = style(&parsed, xf);
+            style.cell_style = style_link(&parsed, xf.parent);
             if style == Style::default() { StyleId::DEFAULT } else { wb.styles.intern(style) }
         })
         .collect();
@@ -172,6 +177,16 @@ pub(super) fn build(parsed: Parsed, wb: &mut Workbook, report: &mut ReadReport) 
     cell_xfs
 }
 
+/// The named cell style a cell XF's ixfeParent points at: the first BrtStyle naming that cell
+/// style XF. Normal, an unnamed style XF and an index past the cell style XFs give `None`.
+fn style_link(parsed: &Parsed, parent: u16) -> Option<String> {
+    if usize::from(parent) >= parsed.style_xfs.len() {
+        return None;
+    }
+    let (_, name, _) = parsed.styles.iter().find(|(ixf, _, _)| *ixf == u32::from(parent))?;
+    (!name.is_empty() && name != "Normal").then(|| name.clone())
+}
+
 /// The style an XF describes, built from the parsed fonts, fills, borders and number formats.
 fn style(parsed: &Parsed, xf: &Xf) -> Style {
     let code = if xf.fmt < 164 { crate::tables::builtin_format(u32::from(xf.fmt)) } else { parsed.formats.get(&xf.fmt).map(String::as_str) }
@@ -189,7 +204,7 @@ fn style(parsed: &Parsed, xf: &Xf) -> Style {
 
 /// BrtXF (2.4.862).
 fn xf(b: &mut Bytes<'_>) -> Result<Xf, IoError> {
-    b.u16()?; // ixfeParent
+    let parent = b.u16()?; // ixfeParent
     let fmt = b.u16()?;
     let font = b.u16()?;
     let fill = b.u16()?;
@@ -223,7 +238,7 @@ fn xf(b: &mut Bytes<'_>) -> Result<Xf, IoError> {
     };
     let align = Alignment { h, v, wrap: flags & 1 << 6 != 0, shrink: flags & 1 << 8 != 0, indent: indent.min(250), rotation, ..Alignment::default() };
     let protection = Protection { locked: flags & 1 << 12 != 0, hidden: flags & 1 << 13 != 0 };
-    Ok(Xf { fmt, font, fill, border, align, protection })
+    Ok(Xf { parent, fmt, font, fill, border, align, protection })
 }
 
 /// BrtColor (2.4.337).

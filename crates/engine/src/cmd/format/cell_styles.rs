@@ -1,5 +1,5 @@
 use super::{
-    ACCOUNTING, BorderLine, BorderStyle, Borders, COMMA, Color, Fill, Json, NumFmt, Result, Session, Style, Theme, apply_style, bad, str_param,
+    ACCOUNTING, BorderLine, BorderStyle, Borders, COMMA, Color, Fill, Json, NumFmt, Result, Session, Style, Theme, apply_style_and, bad, str_param,
 };
 
 /// Built-in cell styles (our own palette).
@@ -176,24 +176,40 @@ pub const CELL_STYLE_NAMES: &[&str] = &[
 pub(super) fn cell_style(s: &mut Session, p: &Json) -> Result<Json> {
     let name = str_param(p, "name").unwrap_or("Normal").to_string();
     let d = s.doc()?;
-    let style =
-        d.wb.cell_styles
-            .iter()
-            .find(|(n, _)| n.eq_ignore_ascii_case(&name))
-            .map(|(_, s)| s.clone())
-            .or_else(|| builtin_cell_style(&name, &d.wb.theme));
-    let Some(style) = style else { return Err(bad("home.cellStyle", format!("unknown cell style `{name}`"))) };
+    let listed = d.wb.cell_styles.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)).map(|(n, s)| (n.clone(), s.clone()));
+    let is_listed = listed.is_some();
+    let Some((canonical, style)) = listed.or_else(|| builtin_cell_style(&name, &d.wb.theme).map(|st| (name.clone(), st))) else {
+        return Err(bad("home.cellStyle", format!("unknown cell style `{name}`")));
+    };
+    // The cell is now based on that style (Normal is no link).
+    let link = (!canonical.eq_ignore_ascii_case("Normal")).then(|| canonical.clone());
     // Number-format styles only change the number format.
-    let only_fmt = matches!(name.as_str(), "Comma" | "Comma [0]" | "Currency" | "Currency [0]" | "Percent");
-    apply_style(s, p, move |st| {
-        if only_fmt {
-            st.num_fmt = style.num_fmt.clone();
-        } else {
-            let keep_fmt = st.num_fmt.clone();
-            *st = style.clone();
-            if style.num_fmt.as_str() == "General" {
-                st.num_fmt = keep_fmt;
+    let only_fmt = matches!(canonical.as_str(), "Comma" | "Comma [0]" | "Currency" | "Currency [0]" | "Percent");
+    // A built-in style used for the first time joins the workbook's named styles, so a saved
+    // file lists every style its cells are based on.
+    let register = (!is_listed && link.is_some()).then(|| (canonical.clone(), style.clone()));
+    apply_style_and(
+        s,
+        p,
+        move |st| {
+            if only_fmt {
+                st.num_fmt = style.num_fmt.clone();
+            } else {
+                let keep_fmt = st.num_fmt.clone();
+                *st = style.clone();
+                if style.num_fmt.as_str() == "General" {
+                    st.num_fmt = keep_fmt;
+                }
             }
-        }
-    })
+            st.cell_style = link.clone();
+        },
+        move |wb| {
+            if let Some((name, style)) = register {
+                if !wb.cell_style_ids.iter().any(|(n, _)| n == &name) {
+                    wb.cell_style_ids.push((name.clone(), gridcraft_xlsx::builtin_cell_style_id(&name)));
+                }
+                wb.cell_styles.push((name, style));
+            }
+        },
+    )
 }

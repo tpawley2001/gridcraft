@@ -240,6 +240,11 @@ fn with(p: &Json, key: &str, v: Json) -> Json {
 
 /// Applies `f` to the style of every targeted cell (whole rows/columns set the line format too).
 pub(crate) fn apply_style(s: &mut Session, p: &Json, f: impl Fn(&mut Style)) -> Result<Json> {
+    apply_style_and(s, p, f, |_| {})
+}
+
+/// [`apply_style`], then `also` on the workbook in the same edit (one undo step).
+pub(crate) fn apply_style_and(s: &mut Session, p: &Json, f: impl Fn(&mut Style), also: impl FnOnce(&mut gridcraft_model::Workbook)) -> Result<Json> {
     let sheet = target_sheet(s, p)?;
     let ranges = target_ranges(s, p)?;
     let guarded = s.doc()?.wb.sheet(sheet).is_some_and(|sh| sh.protection.is_some());
@@ -305,6 +310,7 @@ pub(crate) fn apply_style(s: &mut Session, p: &Json, f: impl Fn(&mut Style)) -> 
                 }
             }
         }
+        also(&mut cx.wb);
         Ok(Json::Null)
     })
 }
