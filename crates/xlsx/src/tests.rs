@@ -190,6 +190,7 @@ mod xls_internal_namex_tests;
 mod xls_invalid_names_tests;
 mod xls_label_tail_tests;
 mod xls_list_control_tests;
+mod xls_local_name_qualify_tests;
 mod xls_long_text_tests;
 mod xls_macro_sheet_tests;
 mod xls_metafile_ole_preview_tests;
