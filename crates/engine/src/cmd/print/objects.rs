@@ -113,6 +113,8 @@ pub(super) fn draw_metafile(pg: &mut Page, d: &crate::metafile::Drawing, frame: 
                     pg.image_rgba(Rect::new(x + rect[0] * w, y + rect[1] * h, rect[2] * w, rect[3] * h), rgba, *size);
                 }
             }
+            // Stub: clipping is not applied yet.
+            Item::Clip(_) => {}
             Item::Text { origin, size, angle, text, face, bold, italic, color } => {
                 // `size` is the em height as a fraction of the frame height.
                 let size_pt = size * h;

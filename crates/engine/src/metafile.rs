@@ -43,6 +43,10 @@ pub enum Item {
     /// the frame, like paths); `size` = the em height as a fraction of the frame height; `angle` in
     /// degrees counter-clockwise (from the font's escapement); colour 0xRRGGBB as [r, g, b].
     Text { origin: [f32; 2], size: f32, angle: f32, text: String, face: String, bold: bool, italic: bool, color: [u8; 3] },
+    /// The clip region for every drawing item after it, until the next `Clip`: the union of `rects`
+    /// ([x, y, w, h], picture-relative like `Image::rect`). `None` = no clip (the whole picture).
+    /// `Some(vec![])` = everything is clipped away.
+    Clip(Option<Vec<[f32; 4]>>),
 }
 
 /// Most records interpreted; the rest of a longer picture is not drawn.
