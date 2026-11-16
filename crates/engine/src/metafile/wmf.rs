@@ -11,8 +11,8 @@
 //! (0, 0, |width|, |height|) and the page transform maps the window onto it, so pen widths, font
 //! heights and text orientation follow the EMF rules unchanged.
 //!
-//! Objects take the lowest free slot of the object table ([MS-WMF] §3.1.4.1). Rectangle clipping is applied; clip paths and ROP2
-//! modes are not drawn; every record not listed is skipped by its size; a record size below 3
+//! Objects take the lowest free slot of the object table ([MS-WMF] §3.1.4.1). Rectangle clipping
+//! is applied; clip paths and ROP2 modes are not drawn; every record not listed is skipped by its size; a record size below 3
 //! words or past the end ends the picture (what was drawn so far is kept).
 
 use std::collections::BTreeSet;

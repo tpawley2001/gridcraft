@@ -735,9 +735,9 @@ impl Page {
             if finite(&[r.x, r.y, r.width, r.height, r.y + r.height]) && r.width > 0.0 && r.height > 0.0 {
                 let _ = writeln!(path, "{} {} {} {} re", n(r.x), n(self.y(r.y + r.height)), n(r.width), n(r.height));
             }
-            if path.len() > MAX_PAGE_CONTENT {
-                // Preserve the page size guard even for hostile rectangle lists.
-                self.content.push_str(&path);
+            if self.content.len().saturating_add(path.len()).saturating_add(4) > MAX_PAGE_CONTENT {
+                // Report failure rather than leaving a partial path or dropping its clip.
+                self.error.get_or_insert_with(|| Error("PDF page clipping exceeds the size limit".into()));
                 return;
             }
         }

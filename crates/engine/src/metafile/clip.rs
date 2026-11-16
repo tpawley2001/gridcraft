@@ -75,27 +75,33 @@ fn difference(a: &[Rect], b: &[Rect]) -> Vec<Rect> {
     result.finish()
 }
 
+impl Region {
+    fn insert(&mut self, r: Rect) {
+        if self.collapsed {
+            self.push(r);
+            return;
+        }
+        let pieces = difference(&[r], &self.rects);
+        // A bounded difference may have replaced many pieces with their bounding box.
+        // If that box crosses existing pieces, collapse the whole union to keep it disjoint.
+        if pieces.iter().any(|&p| self.rects.iter().any(|&a| overlap(p, a).is_some())) {
+            self.collapsed = true;
+            self.push(r);
+        } else {
+            for p in pieces {
+                self.push(p);
+            }
+        }
+    }
+}
+
 fn union(a: &[Rect], b: &[Rect]) -> Vec<Rect> {
     let mut result = Region::default();
     for &r in a {
         result.push(r);
     }
     for &r in b {
-        if result.collapsed {
-            result.push(r);
-            continue;
-        }
-        let pieces = difference(&[r], &result.rects);
-        // A bounded difference may have replaced many pieces with their bounding box.
-        // If that box crosses existing pieces, collapse the whole union to keep it disjoint.
-        if pieces.iter().any(|&p| result.rects.iter().any(|&a| overlap(p, a).is_some())) {
-            result.collapsed = true;
-            result.push(r);
-        } else {
-            for p in pieces {
-                result.push(p);
-            }
-        }
+        result.insert(r);
     }
     result.finish()
 }
@@ -180,7 +186,7 @@ impl Interp {
         if u32_at(data, 12)? as usize != bytes || 32usize.checked_add(bytes)? != data.len() {
             return None;
         }
-        let mut region = Vec::new();
+        let mut region = Region::default();
         for i in 0..count {
             let at = 32 + i * 16;
             let rect = [0, 4, 8, 12].map(|j| i32_at(data, at + j).map(f64::from));
@@ -188,10 +194,10 @@ impl Interp {
             let r = self.mapped_clip_rect([l, t, r, b], true)?;
             if r[2] > 0.0 && r[3] > 0.0 {
                 // Normalize overlaps as well as reversed coordinates in input regions.
-                region = union(&region, &[r]);
+                region.insert(r);
             }
         }
-        self.dc.clip = combine(self.dc.clip.take(), region, mode);
+        self.dc.clip = combine(self.dc.clip.take(), region.finish(), mode);
         Some(())
     }
 }
