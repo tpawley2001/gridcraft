@@ -395,24 +395,27 @@ fn write_sparkline_group(s: &mut String, sheet: &Sheet, members: &[&Sparkline]) 
             let _ = write!(s, "<x14:{name} {}/>", color_attrs(&c));
         }
     }
-    if let Some(range) = &g.date_range {
-        let _ = write!(s, "<xm:f>{}</xm:f>", esc(&qualified_source(sheet, range)));
+    if let Some(range) = g.date_range.as_deref().and_then(|range| qualified_source(sheet, range)) {
+        let _ = write!(s, "<xm:f>{}</xm:f>", esc(&range));
     }
     s.push_str("<x14:sparklines>");
     for sp in members {
-        let _ = write!(
-            s,
-            "<x14:sparkline><xm:f>{}</xm:f><xm:sqref>{}</xm:sqref></x14:sparkline>",
-            esc(&qualified_source(sheet, &sp.source)),
-            sp.cell.a1()
-        );
+        s.push_str("<x14:sparkline>");
+        if let Some(source) = qualified_source(sheet, &sp.source) {
+            let _ = write!(s, "<xm:f>{}</xm:f>", esc(&source));
+        }
+        let _ = write!(s, "<xm:sqref>{}</xm:sqref></x14:sparkline>", sp.cell.a1());
     }
     s.push_str("</x14:sparklines></x14:sparklineGroup>");
 }
 
 /// A sparkline range with its sheet: the file format needs `Sheet!A1:B2`.
-fn qualified_source(sheet: &Sheet, source: &str) -> String {
-    if source.contains('!') { source.to_string() } else { format!("{}!{}", gridcraft_formula::quote_sheet(&sheet.name), source) }
+fn qualified_source(sheet: &Sheet, source: &str) -> Option<String> {
+    // An unset range omits the optional xm:f; a bare Sheet! makes Excel reject the workbook.
+    if source.trim().is_empty() {
+        return None;
+    }
+    Some(if source.contains('!') { source.to_string() } else { format!("{}!{}", gridcraft_formula::quote_sheet(&sheet.name), source) })
 }
 
 fn write_sheet_notes(s: &mut String, sheet: &Sheet, si: usize, kept: &crate::passthrough::SheetKept<'_>, rels: &mut Rels, out: &mut Out) {

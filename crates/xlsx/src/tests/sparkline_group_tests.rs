@@ -194,3 +194,49 @@ fn sparkline_group_date_axis_range_survives_save() {
     assert!(range < list, "the group's date range comes before its sparklines: {body}");
     assert!(body[list..].contains("<xm:f>Data!A1:D1</xm:f>"), "{body}");
 }
+
+#[test]
+fn sparkline_group_blank_model_ranges_omit_formulas() {
+    let group =
+        format!(r#"<x14:sparklineGroup dateAxis="1"><x14:sparklines>{}</x14:sparklines></x14:sparklineGroup>"#, sparkline("Data!A1:D1", "F1"));
+    for blank in ["", " \t\r\n", "\u{2003}"] {
+        let (mut wb, _) = read_xlsx(&package(&group)).unwrap();
+        let sp = &mut wb.sheet_mut(0).unwrap().sparklines[0];
+        sp.source = blank.to_string();
+        sp.group.date_range = Some(blank.to_string());
+        let saved = write_xlsx(&wb).unwrap();
+        let mut pkg = Package::open(&saved).unwrap();
+        let xml = String::from_utf8(pkg.read("xl/worksheets/sheet1.xml").unwrap().unwrap()).unwrap();
+        let groups = groups(&xml);
+        let (tag, body) = &groups[0];
+        assert!(is_on(tag, "dateAxis"), "{tag}");
+        assert!(!body.contains("<xm:f>"), "blank range emitted a formula: {body}");
+        assert!(body.contains("<x14:sparkline><xm:sqref>F1</xm:sqref></x14:sparkline>"), "{body}");
+        let (again, _) = read_xlsx(&saved).unwrap();
+        let sparklines = &again.sheets[0].sparklines;
+        assert_eq!(sparklines.len(), 1);
+        assert_eq!(sparklines[0].cell.a1(), "F1");
+        assert_eq!(sparklines[0].source, "");
+        assert_eq!(sparklines[0].group.date_range, None);
+    }
+}
+
+#[test]
+fn sparkline_group_real_model_ranges_keep_their_spelling() {
+    let group =
+        format!(r#"<x14:sparklineGroup dateAxis="1"><x14:sparklines>{}</x14:sparklines></x14:sparklineGroup>"#, sparkline("Data!A1:D1", "F1"));
+    for source in ["A1:D1", " A1:D1 ", "Data!A1:D1", "'Other sheet'!A1:D1"] {
+        let (mut wb, _) = read_xlsx(&package(&group)).unwrap();
+        wb.sheet_mut(0).unwrap().name = "Sheet name".to_string();
+        let sp = &mut wb.sheet_mut(0).unwrap().sparklines[0];
+        sp.source = source.to_string();
+        sp.group.date_range = Some(source.to_string());
+        let saved = write_xlsx(&wb).unwrap();
+        let mut pkg = Package::open(&saved).unwrap();
+        let xml = String::from_utf8(pkg.read("xl/worksheets/sheet1.xml").unwrap().unwrap()).unwrap();
+        let qualified = if source.contains('!') { source.to_string() } else { format!("'Sheet name'!{source}") };
+        let formula = format!("<xm:f>{qualified}</xm:f>");
+        assert_eq!(xml.matches(&formula).count(), 2, "{xml}");
+        assert!(xml.contains(&format!("<x14:sparkline>{formula}<xm:sqref>F1</xm:sqref></x14:sparkline>")), "{xml}");
+    }
+}
