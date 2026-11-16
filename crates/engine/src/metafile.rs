@@ -828,3 +828,13 @@ fn flip(rgba: Vec<u8>, w: u32, h: u32, fx: bool, fy: bool) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests;
+
+/// Parses a Windows Metafile ([MS-WMF]) into a picture-relative `Drawing`. Stub: to be implemented.
+pub fn parse_wmf(_data: &[u8]) -> Option<Drawing> {
+    None
+}
+
+/// True when `data` starts like a WMF (placeable key or META_HEADER). Stub: to be implemented.
+pub fn is_wmf(_data: &[u8]) -> bool {
+    false
+}

@@ -131,3 +131,4 @@ mod print_inherited_row_fill_guards;
 mod print_noncustom_sheet_default;
 mod print_small_sheet_default;
 mod print_unfitted_empty_area;
+mod wmf_render;
