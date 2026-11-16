@@ -395,7 +395,8 @@ pub fn read_xlsb_with(bytes: &[u8], functions: crate::FunctionInfo) -> Result<(W
         sheet_ids.iter().position(|&s| s == id).and_then(|i| model_index.get(i).copied().flatten()).unwrap_or(0)
     });
     add_defined_names(&names, &model_index, &mut wb, &mut report, |l| {
-        decode_xlsb(&l.rgce, &l.rgcb, CellRef::new(0, 0), Mode::Name, &links).map(|e| gridcraft_formula::print(&e))
+        // References into other workbooks don't decode here, so no name points into one.
+        decode_xlsb(&l.rgce, &l.rgcb, CellRef::new(0, 0), Mode::Name, &links).map(|e| (gridcraft_formula::print(&e), false))
     });
     // Legacy formulas read as dynamic-array formulas with Excel's implicit `@`, as from an .xlsx
     // without `cm` or an .xls, once names and tables are loaded.
