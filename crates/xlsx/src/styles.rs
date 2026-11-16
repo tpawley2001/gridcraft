@@ -453,6 +453,28 @@ pub fn read_styles(root: &El, checkboxes: &[bool], minor_font: &str, theme_fonts
     let fonts: Vec<Font> = root.child("fonts").map(|f| f.kids("font").map(body_font).collect()).unwrap_or_default();
     let fills: Vec<Fill> = root.child("fills").map(|f| f.kids("fill").map(|e| read_fill(e, &palette, false)).collect()).unwrap_or_default();
     let borders: Vec<Borders> = root.child("borders").map(|f| f.kids("border").map(|e| read_border(e, &palette)).collect()).unwrap_or_default();
+    // The named cell style each cell format is based on (`xf/@xfId`, ECMA-376 Part 1 §18.8.45):
+    // the first `cellStyle` naming that style XF. Normal, an unnamed style XF and an index past
+    // `cellStyleXfs` read as no link.
+    let n_style_xfs = root.child("cellStyleXfs").map_or(0, |x| x.kids("xf").count());
+    let style_names: HashMap<u32, &str> = {
+        let mut m = HashMap::new();
+        if let Some(cs) = root.child("cellStyles") {
+            for c in cs.kids("cellStyle") {
+                if let (Some(name), Some(i)) = (c.attr("name"), c.attr_u32("xfId")) {
+                    m.entry(i).or_insert(name);
+                }
+            }
+        }
+        m
+    };
+    let link = |xf: &El| -> Option<String> {
+        let i = xf.attr_u32("xfId")?;
+        if i as usize >= n_style_xfs {
+            return None;
+        }
+        style_names.get(&i).filter(|n| !n.is_empty() && **n != "Normal").map(|n| (*n).to_string())
+    };
     let xfs = root
         .child("cellXfs")
         .map(|x| {
@@ -461,6 +483,7 @@ pub fn read_styles(root: &El, checkboxes: &[bool], minor_font: &str, theme_fonts
                     // The quote prefix is a cell-format flag; named cell styles never carry it.
                     let mut s = read_xf(xf, &fonts, &fills, &borders, &shared_fmts, checkboxes);
                     s.quote_prefix = xf.flag("quotePrefix", false);
+                    s.cell_style = link(xf);
                     s
                 })
                 .collect()
@@ -579,7 +602,7 @@ fn cell_style_id_attrs(id: &CellStyleId) -> String {
 
 /// The identity a named style made in the app takes from its name: Excel's `builtinId` for a
 /// built-in style name (exact match), none for any other name.
-fn builtin_style_id(name: &str) -> CellStyleId {
+pub fn builtin_style_id(name: &str) -> CellStyleId {
     let level = |rest: &str| rest.parse::<u32>().ok().filter(|n| (1..=7).contains(n)).map(|n| n - 1);
     let (builtin_id, i_level) = if let Some(n) = name.strip_prefix("RowLevel_").and_then(level) {
         (Some(1), Some(n))
@@ -949,6 +972,12 @@ impl NumFmts {
 /// cell's `s` attribute is its style id), plus the given differential formats.
 /// `extra_fmts` are number formats used outside cell styles (PivotTable value fields); the
 /// returned map gives the id of every custom format written.
+/// The named cell styles `write_styles` writes after Normal, in order: every non-empty,
+/// non-Normal entry of `Workbook::cell_styles`.
+fn named_styles_to_write(wb: &Workbook) -> Vec<&(String, Style)> {
+    wb.cell_styles.iter().filter(|(name, _)| !name.is_empty() && name != "Normal").collect()
+}
+
 pub fn write_styles(wb: &Workbook, dxfs: &[Style], extra_fmts: &[String]) -> (String, HashMap<String, u32>) {
     let mut nf = NumFmts { custom: vec![], map: HashMap::new() };
     let mut fonts: Vec<Font> = vec![];
@@ -960,6 +989,13 @@ pub fn write_styles(wb: &Workbook, dxfs: &[Style], extra_fmts: &[String]) -> (St
     // The default style's font is font 0.
     intern(&mut fonts, &mut font_map, &wb.styles.get(gridcraft_model::StyleId::DEFAULT).font);
 
+    // The `cellStyleXfs` index of each named style, in the order the named-style loop below
+    // writes them (1.., Normal is 0). A cell XF's `xfId` points at the style it is based on.
+    let named_styles = named_styles_to_write(wb);
+    let style_index = |name: &str| -> u32 {
+        let pos = named_styles.iter().position(|(n, _)| n == name).or_else(|| named_styles.iter().position(|(n, _)| n.eq_ignore_ascii_case(name)));
+        pos.and_then(|p| u32::try_from(p).ok()).and_then(|p| p.checked_add(1)).unwrap_or(0)
+    };
     let mut xfs = String::new();
     let mut count = 0;
     for (_, st) in wb.styles.iter() {
@@ -969,7 +1005,8 @@ pub fn write_styles(wb: &Workbook, dxfs: &[Style], extra_fmts: &[String]) -> (St
         // A checkbox is General plus the feature-property-bag complement (see `feature_bags`).
         let checkbox = st.num_fmt.as_str() == "checkbox";
         let fmt = if checkbox { 0 } else { nf.id(st.num_fmt.as_str()) };
-        let _ = write!(xfs, "<xf numFmtId=\"{fmt}\" fontId=\"{font}\" fillId=\"{fill}\" borderId=\"{border}\" xfId=\"0\"");
+        let xf_id = st.cell_style.as_deref().map_or(0, style_index);
+        let _ = write!(xfs, "<xf numFmtId=\"{fmt}\" fontId=\"{font}\" fillId=\"{fill}\" borderId=\"{border}\" xfId=\"{xf_id}\"");
         if st.quote_prefix {
             xfs.push_str(" quotePrefix=\"1\"");
         }
@@ -1011,10 +1048,7 @@ pub fn write_styles(wb: &Workbook, dxfs: &[Style], extra_fmts: &[String]) -> (St
     let mut style_xfs = String::from("<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/>");
     let mut cell_styles = String::from("<cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/>");
     let mut named = 1;
-    for (name, st) in &wb.cell_styles {
-        if name.is_empty() || name == "Normal" {
-            continue;
-        }
+    for (name, st) in named_styles {
         let font = intern(&mut fonts, &mut font_map, &st.font);
         let fill = intern(&mut fills, &mut fill_map, &st.fill);
         let border = intern(&mut borders, &mut border_map, &st.borders);

@@ -9,6 +9,7 @@ mod autocorrect;
 mod autocorrect_boundaries;
 mod autocorrect_exceptions;
 mod autofit_filter_buttons;
+mod cell_style_link;
 mod cf_formula_validate;
 mod chart_area_stacked100;
 mod chart_axis_options_render;

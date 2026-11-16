@@ -481,6 +481,9 @@ pub struct Style {
     /// Differential formats only.
     #[serde(default)]
     pub dxf_stated: DxfStated,
+    /// The named cell style this cell format is based on (Home > Cell Styles); `None` = Normal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell_style: Option<String>,
 }
 
 /// The parts a differential format states at a value its `Style` can't tell from unset: a dxf's
