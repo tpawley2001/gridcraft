@@ -7,7 +7,8 @@
 //! drawn into a PDF with `gridcraft-pdf`: fills, gridlines, borders, formatted text (fonts mapped
 //! to the standard 14 PDF fonts), merged cells, wrapping, overflow into empty neighbours,
 //! conditional formats, table styles, charts, images, shapes and sparklines. Headers and footers
-//! support `&L`/`&C`/`&R` sections and the `&P &N &D &T &A &F &Z` codes.
+//! support `&L`/`&C`/`&R` sections, the `&P &N &D &T &A &F &Z` codes and the pictures (`&G`) a
+//! workbook read from a file keeps.
 
 use gridcraft_core::{CellRef, MAX_COLS, MAX_ROWS, RangeRef, Value};
 #[cfg(test)]
@@ -188,6 +189,7 @@ pub fn render_pdf(wb: &Workbook, layouts: &[SheetLayout], file: &str, path: &str
     // The worksheet the previous layout printed: a print area's later ranges continue its sheet,
     // so they don't get the first-page header and footer again.
     let mut prev_sheet: Option<(usize, Option<usize>, Option<usize>)> = None;
+    let mut hf_cache = header_footer::HfImageCache::new();
     for lay in layouts {
         if let Some(cs) = lay.chart_sheet.and_then(|ci| wb.chart_sheets.get(ci)) {
             prev_sheet = None;
@@ -203,7 +205,7 @@ pub fn render_pdf(wb: &Workbook, layouts: &[SheetLayout], file: &str, path: &str
                 date: date.clone(),
                 time: time.clone(),
             };
-            draw_header_footer(pg, lay, lay.settings.hf_page(true, page_no), &cx);
+            draw_header_footer(pg, lay, lay.settings.hf_page(true, page_no), &cx, &[]);
             continue;
         }
         let Some(sh) = lay.sheet_in(wb) else { continue };
@@ -217,6 +219,15 @@ pub fn render_pdf(wb: &Workbook, layouts: &[SheetLayout], file: &str, path: &str
         let continues = prev_sheet == Some(tab);
         prev_sheet = Some(tab);
         let run_ons = lay.cut_run_ons();
+        // The kinds of page (odd, first, even) this sheet's printed pages use.
+        let mut kinds = vec![];
+        for pi in 0..lay.pages.len() {
+            let kind = lay.settings.hf_page(pi == 0 && !continues, page_no.saturating_add(pi).saturating_add(1));
+            if !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
+        }
+        let hf_pics = header_footer::hf_images(sh, lay.hf_text_scale(), &kinds, &mut doc, &mut hf_cache);
         for (pi, (ri, ci)) in lay.pages.iter().enumerate() {
             page_no += 1;
             let (Some(rband), Some(cband)) = (lay.row_bands.get(*ri).copied(), lay.col_bands.get(*ci).copied()) else { continue };
@@ -330,7 +341,7 @@ pub fn render_pdf(wb: &Workbook, layouts: &[SheetLayout], file: &str, path: &str
                 date: date.clone(),
                 time: time.clone(),
             };
-            draw_header_footer(pg, lay, lay.settings.hf_page(pi == 0 && !continues, page_no), &cx);
+            draw_header_footer(pg, lay, lay.settings.hf_page(pi == 0 && !continues, page_no), &cx, &hf_pics);
         }
     }
     for link in pending_links {
