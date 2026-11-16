@@ -74,7 +74,7 @@ pub use csv::{MAX_CSV_BYTES, decode_text, read_csv, read_csv_with_report, write_
 pub use dif::{read_dif, write_dif};
 pub use ods::{read_ods, read_ods_with};
 pub use package::MAX_PART;
-pub use passthrough::rebase_links;
+pub use passthrough::{HfPicture, header_footer_pictures, rebase_links};
 pub use spreadsheetml::{is_spreadsheetml, read_spreadsheetml};
 pub use sylk::{is_sylk, read_sylk, write_sylk};
 pub use xlm::has_macro_only_names;

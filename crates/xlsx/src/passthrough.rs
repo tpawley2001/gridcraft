@@ -68,12 +68,14 @@ use crate::write::{NS_REL, Out, Rels, XML_DECL};
 use crate::xml::{self, esc_attr};
 
 pub(crate) mod connections;
+mod hf_pictures;
 mod read;
 mod rebase;
 mod revisions;
 mod strict;
 mod write;
 
+pub use hf_pictures::{HfPicture, header_footer_pictures};
 pub use read::KeptReader;
 pub(crate) use read::{map_rel_ids, raw_rels, style_refs, with_decls};
 pub use rebase::{SheetKept, rebase_links};
