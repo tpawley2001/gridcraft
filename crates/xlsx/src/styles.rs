@@ -600,6 +600,36 @@ fn cell_style_id_attrs(id: &CellStyleId) -> String {
     a
 }
 
+/// Excel's built-in cell styles with a fixed name, by `builtinId` (ECMA-376 Part 1 §18.8.7; the
+/// same numbers as [MS-XLS] BuiltInStyle.istyBuiltIn). RowLevel_n (1) and ColLevel_n (2) carry
+/// their outline level and are handled separately.
+const BUILTIN_STYLE_NAMES: [(u8, &str); 24] = [
+    (3, "Comma"),
+    (4, "Currency"),
+    (5, "Percent"),
+    (6, "Comma [0]"),
+    (7, "Currency [0]"),
+    (8, "Hyperlink"),
+    (9, "Followed Hyperlink"),
+    (10, "Note"),
+    (11, "Warning Text"),
+    (15, "Title"),
+    (16, "Heading 1"),
+    (17, "Heading 2"),
+    (18, "Heading 3"),
+    (19, "Heading 4"),
+    (20, "Input"),
+    (21, "Output"),
+    (22, "Calculation"),
+    (23, "Check Cell"),
+    (24, "Linked Cell"),
+    (25, "Total"),
+    (26, "Good"),
+    (27, "Bad"),
+    (28, "Neutral"),
+    (53, "Explanatory Text"),
+];
+
 /// The identity a named style made in the app takes from its name: Excel's `builtinId` for a
 /// built-in style name (exact match), none for any other name.
 pub fn builtin_style_id(name: &str) -> CellStyleId {
@@ -609,36 +639,21 @@ pub fn builtin_style_id(name: &str) -> CellStyleId {
     } else if let Some(n) = name.strip_prefix("ColLevel_").and_then(level) {
         (Some(2), Some(n))
     } else {
-        let id = match name {
-            "Comma" => 3,
-            "Currency" => 4,
-            "Percent" => 5,
-            "Comma [0]" => 6,
-            "Currency [0]" => 7,
-            "Hyperlink" => 8,
-            "Followed Hyperlink" => 9,
-            "Note" => 10,
-            "Warning Text" => 11,
-            "Title" => 15,
-            "Heading 1" => 16,
-            "Heading 2" => 17,
-            "Heading 3" => 18,
-            "Heading 4" => 19,
-            "Input" => 20,
-            "Output" => 21,
-            "Calculation" => 22,
-            "Check Cell" => 23,
-            "Linked Cell" => 24,
-            "Total" => 25,
-            "Good" => 26,
-            "Bad" => 27,
-            "Neutral" => 28,
-            "Explanatory Text" => 53,
-            _ => return CellStyleId::default(),
-        };
-        (Some(id), None)
+        match BUILTIN_STYLE_NAMES.iter().find(|(_, n)| *n == name) {
+            Some((id, _)) => (Some(u32::from(*id)), None),
+            None => return CellStyleId::default(),
+        }
     };
     CellStyleId { builtin_id, i_level, ..CellStyleId::default() }
+}
+
+/// The name of built-in style `id` at outline `level` (the inverse of [`builtin_style_id`]):
+/// RowLevel_n / ColLevel_n need a level of 0..=6. Normal (0) and unknown ids have none.
+pub(crate) fn builtin_style_name(id: u8, level: u8) -> Option<String> {
+    match id {
+        1 | 2 if level <= 6 => Some(format!("{}_{}", if id == 1 { "RowLevel" } else { "ColLevel" }, u16::from(level) + 1)),
+        _ => BUILTIN_STYLE_NAMES.iter().find(|(i, _)| *i == id).map(|(_, n)| (*n).to_string()),
+    }
 }
 
 /// A font linked to the theme's heading or body font takes the theme's face (ECMA-376 §18.8.35).
@@ -1235,5 +1250,29 @@ mod tests {
             assert_eq!(reopened.named, styles.named);
             assert_eq!(reopened.dxfs, styles.dxfs);
         }
+    }
+}
+
+#[cfg(test)]
+mod builtin_style_name_tests {
+    use super::{builtin_style_id, builtin_style_name};
+
+    #[test]
+    fn builtin_style_names_are_the_inverse_of_builtin_style_id() {
+        for id in 0..=u8::MAX {
+            for level in [0u8, 6, 7, 0xFF] {
+                if let Some(name) = builtin_style_name(id, level) {
+                    let back = builtin_style_id(&name);
+                    assert_eq!(back.builtin_id, Some(u32::from(id)), "{name}");
+                    assert_eq!(back.i_level.is_some(), id == 1 || id == 2, "{name}");
+                }
+            }
+        }
+        assert_eq!(builtin_style_name(16, 0xFF).as_deref(), Some("Heading 1"));
+        assert_eq!(builtin_style_name(1, 2).as_deref(), Some("RowLevel_3"));
+        assert_eq!(builtin_style_name(2, 6).as_deref(), Some("ColLevel_7"));
+        assert_eq!(builtin_style_name(1, 7), None);
+        assert_eq!(builtin_style_name(0, 0), None);
+        assert_eq!(builtin_style_name(29, 0), None);
     }
 }

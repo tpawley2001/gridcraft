@@ -5,6 +5,8 @@
 //! CellXF layout so both versions share one decoder. Every XF is
 //! decoded on its own: a cell XF stores its complete formatting (the fAtr* bits only say whether
 //! later changes to the parent style propagate), so nothing is inherited from `ixfParent`.
+//! The parent is kept as the cell's named cell style (`Style::cell_style`) when a Style record
+//! names that style XF.
 
 use std::collections::HashMap;
 
@@ -18,6 +20,7 @@ use super::invalid;
 use super::records::Cursor;
 use crate::IoError;
 use crate::package::Package;
+use crate::styles::{builtin_style_id, builtin_style_name};
 use crate::tables::{INDEXED, builtin_format};
 
 /// Font records kept at most ([MS-XLS] FontIndex allows indexes up to 1022).
@@ -102,6 +105,8 @@ pub(super) struct NamedStyle {
     ixf: u16,
     /// `Some(id)` for a built-in style (BuiltInStyle.istyBuiltIn), `None` for a user style.
     builtin: Option<u8>,
+    /// A built-in style's outline level (BuiltInStyle.iLevel; 0xFF when absent).
+    level: u8,
     /// A user style's name (empty for built-in styles).
     name: String,
 }
@@ -264,13 +269,14 @@ impl StyleRecords {
                 return;
             };
             // BuiltInStyle: the style's number (0 is Normal) and outline level.
-            self.styles.push(NamedStyle { ixf, builtin: Some(id), name: String::new() });
+            let level = c.u8().unwrap_or(0xFF);
+            self.styles.push(NamedStyle { ixf, builtin: Some(id), level, name: String::new() });
         } else {
             match c.string() {
                 Ok(name) => {
                     let name: String = name.chars().filter(|ch| *ch != '\0').take(MAX_STYLE_NAME).collect();
                     if !name.is_empty() {
-                        self.styles.push(NamedStyle { ixf, builtin: None, name });
+                        self.styles.push(NamedStyle { ixf, builtin: None, level: 0xFF, name });
                     }
                 }
                 Err(_) => self.short = true,
@@ -731,27 +737,76 @@ pub(super) fn build(r: &StyleRecords, formats: &HashMap<u16, String>, wb: &mut W
     if let Some(font) = fonts.first().cloned() {
         wb.styles = StyleTable::with_default(Style { font, ..Style::default() });
     }
-    let out = r.xfs.iter().enumerate().map(|(i, xf)| wb.styles.intern(xf_style(xf, ext_of(r, i), &fonts, formats, &table))).collect();
-    // User-defined named styles. Excel 2007 and later write every built-in style into each .xls
-    // (about fifty, their colours approximated to the palette); GridCraft defines those itself.
+    // The first Style record naming each style XF.
+    let mut by_ixf: HashMap<u16, &NamedStyle> = HashMap::new();
+    for ns in &r.styles {
+        by_ixf.entry(ns.ixf).or_insert(ns);
+    }
+    // Built-in styles some cell is based on.
+    let mut linked: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let out = r
+        .xfs
+        .iter()
+        .enumerate()
+        .map(|(i, xf)| {
+            let mut style = xf_style(xf, ext_of(r, i), &fonts, formats, &table);
+            if let Some((ns, name)) = parent_style(r, xf, &by_ixf) {
+                if ns.builtin.is_some() {
+                    linked.insert(name.clone());
+                }
+                style.cell_style = Some(name);
+            }
+            wb.styles.intern(style)
+        })
+        .collect();
+    // Named styles: every user style, and the built-in styles a cell is based on. Excel 2007 and
+    // later write every built-in style into each .xls (about fifty, their colours approximated to
+    // the palette); GridCraft defines those itself, so unused ones stay out.
     let mut named: Vec<(String, Style)> = Vec::new();
     // Names are compared ASCII-case-insensitively; a set keeps a hostile file's many names linear.
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::from(["normal".to_string()]);
     for ns in &r.styles {
-        if ns.builtin.is_some() {
-            continue;
-        }
-        let key = ns.name.to_ascii_lowercase();
+        let (name, id) = match ns.builtin {
+            None => (ns.name.clone(), CellStyleId::default()),
+            Some(b) => match builtin_style_name(b, ns.level) {
+                Some(name) if linked.contains(&name) => {
+                    let id = builtin_style_id(&name);
+                    (name, id)
+                }
+                _ => continue,
+            },
+        };
+        let key = name.to_ascii_lowercase();
         if seen.contains(&key) {
             continue;
         }
         if let Some(xf) = r.xfs.get(usize::from(ns.ixf)) {
             seen.insert(key);
-            named.push((ns.name.clone(), xf_style(xf, ext_of(r, usize::from(ns.ixf)), &fonts, formats, &table)));
+            named.push((name.clone(), xf_style(xf, ext_of(r, usize::from(ns.ixf)), &fonts, formats, &table)));
             // Keep user styles as user styles even when their names match built-ins.
-            wb.cell_style_ids.push((ns.name.clone(), CellStyleId::default()));
+            wb.cell_style_ids.push((name, id));
         }
     }
     wb.cell_styles = named;
     out
+}
+
+/// The named cell style a cell XF is based on: its ixfParent ([MS-XLS] 2.4.353, bits 4-15) must
+/// be a style XF that a Style record names. Normal, style XFs, 0xFFF and out-of-range parents
+/// have none.
+fn parent_style<'a>(r: &StyleRecords, xf: &Xf, by_ixf: &HashMap<u16, &'a NamedStyle>) -> Option<(&'a NamedStyle, String)> {
+    const F_STYLE: u16 = 0x0004;
+    if xf.flags & F_STYLE != 0 {
+        return None;
+    }
+    let parent = (xf.flags >> 4) & 0x0FFF;
+    if parent == 0x0FFF || r.xfs.get(usize::from(parent))?.flags & F_STYLE == 0 {
+        return None;
+    }
+    let ns = *by_ixf.get(&parent)?;
+    let name = match ns.builtin {
+        None => ns.name.clone(),
+        Some(id) => builtin_style_name(id, ns.level)?,
+    };
+    Some((ns, name))
 }
