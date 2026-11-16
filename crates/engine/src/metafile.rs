@@ -428,6 +428,7 @@ impl Interp {
             37..=40 | 93..=95 => self.object_record(ty, r),
             59..=68 => self.path_record(ty, r),
             76 | 77 | 80 | 81 => self.bitmap_record(ty, r),
+            114 => self.alpha_blend(r),
             18 | 22 | 24 | 25 | 82..=84 => self.text_record(ty, r),
             _ => self.state_record(ty, r),
         }
@@ -721,6 +722,42 @@ impl Interp {
         self.blend_bitmap(rect, [cw, ch], &rgba, op);
         Some(())
     }
+
+    /// EMR_ALPHABLEND ([MS-EMF] 2.3.1.1): the source DIB drawn with its premultiplied per-pixel
+    /// alpha (AC_SRC_ALPHA) and/or the constant alpha, as straight RGBA.
+    fn alpha_blend(&mut self, r: &[u8]) -> Option<()> {
+        if self.building {
+            return None;
+        }
+        let dest = point_at(r, 24)?;
+        let size = point_at(r, 32)?;
+        let (op, sca, format) = (*r.get(40)?, *r.get(42)?, *r.get(43)?);
+        if op != 0 || sca == 0 {
+            return None;
+        }
+        let src = [i32_at(r, 44)?, i32_at(r, 48)?, i32_at(r, 100)?, i32_at(r, 104)?];
+        let dib = Dib { off_bmi: u32_at(r, 84)?, cb_bmi: u32_at(r, 88)?, off_bits: u32_at(r, 92)?, cb_bits: u32_at(r, 96)?, usage: u32_at(r, 80)? };
+        if dib.usage != 0 {
+            return None;
+        }
+        let bmi = r.get(dib.off_bmi as usize..(dib.off_bmi as usize).checked_add(dib.cb_bmi as usize)?)?;
+        let bits = r.get(dib.off_bits as usize..(dib.off_bits as usize).checked_add(dib.cb_bits as usize)?)?;
+        let budget = MAX_BITMAP_PIXELS.saturating_sub(self.bitmap_pixels);
+        let (rgba, w, h, bottom_up) = decode_blend_dib(bmi, bits, budget, format & 0x01 != 0, sca)?;
+        self.bitmap_pixels = self.bitmap_pixels.saturating_add(u64::from(w) * u64::from(h));
+        let (rgba, cw, ch) = crop(rgba, w, h, bottom_up, src)?;
+        let t = self.dc.transform();
+        let p0 = self.rel(&t, dest);
+        let p1 = self.rel(&t, [dest[0] + size[0], dest[1] + size[1]]);
+        let rgba = flip(rgba, cw, ch, p1[0] < p0[0], p1[1] < p0[1]);
+        let rect = [p0[0].min(p1[0]), p0[1].min(p1[1]), (p1[0] - p0[0]).abs(), (p1[1] - p0[1]).abs()];
+        if !rect.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        self.emit_clip();
+        self.items.push(Item::Image { rect, rgba, size: [cw, ch] });
+        Some(())
+    }
 }
 
 struct Dib {
@@ -950,6 +987,57 @@ fn decode_rle(bits: &[u8], w: usize, h: usize, palette: &[[u8; 3]], four_bit: bo
         }
     }
     Some(out)
+
+/// Decodes an EMR_ALPHABLEND source DIB to top-down straight RGBA (pixels, width, height,
+/// stored bottom-up). A 32-bpp DIB (BI_RGB, or BI_BITFIELDS with the standard 8-8-8 masks) with
+/// `per_pixel` alpha holds premultiplied B, G, R, A: it is unpremultiplied and its alpha scaled by
+/// `sca`. Otherwise every pixel takes alpha `sca`. Other 32-bpp forms are not decoded.
+fn decode_blend_dib(bmi: &[u8], bits: &[u8], budget: u64, per_pixel: bool, sca: u8) -> Option<(Vec<u8>, u32, u32, bool)> {
+    let header = u32_at(bmi, 0)? as usize;
+    let (width, height, bpp, compression) = if header == 12 {
+        (i32::from(u16_at(bmi, 4)?), i32::from(i16_at(bmi, 6)?), u16_at(bmi, 10)?, 0)
+    } else if header >= 40 {
+        (i32_at(bmi, 4)?, i32_at(bmi, 8)?, u16_at(bmi, 14)?, u32_at(bmi, 16)?)
+    } else {
+        return None;
+    };
+    if bpp != 32 {
+        let (mut rgba, w, h, bottom_up) = decode_dib(bmi, bits, budget)?;
+        for p in rgba.as_chunks_mut::<4>().0 {
+            p[3] = sca;
+        }
+        return Some((rgba, w, h, bottom_up));
+    }
+    let standard_masks = || [u32_at(bmi, 40), u32_at(bmi, 44), u32_at(bmi, 48)] == [Some(0x00FF_0000), Some(0x0000_FF00), Some(0x0000_00FF)];
+    if !(compression == 0 || (compression == 3 && standard_masks())) || width <= 0 || height == 0 {
+        return None;
+    }
+    let (w, h) = (width.unsigned_abs(), height.unsigned_abs());
+    let px = u64::from(w) * u64::from(h);
+    if px > budget || px > MAX_BITMAP_PIXELS {
+        return None;
+    }
+    let stride = usize::try_from(u64::from(w).checked_mul(4)?).ok()?;
+    if (stride as u64).checked_mul(u64::from(h))? > bits.len() as u64 {
+        return None;
+    }
+    let bottom_up = height > 0;
+    let sca = u32::from(sca);
+    let mut out = Vec::with_capacity(usize::try_from(px).ok()?.checked_mul(4)?);
+    for row in 0..h as usize {
+        let src_row = if bottom_up { h as usize - 1 - row } else { row };
+        let line = bits.get(src_row * stride..(src_row + 1) * stride)?;
+        for &[b, g, r, a] in line.as_chunks::<4>().0 {
+            if per_pixel {
+                let a = u32::from(a);
+                let straight = |c: u8| if a == 0 { 0 } else { ((u32::from(c) * 255 + a / 2) / a).min(255) as u8 };
+                out.extend_from_slice(&[straight(r), straight(g), straight(b), ((a * sca + 127) / 255) as u8]);
+            } else {
+                out.extend_from_slice(&[r, g, b, sca as u8]);
+            }
+        }
+    }
+    Some((out, w, h, bottom_up))
 }
 
 /// The `src` = [x, y, w, h] part of a top-down RGBA bitmap. For a bottom-up DIB the source y is
