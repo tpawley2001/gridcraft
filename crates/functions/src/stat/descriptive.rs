@@ -333,6 +333,8 @@ pub(super) fn count_impl(a: &[Arg]) -> f64 {
             Value::Array(arr) => c += arr.iter().filter(|v| v.is_number()).count(),
             Value::Number(_) => c += 1,
             _ if x.from_ref => {}
+            // The empty value a formula argument returns (`COUNT(IF(TRUE,))`) counts as one number.
+            Value::Empty if x.blank_value => c += 1,
             Value::Bool(_) => c += 1,
             Value::Text(t) if gridcraft_core::parse::parse_number_text(t).is_some() => c += 1,
             _ => {}
