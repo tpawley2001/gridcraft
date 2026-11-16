@@ -1030,7 +1030,7 @@ fn decode_blend_dib(bmi: &[u8], bits: &[u8], budget: u64, per_pixel: bool, sca: 
         for &[b, g, r, a] in line.as_chunks::<4>().0 {
             if per_pixel {
                 let a = u32::from(a);
-                let straight = |c: u8| if a == 0 { 0 } else { ((u32::from(c) * 255 + a / 2) / a).min(255) as u8 };
+                let straight = |c: u8| (u32::from(c) * 255 + a / 2).checked_div(a).map_or(0, |v| v.min(255) as u8);
                 out.extend_from_slice(&[straight(r), straight(g), straight(b), ((a * sca + 127) / 255) as u8]);
             } else {
                 out.extend_from_slice(&[r, g, b, sca as u8]);
