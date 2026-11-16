@@ -124,6 +124,7 @@ mod xlsx_orphan_pivot_cache;
 mod xlsx_this_book_names;
 
 mod emf_masked_bitmaps;
+mod emf_compressed_dibs;
 mod emf_render;
 mod emf_text;
 mod hf_picture_print;
