@@ -252,6 +252,7 @@ mod xlsb_layout_tests;
 mod xlsb_legacy_at_tests;
 mod xlsb_links_tests;
 mod xlsb_list_tests;
+mod xlsb_local_name_qualify_tests;
 mod xlsb_macro_sheet_tests;
 mod xlsb_missing_sheet_part_tests;
 mod xlsb_mixed_sheets_tests;

@@ -140,6 +140,8 @@ pub(crate) struct Links {
     pub sheets: Vec<String>,
     /// Defined names (Lbl records), in order; `None` for names that can't be referenced.
     pub names: Vec<String>,
+    /// Per defined name: its local sheet index in `sheets`, or workbook scope.
+    pub name_sheets: Vec<Option<usize>>,
     /// Per defined name: whether the import skips it (its formula can't be decoded).
     pub skipped: Vec<bool>,
     pub books: Vec<SupBook>,
@@ -164,7 +166,7 @@ pub(crate) struct List {
 /// Where a formula lives, including XLSB structured references that omit their table name.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Site<'a> {
-    /// The sheet holding the formula (empty for defined names).
+    /// The sheet holding the formula, or a defined name's scope (empty for workbook scope).
     pub sheet: &'a str,
     /// The table (`idList`) whose calculated column or totals row formula this is.
     pub table: Option<u32>,
@@ -353,12 +355,18 @@ fn area(r0: u32, r1: u32, c0: u16, c1: u16, base: CellRef, relative: bool, grid:
 }
 
 impl Links {
-    fn defined_name(&self, i: usize, mode: Mode, missing: &'static str) -> Result<String, Unsupported> {
+    fn defined_name(&self, i: usize, mode: Mode, sheet: &str, missing: &'static str) -> Result<String, Unsupported> {
         let name = self.names.get(i).filter(|n| !n.is_empty()).ok_or(Unsupported(missing))?;
         // A cell using a name the import drops would calculate to #NAME?: keep its
         // saved result instead, as for references to other workbooks.
         if !mode.is_name() && self.skipped.get(i) == Some(&true) {
             return Err(Unsupported("defined names that were skipped"));
+        }
+        if let Some(index) = self.name_sheets.get(i).copied().flatten() {
+            let target = self.sheets.get(index).ok_or(Unsupported("reference to a missing name sheet"))?;
+            if target != sheet {
+                return Ok(format!("{}!{name}", gridcraft_core::quote_sheet(target)));
+            }
         }
         Ok(name.clone())
     }
@@ -386,14 +394,14 @@ impl Links {
         })
     }
 
-    fn extern_name(&self, ixti: u16, index: u32, mode: Mode) -> Result<String, Unsupported> {
+    fn extern_name(&self, ixti: u16, index: u32, mode: Mode, sheet: &str) -> Result<String, Unsupported> {
         let x = self.xti.get(usize::from(ixti)).ok_or(Unsupported("reference to a missing name link"))?;
         let book = usize::try_from(x.book).ok().and_then(|b| self.books.get(b)).ok_or(Unsupported("reference to a missing workbook link"))?;
         let i = usize::try_from(index).ok().and_then(|i| i.checked_sub(1)).ok_or(Unsupported("invalid name index"))?;
         // Without ExternName records, the self SupBook's PtgNameX index names a Lbl,
         // just like PtgName; populated ExternName tables retain their own indexing.
         if book.internal && book.names.is_empty() {
-            return self.defined_name(i, mode, "reference to a missing name");
+            return self.defined_name(i, mode, sheet, "reference to a missing name");
         }
         if let Some(ext) = &book.external {
             // A name of a linked workbook: `[1]!Rate`, or `[1]Totals!Limit` when sheet-level.
@@ -471,16 +479,17 @@ pub(super) fn decode_cell(
     mode: Mode,
     links: &Links,
     biff5: Option<&Biff5>,
-    commands: bool,
+    site: Site<'_>,
 ) -> Result<Expr, Unsupported> {
     let grid = if biff5.is_some() { Grid::Biff5 } else { Grid::Biff8 };
-    decode_in(rgce, rgcb, base, mode, links, grid, Site { external: true, commands, ..Site::default() }, biff5)
+    decode_in(rgce, rgcb, base, mode, links, grid, Site { external: true, ..site }, biff5)
 }
 
 /// [`decode_cell`] for a defined name's formula (`Mode::XlsName` at A1): references into the
 /// other workbooks read decode to `[n]Sheet`, as in cells.
-pub(super) fn decode_name(rgce: &[u8], rgcb: &[u8], links: &Links, biff5: Option<&Biff5>) -> Result<Expr, Unsupported> {
-    decode_cell(rgce, rgcb, CellRef::new(0, 0), Mode::XlsName, links, biff5, false)
+pub(super) fn decode_name(rgce: &[u8], rgcb: &[u8], links: &Links, biff5: Option<&Biff5>, scope: Option<usize>) -> Result<Expr, Unsupported> {
+    let sheet = scope.and_then(|i| links.sheets.get(i)).map(String::as_str).unwrap_or_default();
+    decode_cell(rgce, rgcb, CellRef::new(0, 0), Mode::XlsName, links, biff5, Site { sheet, ..Site::default() })
 }
 
 /// Whether a defined name's formula that [`decode_name`] reads refers to another workbook: a 3-D
@@ -798,7 +807,7 @@ fn decode_in(
                     t.u32()?
                 };
                 let i = usize::try_from(index).ok().and_then(|i| i.checked_sub(1)).ok_or(Unsupported("reference to a missing defined name"))?;
-                push(&mut stack, kids, Expr::Name(links.defined_name(i, mode, "reference to a missing defined name")?))?;
+                push(&mut stack, kids, Expr::Name(links.defined_name(i, mode, site.sheet, "reference to a missing defined name")?))?;
             }
             0x24 | 0x2C => {
                 let (r, c) = grid.loc(&mut t)?;
@@ -863,7 +872,7 @@ fn decode_in(
             0x39 => {
                 let ixti = t.u16()?;
                 let i = t.u32()?;
-                push(&mut stack, kids, Expr::Name(links.extern_name(ixti, i, mode)?))?;
+                push(&mut stack, kids, Expr::Name(links.extern_name(ixti, i, mode, site.sheet)?))?;
             }
             0x3A => {
                 let ixti = t.u16()?;
@@ -1016,6 +1025,7 @@ mod tests {
         Links {
             sheets: vec!["Sheet1".into(), "My Data".into()],
             names: vec!["Rate".into()],
+            name_sheets: vec![None],
             skipped: vec![false],
             books: vec![
                 SupBook { internal: true, ..SupBook::default() },
@@ -1117,10 +1127,30 @@ mod tests {
         // beyond their end that would otherwise be a valid Lbl index.
         l.names = vec!["First".into(), "Second".into()];
         l.books[0].names = vec!["ExternName".into()];
-        assert_eq!(l.extern_name(0, 1, Mode::Cell), Ok("ExternName".into()));
-        assert_eq!(l.extern_name(0, 2, Mode::Cell), Err(Unsupported("reference to a missing name")));
+        assert_eq!(l.extern_name(0, 1, Mode::Cell, ""), Ok("ExternName".into()));
+        assert_eq!(l.extern_name(0, 2, Mode::Cell, ""), Err(Unsupported("reference to a missing name")));
         l.books[0].names.clear();
         assert!(decode_xlsb(&name_x, &[], CellRef::new(0, 0), Mode::Cell, &l).is_err());
+    }
+
+    #[test]
+    fn local_name_tokens_use_scope_and_renamed_text() {
+        let mut l = links();
+        l.names[0] = "_On2".into();
+        l.name_sheets = vec![Some(1)];
+        l.sheets[1] = "It's Defs".into();
+        for tokens in [&[0x23, 1, 0, 0, 0][..], &[0x43, 1, 0, 0, 0], &[0x63, 1, 0, 0, 0], &[0x59, 0, 0, 1, 0, 0, 0]] {
+            for grid in [Grid::Biff8, Grid::Biff12] {
+                for mode in [Mode::Cell, Mode::Shared, Mode::Name, Mode::XlsName] {
+                    for (sheet, expected) in [("", "'It''s Defs'!_On2"), ("Sheet1", "'It''s Defs'!_On2"), ("It's Defs", "_On2")] {
+                        let expr = decode_in(tokens, &[], CellRef::new(0, 0), mode, &l, grid, Site { sheet, ..Site::default() }, None).unwrap();
+                        let text = gridcraft_formula::print(&expr);
+                        assert_eq!(text, expected);
+                        assert!(gridcraft_formula::parse(&text).is_ok());
+                    }
+                }
+            }
+        }
     }
 
     #[test]

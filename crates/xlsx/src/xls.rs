@@ -68,7 +68,9 @@ use crate::cfb::{self, Compound};
 use crate::tables::{col_width_to_px, pt_to_px};
 use crate::xls_crypto;
 use crate::{FunctionInfo, IoError, ReadReport};
-use formula::{Biff5, Extern, ExternKind, Links, Mode, SupBook, Unsupported, Xti, cell_error, decode, decode_cell, decode_name, external_sheet_text};
+use formula::{
+    Biff5, Extern, ExternKind, Links, Mode, Site, SupBook, Unsupported, Xti, cell_error, decode, decode_cell, decode_name, external_sheet_text,
+};
 use records::{Cursor, Record, Records};
 
 const MAX_CELLS: usize = 4_000_000;
@@ -802,7 +804,7 @@ fn globals(stream: &[u8], decrypted: bool, budget: &mut Budget, report: &mut Rea
 
 /// Which names `defined_names` skips (unnameable, or a formula that can't be decoded).
 fn skipped_names(names: &[Lbl], links: &Links, biff5: Option<&Biff5>) -> Vec<bool> {
-    names.iter().map(|l| l.skip || (!l.rgce.is_empty() && decode_name(&l.rgce, &l.rgcb, links, biff5).is_err())).collect()
+    names.iter().map(|l| l.skip || (!l.rgce.is_empty() && decode_name(&l.rgce, &l.rgcb, links, biff5, l.scope).is_err())).collect()
 }
 
 /// Built-in defined names ([MS-XLS] 2.4.150, Lbl.Name).
@@ -1026,6 +1028,7 @@ fn rename_invalid_names(g: &mut Globals, report: &mut ReadReport) {
         report.warn("Some defined names aren't valid in .xlsx workbooks and were renamed (spaces and other characters became underscores).");
     }
     g.links.names = g.names.iter().map(|l| l.name.clone()).collect();
+    g.links.name_sheets = g.names.iter().map(|l| l.scope).collect();
 }
 
 fn shared_strings(c: &mut Cursor<'_, '_>, budget: &mut Budget) -> Result<Vec<Arc<str>>, IoError> {
@@ -1261,7 +1264,15 @@ impl SheetState<'_> {
 
     /// Decodes a formula and attaches it to the cell at `pos`, or records why it can't be.
     fn attach(&mut self, pos: CellRef, p: &Parsed, mode: Mode, array: Option<RangeRef>) {
-        match decode_cell(&p.rgce, &p.rgcb, pos, mode, &self.g.links, self.g.biff5.as_ref(), self.macro_sheet) {
+        match decode_cell(
+            &p.rgce,
+            &p.rgcb,
+            pos,
+            mode,
+            &self.g.links,
+            self.g.biff5.as_ref(),
+            Site { sheet: &self.sheet.name, commands: self.macro_sheet, ..Site::default() },
+        ) {
             Ok(e) => {
                 // References into other workbooks keep the `.xlsx` text (`[1]Data!B2`) and their
                 // saved value, as the .xlsx reader keeps them, even where that text doesn't parse.
@@ -2081,7 +2092,7 @@ fn filter_database(g: &Globals, sheet: usize) -> Option<RangeRef> {
 fn defined_names(names: &[Lbl], links: &Links, biff5: Option<&Biff5>, model_index: &[Option<usize>], wb: &mut Workbook, report: &mut ReadReport) {
     // References into other workbooks keep the `.xlsx` text (`[1]Data!$B$2`), as cells do.
     add_defined_names(names, model_index, wb, report, |l| {
-        let text = decode_name(&l.rgce, &l.rgcb, links, biff5).map(|e| external_sheet_text(&gridcraft_formula::print(&e)).0)?;
+        let text = decode_name(&l.rgce, &l.rgcb, links, biff5, l.scope).map(|e| external_sheet_text(&gridcraft_formula::print(&e)).0)?;
         // Only print areas and titles need to know (see `add_defined_names`).
         let external = matches!(l.builtin, Some(6 | 7)) && formula::name_refers_to_other_workbook(&l.rgce, &l.rgcb, links, biff5);
         Ok((text, external))
