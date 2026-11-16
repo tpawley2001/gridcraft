@@ -54,6 +54,18 @@ pub enum Item {
     /// ([x, y, w, h], picture-relative like `Image::rect`). `None` = no clip (the whole picture).
     /// `Some(vec![])` = everything is clipped away.
     Clip(Option<Vec<[f32; 4]>>),
+    /// Clip paths for every drawing item after it, until the next `ClipPath`, applied on top of
+    /// the rectangle region of `Clip`: a point is drawn only if it is inside the `Clip` region and
+    /// inside every shape in the list. Empty list = no path clip. (Stub: not emitted yet.)
+    ClipPath(Vec<ClipShape>),
+}
+
+/// One clip shape: the interior of `subpaths` (picture-relative points, curves flattened, each
+/// subpath implicitly closed) under the fill rule `even_odd` (false = nonzero winding).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClipShape {
+    pub subpaths: Vec<Vec<[f32; 2]>>,
+    pub even_odd: bool,
 }
 
 /// Most records interpreted; the rest of a longer picture is not drawn.

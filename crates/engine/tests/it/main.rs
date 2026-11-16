@@ -128,6 +128,7 @@ mod emf_render;
 mod emf_text;
 mod hf_picture_print;
 mod metafile_clip;
+mod metafile_clip_path;
 mod metafile_raster;
 mod metafile_raster_clip;
 mod print_dialog_sheets;

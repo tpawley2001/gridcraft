@@ -52,7 +52,7 @@ pub fn rasterize(d: &Drawing, width: u32, height: u32) -> Option<Vec<u8>> {
                 budget = budget.saturating_sub(1);
                 canvas.image([rect[0] * sx, rect[1] * sy, rect[2] * sx, rect[3] * sy], rgba, *size);
             }
-            Item::Text { .. } => {}
+            Item::Text { .. } | Item::ClipPath(_) => {}
             Item::Clip(None) => canvas.clip = None,
             Item::Clip(Some(rects)) => {
                 if rects.len() > budget {
