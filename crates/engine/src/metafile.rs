@@ -14,11 +14,16 @@
 //! raster operations other than plain copies are not drawn. Every other record is
 //! skipped by its size; a malformed record is skipped, and a malformed record size ends the
 //! picture (what was drawn so far is kept).
+//!
+//! Windows Metafiles ([MS-WMF]) play through the same interpreter (see [`wmf`]): their logical
+//! coordinates map through the window alone, since the picture is stretched to its frame.
 
 use std::collections::HashMap;
 
 mod text;
 use text::{LogFont, TextState};
+mod wmf;
+pub use wmf::{is_wmf, parse_wmf};
 
 /// A parsed metafile: what to draw, in order.
 #[derive(Debug, Clone, Default)]
@@ -164,6 +169,8 @@ enum Obj {
     Pen(Option<Pen>),
     Brush(Option<[u8; 3]>),
     Font(LogFont),
+    /// A WMF palette or region: it holds an object-table slot but selecting it draws nothing.
+    Other,
 }
 
 /// The device context state that `SAVEDC` saves.
@@ -351,6 +358,24 @@ impl Interp {
         }
     }
 
+    fn save_dc(&mut self) {
+        if self.saved.len() < MAX_SAVED {
+            self.saved.push(self.dc.clone());
+        }
+    }
+    /// RESTOREDC: a negative `rel` counts back from the last save (-1 = the last one), a positive
+    /// one is an absolute save number.
+    fn restore_dc(&mut self, rel: i64) -> Option<()> {
+        let len = self.saved.len() as i64;
+        let idx = if rel < 0 { len + rel } else { rel - 1 };
+        if idx >= 0 && idx < len {
+            let idx = idx as usize;
+            self.dc = self.saved.get(idx)?.clone();
+            self.saved.truncate(idx);
+        }
+        Some(())
+    }
+
     fn take_path(&mut self) -> Option<PathBuf> {
         self.building = false;
         self.path.take()
@@ -426,21 +451,8 @@ impl Interp {
             17 => self.dc.map_mode = u32_at(r, 8)?,
             19 => self.dc.even_odd = u32_at(r, 8)? != 2,
             27 => self.move_to(point_at(r, 8)?),
-            33 => {
-                if self.saved.len() < MAX_SAVED {
-                    self.saved.push(self.dc.clone());
-                }
-            }
-            34 => {
-                let rel = i64::from(i32_at(r, 8)?);
-                let len = self.saved.len() as i64;
-                let idx = if rel < 0 { len + rel } else { rel - 1 };
-                if idx >= 0 && idx < len {
-                    let idx = idx as usize;
-                    self.dc = self.saved.get(idx)?.clone();
-                    self.saved.truncate(idx);
-                }
-            }
+            33 => self.save_dc(),
+            34 => self.restore_dc(i64::from(i32_at(r, 8)?))?,
             35 => self.dc.world = xform_at(r, 8)?,
             36 => {
                 let x = xform_at(r, 8)?;
@@ -604,7 +616,7 @@ impl Interp {
             Some(Obj::Pen(p)) => self.dc.pen = *p,
             Some(Obj::Brush(b)) => self.dc.brush = *b,
             Some(Obj::Font(f)) => self.dc.text.font = f.clone(),
-            None => {}
+            Some(Obj::Other) | None => {}
         }
     }
 
@@ -828,13 +840,3 @@ fn flip(rgba: Vec<u8>, w: u32, h: u32, fx: bool, fy: bool) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests;
-
-/// Parses a Windows Metafile ([MS-WMF]) into a picture-relative `Drawing`. Stub: to be implemented.
-pub fn parse_wmf(_data: &[u8]) -> Option<Drawing> {
-    None
-}
-
-/// True when `data` starts like a WMF (placeable key or META_HEADER). Stub: to be implemented.
-pub fn is_wmf(_data: &[u8]) -> bool {
-    false
-}

@@ -1791,3 +1791,86 @@ fn emf_object_preview_prints_through_the_metafile_renderer() {
     let (pdf, _) = pdf_of(&mut s, json!({}));
     assert!(contains(&pdf, "(Preview) Tj"), "the object's EMF preview draws its text");
 }
+
+#[test]
+fn wmf_pictures_print_through_the_metafile_renderer() {
+    // A placeable WMF (bounding box 0, 0 - 1000, 500) whose only shape is a red rectangle with
+    // a null pen over the left half: it prints as a red fill, not as a blank box.
+    fn rec(func: u16, params: &[u8]) -> Vec<u8> {
+        [&(((6 + params.len()) / 2) as u32).to_le_bytes()[..], &func.to_le_bytes(), params].concat()
+    }
+    let words = |v: &[i16]| -> Vec<u8> { v.iter().flat_map(|x| x.to_le_bytes()).collect() };
+    let mut wmf = 0x9AC6_CDD7u32.to_le_bytes().to_vec();
+    wmf.extend(words(&[0, 0, 0, 1000, 500, 1440, 0, 0, 0]));
+    wmf.extend(words(&[1, 9, 0x0300, 0, 0, 2, 0, 0, 0]));
+    for r in [
+        rec(0x02FC, &[0, 0, 255, 0, 0, 0, 0, 0]),
+        rec(0x012D, &[0, 0]),
+        rec(0x02FA, &words(&[5, 0, 0, 0, 0])),
+        rec(0x012D, &[1, 0]),
+        rec(0x041B, &words(&[500, 500, 0, 0])),
+        rec(0, &[]),
+    ] {
+        wmf.extend(r);
+    }
+    assert!(crate::metafile::is_wmf(&wmf));
+    let mut s = s();
+    let d = s.doc_mut().unwrap();
+    let wb = std::sync::Arc::make_mut(&mut d.wb);
+    let id = wb.next_object_id();
+    wb.sheet_mut(0).unwrap().images.push(Image {
+        camera: None,
+        locks: None,
+        hidden: false,
+        no_print: false,
+        hyperlink: None,
+        name: None,
+        id,
+        anchor: Anchor { cell: CellRef::new(2, 2), dx: 0.0, dy: 0.0, width: 80.0, height: 40.0, mode: gridcraft_model::AnchorMode::MoveAndSize },
+        data: wmf.into(),
+        mime: "image/x-wmf".into(),
+        alt: String::new(),
+        blip_ext: Vec::new(),
+        border: None,
+        link: None,
+    });
+    let (pdf, _) = pdf_of(&mut s, json!({}));
+    let text = String::from_utf8_lossy(&pdf);
+    let red: Vec<PdfPaint> = pdf_paints(&text).into_iter().filter(|p| p.fills() && p.fill == Some([1.0, 0.0, 0.0])).collect();
+    assert_eq!(red.len(), 1, "one red fill");
+    let nums: Vec<f32> = red[0].path.split(' ').filter_map(|t| t.parse().ok()).collect();
+    let xs: Vec<f32> = nums.iter().step_by(2).copied().collect();
+    let width = xs.iter().copied().fold(f32::MIN, f32::max) - xs.iter().copied().fold(f32::MAX, f32::min);
+    assert!((width - 40.0 * 0.75).abs() < 1.0, "the left half of an 80-pixel-wide picture: {width} pt ({})", red[0].path);
+}
+
+#[test]
+fn wmf_object_preview_prints_its_text() {
+    fn rec(func: u16, params: &[u8]) -> Vec<u8> {
+        [&(((6 + params.len()) / 2) as u32).to_le_bytes()[..], &func.to_le_bytes(), params].concat()
+    }
+    let words = |v: &[i16]| -> Vec<u8> { v.iter().flat_map(|x| x.to_le_bytes()).collect() };
+    let mut wmf = words(&[1, 9, 0x0300, 0, 0, 0, 0, 0, 0]);
+    for r in [
+        rec(0x020B, &words(&[0, 0])),
+        rec(0x020C, &words(&[500, 1000])),
+        rec(0x0102, &words(&[1])),
+        rec(0x012E, &words(&[24])),
+        rec(0x0521, &[&words(&[7])[..], b"Preview\0", &words(&[250, 100])].concat()),
+        rec(0, &[]),
+    ] {
+        wmf.extend(r);
+    }
+    let mut s = s();
+    let d = s.doc_mut().unwrap();
+    let wb = std::sync::Arc::make_mut(&mut d.wb);
+    wb.sheet_mut(0).unwrap().embedded_objects.push(gridcraft_model::EmbeddedObject {
+        anchor: Anchor { cell: CellRef::new(2, 2), dx: 0.0, dy: 0.0, width: 80.0, height: 40.0, mode: gridcraft_model::AnchorMode::MoveAndSize },
+        print: true,
+        kind: gridcraft_model::EmbeddedObjectKind::Ole,
+        prog_id: "Word.Document.12".into(),
+        preview: Some(gridcraft_model::ObjectPreview { data: std::sync::Arc::new(wmf), mime: "image/x-wmf".into() }),
+    });
+    let (pdf, _) = pdf_of(&mut s, json!({}));
+    assert!(contains(&pdf, "(Preview) Tj"), "the object's WMF preview draws its text");
+}

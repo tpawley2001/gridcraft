@@ -20,8 +20,8 @@ const TA_RIGHT: u32 = 2;
 const TA_CENTER: u32 = 6;
 const TA_BOTTOM: u32 = 8;
 const TA_BASELINE: u32 = 24;
-const ETO_OPAQUE: u32 = 0x02;
-const ETO_GLYPH_INDEX: u32 = 0x10;
+pub(super) const ETO_OPAQUE: u32 = 0x02;
+pub(super) const ETO_GLYPH_INDEX: u32 = 0x10;
 const ETO_PDY: u32 = 0x2000;
 
 /// The parts of a LOGFONT that print uses.
@@ -34,15 +34,25 @@ pub(super) struct LogFont {
     bold: bool,
     italic: bool,
     face: String,
+    /// LOGFONT CharSet (0 ANSI, 1 DEFAULT, 2 SYMBOL, ...).
+    charset: u8,
 }
 
 impl Default for LogFont {
     fn default() -> Self {
-        LogFont { height: -(DEFAULT_EM as i32), escapement: 0, bold: false, italic: false, face: "Arial".to_string() }
+        LogFont { height: -(DEFAULT_EM as i32), escapement: 0, bold: false, italic: false, face: "Arial".to_string(), charset: 0 }
     }
 }
 
 impl LogFont {
+    pub(super) fn new(height: i32, escapement: i32, bold: bool, italic: bool, face: String, charset: u8) -> Self {
+        let face = face.trim().to_string();
+        let face = if face.is_empty() { "Arial".to_string() } else { face };
+        LogFont { height, escapement, bold, italic, face, charset }
+    }
+    pub(super) fn charset(&self) -> u8 {
+        self.charset
+    }
     /// The em height in logical units.
     fn em(&self) -> f64 {
         match self.height {
@@ -60,11 +70,11 @@ impl LogFont {
 #[derive(Debug, Clone)]
 pub(super) struct TextState {
     pub(super) font: LogFont,
-    color: [u8; 3],
-    align: u32,
+    pub(super) color: [u8; 3],
+    pub(super) align: u32,
     /// Background mode OPAQUE (fills the text cell) rather than TRANSPARENT.
-    opaque: bool,
-    bk_color: [u8; 3],
+    pub(super) opaque: bool,
+    pub(super) bk_color: [u8; 3],
 }
 
 impl Default for TextState {
@@ -74,7 +84,7 @@ impl Default for TextState {
 }
 
 /// Decodes Windows-1252 bytes.
-fn windows_1252(bytes: &[u8]) -> String {
+pub(super) fn windows_1252(bytes: &[u8]) -> String {
     const HIGH: [char; 32] = [
         '\u{20AC}', '\u{FFFD}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}', '\u{02C6}', '\u{2030}', '\u{0160}',
         '\u{2039}', '\u{0152}', '\u{FFFD}', '\u{017D}', '\u{FFFD}', '\u{FFFD}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}',
@@ -106,7 +116,7 @@ impl Interp {
                 let units: Vec<u16> = (0..32).map_while(|i| u16_at(r, 40 + 2 * i)).take_while(|u| *u != 0).collect();
                 let face = String::from_utf16_lossy(&units).trim().to_string();
                 let face = if face.is_empty() { "Arial".to_string() } else { face };
-                self.objects.insert(ih, Obj::Font(LogFont { height, escapement, bold: weight >= 600, italic, face }));
+                self.objects.insert(ih, Obj::Font(LogFont { height, escapement, bold: weight >= 600, italic, face, charset: 0 }));
             }
             83 | 84 => self.text_out(ty == 84, r)?,
             _ => {}
@@ -134,22 +144,38 @@ impl Interp {
         } else {
             windows_1252(raw)
         };
-        if options & ETO_OPAQUE != 0 {
-            let rect = [i32_at(r, 56)?, i32_at(r, 60)?, i32_at(r, 64)?, i32_at(r, 68)?].map(f64::from);
-            if rect[2] != rect[0] && rect[3] != rect[1] {
-                let ring = self.map(&[[rect[0], rect[1]], [rect[2], rect[1]], [rect[2], rect[3]], [rect[0], rect[3]]]);
-                self.emit(vec![ring], true, Some(self.dc.text.bk_color), None);
-            }
-        }
-        let text: String = decoded.chars().filter(|c| u32::from(*c) >= 0x20 && *c != '\u{7F}').collect();
-        let font = self.dc.text.font.clone();
-        let em = font.em();
-        // The run's advance in logical units: the per-character advances when present (x and y
-        // pairs under ETO_PDY), else the mapped print font's width.
+        let opaque_rect =
+            if options & ETO_OPAQUE != 0 { Some([i32_at(r, 56)?, i32_at(r, 60)?, i32_at(r, 64)?, i32_at(r, 68)?].map(f64::from)) } else { None };
+        // The per-character advances when present (x and y pairs under ETO_PDY).
         let per = if options & ETO_PDY != 0 { 2 } else { 1 };
         let advances = (off_dx != 0)
             .then(|| (0..n).map(|i| i32_at(r, off_dx.checked_add(i.checked_mul(4 * per)?)?).map(f64::from)).sum::<Option<f64>>())
             .flatten();
+        self.draw_run(reference, &decoded, options, opaque_rect, advances)
+    }
+
+    /// Draws a decoded run at the logical `reference` point (EMF and WMF text records):
+    /// `opaque_rect` = the ETO_OPAQUE rectangle (left, top, right, bottom), `advances` = the
+    /// run's advance in logical units when the record gives per-character advances.
+    pub(super) fn draw_run(
+        &mut self,
+        reference: [f64; 2],
+        decoded: &str,
+        options: u32,
+        opaque_rect: Option<[f64; 4]>,
+        advances: Option<f64>,
+    ) -> Option<()> {
+        if let Some(rect) = opaque_rect
+            && rect[2] != rect[0]
+            && rect[3] != rect[1]
+        {
+            let ring = self.map(&[[rect[0], rect[1]], [rect[2], rect[1]], [rect[2], rect[3]], [rect[0], rect[3]]]);
+            self.emit(vec![ring], true, Some(self.dc.text.bk_color), None);
+        }
+        let text: String = decoded.chars().filter(|c| u32::from(*c) >= 0x20 && *c != '\u{7F}').collect();
+        let font = self.dc.text.font.clone();
+        let em = font.em();
+        // The run's advance in logical units, else the mapped print font's width.
         let width = advances.unwrap_or_else(|| f64::from(gridcraft_pdf::text_width(font.pdf_font(), em as f32, &text)));
         let align = self.dc.text.align;
         let update_cp = align & TA_UPDATECP != 0;

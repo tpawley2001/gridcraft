@@ -75,6 +75,11 @@ fn decode_image(data: &[u8], max_w: u32, max_h: u32) -> Option<(Vec<u8>, u32, u3
     Some((rgba.into_raw(), pw, ph))
 }
 
+/// Parses an EMF or WMF picture.
+fn parse_metafile(data: &[u8]) -> Option<crate::metafile::Drawing> {
+    if crate::metafile::is_wmf(data) { crate::metafile::parse_wmf(data) } else { crate::metafile::parse_emf(data) }
+}
+
 /// Draws a parsed EMF picture into the frame `(x, y, w, h)`, in record order (text over the
 /// shapes before it). Its bitmaps count towards
 /// `image_bytes` and are left out past [`super::MAX_EMBEDDED_IMAGE_BYTES`].
@@ -152,8 +157,8 @@ pub(super) fn draw_objects(pg: &mut Page, wb: &Workbook, si: usize, sh: &Sheet, 
             continue;
         }
         let (x, y, w, h) = place(&im.anchor, r);
-        if im.data.get(40..44) == Some(b" EMF") {
-            let drawing = pics.metafiles.entry((si, imi)).or_insert_with(|| crate::metafile::parse_emf(&im.data));
+        if im.data.get(40..44) == Some(b" EMF") || crate::metafile::is_wmf(&im.data) {
+            let drawing = pics.metafiles.entry((si, imi)).or_insert_with(|| parse_metafile(&im.data));
             if let Some(d) = drawing.as_ref() {
                 draw_metafile(pg, d, (x, y, w, h), &mut pics.image_bytes);
             }
@@ -186,8 +191,8 @@ pub(super) fn draw_objects(pg: &mut Page, wb: &Workbook, si: usize, sh: &Sheet, 
             continue;
         }
         let (x, y, w, h) = place(&o.anchor, r);
-        if preview.data.get(40..44) == Some(b" EMF") {
-            let drawing = pics.preview_metafiles.entry((si, oi)).or_insert_with(|| crate::metafile::parse_emf(&preview.data));
+        if preview.data.get(40..44) == Some(b" EMF") || crate::metafile::is_wmf(&preview.data) {
+            let drawing = pics.preview_metafiles.entry((si, oi)).or_insert_with(|| parse_metafile(&preview.data));
             if let Some(d) = drawing.as_ref() {
                 draw_metafile(pg, d, (x, y, w, h), &mut pics.image_bytes);
             }
