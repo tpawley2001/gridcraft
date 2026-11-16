@@ -12,13 +12,15 @@
 //! heights and text orientation follow the EMF rules unchanged.
 //!
 //! Objects take the lowest free slot of the object table ([MS-WMF] §3.1.4.1). Rectangle clipping
-//! is applied; clip paths and ROP2 modes are not drawn; every record not listed is skipped by its size; a record size below 3
-//! words or past the end ends the picture (what was drawn so far is kept).
+//! is applied; bitmaps drawn with source raster operations (the SRCAND/SRCPAINT mask idioms) are
+//! combined into one image with transparency like EMF's; clip paths and ROP2 modes are not drawn;
+//! every record not listed is skipped by its size; a record size below 3 words or past the end
+//! ends the picture (what was drawn so far is kept).
 
 use std::collections::BTreeSet;
 
 use super::text::{ETO_GLYPH_INDEX, ETO_OPAQUE, decode_ansi, windows_1252};
-use super::{Dib, Drawing, Interp, LogFont, MAX_POINTS, MAX_RECORDS, Obj, Pen, colorref, copies_source, ellipse, i16_at, points_at, u16_at, u32_at};
+use super::{Dib, Drawing, Interp, LogFont, MAX_POINTS, MAX_RECORDS, Obj, Pen, colorref, ellipse, i16_at, points_at, u16_at, u32_at};
 
 /// The placeable header's key, and its length (the META_HEADER follows it).
 const PLACEABLE_KEY: u32 = 0x9AC6_CDD7;
@@ -64,7 +66,7 @@ pub fn parse_wmf(data: &[u8]) -> Option<Drawing> {
         }
         w.record(func, rec);
     }
-    Some(Drawing { items: w.it.items })
+    Some(Drawing { items: w.it.finish() })
 }
 
 /// The records from `at` up to META_EOF, a malformed record size or the end of `data`, at most
@@ -386,9 +388,6 @@ impl Wmf {
             it.emit(vec![rect], true, fill, None);
             return Some(());
         };
-        if !copies_source(b.rop) {
-            return None;
-        }
         let info = dib_info_len(r.get(at..)?)?;
         let bits = at.checked_add(info)?;
         let cb_bits = r.len().checked_sub(bits)?;
@@ -399,7 +398,7 @@ impl Wmf {
             cb_bits: u32::try_from(cb_bits).ok()?,
             usage: u32::from(b.usage),
         };
-        it.bitmap(r, &dib, b.src, b.dest, b.size)
+        it.bitmap(r, &dib, b.src, b.dest, b.size, b.rop)
     }
 
     /// A text run, decoded by the selected font's CharSet ([`decode_ansi`]).

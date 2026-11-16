@@ -137,7 +137,7 @@ impl Interp {
     pub(super) fn emit_clip(&mut self) {
         if self.dc.clip != self.emitted_clip {
             self.emitted_clip.clone_from(&self.dc.clip);
-            self.items.push(super::Item::Clip(self.dc.clip.clone()));
+            self.push_item(super::Item::Clip(self.dc.clip.clone()));
         }
     }
 

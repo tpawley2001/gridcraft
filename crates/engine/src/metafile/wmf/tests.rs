@@ -301,3 +301,35 @@ fn charsets_without_a_table_keep_ascii_only() {
     assert_eq!(text_in_charset(177, b"a\xE0b"), vec!["ab".to_string()]);
     assert_eq!(text_in_charset(222, b"\xA1\xA2ok"), vec!["ok".to_string()]);
 }
+
+/// META_STRETCHDIB of a 2 x 1 24-bpp DIB (RGB pixels `px`) over the whole window with `rop`.
+fn stretch_dib(rop: u32, px: [[u8; 3]; 2]) -> Vec<u8> {
+    let mut p = rop.to_le_bytes().to_vec();
+    p.extend(i16s(&[0, 1, 2, 0, 0, 500, 1000, 0, 0]));
+    p.extend([40u32.to_le_bytes(), 2u32.to_le_bytes(), 1u32.to_le_bytes()].concat());
+    p.extend(i16s(&[1, 24]));
+    p.extend([0u8; 24]);
+    p.extend([px[0][2], px[0][1], px[0][0], px[1][2], px[1][1], px[1][0], 0, 0]);
+    rec(0x0F43, &p)
+}
+
+#[test]
+fn stretchdib_mask_pair_is_one_image_with_transparency_drawn_before_later_shapes() {
+    let mut r = window();
+    r.push(stretch_dib(0x0088_00C6, [[0, 0, 0], [255, 255, 255]]));
+    r.push(stretch_dib(0x00EE_0086, [[0, 0, 255], [0, 0, 0]]));
+    r.extend(red());
+    r.push(rec(0x041B, &i16s(&[100, 100, 0, 0])));
+    let items = draw(r);
+    assert_eq!(items.len(), 2, "{items:?}");
+    let Some(Item::Image { rect, rgba, size }) = items.first() else { panic!("{items:?}") };
+    assert_eq!(*size, [2, 1]);
+    assert!(near(rect, &[0.0, 0.0, 1.0, 1.0]), "{rect:?}");
+    assert_eq!(&rgba[..4], &[0, 0, 255, 255], "blue inside the mask");
+    assert_eq!(rgba[7], 0, "transparent outside the mask");
+    assert!(matches!(items.get(1), Some(Item::Path { .. })), "the rectangle stays after the image");
+    // A raster operation without a per-channel rule (MERGECOPY uses the brush) is not drawn.
+    let mut r = window();
+    r.push(stretch_dib(0x00C0_00CA, [[0, 0, 0], [255, 255, 255]]));
+    assert!(draw(r).is_empty());
+}

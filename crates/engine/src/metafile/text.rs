@@ -270,7 +270,7 @@ impl Interp {
             return None;
         }
         self.emit_clip();
-        self.items.push(Item::Text {
+        self.push_item(Item::Text {
             origin,
             size,
             angle: angle as f32,
