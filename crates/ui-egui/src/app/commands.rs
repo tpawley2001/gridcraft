@@ -333,6 +333,10 @@ impl SheetApp {
                 words.remove(index);
                 Ok(json!(words))
             }
+            "options.generateGetPivotData" => {
+                self.ui.generate_getpivotdata = p.get("on").and_then(Json::as_bool).unwrap_or(!self.ui.generate_getpivotdata);
+                Ok(json!({"on": self.ui.generate_getpivotdata}))
+            }
             "options.highlightActiveRow" => {
                 self.ui.highlight_active_row = p.get("on").and_then(Json::as_bool).unwrap_or(!self.ui.highlight_active_row);
                 Ok(json!({"on": self.ui.highlight_active_row}))

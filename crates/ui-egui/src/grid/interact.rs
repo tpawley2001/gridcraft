@@ -452,6 +452,13 @@ fn handle_press(app: &mut SheetApp, input: &InteractionInput<'_>) {
     // While a reference box picks (Function Arguments, opened on the cell being edited), the
     // press selects for the box: the edit is neither pointed into nor committed.
     let ref_box_picks = app.dialog.as_ref().is_some_and(|d| d.ref_box_picks());
+    // Generate GetPivotData: a plain click on a PivotTable value cell points at it by formula.
+    let pivot_formula = app
+        .editor
+        .as_ref()
+        .filter(|ed| !ref_box_picks && ed.can_point() && !mods.shift && !mods.command && app.ui.generate_getpivotdata)
+        .map(|ed| ed.sheet)
+        .and_then(|formula_sheet| getpivotdata_text(app, wb, sh, c, formula_sheet));
     // Point mode while editing a formula: clicking inserts a reference.
     if let Some(ed) = app.editor.as_mut().filter(|_| !ref_box_picks)
         && ed.can_point()
@@ -468,6 +475,7 @@ fn handle_press(app: &mut SheetApp, input: &InteractionInput<'_>) {
             Some(n) => format!("{}!{text}", gridcraft_engine::formula::quote_sheet(&n)),
             None => text,
         };
+        let r = pivot_formula.unwrap_or(r);
         if mods.command && !mods.shift {
             ed.append_ref(&r);
         } else {
@@ -855,6 +863,16 @@ fn format_painter_apply(app: &mut SheetApp) {
     }
 }
 
+/// The GETPIVOTDATA formula for a click on `c` when it is a PivotTable value cell.
+fn getpivotdata_text(app: &mut SheetApp, wb: &Workbook, sh: &Sheet, c: CellRef, formula_sheet: usize) -> Option<String> {
+    if !sh.pivots.iter().any(|pt| pt.last_range.is_some_and(|r| r.contains(c))) {
+        return None;
+    }
+    let formula_sheet = wb.sheet(formula_sheet)?.name.clone();
+    let res = app.session.run("pivot.getPivotDataFormula", json!({"cell": c.a1(), "sheet": sh.name, "formulaSheet": formula_sheet})).ok()?;
+    res.get("formula").and_then(|f| f.as_str()).map(str::to_string)
+}
+
 /// Point mode on a header: inserts a whole-row or whole-column reference instead of selecting,
 /// and dragging on from there extends it.
 fn point_header(app: &mut SheetApp, wb: &Workbook, sh: &Sheet, range: RangeRef, extend: bool, add: bool) -> bool {
@@ -954,6 +972,10 @@ fn select_to_pointer(app: &mut SheetApp, geo: &Geo, sh: &Sheet, wb: &Workbook, p
     {
         if let Some(start) = ed.point_anchor.filter(|(sheet, _)| *sheet == wb.active_sheet()).map(|(_, cell)| cell).or(ed.point_cell) {
             let range = RangeRef::new(start, cell);
+            // Still on the clicked cell: its reference (or GETPIVOTDATA formula) stays.
+            if range.is_single() && ed.point_cell == Some(cell) && ed.point_at_caret() {
+                return;
+            }
             let text = if range.is_single() { range.start.a1() } else { range.a1() };
             let text = if ed.sheet != wb.active_sheet() { format!("{}!{text}", gridcraft_engine::formula::quote_sheet(&sh.name)) } else { text };
             ed.insert_ref(&text);
