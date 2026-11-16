@@ -159,6 +159,7 @@ mod xls_biff5_polygon_tests;
 mod xls_biff5_style_tests;
 mod xls_biff5_tests;
 mod xls_cell_address_names_tests;
+mod xls_cell_style_link_tests;
 mod xls_cf12_tests;
 mod xls_chart_pie_angle_tests;
 mod xls_chart_tests;
