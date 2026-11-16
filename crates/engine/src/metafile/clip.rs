@@ -148,7 +148,7 @@ impl Interp {
         }
         if self.dc.clip_paths != self.emitted_clip_paths {
             self.emitted_clip_paths.clone_from(&self.dc.clip_paths);
-            self.items.push(super::Item::ClipPath(self.dc.clip_paths.clone()));
+            self.push_item(super::Item::ClipPath(self.dc.clip_paths.clone()));
         }
     }
 
