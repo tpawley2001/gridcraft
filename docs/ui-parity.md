@@ -1,6 +1,6 @@
 # UI parity
 
-> **Last reviewed:** 2026-10-10 · **Last updated:** 2026-11-15 · **Change:** minor (G0426: elbow connectors (`bentConnector2/3/4`) draw and print as open strokes, including elbows outside the shape box. Earlier: G0407: Greek and Cyrillic overflow uses the stand-in lowercase `o` advance with Latin font scaling for pagination; CJK widths and PDF drawing are unchanged. Earlier: G0397: printing an `.xlsx` sheet whose `defaultRowHeight` is not custom keeps a saved default shorter than the Normal font itself (Arial 10 saved 9.6 pt) for its automatic rows, as Excel does; other saved defaults still print at the Normal font's row (Calibri 11 saved 14.5 pt: 15 pt). Import, saving and `.xls` printing are unchanged. Earlier: G0341: Page Setup Fit To starts from the sheet's stored page counts and keeps them when switched off; earlier: G0300: imported snip-and-round rectangle, left-right ribbon and multidocument flowchart outlines; earlier: Go To Special Same selects a rule's ranges as areas, whole columns too, and works for conditional formats)
+> **Last reviewed:** 2026-10-10 · **Last updated:** 2026-11-16 · **Change:** minor (G0476: EMF and WMF text runs draw at their saved angle on screen, with the baseline origin and clipping preserved. Earlier: G0426: elbow connectors (`bentConnector2/3/4`) draw and print as open strokes, including elbows outside the shape box. Earlier: G0407: Greek and Cyrillic overflow uses the stand-in lowercase `o` advance with Latin font scaling for pagination; CJK widths and PDF drawing are unchanged. Earlier: G0397: printing an `.xlsx` sheet whose `defaultRowHeight` is not custom keeps a saved default shorter than the Normal font itself (Arial 10 saved 9.6 pt) for its automatic rows, as Excel does; other saved defaults still print at the Normal font's row (Calibri 11 saved 14.5 pt: 15 pt). Import, saving and `.xls` printing are unchanged. Earlier: G0341: Page Setup Fit To starts from the sheet's stored page counts and keeps them when switched off; earlier: G0300: imported snip-and-round rectangle, left-right ribbon and multidocument flowchart outlines; earlier: Go To Special Same selects a rule's ranges as areas, whole columns too, and works for conditional formats)
 
 Interaction, controls and feel, against Excel. Part of [target-app-parity.md](target-app-parity.md).
 **UI/UX fidelity: ~55% ready, 50–80 h** (estimated). Ribbon command coverage is measured
@@ -48,6 +48,9 @@ font's lowercase `o` advance and Latin font scaling. CJK widths and PDF drawing 
 Whole-workbook print and PDF omit sheets containing only nonvisual cell formatting (fonts,
 number formats, alignment or protection). Fills, borders, merges and explicit print ranges
 still print. An entirely nonprinting workbook retains the active-sheet preview fallback.
+
+EMF and WMF pictures draw text runs at their saved angles on screen, preserving their baseline
+origins and clip regions. Clip paths continue to clip text to their bounding boxes.
 
 ## Grid interaction
 
@@ -289,6 +292,7 @@ scrollbar bugs 2–4 · pixel/feel pass against observed Excel 7–12.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-16 | minor | G0476: EMF and WMF text runs draw at their saved angle on screen, with the baseline origin and clipping preserved. |
 | 2026-11-15 | minor | G0426: elbow connectors (`bentConnector2/3/4`) draw and print as open strokes, including elbows outside the shape box. |
 | 2026-11-15 | minor | G0407: Greek and Cyrillic overflow uses the stand-in lowercase `o` advance with Latin font scaling for pagination; CJK widths and PDF drawing are unchanged. |
 | 2026-11-14 | minor | G0397: printing an `.xlsx` sheet whose `defaultRowHeight` is not custom keeps a saved default shorter than the Normal font itself (Arial 10 saved 9.6 pt) for its automatic rows, as Excel does; other saved defaults still print at the Normal font's row (Calibri 11 saved 14.5 pt: 15 pt). Import, saving and `.xls` printing are unchanged. |

@@ -54,6 +54,8 @@ pub(crate) struct Picture {
 struct TextRun {
     origin: [f32; 2],
     size: f32,
+    /// Degrees, counter-clockwise (the font's escapement, as in [`metafile::Item::Text`]).
+    angle: f32,
     text: String,
     color: [u8; 3],
     /// The clip region current when the run was drawn (see [`metafile::Item::Clip`]): `None` =
@@ -187,7 +189,7 @@ fn decode_metafile(data: &[u8], side: u32) -> Option<Decoded> {
     Some(Decoded { image, complete: side >= MAX_TEXTURE_SIDE, texts: Arc::from(text_runs(drawing.items)) })
 }
 
-/// The unrotated, non-blank text runs of a drawing, each with the clip region current where it
+/// The non-blank text runs of a drawing, each with the clip region current where it
 /// was drawn. Clip paths (`Item::ClipPath`) narrow a run's region to their bounding boxes.
 fn text_runs(items: Vec<Item>) -> Vec<TextRun> {
     let mut region: Option<Vec<[f32; 4]>> = None;
@@ -204,8 +206,8 @@ fn text_runs(items: Vec<Item>) -> Vec<TextRun> {
                 shapes = shapes_bounds(&list);
                 clip = run_clip(region.as_deref(), shapes);
             }
-            Item::Text { origin, size, angle, text, color, .. } if angle == 0.0 && !text.trim().is_empty() => {
-                texts.push(TextRun { origin, size, text, color, clip: clip.clone() });
+            Item::Text { origin, size, angle, text, color, .. } if !text.trim().is_empty() => {
+                texts.push(TextRun { origin, size, angle, text, color, clip: clip.clone() });
             }
             _ => {}
         }
@@ -304,17 +306,37 @@ pub(crate) fn paint_texts(p: &egui::Painter, rect: egui::Rect, picture: &Picture
     }
 }
 
+/// Where a text run of a picture drawn in `rect` goes: the galley's top-left, the font size in
+/// pixels and egui's rotation in radians; `None` when the run can't be drawn.
+fn run_placement(rect: egui::Rect, run: &TextRun) -> Option<(egui::Pos2, f32, f32)> {
+    let size = run.size * rect.height();
+    if !size.is_finite() || !(1.0..=2000.0).contains(&size) || !run.origin.iter().all(|v| v.is_finite()) || !run.angle.is_finite() {
+        return None;
+    }
+    let [x, y] = run.origin;
+    let baseline = rect.min + egui::vec2(x * rect.width(), y * rect.height());
+    let theta = run.angle.to_radians();
+    let (sin, cos) = theta.sin_cos();
+    // Move from the baseline along the rotated em box's up direction on a y-down screen.
+    let pos = baseline + egui::vec2(-sin, -cos) * (size * 0.9);
+    if !pos.is_finite() {
+        return None;
+    }
+    Some((pos, size, -theta))
+}
+
 /// Draws one text run of a picture drawn in `rect`.
 fn paint_run(p: &egui::Painter, rect: egui::Rect, run: &TextRun) {
-    let size = run.size * rect.height();
-    if !size.is_finite() || !(1.0..=2000.0).contains(&size) || !run.origin.iter().all(|v| v.is_finite()) {
+    let Some((pos, size, rot)) = run_placement(rect, run) else {
         return;
-    }
-    let baseline = rect.min + egui::vec2(run.origin[0] * rect.width(), run.origin[1] * rect.height());
+    };
     let color = egui::Color32::from_rgb(run.color[0], run.color[1], run.color[2]);
     let galley = p.layout_no_wrap(run.text.clone(), egui::FontId::proportional(size), color);
-    // The em box sits about nine tenths of the em above the baseline.
-    p.galley(egui::pos2(baseline.x, baseline.y - size * 0.9), galley, color);
+    if rot == 0.0 {
+        p.galley(pos, galley, color);
+    } else {
+        p.add(egui::epaint::TextShape::new(pos, galley, color).with_angle(rot));
+    }
 }
 
 /// Returns the context-local shared cache of floating-picture textures.
@@ -337,6 +359,10 @@ pub(crate) fn texture(ctx: &egui::Context, doc: u64, image: &Image, rect: egui::
     let key = Key { doc, id: image.id, len: image.data.len() };
     cache(ctx).lock().unwrap_or_else(std::sync::PoisonError::into_inner).texture(ctx, key, &image.data, want)
 }
+
+#[cfg(test)]
+#[path = "floating_pictures/rotated_text_tests.rs"]
+mod rotated_text_tests;
 
 #[cfg(test)]
 mod tests {
