@@ -755,7 +755,7 @@ impl Interp {
             return None;
         }
         self.emit_clip();
-        self.items.push(Item::Image { rect, rgba, size: [cw, ch] });
+        self.push_item(Item::Image { rect, rgba, size: [cw, ch] });
         Some(())
     }
 }
@@ -987,6 +987,7 @@ fn decode_rle(bits: &[u8], w: usize, h: usize, palette: &[[u8; 3]], four_bit: bo
         }
     }
     Some(out)
+}
 
 /// Decodes an EMR_ALPHABLEND source DIB to top-down straight RGBA (pixels, width, height,
 /// stored bottom-up). A 32-bpp DIB (BI_RGB, or BI_BITFIELDS with the standard 8-8-8 masks) with
