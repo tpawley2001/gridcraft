@@ -1,6 +1,6 @@
 # Function parity: worksheet functions and formulas
 
-> **Last reviewed:** 2026-10-31 · **Last updated:** 2026-11-16 · **Change:** minor (IFS and SWITCH return 0 for an omitted result; COUNT counts an omitted IF branch; earlier: G0428: NOW, TODAY, the `&D`/`&T` print fields, Ctrl+; and date-typed years use the local clock, not UTC; earlier: G0422: one-cell known_y's with two-dimensional known_x's returns `#REF!` in TREND, GROWTH, LINEST and LOGEST; earlier: COUNTIF, SUMIF and the other criteria functions return a `#REF!` range argument as the result; odd roots of negative numbers; earlier: TREND, GROWTH, LINEST and LOGEST read a one-cell known_y's as one observation of many x variables; earlier: GCD and LCM reject negative fractional arguments before truncation; earlier: RTD, DATESTRING and NUMBERSTRING answer `#N/A` instead of `#NAME?`; earlier: MID, REPLACE, FIND and SEARCH count UTF-16 positions; earlier: TEXT rejects two elapsed-time codes in one section; earlier: G0306: PRICE, YIELD, DURATION, MDURATION and COUPDAYSNC count days to the next coupon like Excel) · **Target:** Microsoft Excel (Microsoft 365), Excel for Mac 16.113.4
+> **Last reviewed:** 2026-10-31 · **Last updated:** 2026-11-16 · **Change:** minor (G0475: Generate GetPivotData: clicking a PivotTable value cell while typing a formula inserts GETPIVOTDATA; earlier: G0428: NOW, TODAY, the `&D`/`&T` print fields, Ctrl+; and date-typed years use the local clock, not UTC; earlier: G0422: one-cell known_y's with two-dimensional known_x's returns `#REF!` in TREND, GROWTH, LINEST and LOGEST)
 
 Excel's worksheet functions, category by category, against GridCraft's function library. Part of
 [target-app-parity.md](target-app-parity.md); gaps feed [gaps.md](gaps.md).
@@ -71,7 +71,7 @@ FORECAST is Statistical.
 |---|---|---|---|
 | FORECAST.ETS family (4) | yes | 4–6 h | AAA exponential smoothing with seasonality detection; needed for Forecast Sheet too |
 | ODDFPRICE, ODDFYIELD, ODDLPRICE, ODDLYIELD | yes | 2–4 h | Odd first/last period bond maths |
-| Generate GetPivotData | yes | 1–2 h | GETPIVOTDATA works; clicking a PivotTable value while typing a formula doesn't insert it yet |
+| Generate GetPivotData | done | — | Clicking a PivotTable value cell while typing a formula inserts GETPIVOTDATA (`pivot.getPivotDataFormula`; File ▸ Options ▸ Formulas toggles it) |
 | IMAGE | yes | 3–5 h | Pictures in cells (see PR #105); fetching URLs needs a privacy decision |
 | CUBE* (7), WEBSERVICE, FILTERXML | partly | 4–8 h | FILTERXML can work offline; CUBE needs an OLAP/data-model source |
 | TRANSLATE, DETECTLANGUAGE, STOCKHISTORY, COPILOT, PY | no (cloud) | — | Microsoft cloud services; open equivalents only by owner decision |
@@ -161,6 +161,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-16 | minor | G0475: Generate GetPivotData done: in formula point mode a click on a PivotTable value, subtotal or grand total cell inserts `GETPIVOTDATA("<data field>",<report corner>,"<field>",<item>,...)` (`pivot.getPivotDataFormula`; option `options.generateGetPivotData`, on by default) (`pivot_generate_getpivotdata.rs`, `formula_point_getpivotdata.rs`). |
 | 2026-11-16 | minor | IFS and SWITCH return the number 0 for an omitted chosen result or default (`=IFS(TRUE,)&"x"` is `0x`), and COUNT counts the empty value of an omitted IF branch (`=COUNT(IF(TRUE,))` is 1), as measured in Excel; IF, CHOOSE, IFERROR, IFNA and LET still return an empty value (`switch_ifs_omitted_result_tests.rs`) |
 | 2026-11-15 | minor | G0428: NOW() and TODAY() (and the `&D`/`&T` header fields, "Today" conditional formats, Ctrl+; and the year for dates typed without one) read the computer's local wall clock with daylight saving, as Excel does, instead of UTC (`crates/calc/tests/local_clock.rs`). |
 | 2026-11-15 | minor | G0422: TREND, GROWTH, LINEST and LOGEST reject known_x's with more than one row and more than one column for a one-cell known_y's with `#REF!`, before checking size or x values; single-row and single-column x are unchanged. |

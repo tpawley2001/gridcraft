@@ -20,6 +20,7 @@ use crate::pivot_calc::CalcSet;
 
 mod charts;
 mod compute;
+mod gpd;
 mod items;
 mod output;
 
@@ -27,6 +28,7 @@ use charts::rebind_charts;
 pub use charts::{chart_link, chart_series, clear_output, links_to, parse_chart_link};
 use compute::compute_from;
 pub use compute::{NOT_A_VALUE_CELL, detail_cells, detail_records};
+pub use gpd::getpivotdata_formula;
 pub use items::{distinct_labels, func_caption, item_label};
 #[cfg(test)]
 use output::data_cols_exceed_sheet;

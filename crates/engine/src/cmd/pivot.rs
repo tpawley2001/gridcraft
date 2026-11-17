@@ -23,6 +23,7 @@ use crate::selection::current_region;
 mod charts;
 mod create;
 mod fields;
+mod gpd;
 mod layout;
 mod params;
 
@@ -80,6 +81,15 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         cmd!(query "pivot.fields", "PivotTable Fields", [], None, "{pivot?} → source fields (name, numeric, date, samples, areas) and the current layout", has_doc, fields),
         cmd!(query "pivot.fieldList", "Field List", ["PivotTable Analyze", "Show"], None, "{pivot?} (same as pivot.fields)", has_doc, fields),
+        cmd!(
+            query "pivot.getPivotDataFormula",
+            "Generate GetPivotData",
+            [],
+            None,
+            "{cell: \"B5\", sheet?: the PivotTable's sheet (default active), formulaSheet?: the sheet the formula is typed on (default active)} → {formula: GETPIVOTDATA formula text without `=` | null when the cell is not a value cell of a PivotTable}; read-only",
+            has_doc,
+            gpd::getpivotdata_formula
+        ),
         cmd!(query "pivot.list", "PivotTables", [], None, "{} → every PivotTable in the workbook", has_doc, list),
         cmd!(
             "pivot.addField",

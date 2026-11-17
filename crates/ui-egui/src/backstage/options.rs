@@ -2,7 +2,7 @@ use super::{Key, Language, Modifiers, SheetApp, Ui, dim, i18n, json, section, ve
 
 /// Excel's File › Options page: General (display theme, interface language and Show formula bar),
 /// Editing (AutoComplete) and Save (the autosave checkbox toggling `app.ui.autosave`), plus Formulas
-/// (calculation mode and iterative calculation) and the display options for this workbook (sheet
+/// (calculation mode, iterative calculation and Generate GetPivotData) and the display options for this workbook (sheet
 /// tabs and scroll bars) when a document is active. Theme, language, formula
 /// bar, AutoComplete and calculation changes run their commands through `run_or_alert`; calculation
 /// settings are saved with the workbook.
@@ -70,6 +70,12 @@ pub(super) fn options(app: &mut SheetApp, ui: &mut Ui) {
     calc_options(app, ui, lang, &calc);
     ui.add_space(6.0);
     dim(ui, lang.tr("Calculation settings are saved with the workbook."));
+    ui.add_space(10.0);
+    ui.label(lang.tr("Working with formulas"));
+    let mut generate = app.ui.generate_getpivotdata;
+    if ui.checkbox(&mut generate, lang.tr("Use GetPivotData functions for PivotTable references")).changed() {
+        app.run_or_alert("options.generateGetPivotData", json!({"on": generate}));
+    }
 }
 
 /// The display theme and interface language controls of the General section.

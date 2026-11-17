@@ -182,6 +182,10 @@ pub struct UiState {
     /// Tint the active cell's whole row (File ▸ Options ▸ General), on every sheet and workbook, so
     /// the eye keeps its place across a wide table. A preference: nothing goes into the file.
     pub highlight_active_row: bool,
+    /// Generate GetPivotData (File ▸ Options ▸ Formulas): clicking a PivotTable value cell while
+    /// typing a formula inserts a GETPIVOTDATA formula instead of the cell reference. An
+    /// application setting, not saved in the workbook.
+    pub generate_getpivotdata: bool,
     /// File > Options > Proofing; older settings enable all four corrections.
     pub auto_correct: AutoCorrectOptions,
     /// AutoSave (the title-bar switch): save saved-to-file .xlsx workbooks shortly after every
@@ -240,6 +244,7 @@ impl Default for UiState {
             animations: true,
             autocomplete: true,
             highlight_active_row: false,
+            generate_getpivotdata: true,
             auto_correct: AutoCorrectOptions::default(),
             autosave: false,
             pirate_speak: true,
