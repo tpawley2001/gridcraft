@@ -268,3 +268,37 @@ fn freeform_and_word_art_survive_save_as_xlsx() {
     assert_eq!(wa.text, "Reservoir");
     assert_eq!(wa.format.font_size, Some(28.0));
 }
+
+/// The zigzag's FOPT geometry on an Office Art shape of type `spt` (not msosptNotPrimitive).
+fn zigzag_typed(spt: u16) -> Vec<u8> {
+    shape_with(
+        spt,
+        &[Prop::Simple(GEO_RIGHT, 672), Prop::Simple(GEO_BOTTOM, 96), vertices(&ZIGZAG, false), segments(&zigzag_segments(), false)],
+        OT_OFFICE_ART,
+    )
+}
+
+#[test]
+fn a_shape_type_without_a_preset_opens_as_its_geometry() {
+    // msosptNotchedCircularArrow (100) and msosptBalloon (17) have no DrawingML preset.
+    for spt in [100u16, 17] {
+        let (wb, warnings) = open(&zigzag_typed(spt));
+        assert_zigzag(only_shape(&wb));
+        no_shapes_warning(&warnings);
+    }
+}
+
+#[test]
+fn a_preset_type_with_geometry_keeps_its_preset() {
+    // msosptDiamond (4) has the DrawingML preset "diamond".
+    let (wb, warnings) = open(&zigzag_typed(4));
+    assert_ne!(only_shape(&wb).kind, ShapeKind::Freeform);
+    no_shapes_warning(&warnings);
+}
+
+#[test]
+fn a_shape_type_without_a_preset_or_geometry_is_still_reported() {
+    let (wb, warnings) = open(&shape_with(100, &[], OT_OFFICE_ART));
+    assert!(wb.sheet(0).unwrap().shapes.is_empty());
+    assert!(warnings.iter().any(|w| w.contains(SHAPES_WARNING)), "{warnings:?}");
+}

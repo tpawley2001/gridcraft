@@ -585,7 +585,7 @@ fn shape_kind(ot: u16, props: &ShapeProps) -> Option<ShapeKind> {
             20 => Some(line),
             32 => Some(line),
             // Any other type with a DrawingML preset is kept as that preset (see `msospt_preset`).
-            t => msospt_preset(t).map(|_| ShapeKind::Rectangle),
+            t => msospt_preset(t).map(|_| ShapeKind::Rectangle).or_else(|| props.art.freeform_paths().map(|_| ShapeKind::Freeform)),
         },
         _ => None,
     }
