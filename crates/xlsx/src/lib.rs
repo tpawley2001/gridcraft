@@ -61,9 +61,10 @@ mod xlsb;
 mod xml;
 
 // Test helpers may return plain tuple layouts (e.g. the rich-value structure/value pairs in
-// `richdata_excel_package_tests.rs`); readability there beats a type alias.
+// `richdata_excel_package_tests.rs`); readability there beats a type alias. Some tests also
+// clone `Copy` values such as drawing anchors (`xls_obj_continue_container_tests.rs`).
 #[cfg(test)]
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::clone_on_copy)]
 mod tests;
 
 use gridcraft_core::DateSystem;
