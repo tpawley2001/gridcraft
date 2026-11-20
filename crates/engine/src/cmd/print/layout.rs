@@ -365,6 +365,10 @@ fn used_print_range(wb: &Workbook, sh: &Sheet) -> Option<RangeRef> {
     }
     let mut r = end.map(|e| RangeRef::new(CellRef::new(0, 0), e));
     let mut grow = |a: &Anchor| {
+        // A collapsed object (zero height or width) draws nothing, so Excel gives it no room.
+        if a.width <= 0.0 || a.height <= 0.0 {
+            return;
+        }
         let x = sh.col_left(a.cell.col) + a.dx as f64;
         let y = sh.row_top(a.cell.row) + a.dy as f64;
         let end = CellRef::new(sh.row_at(y + a.height.max(0.0) as f64), sh.col_at(x + a.width.max(0.0) as f64));
