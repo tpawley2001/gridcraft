@@ -66,7 +66,9 @@ const REL_TYPE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/re
 const STRICT_REL_TYPE: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships/";
 const MS_REL_TYPE: &str = "http://schemas.microsoft.com/office/2006/relationships/";
 const MAX_META: u64 = 1024 * 1024;
-const MAX_TEXT: usize = 64 * 1024 * 1024;
+/// Decoded cell, string and style text read at most. The WebAssembly heap is small, so the
+/// browser build keeps a tighter cap than native builds.
+const MAX_TEXT: usize = if cfg!(target_arch = "wasm32") { 64 << 20 } else { 256 << 20 };
 const MAX_CELLS: usize = 1_000_000;
 const MAX_STRINGS: usize = 1_000_000;
 const MAX_SHEETS: usize = 1024;
@@ -115,7 +117,7 @@ impl Budget {
     fn text(&mut self, len: usize) -> Result<(), IoError> {
         self.text = self.text.saturating_add(len);
         if self.text > MAX_TEXT {
-            return Err(IoError::TooLarge("XLSB decoded text exceeds 64 MiB".into()));
+            return Err(IoError::TooLarge(format!("XLSB decoded text exceeds {} MiB", MAX_TEXT >> 20)));
         }
         Ok(())
     }
