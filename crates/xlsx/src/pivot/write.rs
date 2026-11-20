@@ -532,16 +532,9 @@ fn build_cache(wb: &Workbook, pt: &PivotTable, pivot_sheet: usize) -> Option<Cac
     let mut fields = cache_fields(sh, r);
     let find = |fields: &[CField], name: &str| fields.iter().position(|f| f.col.is_some() && same(&f.name, name));
 
-    // Records (rows that aren't entirely blank), read once.
-    let mut rows: Vec<u32> = Vec::new();
-    if r.end.row > r.start.row {
-        for row in r.start.row + 1..=r.end.row {
-            let blank = (r.start.col..=r.end.col).all(|c| sh.value(CellRef::new(row, c)).scalar().is_empty());
-            if !blank {
-                rows.push(row);
-            }
-        }
-    }
+    // Records: every data row of the source, blank ones included (a blank row is a record whose
+    // fields hold the blank item, so a header + blank-row source still has one item per field).
+    let rows: Vec<u32> = if r.end.row > r.start.row { (r.start.row + 1..=r.end.row).collect() } else { Vec::new() };
     for &row in &rows {
         for f in fields.iter_mut() {
             let c = r.start.col + f.col.unwrap_or(0);
@@ -966,7 +959,9 @@ fn write_pivot_fields(s: &mut String, pt: &PivotTable, c: &Cache, layout: &Pivot
         if !pt.subtotals_top {
             s.push_str(" subtotalTop=\"0\"");
         }
-        if axis.is_some() {
+        // CT_Items needs at least one `<item>`: a field with neither items nor a default
+        // subtotal saves no `<items>` at all rather than an invalid empty one.
+        if axis.is_some() && (!labels.is_empty() || pt.subtotals) {
             let collapsed: &[String] = axis_field(pt, c, i).map(|f| f.collapsed_items.as_slice()).unwrap_or(&[]);
             let count = labels.len() + usize::from(pt.subtotals);
             let _ = write!(s, "><items count=\"{count}\">");
