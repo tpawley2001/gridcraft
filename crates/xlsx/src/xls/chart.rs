@@ -180,6 +180,18 @@ fn starts_office_art(data: &[u8]) -> bool {
     (0xF000..=0xF122).contains(&ty) && usize::try_from(len).is_ok_and(|len| len <= data.len().saturating_sub(8))
 }
 
+/// Continue records after an Obj that hold the next shape's drawing: either complete OfficeArt
+/// data (possibly split over several Continue records), or a shape or group container whose own
+/// length runs into the next MsoDrawing (its last atom, such as the client text box, comes after
+/// the shape's Obj) but whose first child record is complete ([MS-ODRAW] 2.2.13, 2.2.14).
+fn continues_with_office_art(data: &[u8]) -> bool {
+    if starts_office_art(data) {
+        return true;
+    }
+    let is_container = u16_at(data, 0).is_some_and(|v| v & 0x000F == 0x000F) && u16_at(data, 2).is_some_and(|ty| ty == 0xF003 || ty == 0xF004);
+    is_container && data.get(8..).is_some_and(starts_office_art)
+}
+
 /// Where a drawn object goes: a client anchor (cells under its corners), or a part of a group's
 /// rectangle (the outermost group's client anchor, and the fractions of its width and height the
 /// shape's left, top, width and height are: its child anchors mapped through each group frame).
@@ -713,7 +725,8 @@ impl Embedded {
             return;
         }
         if let Some((head, more)) = rec.parts.split_first()
-            && more.first().is_some_and(|data| starts_office_art(data))
+            && !more.is_empty()
+            && continues_with_office_art(&more.concat())
         {
             // These Continue records belong to the next shape. Consume this Obj's anchor
             // before letting the drawing walker remember the next one.
