@@ -34,12 +34,15 @@ fn flags_and_print_policies_survive_twice() {
 }
 #[test]
 fn numbering_resolution_and_copies_are_independent() {
+    // An unused first page number (`useFirstPageNumber="0"`) is Automatic and isn't written back
+    // (upstream #4293); the resolution and copies are kept on their own.
     let x = sheet(r#"firstPageNumber="5" useFirstPageNumber="0" horizontalDpi="200" verticalDpi="300" copies="2""#);
     let p = x.child("pageSetup").unwrap();
-    for (k, v) in [("firstPageNumber", 5), ("horizontalDpi", 200), ("verticalDpi", 300), ("copies", 2)] {
+    for (k, v) in [("horizontalDpi", 200), ("verticalDpi", 300), ("copies", 2)] {
         assert_eq!(p.attr_u32(k), Some(v), "{k}");
     }
-    assert_eq!(p.attr_bool("useFirstPageNumber"), Some(false));
+    assert_eq!(p.attr_u32("firstPageNumber"), None);
+    assert_eq!(p.attr_bool("useFirstPageNumber"), None);
 }
 #[test]
 fn explicit_false_zero_and_unsigned_maximum_survive() {

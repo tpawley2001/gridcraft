@@ -1,6 +1,6 @@
 # Chart parity
 
-> **Last reviewed:** 2026-10-18 · **Last updated:** 2026-11-12 · **Change:** minor (G0335: sparklines draw High / Low / First / Last / Negative points, marker and axis colours, empty-cell modes, axis limits, right-to-left and line weight on screen and in print; earlier: Microsoft 365; earlier: G0291: radar with markers draws a marker on every point and keeps it on save; a plain radar saves with `symbol none` on every series)
+> **Last reviewed:** 2026-10-18 · **Last updated:** 2026-11-16 · **Change:** minor (a selected chart outlines its series names, category labels and values in Excel's colours, and dragging a corner of the values outline changes the plotted block, #4389, #4390; earlier: chart-data-table keys pass the series index to the shared combo plot-kind rule, restoring compilation after #1150; earlier: doughnut charts: every series is a concentric ring, the first series innermost; hole size and first slice angle kept; rotated slices cover their own sweep; legend names categories; earlier: charts resize from eight handles, chart data tables, legend keys and borders, native XLSX round-trip and print/PDF; earlier: selected chart source outlines stay beneath floating objects) · **Target:** Microsoft Excel (Microsoft 365), Excel for Mac 16.113.4
 
 Excel's chart types and chart elements against GridCraft. Part of
 [target-app-parity.md](target-app-parity.md). **Breadth ~50%, ready ~30%, 40–60 h** (estimated).
@@ -41,7 +41,8 @@ Sources: `crates/model/src/features.rs` (`ChartKind`, `Chart`, `Series`), `crate
 | Element | Excel | GridCraft |
 |---|---|---|
 | Move and resize the chart object | yes | yes (eight handles, each moving only its own edges; Format Chart Area Size fields) (#190) |
-| Selected chart source-data outline | visible on uncovered cells, beneath floating objects | painted above cells and below charts, shapes, pictures and slicers; retains pane clipping and right-to-left cell geometry (#2861) |
+| Selected chart source-data outline | visible on uncovered cells, beneath floating objects | painted above cells and below charts, shapes, pictures and slicers; retains pane clipping and right-to-left cell geometry (#2861); series names red, category labels purple, values one blue block (#4390); series that are not one block keep a blue outline per series |
+| Drag the source-data outline to change the chart's data | corner handles on the outline resize the plotted range | the values outline's four corners show resize cursors; a drag previews the block and the release runs `chart.setValuesRange` as one undo step: series keep their formatting, a wider block adds series and a narrower one drops them, aligned names and category labels follow; Esc cancels (#4389). Moving the block by its edge and dragging the name or category outlines are not done |
 | Chart title, axis titles | text, linked to cells, full formatting | text only |
 | Legend | position, overlay, formatting, per-entry delete | position only |
 | Data labels | value, category, series, percentage, from cells, callouts, position | one on/off flag |
@@ -114,6 +115,7 @@ workbook's date system. Rounded corners are not drawn yet.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-16 | minor | A selected chart outlines its series names (red), category labels (purple) and values (one blue block), and the values outline has corner handles: dragging one changes the block the series plot through the new `chart.setValuesRange` command, keeping each series' formatting (#4389, #4390). Engine and real-input UI tests cover growing, shrinking, adding series, undo and Esc. No readiness score change. |
 | 2026-11-12 | minor | G0335: sparklines draw their group settings on screen and in print: High / Low / First / Last / Negative points and the markers colour (circles on lines, bar fills on columns and win/loss), the axis line at zero when values go below zero, empty cells as gap / zero / span, Individual / Group / Custom axis limits, right-to-left and line weight. Negative columns use the series colour unless Negative points is on; a new Win/Loss sparkline has it on. No readiness score change. |
 | 2026-11-11 | minor | G0293: chart parts keep rounded chart-area corners (`c:roundedCorners`, absent = rounded, §21.2.2.156) and the editing language (`c:lang`) on open and save, and write `c:date1904` from the workbook's date system, in CT_ChartSpace order; new charts stay square-cornered. Corners not drawn yet (`chart_space_settings.rs`). |
 | 2026-11-11 | minor | G0291: radar with markers (`radarStyle val="marker"`, series without `c:marker`) opens as radar with markers, draws a marker on every data point and saves back unchanged; a plain radar (`symbol none` on every series, or `radarStyle val="standard"`) draws lines only and is saved with `<c:marker><c:symbol val="none"/></c:marker>` on every series, so Excel no longer shows markers on it; `insert.chart` takes `{"type":"radarMarkers"}`. Radar 3 of 3 subtypes. |

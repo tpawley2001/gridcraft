@@ -317,8 +317,8 @@ pub(super) fn table_xml(t: &Table, cols: &[String], name: &str, id: u32, cell_st
             let _ = write!(s, " queryTableFieldId=\"{f}\"");
         }
         let totals = col.map(|c| c.totals).unwrap_or_default();
-        // Written whether or not the Total Row is shown: Excel remembers each column's choice
-        // while it is off and restores it when the Total Row is switched back on.
+        // A hidden Total Row keeps each column's calculation, as Excel's files do: turning the row
+        // back on restores it (#4296). The reader takes them whether the row is shown or not.
         let f = match totals {
             TotalsFn::None => None,
             TotalsFn::Average => Some("average"),

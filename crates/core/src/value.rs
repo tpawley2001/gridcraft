@@ -449,6 +449,8 @@ pub fn sort_compare(a: &Value, b: &Value) -> Ordering {
 /// then plain digits for magnitudes from 1E-15 up to (not including) 1E+20, E notation from 1E+20 up.
 /// Below 1E-15 the result is [`number_to_short_text`]. Measured in Excel: `2^53` gives `9007199254740990`,
 /// `1E+20` gives `1E+20`, `1E-15` gives `0.000000000000001`.
+/// Below 1 a decimal longer than 21 characters (sign excluded: `0.` plus 19 decimals) is also
+/// written in E notation, as Excel caches `IMCSCH("13+5j")` (`1.28233995888454E-06`).
 pub fn number_to_text(n: f64) -> String {
     if n == 0.0 || !n.is_finite() {
         return "0".into();
@@ -458,6 +460,10 @@ pub fn number_to_text(n: f64) -> String {
         return number_to_short_text(n);
     }
     let digits = digits.trim_end_matches('0');
+    // Below 1: `0.`, the leading zeros, then the digits; past 19 decimals Excel switches to E notation.
+    if exp < 0 && usize::try_from(-exp - 1).unwrap_or(0) + digits.len() > 19 {
+        return number_to_short_text(n);
+    }
     let mut out = String::with_capacity(40);
     if n < 0.0 {
         out.push('-');
@@ -514,7 +520,13 @@ pub fn number_to_short_text(n: f64) -> String {
         return "0".into();
     }
     let a = n.abs();
-    if !(1e-9..1e15).contains(&a) && a.round() != a || a >= 1e15 {
+    let sci = format!("{:.14e}", n);
+    let (mant, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let mag: i32 = exp.parse().unwrap_or(0);
+    let sig = mant.bytes().filter(u8::is_ascii_digit).count() - mant.bytes().rev().take_while(|&b| b == b'0').count();
+    // Characters after `0.` for |n| < 1: the leading zeros, then the significant digits.
+    let decimals_below_one = -mag - 1 + sig as i32;
+    if !(-9..15).contains(&mag) || decimals_below_one > 19 {
         return sci_text(n, 15);
     }
     // A value just below 1e15 can round up to 1e15 at 15 significant digits. Only that narrow
@@ -523,7 +535,6 @@ pub fn number_to_short_text(n: f64) -> String {
         return sci_text(n, 15);
     }
     // 15 significant digits, trailing zeros trimmed.
-    let mag = a.log10().floor() as i32;
     let decimals = (14 - mag).clamp(0, 30) as usize;
     let s = format!("{:.*}", decimals, n);
     trim_decimal(&s)
@@ -574,7 +585,40 @@ mod tests {
         assert_eq!(number_to_text(1e-15), "0.000000000000001");
         assert_eq!(number_to_text(1.23e-13), "0.000000000000123");
         assert_eq!(number_to_text(-1.5e-14), "-0.000000000000015");
+        assert_eq!(number_to_text(999999999999999.0), "999999999999999");
+        assert_eq!(number_to_text(9.999999999999999e-10), "0.000000001");
+        assert_eq!(number_to_text(-9.999999999999999e-10), "-0.000000001");
+        assert_eq!(number_to_text(0.0000692361330972509), "0.0000692361330972509");
         assert_eq!(number_to_text(1.0 / 3.0), "0.333333333333333");
+    }
+
+    /// Excel switches to scientific when the 15-digit decimal would be longer than 21 characters
+    /// (`0.` plus 19 decimals). Excel-verified: IMTAN, IMSECH, IMCSCH and IMEXP results cached by
+    /// Excel for Mac in the `formulas` project's test.xlsx (ENGINEERING!S53, R47, S37, V37, V39).
+    #[test]
+    fn number_text_small_magnitudes() {
+        assert_eq!(number_to_text(6.92361330972509e-5), "0.0000692361330972509");
+        assert_eq!(number_to_text(2.41377759972715e-4), "0.000241377759972715");
+        assert_eq!(number_to_text(1.28233995888454e-6), "1.28233995888454E-06");
+        assert_eq!(number_to_text(-4.48088972789593e-6), "-4.48088972789593E-06");
+        assert_eq!(number_to_text(5.98317105631764e-7), "5.98317105631764E-07");
+        assert_eq!(number_to_text(-2.99158552811404e-7), "-2.99158552811404E-07");
+        // Just below powers of ten: the 21-character limit, and the rounded magnitude.
+        assert_eq!(number_to_text(9.99999999999999e-5), "0.0000999999999999999");
+        assert_eq!(number_to_text(9.99999999999999e-6), "9.99999999999999E-06");
+        assert_eq!(number_to_text(9.9999999999999e-6), "0.0000099999999999999");
+        assert_eq!(number_to_text(9.99999999999999e-9), "9.99999999999999E-09");
+        assert_eq!(number_to_text(-9.99999999999999e-9), "-9.99999999999999E-09");
+        assert_eq!(number_to_text(9.99999999999999e-10), "9.99999999999999E-10");
+        assert_eq!(number_to_text(9.999999999999999e-6), "0.00001");
+        assert_eq!(number_to_text(0.00001), "0.00001");
+        assert_eq!(number_to_text(0.000001), "0.000001");
+        assert_eq!(number_to_text(1.5e-9), "0.0000000015");
+        // Large side: 15 significant digits, whole numbers written out below 1E+20 (Excel-measured).
+        assert_eq!(number_to_text(99999999999999.9), "99999999999999.9");
+        assert_eq!(number_to_text(999999999999999.4), "999999999999999");
+        assert_eq!(number_to_text(9999999999999998.0), "10000000000000000");
+        assert_eq!(number_to_text(9.99999999999999e15), "9999999999999990");
     }
 
     #[test]

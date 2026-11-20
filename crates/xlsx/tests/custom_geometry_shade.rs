@@ -45,7 +45,7 @@ fn freeform() -> Shape {
         format: Default::default(),
         flip_h: false,
         flip_v: false,
-        rotation: None,
+        rotation: 0.0,
         math: Default::default(),
     }
 }

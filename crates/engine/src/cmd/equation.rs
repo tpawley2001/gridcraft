@@ -104,8 +104,8 @@ fn insert_equation(s: &mut Session, p: &Json) -> Result<Json> {
         format: Default::default(),
         flip_h: false,
         flip_v: false,
-        rotation: None,
         math: Default::default(),
+        rotation: 0.0,
     };
     shape.math.refresh(latex);
     let sheet = d.wb.active_sheet();

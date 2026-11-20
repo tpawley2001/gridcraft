@@ -70,6 +70,11 @@ pub struct PrintSettings {
     /// sheet is more than one page wide and tall.
     #[serde(default)]
     pub page_order: PageOrder,
+    /// Page Setup › Page › First page number: the number the sheet's first printed page takes,
+    /// or `None` for Automatic (XLSX `pageSetup firstPageNumber` with `useFirstPageNumber`). Left
+    /// out of a JSON workbook when Automatic, so files without it are written as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_page_number: Option<u32>,
     /// Page Setup output options kept from a file (print-in-black-and-white, draft, comments and
     /// errors policy, first page number, printer resolution, copies). Each is unset unless stated.
     #[serde(default, skip_serializing_if = "PrintOutput::is_empty")]
@@ -316,6 +321,7 @@ impl Default for PrintSettings {
             hf_align_with_margins: true,
             page_order: PageOrder::DownThenOver,
             output: PrintOutput::default(),
+            first_page_number: None,
         }
     }
 }
@@ -523,5 +529,18 @@ mod tests {
             assert_eq!(PrintComments::parse(c.id()), Some(c));
         }
         assert_eq!(PrintErrors::parse("na"), None);
+    }
+
+    #[test]
+    fn first_page_number_is_saved_only_when_set() {
+        // Automatic writes nothing, so a JSON workbook without a first page number is unchanged and
+        // one saved before the field existed loads as Automatic.
+        let saved = serde_json::to_value(PrintSettings::default()).unwrap();
+        assert!(saved.get("first_page_number").is_none(), "{saved}");
+        assert_eq!(serde_json::from_value::<PrintSettings>(saved).unwrap().first_page_number, None);
+        let p = PrintSettings { first_page_number: Some(7), ..Default::default() };
+        let saved = serde_json::to_value(&p).unwrap();
+        assert_eq!(saved["first_page_number"], 7);
+        assert_eq!(serde_json::from_value::<PrintSettings>(saved).unwrap(), p);
     }
 }
