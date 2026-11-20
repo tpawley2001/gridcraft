@@ -45,15 +45,21 @@ No alpha blockers: every core workflow passes the [alpha gate](roadmap.md#alpha-
 - XLSX tables on a query keep their query table on save (from #2507).
 - XLSX PivotTables on a connection, the Data Model or another workbook survive save (from #2499).
 - **Progress (2026-11-15):** XLSX core revision text survives save; empty core properties and missing relationship targets no longer produce round-trip loss reports (G0421).
-- **Missing:** slicers and their caches, timelines, the data model, unmodelled `extLst` entries, chart details. Pass-through (#330) keeps custom XML,
-  external links, connections, sheet query tables, query tables attached to tables, printer settings, worksheet custom properties,
-  workbook web publishing preferences (`webPublishing`, encoding and image/layout attributes),
-  the volatile dependencies part (RTD and CUBE topics), form and ActiveX controls (including
-  legacy VML controls without worksheet `<controls>`), Camera picture metadata and VML shapes with their images, OLE objects,
-  sheet backgrounds, SmartArt graphics (diagram parts), grouped drawing objects (`grpSp`) and
-  Office add-ins (web extensions: the content add-in's drawing anchor, its `webextension` part and
-  its fallback picture, and the workbook's task panes part); never checked in Excel (repair
-  prompts unknown).
+- **Missing:** slicers and their caches, timelines, the data model, unmodelled `extLst` entries
+  (among them x14 data bar settings beyond a solid fill, icon sets, colour scales and the text
+  rules containsText, notContainsText, beginsWith and endsWith), chart details. Pass-through (#330)
+  keeps custom XML, external links, connections, sheet query tables, query tables attached to
+  tables, printer settings, worksheet custom properties, workbook web publishing preferences
+  (`webPublishing`, encoding and image/layout attributes), the volatile dependencies part (RTD and
+  CUBE topics), form and ActiveX controls (including legacy VML controls without worksheet
+  `<controls>`), Camera picture metadata and VML shapes with their images, OLE objects, sheet
+  backgrounds, SmartArt graphics (diagram parts), grouped drawing objects (`grpSp`) and Office
+  add-ins (web extensions: the content add-in's drawing anchor, its `webextension` part and its
+  fallback picture, and the workbook's task panes part); x14-only colour-scale, data-bar and
+  icon-set rules with cross-sheet `cfvo` are still dropped on read with a warning, while the other
+  Excel 2010 conditional format rules (including cross-sheet cell-value and expression rules) are
+  read and written. In tested synthetic files, Excel for Mac 16.114 stored cross-sheet expression
+  and `cfvo` rules in x14; GridCraft-written main-section cfvo files opened without a repair prompt.
 - XLSX right block arrows keep their preset, adjust guides, fill, outline and text through Save; they render as rectangles.
 - Workbook image, link-update, display and compatibility options now survive XLSX saves, including explicit false/default values and the saved theme version (G0108). Links are not refreshed.
 - VML captions accept HTML-style `br` line breaks, so buttons, macro assignments and shown notes survive open + save (G0205).
@@ -521,6 +527,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 | 2026-10-17 | minor | §6: the five reports it tracked are closed and their PRs merged (#57, #133, #139, #140, #134; PRs #148, #155, #156, #157); the entry stays open for §15's oracle suite |
 | 2026-10-15 | minor | §6: Maximum Iterations and Maximum Change in File › Options › Formulas; dropped the stale "no Options dialog yet" |
 | 2026-10-15 | minor | §13: Solver prepares reports before committing the solution, model and report sheets together; report refusal preserves the workbook and Undo/Redo (#1050) |
+| 2026-10-13 | minor | §3: Excel 2010 conditional formats (`x14:conditionalFormattings`, cross-sheet rules) read, evaluated and written back in the extension |
 | 2026-10-13 | trivial | §4: multi-level category axes landed |
 | 2026-10-12 | minor | §9: next/previous sheet commands retain the current visible sheet and selection when there is no visible destination |
 | 2026-10-12 | minor | §8, §15: GETPIVOTDATA added (9 functions missing) |

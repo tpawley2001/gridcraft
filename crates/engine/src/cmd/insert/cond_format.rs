@@ -373,7 +373,6 @@ pub(super) fn insert_icon(s: &mut Session, p: &Json) -> Result<Json> {
         name: None,
         flip_h: false,
         flip_v: false,
-        rotation: None,
         math: Default::default(),
         id,
         kind: ShapeKind::Icon,
@@ -383,6 +382,7 @@ pub(super) fn insert_icon(s: &mut Session, p: &Json) -> Result<Json> {
         line: Color::Auto,
         text: name,
         format: Default::default(),
+        rotation: 0.0,
     };
     let sheet = d.wb.active_sheet();
     edit(s, |cx| {

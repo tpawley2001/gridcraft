@@ -1,6 +1,6 @@
 use super::draw::{Block, PdfMeasure, Xf, draw_prims, rgb_of};
 use super::text::wrap_lines;
-use super::{Anchor, Font, Page, Point, RangeRef, Rect, ShapeKind, Sheet, TextDirection, Value, Workbook};
+use super::{Anchor, Baseline, Font, Page, Point, RangeRef, Rect, ShapeKind, Sheet, TextDirection, Value, Workbook};
 
 /// Cell pictures fit the current cell (or merged-cell) rectangle without changing aspect ratio.
 pub(super) fn draw_cell_picture(pg: &mut Page, data: &[u8], rect: (f32, f32, f32, f32), k: f32) {
@@ -493,6 +493,14 @@ fn draw_geometry(
 
 /// Prints a shape's text in its box.
 fn draw_shape_text(pg: &mut Page, wb: &Workbook, shp: &gridcraft_model::Shape, b: &Block, (x, y, w, h): (f32, f32, f32, f32)) {
+    // The text turns with the shape about the box centre (the flips leave it readable).
+    let angle = if shp.rotation.is_finite() { shp.rotation.to_radians() } else { 0.0 };
+    let (sn, cs) = angle.sin_cos();
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let turn = |[px, py]: [f32; 2]| {
+        let (dx, dy) = (px - cx, py - cy);
+        [cx + dx * cs - dy * sn, cy + dx * sn + dy * cs]
+    };
     use gridcraft_model::{ShapeTextAlign, ShapeTextAnchor};
     let fm = &shp.format;
     let text_box = shp.kind == ShapeKind::TextBox;
@@ -522,7 +530,8 @@ fn draw_shape_text(pg: &mut Page, wb: &Workbook, shp: &gridcraft_model::Shape, b
         // WordArt's drop shadow: the line again, offset, in the shadow colour (under the text).
         if let Some(sc) = fm.text_shadow.and_then(|c| rgb_of(c, wb)) {
             let off = (size * 0.06).max(0.5);
-            pg.text_with_direction(Point::new(lx + off, yy + off), size, font, sc, &l.text, l.direction);
+            let [sx, sy] = turn([lx + off, yy + off]);
+            pg.text_rotated_with_direction(Baseline { origin: Point::new(sx, sy), angle }, size, font, sc, &l.text, l.direction);
         }
         // WordArt's text outline, as on screen: the line in the outline colour, offset in eight
         // directions by half the outline width, under the filled text.
@@ -531,10 +540,12 @@ fn draw_shape_text(pg: &mut Page, wb: &Workbook, shp: &gridcraft_model::Shape, b
         {
             let d = (ow * b.scale / 2.0).clamp(0.25, 20.0);
             for (dx, dy) in [(-1.0, -1.0), (0.0, -1.0), (1.0, -1.0), (-1.0, 0.0), (1.0, 0.0), (-1.0, 1.0), (0.0, 1.0), (1.0, 1.0)] {
-                pg.text_with_direction(Point::new(lx + dx * d, yy + dy * d), size, font, oc, &l.text, l.direction);
+                let [ox, oy] = turn([lx + dx * d, yy + dy * d]);
+                pg.text_rotated_with_direction(Baseline { origin: Point::new(ox, oy), angle }, size, font, oc, &l.text, l.direction);
             }
         }
-        pg.text_with_direction(Point::new(lx, yy), size, font, color, &l.text, l.direction);
+        let [tx, ty] = turn([lx, yy]);
+        pg.text_rotated_with_direction(Baseline { origin: Point::new(tx, ty), angle }, size, font, color, &l.text, l.direction);
         yy += size * 1.2;
     }
 }
@@ -542,7 +553,7 @@ fn draw_shape_text(pg: &mut Page, wb: &Workbook, shp: &gridcraft_model::Shape, b
 /// An outline's points as drawn: mirrored by the shape's flips, then turned by its rotation, both
 /// about the centre of the box `(x, y, w, h)` (ECMA-376 Part 1 §20.1.7.6).
 fn placed(shp: &gridcraft_model::Shape, (x, y, w, h): (f32, f32, f32, f32), mut pts: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
-    if !shp.flip_h && !shp.flip_v && shp.rotation.is_none() {
+    if !shp.flip_h && !shp.flip_v && shp.rotation == 0.0 {
         return pts;
     }
     let (cx, cy) = (f64::from(x) + f64::from(w) / 2.0, f64::from(y) + f64::from(h) / 2.0);

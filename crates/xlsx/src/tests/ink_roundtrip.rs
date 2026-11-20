@@ -72,7 +72,7 @@ fn exported_ink_has_a_visible_unfilled_path_and_correct_stroke() {
             format: Default::default(),
             flip_h: false,
             flip_v: false,
-            rotation: None,
+            rotation: 0.0,
             math: Default::default(),
         });
     }

@@ -58,6 +58,8 @@ pub struct Ctx<'a> {
     pub theme_colors: [u32; 12],
     /// The workbook theme's format scheme, for shapes styled by reference to it.
     pub format_scheme: crate::drawing::shape_style::FormatScheme,
+    /// Cell elements read so far, across every sheet (capped by `sheet_read::MAX_CELLS`).
+    pub cells: u64,
 }
 
 impl<'a> Ctx<'a> {
@@ -87,6 +89,56 @@ impl<'a> Ctx<'a> {
             python: Default::default(),
             theme_colors: gridcraft_model::Theme::default().colors,
             format_scheme: Default::default(),
+            cells: 0,
+        }
+    }
+}
+
+/// The most worksheets read from one workbook (as the XLS reader allows).
+const MAX_SHEETS: usize = 4096;
+/// The most shared strings read from one workbook (as the XLS reader allows): each is an
+/// `Arc<str>` of its own, so a hundred million tiny `<si/>` would ask for gigabytes.
+const MAX_STRINGS: usize = 4_000_000;
+
+/// Sheet names taken while reading, compared as `Workbook::sheet_index` compares them (ASCII case
+/// folded), with the next `(n)` suffix to try for each base, so renaming duplicates stays linear.
+#[derive(Default)]
+pub(crate) struct SheetNames {
+    taken: HashSet<String>,
+    next_suffix: HashMap<String, usize>,
+}
+
+impl SheetNames {
+    /// The names `wb`'s sheets already have, all taken.
+    pub(crate) fn of(wb: &Workbook) -> Self {
+        SheetNames { taken: wb.sheets.iter().map(|s| s.name.to_ascii_lowercase()).collect(), next_suffix: HashMap::new() }
+    }
+
+    /// A valid name for the `i`-th sheet based on `name`, not yet taken; it is recorded as taken.
+    pub(crate) fn unique(&mut self, name: &str, i: usize) -> String {
+        let mut base: String = name.chars().filter(|c| !matches!(c, ':' | '\\' | '/' | '?' | '*' | '[' | ']')).take(31).collect();
+        if base.trim().is_empty() {
+            base = format!("Sheet{}", i + 1);
+        }
+        if self.taken.insert(base.to_ascii_lowercase()) {
+            return base;
+        }
+        let key: String = base.chars().take(25).collect::<String>().to_ascii_lowercase();
+        let mut n = self.next_suffix.get(&key).copied().unwrap_or(2);
+        loop {
+            // 25 characters of the base, fewer once the suffix grows past ` (999)`, so the name
+            // stays within 31 characters however many duplicates there are.
+            let suffix = format!(" ({n})");
+            let short: String = base.chars().take(31usize.saturating_sub(suffix.len()).min(25)).collect();
+            let candidate = format!("{short}{suffix}");
+            n = n.saturating_add(1);
+            if self.taken.insert(candidate.to_ascii_lowercase()) {
+                self.next_suffix.insert(key, n);
+                return candidate;
+            }
+            if n == usize::MAX {
+                return base;
+            }
         }
     }
 }
@@ -165,6 +217,9 @@ fn read_shared_strings(cx: &mut Ctx<'_>, wb_rels: &[Rel]) -> Result<(), IoError>
                 let mut phonetics = Vec::new();
                 let mut dropped = 0usize;
                 let res = xml::parse_streaming(&b, &["si"], &mut |si| {
+                    if sst.len() >= MAX_STRINGS {
+                        return Err(IoError::TooLarge(format!("the workbook has more than {MAX_STRINGS} shared strings")));
+                    }
                     let text = xml::rich_text(&si);
                     let raw = si.kids("rPh").count();
                     let (runs, props) = xml::phonetic_data(&si, &text);
@@ -179,8 +234,10 @@ fn read_shared_strings(cx: &mut Ctx<'_>, wb_rels: &[Rel]) -> Result<(), IoError>
                     sst.push(Arc::from(text));
                     Ok(())
                 });
-                if let Err(e) = res {
-                    cx.warn(format!("shared strings are damaged ({e}); kept {} strings", sst.len()));
+                match res {
+                    Ok(_) => {}
+                    Err(IoError::TooLarge(m)) => return Err(IoError::TooLarge(m)),
+                    Err(e) => cx.warn(format!("shared strings are damaged ({e}); kept {} strings", sst.len())),
                 }
                 if dropped > 0 {
                     cx.warn(format!("shared strings: {dropped} phonetic runs were dropped (bad sb/eb or no reading)"));
@@ -366,6 +423,20 @@ fn selected_workbook_view(workbook: &El) -> Option<&El> {
     views.kids("workbookView").find(|view| view.attr("visibility").unwrap_or("visible") == "visible").or_else(|| views.child("workbookView"))
 }
 
+/// The window's display settings (Excel's "Display options for this workbook") of `<workbookView>`
+/// `v`. Absent attributes take the format's defaults, which is also what a workbook without a
+/// `<workbookView>` gets.
+fn workbook_view(v: &El) -> WorkbookView {
+    WorkbookView {
+        show_sheet_tabs: v.flag("showSheetTabs", true),
+        show_horizontal_scroll: v.flag("showHorizontalScroll", true),
+        show_vertical_scroll: v.flag("showVerticalScroll", true),
+        tab_ratio: v.attr_u32("tabRatio").unwrap_or(600).min(WorkbookView::MAX_TAB_RATIO),
+        window: workbook_window_rect(v),
+    }
+}
+
+#[allow(clippy::cognitive_complexity)] // One pass over the package: parts are read in dependency order.
 pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(Workbook, ReadReport), IoError> {
     let functions = opts.functions;
     let known_function = opts.known_function;
@@ -412,16 +483,7 @@ pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(W
     let view_el = selected_workbook_view(&wb_xml);
     let active_tab = view_el.and_then(|v| v.attr_u32("activeTab")).unwrap_or(0) as usize;
     if let Some(v) = view_el {
-        // The window's display settings (Excel's "Display options for this workbook").
-        // Absent attributes take the format's defaults, which is also what a workbook
-        // without a <workbookView> gets.
-        wb.view = WorkbookView {
-            show_sheet_tabs: v.flag("showSheetTabs", true),
-            show_horizontal_scroll: v.flag("showHorizontalScroll", true),
-            show_vertical_scroll: v.flag("showVerticalScroll", true),
-            tab_ratio: v.attr_u32("tabRatio").unwrap_or(600).min(WorkbookView::MAX_TAB_RATIO),
-            window: workbook_window_rect(v),
-        };
+        wb.view = workbook_view(v);
     }
 
     // Sheets. `file_to_model[i]` maps the i-th <sheet> to a model sheet index.
@@ -433,11 +495,19 @@ pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(W
     let mut legacy_formulas: Vec<(usize, Vec<gridcraft_core::CellRef>)> = vec![];
     let mut pivot_caches = crate::pivot::CachesIn::new(&wb_xml, &wb_rels);
     pivot_caches.read_connections(&mut cx, &wb_rels);
-    let sheet_els: Vec<El> = wb_xml.child("sheets").map(|s| s.kids("sheet").cloned().collect()).unwrap_or_default();
+    let sheet_els: Vec<&El> = wb_xml.child("sheets").map(|s| s.kids("sheet").collect()).unwrap_or_default();
+    if sheet_els.len() > MAX_SHEETS {
+        return Err(IoError::TooLarge(format!("the workbook has more than {MAX_SHEETS} sheets")));
+    }
+    let mut rel_by_id: HashMap<&str, &Rel> = HashMap::with_capacity(wb_rels.len());
+    for r in &wb_rels {
+        // The first of duplicate ids wins, as a linear search would find it.
+        rel_by_id.entry(r.id.as_str()).or_insert(r);
+    }
     let mut names = SheetNames::default();
     for (i, se) in sheet_els.iter().enumerate() {
         let name = se.attr("name").unwrap_or("").to_string();
-        let rel = se.attr("id").and_then(|id| wb_rels.iter().find(|r| r.id == id)).cloned();
+        let rel = se.attr("id").and_then(|id| rel_by_id.get(id).copied()).cloned();
         let Some(rel) = rel else {
             cx.warn(format!("sheet \"{name}\" has no part; skipped"));
             file_to_model.push(None);
@@ -743,46 +813,6 @@ pub(crate) fn repair_sheet_names<'a>(names: impl Iterator<Item = &'a mut String>
     }
     if changed {
         report.warn("Some sheet names were shortened or renamed to valid, unique sheet names.");
-    }
-}
-
-/// The sheet names an import has assigned so far, for repairing repeated ones.
-#[derive(Default)]
-pub(crate) struct SheetNames {
-    /// Assigned names, ASCII-lowercased.
-    taken: HashSet<String>,
-    /// For each lowercased stem, the next suffix to try: a file full of repeated names would
-    /// otherwise retry every occupied suffix for every sheet.
-    next: HashMap<String, u64>,
-}
-
-impl SheetNames {
-    pub(crate) fn of(wb: &Workbook) -> Self {
-        SheetNames { taken: wb.sheets.iter().map(|s| s.name.to_ascii_lowercase()).collect(), next: HashMap::new() }
-    }
-
-    /// A valid name for the i-th sheet, unique among the names assigned so far, which it joins.
-    pub(crate) fn unique(&mut self, name: &str, i: usize) -> String {
-        let mut base: String = name.chars().filter(|c| !matches!(c, ':' | '\\' | '/' | '?' | '*' | '[' | ']')).take(31).collect();
-        if base.trim().is_empty() {
-            base = format!("Sheet{}", i + 1);
-        }
-        let name = if self.taken.contains(&base.to_ascii_lowercase()) {
-            let stem: String = base.chars().take(25).collect();
-            let next = self.next.entry(stem.to_ascii_lowercase()).or_insert(2);
-            let found = (*next..).find(|n| !self.taken.contains(&format!("{stem} ({n})").to_ascii_lowercase()));
-            match found {
-                Some(n) => {
-                    *next = n + 1;
-                    format!("{stem} ({n})")
-                }
-                None => base,
-            }
-        } else {
-            base
-        };
-        self.taken.insert(name.to_ascii_lowercase());
-        name
     }
 }
 

@@ -25,12 +25,14 @@ pub(super) struct Look {
     pub(super) cf: Option<crate::cf::CfLook>,
 }
 
-fn cell_look(wb: &Workbook, si: usize, sh: &Sheet, c: CellRef, cf: &mut Option<crate::cf::CfCache>) -> Look {
+fn cell_look(wb: &Workbook, si: usize, sh: &Sheet, c: CellRef, cf: &mut crate::cf::CfCache) -> Look {
     let mut style = match sh.table_at(c) {
-        Some(t) => crate::tables::table_cell_style(wb, si, t, c),
+        Some(t) => crate::tables::table_cell_shown_style(wb, si, t, cf.table_edges(sh, t), c),
         None => wb.styles.get(sh.style_id(c)).clone(),
     };
-    let cfl = cf.as_mut().and_then(|cache| cache.look(wb, si, c));
+    // Macro and dialog sheets have no worksheet index: `si` names the worksheet at their insertion
+    // position, whose conditional formats are not theirs.
+    let cfl = if wb.sheet(si).is_some_and(|w| std::ptr::eq(w, sh)) { cf.look(wb, si, c) } else { None };
     if let Some(st) = cfl.as_ref().and_then(|l| l.style.as_ref()) {
         if st.align.reading_order.is_some() {
             style.align.reading_order = st.align.reading_order;
@@ -351,7 +353,7 @@ impl<'a> Covered<'a> {
 }
 
 /// Draws the cells of a block: fills, gridlines, data bars, borders and text.
-pub(super) fn draw_block(pg: &mut Page, b: &Block, gridlines: bool, cf: &mut Option<crate::cf::CfCache>) {
+pub(super) fn draw_block(pg: &mut Page, b: &Block, gridlines: bool, cf: &mut crate::cf::CfCache) {
     let (bx, by) = (b.xs.first().copied().unwrap_or(0.0), b.ys.first().copied().unwrap_or(0.0));
     let (bw, bh) = (b.xs.last().copied().unwrap_or(bx) - bx, b.ys.last().copied().unwrap_or(by) - by);
     if bw <= 0.0 || bh <= 0.0 {
@@ -487,7 +489,7 @@ pub(super) fn draw_block(pg: &mut Page, b: &Block, gridlines: bool, cf: &mut Opt
 /// block (by the rule of [`right_overflow_end`]): drawn where it would lie if the columns before
 /// the block were printed left of it, clipped to the block. Only the nearest non-empty cell left
 /// of the block in each row can reach it, found in the row's cell map.
-fn draw_text_from_left(pg: &mut Page, b: &Block, limits: (f32, f32), cf: &mut Option<crate::cf::CfCache>) {
+fn draw_text_from_left(pg: &mut Page, b: &Block, limits: (f32, f32), cf: &mut crate::cf::CfCache) {
     let sh = b.sh;
     let first = b.cols.0;
     if first == 0 {
@@ -514,7 +516,7 @@ fn draw_text_from_left(pg: &mut Page, b: &Block, limits: (f32, f32), cf: &mut Op
 
 /// A continuation page of a column cut to `cut` points: only the text running on past the cut,
 /// as far as it reaches.
-fn draw_continued_text(pg: &mut Page, b: &Block, cut: f32, cf: &mut Option<crate::cf::CfCache>) {
+fn draw_continued_text(pg: &mut Page, b: &Block, cut: f32, cf: &mut crate::cf::CfCache) {
     let (bx, by) = (b.xs.first().copied().unwrap_or(0.0), b.ys.first().copied().unwrap_or(0.0));
     let (bw, bh) = (b.xs.last().copied().unwrap_or(bx) - bx, b.ys.last().copied().unwrap_or(by) - by);
     if bw <= 0.0 || bh <= 0.0 {

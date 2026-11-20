@@ -1086,7 +1086,7 @@ impl Embedded {
                 format,
                 flip_h: props.flip_h,
                 flip_v: props.flip_v,
-                rotation: None,
+                rotation: 0.0,
                 math: Default::default(),
             });
         }
@@ -1139,7 +1139,7 @@ impl Embedded {
                 format,
                 flip_h: props.flip_h,
                 flip_v: props.flip_v,
-                rotation: None,
+                rotation: 0.0,
                 math: Default::default(),
             });
         }
@@ -1388,7 +1388,7 @@ fn biff5_polygon(data: &[u8], table: &[u32; 64]) -> Option<PendingPolygon> {
         format: ShapeFormat { no_fill: *fls == 0, no_line: *lns == 5, ..ShapeFormat::default() },
         flip_h: false,
         flip_v: false,
-        rotation: None,
+        rotation: 0.0,
         math: Default::default(),
     };
     Some(PendingPolygon { anchor, shape, closed: flags & POLY_CLOSED != 0, cpt })

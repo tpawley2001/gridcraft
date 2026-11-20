@@ -212,7 +212,8 @@ pub fn render_pdf(wb: &Workbook, layouts: &[SheetLayout], file: &str, path: &str
         // Detached tabs have no worksheet index. Conditional formats and links must not
         // read the worksheet at their insertion position; dialogs draw only their own controls.
         let worksheet = lay.macro_sheet.is_none() && lay.dialog_sheet.is_none();
-        let mut cf = if sh.cond_formats.is_empty() || !worksheet { None } else { Some(crate::cf::CfCache::new()) };
+        // The cache also holds table edges, so every sheet gets one.
+        let mut cf = crate::cf::CfCache::new();
         let k = lay.k();
         let (aw, ah) = lay.avail();
         let tab = (lay.sheet, lay.macro_sheet, lay.dialog_sheet);

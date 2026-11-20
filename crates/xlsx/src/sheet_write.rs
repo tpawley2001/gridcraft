@@ -12,20 +12,23 @@ use gridcraft_model::{
 
 use crate::drawing::{Obj, image_content_type, image_ext};
 use crate::fmla::text_to_file;
-use crate::styles::{color_attrs, dxf_id};
+use crate::styles::{color_attrs, dxf_id, dxf_xml};
 use crate::tables::{paper_id, px_to_col_width, px_to_pt};
 use crate::write::{
     CT_CHART, CT_COMMENTS, CT_DRAWING, CT_QUERY_TABLE, CT_TABLE, CT_THREADED_COMMENTS, NS_MAIN, NS_REL, NS_THREADED, Out, REL_THREADED_COMMENT, Rels,
-    XML_DECL,
+    XML_DECL, x14_cf_rule_guid,
 };
 use crate::xml::{encode_xstring, esc, esc_attr, num, push_a1, push_u64};
+
+/// The worksheet extension holding Excel 2010 conditional formats.
+const EXT_X14_CF: &str = "{78C0D931-6437-407d-A8EE-F0AAD7539E65}";
 
 mod parts;
 mod rules;
 
 use parts::{autofilter_xml, comments_xml, protected_ranges_xml, remap_query_fields, table_xml, thread_ids, threaded_xml, vml_xml};
 pub(crate) use parts::{password_attrs, table_columns, table_name};
-use rules::{cf_rule_xml, solid_bar_id, validation_xml, x14_cfvo};
+use rules::{cf_rule_xml, solid_bar_x14, validation_xml, x14_cf_rule_xml};
 
 fn sqref(ranges: &[RangeRef]) -> String {
     ranges.iter().map(|r| r.a1()).collect::<Vec<_>>().join(" ")
@@ -214,7 +217,7 @@ pub fn write_sheet(wb: &Workbook, si: usize, selected: bool, out: &mut Out) -> (
 
     write_sheet_data(&mut s, SheetCellData { workbook: wb, index: si, sheet, overrides: &overrides, extra: &extra, dynamic: &dynamic }, &sid, out);
 
-    let (prio, custom_views_at) = write_sheet_rules(&mut s, sheet, &mut rels, out);
+    let (x14_cf, custom_views_at) = write_sheet_rules(&mut s, sheet, &mut rels, out);
     let part = format!("xl/worksheets/sheet{}.xml", si + 1);
     let kept = write_sheet_printing(&mut s, sheet, &part, &mut rels, out);
     // The sheet's part of the Custom Views goes between <autoFilter> and <mergeCells>; it is known
@@ -247,7 +250,7 @@ pub fn write_sheet(wb: &Workbook, si: usize, selected: bool, out: &mut Out) -> (
         }
         let _ = write!(s, "<tableParts count=\"{}\">{parts}</tableParts>", tables.len());
     }
-    write_sheet_extensions(&mut s, sheet, &prio);
+    write_sheet_extensions(&mut s, sheet, &x14_cf);
     s.push_str("</worksheet>");
     (s, rels)
 }
@@ -265,31 +268,13 @@ struct CellWriteInput<'a> {
     in_data_table: bool,
 }
 
-fn write_sheet_extensions(s: &mut String, sheet: &Sheet, prio: &[u32]) {
-    // Excel 2010 extensions: solid data bars, then sparklines.
-    let solid_bars: Vec<(&CondFormat, u32)> = sheet
-        .cond_formats
-        .iter()
-        .enumerate()
-        .filter(|(_, cf)| !cf.ranges.is_empty() && matches!(cf.rule, CfRule::DataBar { gradient: false, .. }))
-        .map(|(i, cf)| (cf, prio.get(i).copied().unwrap_or(1)))
-        .collect();
-    if !solid_bars.is_empty() || !sheet.sparklines.is_empty() {
+fn write_sheet_extensions(s: &mut String, sheet: &Sheet, x14_cf: &str) {
+    // Excel 2010 extensions: conditional formats, then sparklines.
+    if !x14_cf.is_empty() || !sheet.sparklines.is_empty() {
         s.push_str("<extLst>");
     }
-    if !solid_bars.is_empty() {
-        let _ = write!(
-            s,
-            "<ext uri=\"{{78C0D931-6437-407d-A8A1-0F90B4350D7D}}\" xmlns:x14=\"{X14_NS}\" xmlns:xm=\"{XM_NS}\"><x14:conditionalFormattings>"
-        );
-        for (cf, p) in &solid_bars {
-            if let CfRule::DataBar { min, max, .. } = &cf.rule {
-                let (id, lo, hi) = (solid_bar_id(*p), x14_cfvo(min), x14_cfvo(max));
-                let _ = write!(s, "<x14:conditionalFormatting><x14:cfRule type=\"dataBar\" id=\"{id}\"><x14:dataBar gradient=\"0\">{lo}{hi}");
-                let _ = write!(s, "</x14:dataBar></x14:cfRule><xm:sqref>{}</xm:sqref></x14:conditionalFormatting>", sqref(&cf.ranges));
-            }
-        }
-        s.push_str("</x14:conditionalFormattings></ext>");
+    if !x14_cf.is_empty() {
+        let _ = write!(s, "<ext uri=\"{EXT_X14_CF}\" xmlns:x14=\"{X14_NS}\"><x14:conditionalFormattings>{x14_cf}</x14:conditionalFormattings></ext>");
     }
     if !sheet.sparklines.is_empty() {
         let _ = write!(s, "<ext uri=\"{{05C60535-1F16-4fd2-B633-F4F36F0B64E0}}\" xmlns:x14=\"{X14_NS}\"><x14:sparklineGroups xmlns:xm=\"{XM_NS}\">");
@@ -298,7 +283,7 @@ fn write_sheet_extensions(s: &mut String, sheet: &Sheet, prio: &[u32]) {
         }
         s.push_str("</x14:sparklineGroups></ext>");
     }
-    if !solid_bars.is_empty() || !sheet.sparklines.is_empty() {
+    if !x14_cf.is_empty() || !sheet.sparklines.is_empty() {
         s.push_str("</extLst>");
     }
 }
@@ -646,6 +631,15 @@ fn write_sheet_printing<'a>(s: &mut String, sheet: &'a Sheet, part: &str, rels: 
     if p.scale != 100 && (10..=400).contains(&p.scale) {
         let _ = write!(s, " scale=\"{}\"", p.scale);
     }
+    // The model's first page number (Page Setup's own field) wins over one kept with the other
+    // supplemental attributes; each is written once, in `CT_PageSetup` order.
+    let mut output = p.output;
+    let first_page = p.first_page_number.or(output.first_page_number.filter(|_| output.use_first_page_number == Some(true)));
+    output.first_page_number = None;
+    output.use_first_page_number = first_page.map(|_| true);
+    if let Some(n) = first_page {
+        let _ = write!(s, " firstPageNumber=\"{n}\"");
+    }
     if let Some((w, h)) = p.fit_to {
         let _ = write!(s, " fitToWidth=\"{w}\" fitToHeight=\"{h}\"");
     } else if let Some((w, h)) = p.fit_to_stored {
@@ -662,7 +656,7 @@ fn write_sheet_printing<'a>(s: &mut String, sheet: &'a Sheet, part: &str, rels: 
         let _ = write!(s, " pageOrder=\"{}\"", p.page_order.id());
     }
     let _ = write!(s, " orientation=\"{}\"", if p.orientation == Orientation::Landscape { "landscape" } else { "portrait" });
-    write_print_output(s, &p.output);
+    write_print_output(s, &output);
     if let Some(id) = kept.page_setup_id() {
         let _ = write!(s, " r:id=\"{id}\"");
     }
@@ -684,12 +678,7 @@ fn write_sheet_printing<'a>(s: &mut String, sheet: &'a Sheet, part: &str, rels: 
 
 /// The supplemental `pageSetup` attributes a file stated, in `CT_PageSetup` order.
 fn write_print_output(s: &mut String, o: &gridcraft_model::PrintOutput) {
-    let flags = [
-        ("usePrinterDefaults", o.use_printer_defaults),
-        ("blackAndWhite", o.black_and_white),
-        ("draft", o.draft),
-        ("useFirstPageNumber", o.use_first_page_number),
-    ];
+    let flags = [("usePrinterDefaults", o.use_printer_defaults), ("blackAndWhite", o.black_and_white), ("draft", o.draft)];
     let numbers =
         [("firstPageNumber", o.first_page_number), ("horizontalDpi", o.horizontal_dpi), ("verticalDpi", o.vertical_dpi), ("copies", o.copies)];
     for (a, v) in flags {
@@ -699,6 +688,9 @@ fn write_print_output(s: &mut String, o: &gridcraft_model::PrintOutput) {
     }
     if let Some(c) = o.cell_comments {
         let _ = write!(s, " cellComments=\"{}\"", c.id());
+    }
+    if let Some(v) = o.use_first_page_number {
+        let _ = write!(s, " useFirstPageNumber=\"{}\"", u8::from(v));
     }
     if let Some(e) = o.errors {
         let _ = write!(s, " errors=\"{}\"", e.id());
@@ -752,8 +744,9 @@ pub(crate) fn cf_priorities(sheet: &Sheet) -> Vec<u32> {
 }
 
 /// Writes protection, filter, merges, conditional formats, validations and links; returns the
-/// conditional formats' priorities and where `<customSheetViews>` goes (before `<mergeCells>`).
-fn write_sheet_rules(s: &mut String, sheet: &Sheet, rels: &mut Rels, out: &mut Out) -> (Vec<u32>, usize) {
+/// Excel 2010 conditional formats for the worksheet extension and where `<customSheetViews>` goes
+/// (before `<mergeCells>`).
+fn write_sheet_rules(s: &mut String, sheet: &Sheet, rels: &mut Rels, out: &mut Out) -> (String, usize) {
     // sheetProtection
     if let Some(p) = sheet.protection.as_ref().or(sheet.inactive_protection.as_ref()) {
         let _ = write!(
@@ -823,18 +816,40 @@ fn write_sheet_rules(s: &mut String, sheet: &Sheet, rels: &mut Rels, out: &mut O
     }
     // Conditional formats, priorities renumbered 1..n in priority order.
     let prio = cf_priorities(sheet);
+    // Cell-value and formula rules referring to another sheet go to the Excel 2010 extension.
+    // Excel for Mac 16.114 also writes cross-sheet expression rules there (the tested synthetic
+    // files opened without a repair prompt), using this URI. It stores cross-sheet cfvo rules for
+    // colour scales, data bars and icon sets only in x14; GridCraft writes those in the main
+    // section, and drops x14-only forms on read with a warning. GridCraft-written test files with
+    // those main-section rules also opened without a repair prompt.
+    // A solid data bar is in both sections: the extension holds its fill.
+    let mut x14_cf = String::new();
     for (i, cf) in sheet.cond_formats.iter().enumerate() {
         if cf.ranges.is_empty() {
             continue;
         }
+        let priority = prio.get(i).copied().unwrap_or(1);
         // One rule per element, so a pivot rule never shares an element with a non-pivot rule.
-        let _ = write!(
-            s,
-            "<conditionalFormatting{} sqref=\"{}\">{}</conditionalFormatting>",
-            if cf.pivot { " pivot=\"1\"" } else { "" },
-            sqref(&cf.ranges),
-            cf_rule_xml(cf, prio.get(i).copied().unwrap_or(1), out)
-        );
+        let pivot = if cf.pivot { " pivot=\"1\"" } else { "" };
+        let x14 = match x14_cf_rule_xml(cf, &sheet.name, priority, out) {
+            Some(rule) => Some(rule),
+            None => {
+                let _ = write!(
+                    s,
+                    "<conditionalFormatting{pivot} sqref=\"{}\">{}</conditionalFormatting>",
+                    sqref(&cf.ranges),
+                    cf_rule_xml(cf, priority, out)
+                );
+                solid_bar_x14(cf, priority)
+            }
+        };
+        if let Some(rule) = x14 {
+            let _ = write!(
+                x14_cf,
+                "<x14:conditionalFormatting xmlns:xm=\"{XM_NS}\"{pivot}>{rule}<xm:sqref>{}</xm:sqref></x14:conditionalFormatting>",
+                sqref(&cf.ranges)
+            );
+        }
     }
     let vals: Vec<&Validation> = sheet.validations.iter().filter(|v| !v.ranges.is_empty()).collect();
     let settings = &sheet.validation_settings;
@@ -857,7 +872,7 @@ fn write_sheet_rules(s: &mut String, sheet: &Sheet, rels: &mut Rels, out: &mut O
     if !sheet.hyperlinks.is_empty() {
         write_hyperlinks(s, sheet, rels);
     }
-    (prio, custom_views_at)
+    (x14_cf, custom_views_at)
 }
 
 /// The sheet's `<hyperlinks>` (ECMA-376 Part 1 §18.3.1.48), adding a relationship per external link.
@@ -1345,7 +1360,10 @@ fn write_cell(s: &mut String, input: CellWriteInput<'_>, sid: &dyn Fn(gridcraft_
         Value::Number(n) => {
             let _ = write!(s, "><v>{}</v></c>", num(*n));
         }
-        Value::Text(t) if in_data_table => {
+        // Text inside a spill or array range is a cached formula result: Excel writes it as `t="str"`
+        // and shows #VALUE! for a shared string there when it trusts the saved values. So is text in
+        // a What-If data table's result cells.
+        Value::Text(t) if in_data_table || extra.is_some() => {
             let _ = write!(s, " t=\"str\"><v>{}</v></c>", esc(&encode_xstring(t)));
         }
         Value::Text(t) => {

@@ -1737,10 +1737,9 @@ pub struct Shape {
     /// Mirrored top to bottom (DrawingML `a:xfrm flipV`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub flip_v: bool,
-    /// Clockwise rotation about the box centre in 60000ths of a degree (DrawingML `a:xfrm rot`),
-    /// as read; `None` when the shape is not turned.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rotation: Option<i32>,
+    /// Degrees clockwise about the anchor rect's centre, in `[0, 360)`.
+    #[serde(default)]
+    pub rotation: f32,
     /// An equation's layout, rebuilt from `text` and never saved.
     #[serde(skip)]
     pub math: EquationCache,
@@ -2400,7 +2399,7 @@ impl Shape {
 
     /// The rotation in degrees clockwise (0 when the shape is not turned).
     pub fn rotation_degrees(&self) -> f64 {
-        self.rotation.map_or(0.0, |r| f64::from(r) / 60000.0)
+        if self.rotation.is_finite() { f64::from(self.rotation) } else { 0.0 }
     }
 
     /// Maps a point of the unturned shape whose box centre is (`cx`, `cy`) to where it is drawn:
@@ -3043,7 +3042,7 @@ mod shape_style_drawn_tests {
             format: ShapeFormat { style, ..ShapeFormat::default() },
             flip_h: false,
             flip_v: false,
-            rotation: None,
+            rotation: 0.0,
             math: EquationCache::default(),
         }
     }

@@ -160,7 +160,7 @@ fn parse_tree(bytes: &[u8]) -> Option<El> {
             Event::GeneralRef(r) => {
                 let ch = match r.resolve_char_ref().ok()? {
                     Some(c) => c,
-                    None => match r.as_ref() {
+                    None => match &*r {
                         b"amp" => '&',
                         b"lt" => '<',
                         b"gt" => '>',
@@ -493,6 +493,7 @@ fn fill(p: &mut PrintSettings, master: &El, layouts: &HashMap<&str, &El>) {
     if let Some(n) = props.attr(Ns::Style, b"first-page-number").and_then(|v| v.trim().parse::<u32>().ok()) {
         p.output.first_page_number = Some(n);
         p.output.use_first_page_number = Some(true);
+        p.first_page_number = Some(n);
     }
     if let (Some(w), Some(h)) = (props.attr(Ns::Fo, b"page-width").and_then(length), props.attr(Ns::Fo, b"page-height").and_then(length))
         && let Some(name) = paper(w, h)
