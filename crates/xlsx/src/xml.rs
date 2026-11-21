@@ -285,7 +285,7 @@ pub fn parse_streaming(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Res
 /// Like [`parse_streaming`], but on an error also hands back what was read before it: the root
 /// element with the children that closed before the point of damage (the element holding the
 /// damage and everything after it are left out). `None` when no root element had started.
-pub fn parse_streaming_partial(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Result<(), IoError>) -> Result<El, (IoError, Option<El>)> {
+pub fn parse_streaming_partial(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Result<(), IoError>) -> Result<El, (IoError, Option<Box<El>>)> {
     parse_core(xml, split, cb, false)
 }
 
@@ -293,7 +293,7 @@ fn parse_inner(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Result<(), 
     parse_core(xml, split, cb, vml).map_err(|(e, _)| e)
 }
 
-fn parse_core(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Result<(), IoError>, vml: bool) -> Result<El, (IoError, Option<El>)> {
+fn parse_core(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Result<(), IoError>, vml: bool) -> Result<El, (IoError, Option<Box<El>>)> {
     let data = to_utf8(xml);
     let mut reader = Reader::from_reader(data.as_ref());
     {
@@ -334,8 +334,8 @@ struct Tree {
 
 impl Tree {
     /// The root as far as it was read: an open root holds only the children that closed.
-    fn partial_root(self) -> Option<El> {
-        self.root.or_else(|| self.stack.into_iter().next())
+    fn partial_root(self) -> Option<Box<El>> {
+        self.root.or_else(|| self.stack.into_iter().next()).map(Box::new)
     }
 }
 

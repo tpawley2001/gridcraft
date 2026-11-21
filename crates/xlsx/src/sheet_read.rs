@@ -217,7 +217,7 @@ pub fn read_sheet(cx: &mut Ctx<'_>, part: &str, name: &str) -> Result<(Sheet, cr
         Err((e, partial)) => {
             cx.warn(format!("sheet \"{name}\" is damaged ({e}); kept {} rows", st.rows));
             // The children that closed before the damage still apply; the rest is dropped.
-            partial.unwrap_or_default()
+            partial.map(|p| *p).unwrap_or_default()
         }
     };
     if st.dropped > 0 {
