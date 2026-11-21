@@ -427,7 +427,7 @@ pub fn read_xlsb_with(bytes: &[u8], functions: crate::FunctionInfo) -> Result<(W
     crate::array_formula::apply_legacy(&mut wb, legacy, functions);
     if budget.formulas_kept > 0 {
         report.warn(format!(
-            "{} XLSB formula(s) use features that can't be imported yet (including links to other workbooks); they were kept as their saved results and will not recalculate.",
+            "{} XLSB formula(s) refer to an external link or use features that can't be imported yet; they were kept as their saved results and will not recalculate.",
             budget.formulas_kept
         ));
     }
@@ -1450,7 +1450,13 @@ fn formula(rgce: &[u8], rgcb: &[u8], pos: CellRef, links: &Links, sheet: &str, c
     }
     // References into other workbooks keep the `.xlsx` text (`[1]Data!B2`) and their saved
     // value, as the .xlsx reader keeps them, even where that text doesn't parse.
-    let (text, external) = external_sheet_text(&gridcraft_formula::print(&e));
+    let (mut text, external) = external_sheet_text(&gridcraft_formula::print(&e));
+    if !links.remap.is_empty() {
+        // Some links were left out: renumber `[n]`, or keep the saved value for a dropped one.
+        if let Some(renumbered) = remap_external_formula(&text, &links.remap)? {
+            text = renumbered;
+        }
+    }
     let f = Formula::new(&text);
     if f.expr.is_none() && !external {
         return Err(());
@@ -2609,11 +2615,137 @@ fn range_protection(id: u16, payload: &[u8], sheet: &mut Sheet, report: &mut Rea
     }
 }
 
-/// Renumbers the `[n]` external-book prefixes in decoded formula text after some link slots were dropped:
-/// `remap[k]` is the new 1-based ordinal for old ordinal `k` (`None` = dropped). `Ok(None)` = unchanged,
-/// `Err(())` = the formula refers to a dropped book. Stub: see the task spec.
-#[allow(dead_code)]
+/// Renumbers the `[n]` external-book prefixes in decoded formula text after some link slots were
+/// dropped: `remap[k]` is the new 1-based ordinal for old ordinal `k` (`None` = dropped).
+/// `Ok(None)` = unchanged, `Ok(Some(text))` = renumbered, `Err(())` = the formula refers to a
+/// dropped book (or one past `remap`).
+///
+/// A prefix (ECMA-376 Part 1 §18.17.2.3) opens a sheet reference (`[1]Sheet!`, `'[2]My Sheet'!`)
+/// or a workbook-level name (`[1]!Name`). Text in string literals, quoted names that aren't
+/// external, and structured-reference brackets (`Sales[2024]`, `Sales[[#Headers],[2024]]`) are
+/// left alone.
 pub(crate) fn remap_external_formula(text: &str, remap: &[Option<usize>]) -> Result<Option<String>, ()> {
-    let _ = (text, remap);
-    Err(())
+    // The new `[n]` for the digits `old`.
+    let renumber = |old: &str| -> Result<usize, ()> {
+        let k: usize = old.parse().map_err(|_| ())?;
+        remap.get(k).copied().flatten().ok_or(())
+    };
+    // `[digits]` at the start of `s`: the digits and the length through `]`.
+    let prefix = |s: &str| -> Option<(String, usize)> {
+        let rest = s.strip_prefix('[')?;
+        let end = rest.find(']')?;
+        let digits = rest.get(..end)?;
+        (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())).then(|| (digits.to_string(), end + 2))
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut changed = false;
+    let mut rest = text;
+    // The last character copied, to tell a table's `[` from a prefix's.
+    let mut prev: Option<char> = None;
+    while let Some(c) = rest.chars().next() {
+        match c {
+            '"' => {
+                // A string literal, `""` standing for one quote.
+                let mut end = rest.len();
+                let mut chars = rest.char_indices().skip(1).peekable();
+                while let Some((j, d)) = chars.next() {
+                    if d == '"' {
+                        if chars.peek().is_some_and(|&(_, e)| e == '"') {
+                            chars.next();
+                            continue;
+                        }
+                        end = j + 1;
+                        break;
+                    }
+                }
+                out.push_str(rest.get(..end).ok_or(())?);
+                rest = rest.get(end..).ok_or(())?;
+                prev = Some('"');
+            }
+            '\'' => {
+                // A quoted sheet name, `''` standing for one quote.
+                let mut end = rest.len();
+                let mut chars = rest.char_indices().skip(1).peekable();
+                while let Some((j, d)) = chars.next() {
+                    if d == '\'' {
+                        if chars.peek().is_some_and(|&(_, e)| e == '\'') {
+                            chars.next();
+                            continue;
+                        }
+                        end = j + 1;
+                        break;
+                    }
+                }
+                let quoted = rest.get(..end).ok_or(())?;
+                let after = rest.get(end..).ok_or(())?;
+                match quoted.get(1..).and_then(prefix) {
+                    Some((old, len)) if after.starts_with('!') => {
+                        let new = renumber(&old)?;
+                        changed |= new.to_string() != old;
+                        out.push_str("'[");
+                        out.push_str(&new.to_string());
+                        out.push(']');
+                        out.push_str(quoted.get(len + 1..).ok_or(())?);
+                    }
+                    _ => out.push_str(quoted),
+                }
+                rest = after;
+                prev = Some('\'');
+            }
+            '[' => {
+                let table = prev.is_some_and(|p| p.is_alphanumeric() || matches!(p, '_' | '.' | '\\' | ']'));
+                let ext = prefix(rest).filter(|(_, len)| {
+                    !table
+                        && rest.get(*len..).is_some_and(|after| {
+                            // `!` directly (a workbook name) or after an unquoted sheet name.
+                            let name = after
+                                .find(|ch: char| !(ch.is_alphanumeric() || matches!(ch, '_' | '.' | ':')))
+                                .map_or(after, |i| after.get(..i).unwrap_or(after));
+                            after.get(name.len()..).is_some_and(|t| t.starts_with('!'))
+                        })
+                });
+                if let Some((old, len)) = ext {
+                    let new = renumber(&old)?;
+                    changed |= new.to_string() != old;
+                    out.push('[');
+                    out.push_str(&new.to_string());
+                    out.push(']');
+                    rest = rest.get(len..).ok_or(())?;
+                    prev = Some(']');
+                } else {
+                    // A structured reference: copy through its matching `]` (`'` escapes a bracket).
+                    let mut depth = 0usize;
+                    let mut end = rest.len();
+                    let mut escaped = false;
+                    for (j, d) in rest.char_indices() {
+                        if escaped {
+                            escaped = false;
+                            continue;
+                        }
+                        match d {
+                            '\'' => escaped = true,
+                            '[' => depth += 1,
+                            ']' => {
+                                depth = depth.saturating_sub(1);
+                                if depth == 0 {
+                                    end = j + 1;
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    out.push_str(rest.get(..end).ok_or(())?);
+                    rest = rest.get(end..).ok_or(())?;
+                    prev = Some(']');
+                }
+            }
+            _ => {
+                out.push(c);
+                rest = rest.get(c.len_utf8()..).ok_or(())?;
+                prev = Some(c);
+            }
+        }
+    }
+    Ok(changed.then_some(out))
 }

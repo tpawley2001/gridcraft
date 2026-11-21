@@ -238,6 +238,7 @@ Visible Excel 5 dialog sheets in XLSX have detached print views for whole-workbo
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-20 | minor | G0482: `.xlsb` links to other workbooks also keep the linked workbook's defined names (BrtSupNameStart/BrtSupNameBits/BrtSupNameEnd) as `definedNames`, so PtgNameX into a read link decodes to `[n]!Name`; a link slot with no part, a missing part or a DDE/OLE link is left out on its own and later links are renumbered, formulas into it keeping their cached values (from storytold/gridcraft #4593/#4596/#4598/#4599/#4601; `xlsb_external_link_upstream_tests.rs`). |
 | 2026-11-20 | minor | G0480: the `.xlsb` reader's decoded-text budget is 256 MiB on native builds and stays 64 MiB on wasm32; the error names the cap in force (from storytold/gridcraft#4577). |
 | 2026-11-19 | minor | G0479: XLSX PivotTable caches count blank data rows of the source as records with a blank (`<m/>`) shared item, and an axis field with no items and no subtotal saves no `<items>` (CT_Items needs one `item`, ECMA-376 Part 1, 18.10.1.44), so Excel opens pivots over a header + blank-row source. |
 | 2026-11-19 | minor | G0478: `.xls` shapes whose drawing container starts in the Continue records after the previous Obj open, also when the container is split over several Continue records or ends in the next MsoDrawing. |

@@ -151,6 +151,10 @@ pub(crate) struct Links {
     /// For a calculated PivotTable field's formula: the names of the cache fields its
     /// `PtgSxName` tokens refer to, in `BrtBeginPName` order (empty: none can be referred to).
     pub pivot_fields: Vec<String>,
+    /// XLSB: when some links to other workbooks could not be kept, the new 1-based `[n]` of each
+    /// link slot (index = the slot's original ordinal, `None` = dropped); empty when every link
+    /// kept its number. Formula text is renumbered with it after decoding.
+    pub remap: Vec<Option<usize>>,
 }
 
 /// An XLSB table as `PtgList` names it: by `idList`, and its columns by index.
@@ -300,6 +304,11 @@ impl Bytes<'_> {
         let s = self.take(2)?;
         Ok(u16::from_le_bytes([*s.first().ok_or(TRUNC)?, *s.get(1).ok_or(TRUNC)?]))
     }
+    /// The next `u16`, without consuming it.
+    fn peek_u16(&self) -> Option<u16> {
+        let s = self.b.get(self.pos..self.pos.checked_add(2)?)?;
+        Some(u16::from_le_bytes([*s.first()?, *s.get(1)?]))
+    }
     fn u32(&mut self) -> Result<u32, Unsupported> {
         Ok(u32::from(self.u16()?) | (u32::from(self.u16()?) << 16))
     }
@@ -395,6 +404,16 @@ impl Links {
             // A deleted sheet: the reference is #REF!.
             _ => None,
         })
+    }
+
+    /// Whether the PtgNameX whose payload `t` starts with names a linked workbook that was read.
+    fn names_linked_book(&self, t: &Bytes<'_>) -> bool {
+        let Some(ixti) = t.peek_u16() else { return false };
+        self.xti
+            .get(usize::from(ixti))
+            .and_then(|x| usize::try_from(x.book).ok())
+            .and_then(|b| self.books.get(b))
+            .is_some_and(|b| !b.internal && b.external.is_some())
     }
 
     fn extern_name(&self, ixti: u16, index: u32, mode: Mode, sheet: &str) -> Result<String, Unsupported> {
@@ -662,8 +681,8 @@ fn decode_in(
         }
         // Operand classes (reference / value / array) share one token number.
         let id = if ptg & 0x60 != 0 { 0x20 | (ptg & 0x1F) } else { ptg };
-        if wide && id == 0x39 {
-            // External workbook names are not resolved by this import.
+        if wide && id == 0x39 && !(site.external && links.names_linked_book(&t)) {
+            // Only names of a linked workbook that was read are resolved by this import.
             return Err(Unsupported("XLSB formula token"));
         }
         // Offset tokens have no base cell in an .xls NAME record. Keep the name as
@@ -1043,6 +1062,7 @@ mod tests {
             ],
             lists: vec![],
             pivot_fields: vec![],
+            remap: vec![],
         }
     }
 
