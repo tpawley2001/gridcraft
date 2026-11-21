@@ -1000,9 +1000,12 @@ pub(crate) fn fit_row_height_with(wb: &mut Workbook, si: usize, row: u32, sweep:
         if row_merges.iter().any(|m| m.contains(CellRef::new(row, c))) {
             continue;
         }
-        // A cell in a hidden (or zero-width) column shows nothing, so it needs no height: laid
-        // out at no width, its wrapped text would ask for a line per character.
-        if sh.cols.get(&c).is_some_and(|i| i.hidden || i.size.is_some_and(|w| w <= 0.0)) {
+        // A zero-width column has no layout: its wrapped text would ask for a line per character.
+        // A hidden column shows nothing in an interactive fit, but Excel's .xlsx open re-fit lays
+        // its wrapped text out at the column's stored width, as if it were shown.
+        let info = sh.cols.get(&c);
+        let stored = info.and_then(|i| i.size).unwrap_or(sh.default_col_width);
+        if stored <= 0.0 || (!print_lines && info.is_some_and(|i| i.hidden)) {
             continue;
         }
         let st = wb.styles.get(cell.style);
@@ -1019,13 +1022,14 @@ pub(crate) fn fit_row_height_with(wb: &mut Workbook, si: usize, row: u32, sweep:
             // Only a cell whose text folds (wrapped, justified or distributed) is laid out over
             // several lines: each explicit line break starts one, and each line folds at the
             // column width.
-            let printed = if print_lines && st.align.folds() { print::text::folded_line_count(wb, sh, CellRef::new(row, c), st) } else { None };
+            let printed =
+                if print_lines && st.align.folds() { print::text::folded_line_count_at(wb, sh, CellRef::new(row, c), st, stored) } else { None };
             if let Some(n) = printed {
                 lines = (n as f32).max(1.0);
             } else if st.align.folds() {
                 let mut text = crate::display::cell_text(wb, sh, CellRef::new(row, c));
                 crate::display::truncate_displayed(&mut text);
-                let w = sh.col_width(c).max(1.0) - 6.0;
+                let w = stored.max(1.0) - 6.0;
                 lines = text.lines().map(|l| wrapped_line_count(l, w.max(1.0), size, st.font.bold)).sum::<f32>().max(1.0);
             }
         } else if st.font.size <= gridcraft_model::DEFAULT_FONT_SIZE {
