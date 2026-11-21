@@ -203,7 +203,7 @@ pub fn read_sheet(cx: &mut Ctx<'_>, part: &str, name: &str) -> Result<(Sheet, cr
     // Excel prints a row stored without customHeight at the height that fits its content.
     sheet.fit_auto_row_heights_in_print = true;
     let mut st = RowState::default();
-    let res = xml::parse_streaming(&bytes, &["sheetFormatPr", "row"], &mut |row| {
+    let res = xml::parse_streaming_partial(&bytes, &["sheetFormatPr", "row"], &mut |row| {
         if row.name == "sheetFormatPr" {
             read_sheet_format(&row, &mut sheet);
         } else {
@@ -213,10 +213,11 @@ pub fn read_sheet(cx: &mut Ctx<'_>, part: &str, name: &str) -> Result<(Sheet, cr
     });
     let root = match res {
         Ok(r) => r,
-        Err(IoError::TooLarge(m)) => return Err(IoError::TooLarge(m)),
-        Err(e) => {
+        Err((IoError::TooLarge(m), _)) => return Err(IoError::TooLarge(m)),
+        Err((e, partial)) => {
             cx.warn(format!("sheet \"{name}\" is damaged ({e}); kept {} rows", st.rows));
-            El::default()
+            // The children that closed before the damage still apply; the rest is dropped.
+            partial.unwrap_or_default()
         }
     };
     if st.dropped > 0 {

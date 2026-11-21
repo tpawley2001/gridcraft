@@ -282,7 +282,18 @@ pub fn parse_streaming(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Res
     parse_inner(xml, split, cb, false)
 }
 
+/// Like [`parse_streaming`], but on an error also hands back what was read before it: the root
+/// element with the children that closed before the point of damage (the element holding the
+/// damage and everything after it are left out). `None` when no root element had started.
+pub fn parse_streaming_partial(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Result<(), IoError>) -> Result<El, (IoError, Option<El>)> {
+    parse_core(xml, split, cb, false)
+}
+
 fn parse_inner(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Result<(), IoError>, vml: bool) -> Result<El, IoError> {
+    parse_core(xml, split, cb, vml).map_err(|(e, _)| e)
+}
+
+fn parse_core(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Result<(), IoError>, vml: bool) -> Result<El, (IoError, Option<El>)> {
     let data = to_utf8(xml);
     let mut reader = Reader::from_reader(data.as_ref());
     {
@@ -293,91 +304,126 @@ fn parse_inner(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Result<(), 
         cfg.trim_text_start = false;
         cfg.trim_text_end = false;
     }
-    let mut stack: Vec<El> = Vec::new();
-    let mut root: Option<El> = None;
+    let mut tree = Tree::default();
     let mut buf = Vec::new();
     // Elements kept in the tree so far, so a pathological part that passes the byte limits can
     // still be refused before the tree itself outgrows memory. Elements inside a `split` element
     // are handed out with it and do not stay in the tree, so a streamed worksheet or shared-string
     // table of any size passes: `kept_at_start` remembers the count when each open element began.
-    let mut kept = 0usize;
-    let mut kept_at_start: Vec<usize> = Vec::new();
-    // Attach a finished element to its parent (or emit it / make it the root).
-    fn finish(
-        stack: &mut [El],
-        root: &mut Option<El>,
-        el: El,
-        split: &[&str],
-        cb: &mut dyn FnMut(El) -> Result<(), IoError>,
-        kept: &mut usize,
-        kept_at_start: Option<usize>,
-    ) -> Result<(), IoError> {
-        let shallow = stack.len() <= 2;
-        match stack.last_mut() {
-            Some(parent) => {
-                if shallow && split.contains(&el.name.as_str()) {
-                    cb(el)?;
-                    // The element and everything parsed inside it have left the tree.
-                    if let Some(k) = kept_at_start {
-                        *kept = k;
-                    }
-                } else {
-                    *kept = kept.saturating_add(1);
-                    if *kept > MAX_XML_NODES {
-                        return Err(IoError::Xml(format!("the part holds more than {MAX_XML_NODES} elements")));
-                    }
-                    parent.children.push(el);
+    if let Err(e) = read_events(&mut reader, &mut buf, &mut tree, split, cb, vml) {
+        return Err((e, tree.partial_root()));
+    }
+    // Unclosed elements (truncated part): close them so we keep what we have.
+    while let Some(el) = tree.stack.pop() {
+        let at_start = tree.kept_at_start.pop();
+        if let Err(e) = finish(&mut tree, el, split, cb, at_start) {
+            return Err((e, tree.partial_root()));
+        }
+    }
+    tree.root.ok_or_else(|| (IoError::Xml("no root element".into()), None))
+}
+
+/// The tree being built: open elements, the finished root, and the element count.
+#[derive(Default)]
+struct Tree {
+    stack: Vec<El>,
+    root: Option<El>,
+    kept: usize,
+    kept_at_start: Vec<usize>,
+}
+
+impl Tree {
+    /// The root as far as it was read: an open root holds only the children that closed.
+    fn partial_root(self) -> Option<El> {
+        self.root.or_else(|| self.stack.into_iter().next())
+    }
+}
+
+// Attach a finished element to its parent (or emit it / make it the root).
+fn finish(
+    tree: &mut Tree,
+    el: El,
+    split: &[&str],
+    cb: &mut dyn FnMut(El) -> Result<(), IoError>,
+    kept_at_start: Option<usize>,
+) -> Result<(), IoError> {
+    let Tree { stack, root, kept, .. } = tree;
+    let shallow = stack.len() <= 2;
+    match stack.last_mut() {
+        Some(parent) => {
+            if shallow && split.contains(&el.name.as_str()) {
+                cb(el)?;
+                // The element and everything parsed inside it have left the tree.
+                if let Some(k) = kept_at_start {
+                    *kept = k;
                 }
-            }
-            None => {
-                if root.is_none() {
-                    *root = Some(el);
+            } else {
+                *kept = kept.saturating_add(1);
+                if *kept > MAX_XML_NODES {
+                    return Err(IoError::Xml(format!("the part holds more than {MAX_XML_NODES} elements")));
                 }
+                parent.children.push(el);
             }
         }
-        Ok(())
+        None => {
+            if root.is_none() {
+                *root = Some(el);
+            }
+        }
     }
+    Ok(())
+}
+
+/// Reads events into `stack`/`root` until the end of the part or the first error.
+fn read_events(
+    reader: &mut Reader<&[u8]>,
+    buf: &mut Vec<u8>,
+    tree: &mut Tree,
+    split: &[&str],
+    cb: &mut dyn FnMut(El) -> Result<(), IoError>,
+    vml: bool,
+) -> Result<(), IoError> {
     loop {
-        let ev = reader.read_event_into(&mut buf).map_err(|e| IoError::Xml(format!("{e} at byte {}", reader.buffer_position())))?;
+        let ev = reader.read_event_into(buf).map_err(|e| IoError::Xml(format!("{e} at byte {}", reader.buffer_position())))?;
         match ev {
             // Legacy VML captions use HTML line breaks, including unclosed start tags.
             // Keep them out of the stack so later ends still close the right elements.
             Event::Start(e) | Event::Empty(e) if vml && e.local_name().as_ref().eq_ignore_ascii_case(b"br") => {
-                if let Some(parent) = stack.last_mut() {
+                if let Some(parent) = tree.stack.last_mut() {
                     parent.text.push('\n');
                 }
             }
             Event::End(e) if vml && e.local_name().as_ref().eq_ignore_ascii_case(b"br") => {}
             Event::Start(e) => {
-                if stack.len() >= MAX_DEPTH {
+                if tree.stack.len() >= MAX_DEPTH {
                     return Err(IoError::Xml("XML nested too deeply".into()));
                 }
-                stack.push(start_el(&e));
-                kept_at_start.push(kept);
+                tree.stack.push(start_el(&e));
+                tree.kept_at_start.push(tree.kept);
             }
             Event::Empty(e) => {
                 let el = start_el(&e);
-                finish(&mut stack, &mut root, el, split, cb, &mut kept, None)?;
+                finish(tree, el, split, cb, None)?;
             }
             Event::End(_) => {
-                if let Some(el) = stack.pop() {
-                    let at_start = kept_at_start.pop();
-                    finish(&mut stack, &mut root, el, split, cb, &mut kept, at_start)?;
+                if let Some(el) = tree.stack.pop() {
+                    let at_start = tree.kept_at_start.pop();
+                    finish(tree, el, split, cb, at_start)?;
                 }
             }
             Event::Text(t) => {
-                if let Some(top) = stack.last_mut() {
+                if let Some(top) = tree.stack.last_mut() {
                     let s = t.xml_content(XmlVersion::Explicit1_0).map_err(|e| IoError::Xml(e.to_string()))?;
                     top.text.push_str(&s);
                 }
             }
             Event::CData(t) => {
-                if let Some(top) = stack.last_mut() {
+                if let Some(top) = tree.stack.last_mut() {
                     top.text.push_str(&String::from_utf8_lossy(&t));
                 }
             }
             Event::GeneralRef(r) => {
-                if let Some(top) = stack.last_mut() {
+                if let Some(top) = tree.stack.last_mut() {
                     match r.resolve_char_ref() {
                         Ok(Some(c)) => top.text.push(c),
                         _ => {
@@ -399,12 +445,7 @@ fn parse_inner(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Result<(), 
         }
         buf.clear();
     }
-    // Unclosed elements (truncated part): close them so we keep what we have.
-    while let Some(el) = stack.pop() {
-        let at_start = kept_at_start.pop();
-        finish(&mut stack, &mut root, el, split, cb, &mut kept, at_start)?;
-    }
-    root.ok_or_else(|| IoError::Xml("no root element".into()))
+    Ok(())
 }
 
 // ---------------------------------------------------------------- writing helpers
