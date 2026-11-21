@@ -249,6 +249,7 @@ mod xlsb_edit_ranges_tests;
 mod xlsb_external_link_cache_tests;
 mod xlsb_external_link_nonfinite_tests;
 mod xlsb_external_link_tests;
+mod xlsb_external_link_upstream_tests;
 mod xlsb_filter_tests;
 mod xlsb_gradient_fill_tests;
 mod xlsb_layout_tests;
