@@ -262,6 +262,12 @@ pub(super) fn wrap_cell_lines(text: &str, m: &CellWrap, width: f32) -> Vec<Strin
 /// the width [`draw_text`] gives it (explicit line breaks always break). `Some(0)` when the cell
 /// prints no value; `None` for rotated or stacked text, whose height the row fit does not model.
 pub(crate) fn folded_line_count(wb: &gridcraft_model::Workbook, sh: &Sheet, c: CellRef, st: &Style) -> Option<usize> {
+    folded_line_count_at(wb, sh, c, st, sh.col_width(c.col))
+}
+
+/// [`folded_line_count`] laid out in a column `width_px` wide instead of the column's shown width
+/// (the .xlsx open re-fit measures a hidden column at its stored width).
+pub(crate) fn folded_line_count_at(wb: &gridcraft_model::Workbook, sh: &Sheet, c: CellRef, st: &Style, width_px: f32) -> Option<usize> {
     let v = crate::display::displayed_value(sh.value(c));
     if v.is_empty() || (!sh.show_zeros && v.as_f64() == Some(0.0)) {
         return Some(0);
@@ -282,7 +288,7 @@ pub(crate) fn folded_line_count(wb: &gridcraft_model::Workbook, sh: &Sheet, c: C
     let m = CellWrap::new(st, 1.0);
     let size = st.font.size.clamp(1.0, 409.0);
     let indent = f32::from(st.align.indent) * indent_level_pt(wb);
-    let avail = (sh.col_width(c.col) * k - m.margin_px() * k - indent).max(0.0);
+    let avail = (width_px * k - m.margin_px() * k - indent).max(0.0);
     Some(wrap_cell_lines(&text, &m, avail.max(size)).len())
 }
 
