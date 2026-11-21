@@ -60,7 +60,7 @@ pub(super) fn cell(id: u16, col: u32, value: &[u8]) -> Vec<u8> {
     if (8..=11).contains(&id) {
         data.extend([0; 2]); // Formula flags.
         data.extend(3u32.to_le_bytes());
-        data.extend([0x1e, 1, 0]); // Original PtgInt(1); ignored because we import the cache.
+        data.extend([0x1e, 1, 0]); // Original PtgInt(1); kept as the formula, the cache as its value.
         data.extend(0u32.to_le_bytes());
     }
     record(id, &data)
@@ -176,7 +176,9 @@ fn xlsb_scalar_caches_rk_unicode_visibility_and_epochs_survive_xlsx_save() {
         for (col, expected) in expected.iter().enumerate() {
             assert_eq!(&wb.sheets[0].value(CellRef::new(2, col as u32)), expected);
         }
-        assert!(wb.sheets[0].cells.iter().all(|(_, c)| c.formula.is_none()));
+        for col in 10..=13 {
+            assert_eq!(wb.sheets[0].cell(CellRef::new(2, col)).and_then(|c| c.formula.as_ref()).map(|f| f.text.as_str()), Some("1"));
+        }
         let (roundtrip, _) = read_xlsx(&write_xlsx(&wb).unwrap()).unwrap();
         assert_eq!(roundtrip.date_system, wb.date_system);
         for (col, expected) in expected.iter().enumerate() {
@@ -721,7 +723,7 @@ fn xlsb_styles_number_formats_apply_to_cells() {
     assert_eq!(sh.value(CellRef::parse("E1").unwrap()), Value::Number(7.0));
     assert_eq!(sh.style_id(CellRef::parse("E1").unwrap()), gridcraft_model::StyleId::DEFAULT);
     let f1 = sh.cells.get(CellRef::parse("F1").unwrap()).unwrap();
-    assert!(f1.formula.is_none(), "a lone constant stays a value (P05-001 rule)");
+    assert!(f1.formula.is_some(), "a lone constant formula stays a formula cell, as upstream #4584 expects");
     assert_eq!(fmt_at(&wb, "F1"), "0.00%");
     assert!(sh.cells.get(CellRef::parse("G1").unwrap()).is_none());
 }
