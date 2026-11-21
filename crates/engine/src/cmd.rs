@@ -947,6 +947,14 @@ impl MergeSweep {
 
 /// [`auto_row_height`] with the sheet's merges taken from `sweep`.
 pub(crate) fn fit_row_height(wb: &mut Workbook, si: usize, row: u32, sweep: &mut MergeSweep) {
+    fit_row_height_with(wb, si, row, sweep, false);
+}
+
+/// [`fit_row_height`] for a row of a workbook being opened: with `print_lines`, folded text counts
+/// the lines it prints to (`print::text::folded_line_count`, which matches Excel's own counts on
+/// open), falling back to the grid's estimate for rotated text. Interactive AutoFit keeps the
+/// estimate, since the grid draws with its own widths.
+pub(crate) fn fit_row_height_with(wb: &mut Workbook, si: usize, row: u32, sweep: &mut MergeSweep, print_lines: bool) {
     // Out of budget: the row keeps the height it has.
     if sweep.left() == 0 {
         return;
@@ -1011,7 +1019,10 @@ pub(crate) fn fit_row_height(wb: &mut Workbook, si: usize, row: u32, sweep: &mut
             // Only a cell whose text folds (wrapped, justified or distributed) is laid out over
             // several lines: each explicit line break starts one, and each line folds at the
             // column width.
-            if st.align.folds() {
+            let printed = if print_lines && st.align.folds() { print::text::folded_line_count(wb, sh, CellRef::new(row, c), st) } else { None };
+            if let Some(n) = printed {
+                lines = (n as f32).max(1.0);
+            } else if st.align.folds() {
                 let mut text = crate::display::cell_text(wb, sh, CellRef::new(row, c));
                 crate::display::truncate_displayed(&mut text);
                 let w = sh.col_width(c).max(1.0) - 6.0;

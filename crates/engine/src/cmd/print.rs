@@ -29,7 +29,7 @@ mod header_footer;
 mod layout;
 pub(crate) mod metrics;
 mod objects;
-mod text;
+pub(crate) mod text;
 
 use draw::{Block, PrintedBlock, draw_block, draw_block_links, draw_headings, make_block, printed_target};
 use header_footer::draw_header_footer;
