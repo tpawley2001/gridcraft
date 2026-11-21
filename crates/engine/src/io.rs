@@ -113,22 +113,34 @@ fn open_decrypted(name: &str, plain: &[u8], csv_as_text: bool) -> Result<(Workbo
 }
 
 /// Rows the file gives no height get one from their content, as Excel lays them out on open:
-/// rows without a stored height grow to fit their tallest font and wrapped text. A row the file
-/// stores a height for keeps it, custom or automatic (xlsx `<row ht>`, BIFF ROW `miyRw`): Excel
-/// shows and prints the stored height and re-fits an automatic row only when a cell in it is
-/// edited or AutoFit runs, and our line-height estimate can differ from the one that wrote it.
+/// rows without a stored height grow to fit their tallest font and wrapped text. On sheets read
+/// from `.xlsx`, an automatic row (stored `ht`, no `customHeight`, ECMA-376 Part 1, 18.3.1.73)
+/// with a value in a cell whose text folds is re-fitted too, to the lines the text prints to:
+/// Excel re-fits such rows on open whatever `ht` says. Other rows that store a height keep it,
+/// custom or automatic (xlsx `<row ht>`, BIFF ROW `miyRw`; `.xls` sheets have their own rules).
 fn fit_imported_rows(wb: &mut Workbook) {
     // The whole pass shares one budget of merge comparisons: later sheets keep their heights once it is spent.
     let mut left = crate::cmd::MERGE_FIT_WORK;
     for si in 0..wb.sheets.len() {
         let Some(sh) = wb.sheet(si) else { continue };
-        let mut rows: Vec<u32> = sh.cells.iter().map(|(c, _)| c.row).filter(|r| sh.rows.get(r).is_none_or(|i| i.size.is_none())).collect();
+        let xlsx = sh.fit_auto_row_heights_in_print && !sh.fit_print_rows_without_default_floor;
+        let folds = |cell: &gridcraft_model::Cell| (!cell.value.is_empty() || cell.formula.is_some()) && wb.styles.get(cell.style).align.folds();
+        let mut rows: Vec<u32> = sh
+            .cells
+            .iter()
+            .filter(|(c, cell)| match sh.rows.get(&c.row) {
+                None => true,
+                Some(i) if i.size.is_none() => true,
+                Some(i) => xlsx && !i.custom && folds(cell),
+            })
+            .map(|(c, _)| c.row)
+            .collect();
         rows.sort_unstable();
         rows.dedup();
         // One sweep over the sheet's merges for all of its rows, in ascending order.
         let mut sweep = crate::cmd::MergeSweep::new(left);
         for row in rows {
-            crate::cmd::fit_row_height(wb, si, row, &mut sweep);
+            crate::cmd::fit_row_height_with(wb, si, row, &mut sweep, xlsx);
         }
         left = sweep.left();
     }

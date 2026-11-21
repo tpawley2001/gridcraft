@@ -1,6 +1,7 @@
-//! Automatic (non-custom) row heights: opening and recalculating a file keeps the stored height, and
-//! AutoFit ignores cells in hidden columns, as Excel does. A real .xls with wrapped text in a hidden
-//! column came back with rows of 409.5 pt and printed 126 pages where Excel prints 9.
+//! Automatic (non-custom) row heights: opening a file re-fits a row without customHeight to its
+//! visible content (Excel does: a stored 33.75 pt row whose visible headings are one line comes back
+//! at 15 pt after Excel recalculates and saves it), and AutoFit ignores cells in hidden columns.
+//! A real .xls with wrapped text in a hidden column came back with rows of 409.5 pt and printed 126 pages where Excel prints 9.
 
 use std::sync::Arc;
 
@@ -52,17 +53,20 @@ fn row2_pt(s: &Session) -> f32 {
 }
 
 #[test]
-fn open_and_recalculate_keep_the_stored_automatic_height() {
+fn open_and_recalculate_refit_a_stale_automatic_height() {
     let bytes = io::save_bytes(&workbook(), "heights.xlsx").expect("save");
     let (reopened, _) = io::open_bytes("heights.xlsx", &bytes).expect("open");
     let mut s = session(reopened);
-    assert!((row2_pt(&s) - 33.75).abs() < 0.5, "after open: {} pt", row2_pt(&s));
+    // Calibri 11 default row: 15 pt. The visible headings each fit on one line; G2 is hidden.
+    // Measured: Excel (Microsoft 365) recalculating and saving this exact row (ht 33.75, no customHeight)
+    // writes 15 pt; the same row with customHeight="1" keeps 33.75.
+    assert!((row2_pt(&s) - 15.0).abs() < 0.5, "after open: {} pt", row2_pt(&s));
     s.execute("formulas.calculateNow", json!({})).expect("recalc");
-    assert!((row2_pt(&s) - 33.75).abs() < 0.5, "after recalc: {} pt", row2_pt(&s));
+    assert!((row2_pt(&s) - 15.0).abs() < 0.5, "after recalc: {} pt", row2_pt(&s));
     let pdf_bytes = io::save_bytes(&s.doc().unwrap().wb, "heights.xlsx").expect("save again");
     let (again, _) = io::open_bytes("heights.xlsx", &pdf_bytes).expect("reopen");
     let ht = again.sheet(0).unwrap().row_height(1) / PX_PER_PT;
-    assert!((ht - 33.75).abs() < 0.5, "after save + reopen: {ht} pt");
+    assert!((ht - 15.0).abs() < 0.5, "after save + reopen: {ht} pt");
 }
 
 #[test]

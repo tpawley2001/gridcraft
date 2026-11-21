@@ -310,6 +310,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-21 | minor | G0484: opening an `.xlsx` file re-fits an automatic row (stored `ht`, no `customHeight`) that holds wrapped (justified, distributed) text with a value to the lines the text prints to, at the font's default row each (Calibri 11 at width 7, stored 300 pt: 9 lines, 135 pt), as Excel does on open; `customHeight` rows and `.xls` sheets keep their heights. |
 | 2026-11-16 | minor | G0477: `.xls` Office Art shapes without a DrawingML preset open as freeforms when their FOPT carries geometry. |
 | 2026-11-16 | minor | G0476: EMF and WMF text runs draw at their saved angle on screen, with the baseline origin and clipping preserved. |
 | 2026-11-16 | minor | G0469: gap 17: EMF `ALPHABLEND` bitmaps draw with their per-pixel (premultiplied) and constant alpha instead of being skipped (`emf_alpha_blend.rs`). |

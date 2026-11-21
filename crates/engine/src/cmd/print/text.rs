@@ -261,7 +261,7 @@ pub(super) fn wrap_cell_lines(text: &str, m: &CellWrap, width: f32) -> Vec<Strin
 /// when printed at 100 % in its own column: its displayed text wrapped by [`wrap_cell_lines`] to
 /// the width [`draw_text`] gives it (explicit line breaks always break). `Some(0)` when the cell
 /// prints no value; `None` for rotated or stacked text, whose height the row fit does not model.
-pub(super) fn folded_line_count(wb: &gridcraft_model::Workbook, sh: &Sheet, c: CellRef, st: &Style) -> Option<usize> {
+pub(crate) fn folded_line_count(wb: &gridcraft_model::Workbook, sh: &Sheet, c: CellRef, st: &Style) -> Option<usize> {
     let v = crate::display::displayed_value(sh.value(c));
     if v.is_empty() || (!sh.show_zeros && v.as_f64() == Some(0.0)) {
         return Some(0);

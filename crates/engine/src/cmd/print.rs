@@ -29,7 +29,7 @@ mod header_footer;
 mod layout;
 pub(crate) mod metrics;
 mod objects;
-mod text;
+pub(crate) mod text;
 
 use draw::{Block, PrintedBlock, draw_block, draw_block_links, draw_headings, make_block, printed_target};
 use header_footer::draw_header_footer;
@@ -769,6 +769,8 @@ mod xls_row_format_refit_tests;
 mod xls_row_refit_tests;
 #[cfg(test)]
 mod xlsx_fit_probe_1114_tests;
+#[cfg(test)]
+mod xlsx_load_refit_tests;
 #[cfg(test)]
 mod xlsx_script_run_fit_tests;
 #[cfg(test)]
