@@ -86,6 +86,7 @@ mod page_order;
 mod page_setup_scale_zero;
 mod pane_frozen_split_kept_tests;
 mod paper_size_ids;
+mod partial_sheet_damage_tests;
 mod passthrough_tests;
 mod per_view_zoom_tests;
 mod phonetic_tests;
