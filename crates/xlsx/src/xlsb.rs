@@ -43,7 +43,6 @@ use crate::xls::{
     resolve_pending,
 };
 use crate::{IoError, ReadReport};
-use gridcraft_formula::Expr;
 
 mod connections;
 mod external_links;
@@ -1441,13 +1440,10 @@ fn value<'a>(id: u16, b: &mut Bytes<'a>, strings: &[Arc<str>], budget: &mut Budg
     Ok((value, rgce))
 }
 
-/// The formula of `rgce` at `pos`: `Ok(None)` for a lone constant (`=1`), which calculates
-/// nothing and is kept as its saved value; `Err` when it can't be represented.
+/// The formula of `rgce` at `pos`; `Err` when it can't be represented. A lone constant (`=42`)
+/// is still a formula cell, as the .xlsx reader keeps `<f>42</f>`.
 fn formula(rgce: &[u8], rgcb: &[u8], pos: CellRef, links: &Links, sheet: &str, commands: bool) -> Result<Option<Formula>, ()> {
     let e = decode_xlsb_at(rgce, rgcb, pos, Mode::Cell, links, Site { sheet, table: None, external: true, commands }).map_err(|_| ())?;
-    if matches!(e, Expr::Number(_) | Expr::Bool(_) | Expr::Error(_) | Expr::Text(_)) {
-        return Ok(None);
-    }
     // References into other workbooks keep the `.xlsx` text (`[1]Data!B2`) and their saved
     // value, as the .xlsx reader keeps them, even where that text doesn't parse.
     let (text, external) = external_sheet_text(&gridcraft_formula::print(&e));
