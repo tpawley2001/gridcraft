@@ -2608,3 +2608,12 @@ fn range_protection(id: u16, payload: &[u8], sheet: &mut Sheet, report: &mut Rea
         Err(_) => report.warn("An invalid XLSB Allow Edit Ranges record was skipped."),
     }
 }
+
+/// Renumbers the `[n]` external-book prefixes in decoded formula text after some link slots were dropped:
+/// `remap[k]` is the new 1-based ordinal for old ordinal `k` (`None` = dropped). `Ok(None)` = unchanged,
+/// `Err(())` = the formula refers to a dropped book. Stub: see the task spec.
+#[allow(dead_code)]
+pub(crate) fn remap_external_formula(text: &str, remap: &[Option<usize>]) -> Result<Option<String>, ()> {
+    let _ = (text, remap);
+    Err(())
+}
