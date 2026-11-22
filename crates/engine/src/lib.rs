@@ -208,6 +208,9 @@ pub struct DocState {
     /// The format `path`'s content was recognised as when its extension doesn't name one (an
     /// XLSX called `budget.dat`): Save writes it back in that format.
     pub content_kind: Option<io::FileKind>,
+    /// Grouped sheets (Shift/Ctrl+click on tabs): indices in workbook order, the active sheet
+    /// among them. Empty means no group. (Stub: wired up by the task.)
+    pub grouped: Vec<usize>,
     /// Whether the scripts stored in this workbook may run (`automate.runScript`). A workbook
     /// that arrives already carrying scripts (opened from a file) starts untrusted until the
     /// user trusts it in this session (`automate.trustScripts`); one with no scripts starts
@@ -361,6 +364,7 @@ impl DocState {
             sheet_selections: vec![],
             unlocked_ranges: vec![],
             content_kind: None,
+            grouped: vec![],
             scripts_trusted,
             last_data_tables_recalculated: 0,
             trust,
