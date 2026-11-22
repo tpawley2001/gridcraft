@@ -601,6 +601,35 @@ mod tests {
         assert_eq!(look("A4").and_then(|l| l.scale_fill), Some([0x63, 0xBE, 0x7B]));
     }
 
+    /// In-between values take Excel's colour: each channel moves from the earlier stop's byte
+    /// toward the later one and the fraction is dropped, so red → green over 0..20 reads 243/12
+    /// at 1 and 128/127 at the halfway point (from storytold/gridcraft#2709 by zyzabruh, #1848).
+    #[test]
+    fn color_scale_interpolates_each_channel_toward_its_start_colour() {
+        let mut s = crate::Session::new();
+        s.new_workbook();
+        let values: Vec<serde_json::Value> = (0..=20).map(|n| json!([n])).collect();
+        s.execute("range.setValues", json!({"range": "A1", "values": values})).unwrap();
+        let sh = std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().wb).sheet_mut(0).unwrap();
+        sh.cond_formats = vec![CondFormat {
+            ranges: vec![RangeRef::parse("A1:A21").unwrap()],
+            rule: CfRule::ColorScale { stops: vec![(CfValueKind::Number(0.0), Color::rgb(0xFF, 0, 0)), (CfValueKind::Max, Color::rgb(0, 0xFF, 0))] },
+            priority: 1,
+            stop_if_true: false,
+            pivot: false,
+        }];
+        let fill = |a: &str| {
+            let d = s.doc().unwrap();
+            CfCache::new().look(&d.wb, 0, CellRef::parse(a).unwrap()).and_then(|l| l.scale_fill)
+        };
+        // The rising green channel is floored, the falling red one ceiled.
+        assert_eq!(fill("A1"), Some([0xFF, 0, 0]));
+        assert_eq!(fill("A2"), Some([243, 12, 0]));
+        assert_eq!(fill("A11"), Some([0x80, 0x7F, 0]));
+        assert_eq!(fill("A14"), Some([90, 165, 0]));
+        assert_eq!(fill("A21"), Some([0, 0xFF, 0]));
+    }
+
     /// Looking cells up does work in proportion to the cells asked for, not the rule's range: the
     /// statistics are only gathered for rules that read them, and once per rule.
     #[test]
