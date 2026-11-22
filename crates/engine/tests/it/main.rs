@@ -100,6 +100,7 @@ mod sparse_clear_invalidation;
 mod spill_operator_single_value_excel;
 mod stat_one_cell_ref;
 mod stored_list_shape;
+mod subtotal_filter_roundtrip;
 mod structural_edit_rewrite;
 mod tab_unlocked_cells;
 mod table_resize_overlap;
