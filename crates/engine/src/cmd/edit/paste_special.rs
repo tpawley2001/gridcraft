@@ -4,6 +4,11 @@ use super::{
     json, shared_links, str_param, target_sheet,
 };
 
+/// Refuses a copied block over [`super::clipboard::CLIP_WALK_CAP`] cells (stub: see the task spec).
+pub(super) fn check_clip_size(_cell_count: u64) -> Result<()> {
+    Ok(())
+}
+
 #[allow(clippy::cognitive_complexity)] // The command applies the selected paste mode in one atomic edit.
 pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
     let Some(clip) = s.clipboard.clone() else { return Err(EngineError::Other("Nothing to paste.".into())) };

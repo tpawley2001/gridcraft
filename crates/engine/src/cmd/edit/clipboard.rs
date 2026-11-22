@@ -7,6 +7,9 @@ use super::{
 
 // ---------------------------------------------------------------- clipboard
 
+/// Largest copied block a paste walks without trimming, so a huge range can't run the process out of memory.
+pub(super) const CLIP_WALK_CAP: u64 = 16_000_000;
+
 fn copy_impl(s: &mut Session, p: &Json, cut: bool) -> Result<Json> {
     let multiple = || EngineError::Other("This action won't work on multiple selections.".into());
     let sheet = target_sheet(s, p)?;
