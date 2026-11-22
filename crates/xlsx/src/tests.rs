@@ -401,6 +401,7 @@ mod workbook_protection_locks {
         assert!(at("workbookProtection") < at("bookViews"));
     }
 }
+mod cfvo_formula_kind_tests;
 mod codex_day_alignment_extras;
 mod codex_day_font_effects;
 mod codex_day_note_appearance;
