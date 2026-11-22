@@ -102,24 +102,27 @@ pub fn write_sheet(wb: &Workbook, si: usize, selected: bool, out: &mut Out) -> (
     let sid = |s: gridcraft_model::StyleId| if s.0 < nstyles { s.0 } else { 0 };
 
     // A table's dropdown filter is kept in `sheet.autofilter`, not in `Table::filter` (the
-    // engine's only live filter state, which the reader also fills). Where the two coincide,
-    // fold the sheet filter's criteria into the table so they reach the file: the stored
-    // `colId` offsets are relative to the range's first column, and both ranges start at the
-    // same column, so they carry over verbatim. A filter that only partially covers a table
-    // has nowhere valid to go, so it keeps being suppressed below.
+    // engine's only live filter state; the reader fills `Table::filter`). A file can't hold a
+    // sheet AutoFilter that overlaps a table, so a sheet filter on a table's header row is saved
+    // as the table's own: each criterion moves to the table column under it (`colId` is relative
+    // to the first column of the filter's range), replacing the table's criterion on that column,
+    // and one on a column outside the table is dropped. Any other overlap keeps being suppressed below.
     let folded: Vec<Table> = match &sheet.autofilter {
         Some(af) if !af.criteria.is_empty() => sheet
             .tables
             .iter()
             .cloned()
             .map(|mut t| {
-                if t.header_row
-                    && t.filter_button
-                    && t.filter.is_empty()
-                    && t.range.contains_range(&af.range)
-                    && t.range.start.col == af.range.start.col
-                {
-                    t.filter = af.criteria.clone();
+                if t.header_row && t.filter_button && t.range.start.row == af.range.start.row && t.range.intersects(&af.range) {
+                    for (off, c) in &af.criteria {
+                        let Some(col) = af.range.start.col.checked_add(*off).filter(|c| *c >= t.range.start.col && *c <= t.range.end.col) else {
+                            continue;
+                        };
+                        let rel = col - t.range.start.col;
+                        t.filter.retain(|(o, _)| *o != rel);
+                        t.filter.push((rel, c.clone()));
+                    }
+                    t.filter.sort_by_key(|(o, _)| *o);
                 }
                 t
             })

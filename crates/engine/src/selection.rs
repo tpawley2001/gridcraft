@@ -310,7 +310,40 @@ pub fn jump(sheet: &Sheet, from: CellRef, dr: i64, dc: i64) -> CellRef {
 
 /// The contiguous data region around `c` (Ctrl+A / Ctrl+Shift+8, AutoSum, sort, tables).
 pub fn current_region(sheet: &Sheet, c: CellRef) -> RangeRef {
-    let filled = |c: CellRef| sheet.cell(c).is_some_and(gridcraft_model::Cell::has_content) || sheet.spill.contains_key(&c);
+    current_region_within(sheet, c, RangeRef::new(CellRef::new(0, 0), CellRef::new(MAX_ROWS - 1, MAX_COLS - 1)))
+}
+
+/// The data region around `c` for a sheet AutoFilter outside every table: a region that runs
+/// into a table stops short of it, at its columns when `c` is left or right of the table (else
+/// at its rows), as Excel does. `c` itself must lie outside the tables.
+pub fn region_beside_tables(sheet: &Sheet, c: CellRef) -> RangeRef {
+    let mut bounds = RangeRef::new(CellRef::new(0, 0), CellRef::new(MAX_ROWS - 1, MAX_COLS - 1));
+    let mut r = current_region_within(sheet, c, bounds);
+    // Each pass shuts out at least one more table, so this ends after one pass per table.
+    for _ in 0..=sheet.tables.len() {
+        let Some(t) = sheet.tables.iter().find(|t| t.range.intersects(&r)) else { break };
+        let tr = t.range;
+        if c.col < tr.start.col {
+            bounds.end.col = bounds.end.col.min(tr.start.col - 1);
+        } else if c.col > tr.end.col {
+            bounds.start.col = bounds.start.col.max(tr.end.col + 1);
+        } else if c.row < tr.start.row {
+            bounds.end.row = bounds.end.row.min(tr.start.row - 1);
+        } else if c.row > tr.end.row {
+            bounds.start.row = bounds.start.row.max(tr.end.row + 1);
+        } else {
+            // `c` is inside the table: nothing beside it to filter.
+            return RangeRef::cell(c);
+        }
+        r = current_region_within(sheet, c, bounds);
+    }
+    r
+}
+
+/// [`current_region`] that never grows past `bounds` (which must contain `c`).
+fn current_region_within(sheet: &Sheet, c: CellRef, bounds: RangeRef) -> RangeRef {
+    let inside = |c: CellRef| bounds.contains(c);
+    let filled = |c: CellRef| inside(c) && (sheet.cell(c).is_some_and(gridcraft_model::Cell::has_content) || sheet.spill.contains_key(&c));
     // Whether a row (or column) has a filled cell between two columns (rows), inclusive.
     let row_has = |row: u32, a: u32, b: u32| (a..=b).any(|col| filled(CellRef::new(row, col)));
     let col_has = |col: u32, a: u32, b: u32| (a..=b).any(|row| filled(CellRef::new(row, col)));

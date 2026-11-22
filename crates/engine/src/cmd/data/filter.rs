@@ -1,28 +1,58 @@
 use super::sort::sort_key;
 use super::{
     AutoFilter, CellRef, EngineError, FilterCriterion, Json, Ordering, RangeRef, Result, Session, Sheet, Value, Workbook, bad, bool_param, col_param,
-    current_region, data_target, edit, json,
+    data_target, edit, json,
 };
-use gridcraft_model::{DateGroup, DateGrouping};
+use crate::selection::region_beside_tables;
+use gridcraft_model::{DateGroup, DateGrouping, Table};
 
 // ---------------------------------------------------------------- filter
 
 pub(super) fn toggle_filter(s: &mut Session, p: &Json) -> Result<Json> {
     let (sheet, r) = data_target(s, p, "data.filter")?;
     crate::cmd::refuse_unless_allowed(s, sheet, "Filtering", |p| p.autofilter)?;
+    let explicit = p.get("range").is_some() && !r.is_single();
+    // An explicit range is a table's own filter or lies beside every table.
+    let named = match s.doc()?.wb.sheet(sheet) {
+        Some(sh) if explicit => table_for_range(sh, r)?,
+        _ => None,
+    };
     // The active cell belongs to the active sheet: on another sheet the table is the one at `range`.
     let at = if sheet == s.doc()?.wb.active_sheet() { s.doc()?.selection.active } else { r.start };
     let has = s.doc()?.wb.sheet(sheet).is_some_and(|sh| sh.autofilter.is_some());
-    let in_table = s.doc()?.wb.sheet(sheet).and_then(|sh| sh.table_at(at).map(|t| t.name.clone()));
+    let in_table = match s.doc()?.wb.sheet(sheet) {
+        Some(sh) if explicit => named.and_then(|i| sh.tables.get(i)).map(|t| t.name.clone()),
+        Some(sh) => sh.table_at(at).map(|t| t.name.clone()),
+        None => None,
+    };
     if let Some(name) = in_table {
         return edit(s, |cx| {
             let sh = cx.sheet_mut(sheet)?;
-            if let Some(t) = sh.tables.iter_mut().find(|t| t.name == name) {
-                t.filter_button = !t.filter_button;
-                if !t.filter_button {
-                    t.filter.clear();
+            let Some(t) = sh.tables.iter_mut().find(|t| t.name == name) else { return Ok(Json::Null) };
+            if !t.filter_button {
+                t.filter_button = true;
+                return Ok(Json::Null);
+            }
+            t.filter_button = false;
+            let (tr, own) = (t.range, std::mem::take(&mut t.filter));
+            let span = t.data_range();
+            // The sheet AutoFilter over this table is the table's live filter: it goes too.
+            let live = sh.autofilter.take_if(|af| af.range.intersects(&tr));
+            let filtered = !own.is_empty() || live.is_some_and(|af| !af.criteria.is_empty());
+            // Reveal the rows this filter hid, except those another filter on the sheet still hides.
+            let reveal: Vec<u32> = match span {
+                Some(d) if filtered => sh.rows.range(d.start.row..=d.end.row).filter(|(_, info)| info.hidden).map(|(r, _)| *r).collect(),
+                _ => Vec::new(),
+            };
+            let still = hidden_by_other_filters(&cx.wb, sheet, tr);
+            if let Some(sh) = cx.wb.sheet_mut(sheet) {
+                for r in reveal.into_iter().filter(|r| !still.contains(r)) {
+                    if let Some(info) = sh.rows.get_mut(&r) {
+                        info.hidden = false;
+                    }
                 }
             }
+            cx.structural = true;
             Ok(Json::Null)
         });
     }
@@ -44,21 +74,59 @@ pub(super) fn toggle_filter(s: &mut Session, p: &Json) -> Result<Json> {
     install_filter(s, p)
 }
 
-/// Turn a sheet AutoFilter on over `p.range`, or over the data range of the selection.
+/// The range a table's own filter covers: its header row and data rows.
+fn table_filter_range(t: &Table) -> RangeRef {
+    match t.data_range() {
+        Some(d) if t.header_row => RangeRef::new(t.range.start, d.end),
+        _ => t.header_range().unwrap_or(t.range),
+    }
+}
+
+/// The table whose own filter `r` is, if any. A file can't hold a sheet AutoFilter over part of
+/// a table, so a range that only partly covers one is refused.
+fn table_for_range(sh: &Sheet, r: RangeRef) -> Result<Option<usize>> {
+    let Some((i, t)) = sh.tables.iter().enumerate().find(|(_, t)| t.range.intersects(&r)) else { return Ok(None) };
+    if t.header_row && (r == t.range || r == table_filter_range(t)) {
+        return Ok(Some(i));
+    }
+    Err(bad(
+        "data.filter",
+        format!("{} covers part of table {}: filter the table itself ({}) or a range beside it", r.a1(), t.name, table_filter_range(t).a1()),
+    ))
+}
+
+/// Turn a sheet AutoFilter on over `p.range`, or over the data range of the selection. Over a
+/// table it is the table's own filter, and takes over the criteria the table already holds.
 fn install_filter(s: &mut Session, p: &Json) -> Result<Json> {
     let (sheet, mut r) = data_target(s, p, "data.filter")?;
+    let explicit = p.get("range").is_some();
+    let d = s.doc()?;
+    let sh = d.wb.sheet(sheet).ok_or(EngineError::NoDocument)?;
+    if !explicit && d.selection.current().is_single() && sh.table_at(d.selection.active).is_none() {
+        // Like Excel, a filter started beside a table stops short of it.
+        r = region_beside_tables(sh, d.selection.active);
+    }
     // A selected header row filters the data below it (#201).
-    if p.get("range").is_none() && r.height() == 1 {
-        let d = s.doc()?;
-        let sh = d.wb.active().ok_or(EngineError::NoDocument)?;
-        let below = current_region(sh, r.start).end.row;
+    if !explicit && r.height() == 1 && sh.table_at(r.start).is_none() {
+        let below = region_beside_tables(sh, r.start).end.row;
         if below > r.end.row {
             r = RangeRef::new(r.start, CellRef::new(below, r.end.col));
         }
     }
+    let table = table_for_range(sh, r)?;
     edit(s, |cx| {
-        cx.sheet_mut(sheet)?.autofilter = Some(AutoFilter { range: r, criteria: vec![] });
-        Ok(json!({"filter": true, "range": r.a1()}))
+        let sh = cx.sheet_mut(sheet)?;
+        let af = match table.and_then(|i| sh.tables.get_mut(i)) {
+            Some(t) => {
+                t.filter_button = true;
+                // Both ranges start at the table's first column, so the column offsets carry over.
+                AutoFilter { range: table_filter_range(t), criteria: std::mem::take(&mut t.filter) }
+            }
+            None => AutoFilter { range: r, criteria: vec![] },
+        };
+        let range = af.range;
+        sh.autofilter = Some(af);
+        Ok(json!({"filter": true, "range": range.a1()}))
     })
 }
 
@@ -197,10 +265,42 @@ fn date_group_ok(g: &DateGroup, dt: &gridcraft_core::date::DateTime) -> bool {
     dt.year == i32::from(g.year) && parts.iter().zip(actual).take(depth - 1).all(|(want, got)| want.is_some_and(|w| u32::from(w) == got))
 }
 
-/// Hides rows of the autofilter range that fail any criterion.
+/// Hides rows of the autofilter range that fail any criterion. A row another filter on the
+/// sheet (a table's own) still hides stays hidden.
 pub(crate) fn apply_filter(wb: &mut Workbook, sheet: usize) {
     let Some(sh) = wb.sheet(sheet) else { return };
     let Some(af) = sh.autofilter.clone() else { return };
+    let hide = failing_rows(wb, sh, &af);
+    let still = hidden_by_other_filters(wb, sheet, af.range);
+    let Some(shm) = wb.sheet_mut(sheet) else { return };
+    for (row, h) in hide {
+        if h {
+            shm.rows.entry(row).or_default().hidden = true;
+        } else if !still.contains(&row)
+            && let Some(e) = shm.rows.get_mut(&row)
+        {
+            e.hidden = false;
+        }
+    }
+}
+
+/// The rows the filters on `sheet` other than the one over `except` hide: the sheet AutoFilter's
+/// and each table's own.
+fn hidden_by_other_filters(wb: &Workbook, sheet: usize, except: RangeRef) -> std::collections::HashSet<u32> {
+    let Some(sh) = wb.sheet(sheet) else { return Default::default() };
+    let tables = sh.tables.iter().filter(|t| !t.filter.is_empty()).map(|t| AutoFilter { range: table_filter_range(t), criteria: t.filter.clone() });
+    sh.autofilter
+        .iter()
+        .cloned()
+        .chain(tables)
+        .filter(|af| !af.criteria.is_empty() && !af.range.intersects(&except))
+        .flat_map(|af| failing_rows(wb, sh, &af))
+        .filter_map(|(row, h)| h.then_some(row))
+        .collect()
+}
+
+/// Each data row of `af` with whether it fails a criterion.
+fn failing_rows(wb: &Workbook, sh: &Sheet, af: &AutoFilter) -> Vec<(u32, bool)> {
     // An imported range can name rows past the grid; none of those exist to hide.
     let r = RangeRef::new(af.range.start, CellRef::new(af.range.end.row.min(gridcraft_core::MAX_ROWS - 1), af.range.end.col));
     let mut hide = Vec::new();
@@ -288,14 +388,7 @@ pub(crate) fn apply_filter(wb: &mut Workbook, sheet: usize) {
         }
         hide.push((row, !visible));
     }
-    let Some(shm) = wb.sheet_mut(sheet) else { return };
-    for (row, h) in hide {
-        if h {
-            shm.rows.entry(row).or_default().hidden = true;
-        } else if let Some(e) = shm.rows.get_mut(&row) {
-            e.hidden = false;
-        }
-    }
+    hide
 }
 
 pub(super) fn clear_filter(s: &mut Session, _: &Json) -> Result<Json> {
