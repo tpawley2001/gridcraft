@@ -1202,3 +1202,33 @@ fn frequency_and_mode_scale_with_their_inputs() {
     is_err(distinct, CellError::NA);
     assert_eq!(rows_of(&ev("MODE.MULT", vec![c(&[3.0, 0.0, 1.0, -0.0, 3.0, 1.0])])), vec![vec![nv(3.0)], vec![nv(0.0)], vec![nv(1.0)]]);
 }
+
+/// Excel checks the sign of a count argument as given, before it truncates it: -0.1 is #NUM!, not 0.
+/// Behaviour from storytold/gridcraft#3005 (Excel 16.0 measurements in that PR).
+#[test]
+fn distribution_counts_check_the_sign_before_truncating() {
+    is_err(ev("POISSON.DIST", vec![n(-0.1), n(1.0), b(false)]), CellError::Num);
+    close(ev("POISSON.DIST", vec![av(Value::Number(-0.0)), n(1.0), b(false)]), (-1.0f64).exp());
+    close(ev("POISSON.DIST", vec![n(0.9), n(1.0), b(false)]), (-1.0f64).exp());
+    is_err(ev("BINOM.DIST", vec![n(-0.1), n(2.0), n(0.5), b(false)]), CellError::Num);
+    is_err(ev("BINOM.DIST", vec![n(0.0), n(-0.1), n(0.5), b(false)]), CellError::Num);
+    close(ev("BINOM.DIST", vec![n(0.9), n(2.9), n(0.5), b(false)]), 0.25);
+    is_err(ev("BINOM.DIST.RANGE", vec![n(-0.1), n(0.5), n(0.0)]), CellError::Num);
+    is_err(ev("BINOM.DIST.RANGE", vec![n(2.0), n(0.5), n(-0.1)]), CellError::Num);
+    is_err(ev("BINOM.DIST.RANGE", vec![n(2.0), n(0.5), n(0.0), n(-0.1)]), CellError::Num);
+    close(ev("BINOM.DIST.RANGE", vec![n(2.9), n(0.5), n(0.9)]), 0.25);
+    is_err(ev("HYPGEOM.DIST", vec![n(-0.1), n(2.0), n(2.0), n(4.0), b(false)]), CellError::Num);
+    is_err(ev("HYPGEOM.DIST", vec![n(0.0), n(-0.1), n(2.0), n(4.0), b(false)]), CellError::Num);
+    close(ev("HYPGEOM.DIST", vec![n(0.0), n(0.0), n(2.0), n(4.0), b(false)]), 1.0);
+    close(ev("HYPGEOM.DIST", vec![n(0.0), n(0.0), n(2.0), n(4.0), b(true)]), 1.0);
+    // Measured in Excel 365: a population of 0.5 truncates to 0, so 0 of 0 drawn from nothing is 1.
+    close(ev("HYPGEOM.DIST", vec![n(0.0), n(0.0), n(0.0), n(0.5), b(false)]), 1.0);
+    close(ev("HYPGEOM.DIST", vec![n(0.0), n(2.0), n(0.0), n(4.0), b(false)]), 1.0);
+    close(ev("HYPGEOM.DIST", vec![n(0.0), n(2.0), n(0.0), n(4.0), b(true)]), 1.0);
+    is_err(ev("HYPGEOM.DIST", vec![n(0.0), n(2.0), n(-0.1), n(4.0), b(false)]), CellError::Num);
+    is_err(ev("HYPGEOM.DIST", vec![n(0.0), n(2.0), n(2.0), n(-0.1), b(false)]), CellError::Num);
+    close(ev("HYPGEOM.DIST", vec![n(0.9), n(2.0), n(2.0), n(4.0), b(false)]), 1.0 / 6.0);
+    // The compatibility names check the same way (measured in Excel 365).
+    is_err(ev("POISSON", vec![n(-0.1), n(1.0), b(false)]), CellError::Num);
+    is_err(ev("HYPGEOMDIST", vec![n(-0.1), n(2.0), n(2.0), n(4.0)]), CellError::Num);
+}

@@ -600,9 +600,18 @@ pub(super) fn f_test(a: &[Arg], _: C) -> R<Value> {
     num_val((2.0 * c.min(1.0 - c)).min(1.0))
 }
 
+/// A count argument: negative as given is #NUM! (even -0.5, which would truncate to 0), otherwise truncated.
+fn count(a: &[Arg], i: usize) -> R<f64> {
+    let v = num(a, i)?;
+    if v < 0.0 {
+        return Err(CellError::Num);
+    }
+    Ok(v.trunc())
+}
+
 pub(super) fn binom_dist(a: &[Arg], _: C) -> R<Value> {
-    let k = num(a, 0)?.trunc();
-    let n = num(a, 1)?.trunc();
+    let k = count(a, 0)?;
+    let n = count(a, 1)?;
     let p = num(a, 2)?;
     let cum = boolean(a, 3)?;
     if k < 0.0 || n > MAX_BINOM_TRIALS || k > n || !(0.0..=1.0).contains(&p) {
@@ -612,10 +621,10 @@ pub(super) fn binom_dist(a: &[Arg], _: C) -> R<Value> {
 }
 
 pub(super) fn binom_dist_range(a: &[Arg], _: C) -> R<Value> {
-    let n = num(a, 0)?.trunc();
+    let n = count(a, 0)?;
     let p = num(a, 1)?;
-    let s1 = num(a, 2)?.trunc();
-    let s2 = if has(a, 3) { num(a, 3)?.trunc() } else { s1 };
+    let s1 = count(a, 2)?;
+    let s2 = if has(a, 3) { count(a, 3)? } else { s1 };
     if !(0.0..=MAX_BINOM_TRIALS).contains(&n) || !(0.0..=1.0).contains(&p) || s1 < 0.0 || s1 > n || s2 < s1 || s2 > n {
         return Err(CellError::Num);
     }
@@ -659,7 +668,7 @@ pub(super) fn binom_inv(a: &[Arg], _: C) -> R<Value> {
 }
 
 pub(super) fn poisson_dist(a: &[Arg], _: C) -> R<Value> {
-    let x = num(a, 0)?.trunc();
+    let x = count(a, 0)?;
     let m = num(a, 1)?;
     let cum = boolean(a, 2)?;
     if x < 0.0 || m < 0.0 {
@@ -805,12 +814,12 @@ pub(super) fn weibull_dist(a: &[Arg], _: C) -> R<Value> {
 }
 
 pub(super) fn hypgeom_dist(a: &[Arg], _: C) -> R<Value> {
-    let k = num(a, 0)?.trunc();
-    let n = num(a, 1)?.trunc();
-    let kk = num(a, 2)?.trunc();
-    let nn = num(a, 3)?.trunc();
+    let k = count(a, 0)?;
+    let n = count(a, 1)?;
+    let kk = count(a, 2)?;
+    let nn = count(a, 3)?;
     let cum = if a.len() > 4 { boolean(a, 4)? } else { false };
-    if k < 0.0 || n <= 0.0 || kk <= 0.0 || nn <= 0.0 || n > nn || kk > nn || k > n.min(kk) || k < (n - nn + kk).max(0.0) {
+    if n > nn || kk > nn || k > n.min(kk) || k < (n - nn + kk).max(0.0) {
         return Err(CellError::Num);
     }
     let pmf = |i: f64| (ln_comb(kk, i) + ln_comb(nn - kk, n - i) - ln_comb(nn, n)).exp();
