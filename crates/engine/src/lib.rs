@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod autocorrect;
+mod calc_column;
 pub mod catalog;
 pub mod cf;
 pub mod chart_data;
@@ -451,6 +452,9 @@ pub struct Prefs {
     /// (at most [`recent::MAX`]; see [`recent`]). An application list, as in Excel.
     #[serde(deserialize_with = "recent::lenient")]
     pub recent_functions: Vec<String>,
+    /// File › Options › Proofing › AutoCorrect Options › AutoFormat As You Type: "Fill formulas
+    /// in tables to create calculated columns" (`options.fillTableFormulas`). On by default.
+    pub fill_table_formulas: bool,
 }
 
 /// The selection statistics shown on the status bar, set with `view.statusBar`. Excel turns on
@@ -486,6 +490,7 @@ impl Default for Prefs {
             formula_bar: true,
             status_bar: StatusBarStats::default(),
             recent_functions: recent::defaults(),
+            fill_table_formulas: true,
         }
     }
 }

@@ -547,6 +547,25 @@ pub(crate) fn sync_headers(cx: &mut crate::cmd::Ctx) {
             }
         }
     }
+    // Calculated-column formulas follow too; an unqualified reference there is to its own table.
+    crate::calc_column::rewrite_masters(&mut cx.wb, |i, own, e| {
+        Some(e.map(&mut |x| match x {
+            gridcraft_formula::Expr::Struct(mut st) => {
+                for (si, table, range, old, name) in &renames {
+                    let this = if st.table.is_empty() { i == *si && own.range == *range } else { st.table.eq_ignore_ascii_case(table) };
+                    if this {
+                        for end in [&mut st.col_start, &mut st.col_end].into_iter().flatten() {
+                            if end.eq_ignore_ascii_case(old) {
+                                *end = name.clone();
+                            }
+                        }
+                    }
+                }
+                gridcraft_formula::Expr::Struct(st)
+            }
+            o => o,
+        }))
+    });
     cx.structural = true;
 }
 

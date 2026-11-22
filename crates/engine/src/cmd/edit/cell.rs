@@ -294,6 +294,7 @@ pub(super) fn cell_set(s: &mut Session, p: &Json) -> Result<Json> {
         return Ok(out);
     }
     let active_sheet = s.doc()?.wb.active_sheet();
+    let fill_tables = s.prefs.fill_table_formulas;
     edit(s, |cx| {
         if array {
             // Legacy Ctrl+Shift+Enter array formula over the selection, when the selection holds
@@ -321,6 +322,9 @@ pub(super) fn cell_set(s: &mut Session, p: &Json) -> Result<Json> {
             return Ok(Json::Null);
         }
         let cell = typed_input_to_cell(&input, sheet, at, &mut cx.wb)?;
+        // A formula typed in a table column fills it as a calculated column, decided before the
+        // entry replaces what the cell held.
+        let fill = if fill_tables && cell.as_ref().is_some_and(|c| c.formula.is_some()) { crate::calc_column::plan(&cx.wb, sheet, at) } else { None };
         let sh = cx.sheet_mut(sheet)?;
         match cell {
             Some(c) => sh.set_cell(at, c),
@@ -330,6 +334,9 @@ pub(super) fn cell_set(s: &mut Session, p: &Json) -> Result<Json> {
         }
         crate::cmd::data::grow_autofilter(sh, at);
         cx.touch(sheet, at);
+        if let Some(fill) = fill {
+            crate::calc_column::apply(cx, sheet, at, &fill)?;
+        }
         Ok(Json::Null)
     })?;
     let v = s.doc()?.wb.sheet(sheet).map(|sh| sh.value(at)).unwrap_or_default();

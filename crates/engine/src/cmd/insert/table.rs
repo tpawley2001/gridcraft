@@ -346,6 +346,16 @@ pub(super) fn table_rename(s: &mut Session, p: &Json) -> Result<Json> {
                 }
             }
         }
+        // Calculated-column formulas too, so later edits of the column still match them.
+        crate::calc_column::rewrite_masters(&mut cx.wb, |_, _, e| {
+            Some(e.map(&mut |x| match x {
+                gridcraft_formula::Expr::Struct(mut st) if st.table.eq_ignore_ascii_case(&old) => {
+                    st.table = name.clone();
+                    gridcraft_formula::Expr::Struct(st)
+                }
+                o => o,
+            }))
+        });
         cx.structural = true;
         Ok(Json::Null)
     })
