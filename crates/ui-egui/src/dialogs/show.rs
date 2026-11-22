@@ -441,7 +441,7 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
     }
     if confirm && let Some(cmd) = d.command {
         let params = build_params(&d);
-        match app.run(cmd, params) {
+        match app.run(cmd, params.clone()) {
             Ok(r) => {
                 open = false;
                 if d.name == "solver" {
@@ -451,16 +451,11 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
                     app.after_open(path.as_deref(), &r);
                 }
             }
-            // Data Analysis asks before replacing data in its output range.
-            Err(e) if d.name == "analysisToolPak" && e.contains(gridcraft_engine::cmd::analysis::OVERWRITE_ERROR) => {
-                d.values.insert("askOverwrite".into(), json!(true));
+            Err(e) => {
+                if command_failed(app, ctx, &mut d, cmd, &params, &e) {
+                    open = false;
+                }
             }
-            // A wrong password: say so, clear the field and stay open for another try.
-            Err(e) if d.name == "openPassword" => {
-                d.values.insert("password".into(), json!(""));
-                app.message = Some((d.title.clone(), crate::clean_error(&e)));
-            }
-            Err(e) => app.message = Some((d.title.clone(), crate::clean_error(&e))),
         }
     } else if confirm {
         open = false;
@@ -504,6 +499,46 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
     } else if let Some(back) = d.back.take() {
         app.dialog = Some(*back);
     }
+}
+
+/// The dialog's command `cmd` failed with `e`: asks again where the error is a question, otherwise
+/// shows it. True when the dialog closes (its question took over).
+fn command_failed(app: &mut SheetApp, ctx: &egui::Context, d: &mut Dialog, cmd: &str, params: &Json, e: &str) -> bool {
+    // Data Analysis asks before replacing data in its output range.
+    if d.name == "analysisToolPak" && e.contains(gridcraft_engine::cmd::analysis::OVERWRITE_ERROR) {
+        d.values.insert("askOverwrite".into(), json!(true));
+        return false;
+    }
+    // Insert or Delete Cells would split merged cells: ask, and on OK unmerge them and shift.
+    if ask_unmerge(app, ctx, d, cmd, params, e) {
+        return true;
+    }
+    // A wrong password: say so, clear the field and stay open for another try.
+    if d.name == "openPassword" {
+        d.values.insert("password".into(), json!(""));
+    }
+    app.message = Some((d.title.clone(), crate::clean_error(e)));
+    false
+}
+
+/// Insert Cells, Delete Cells and Insert Copied Cells refused because the shift would split merged
+/// cells: asks whether to go on, and OK runs the command again with `unmerge: true`. False (and
+/// nothing asked) for any other dialog or error.
+fn ask_unmerge(app: &mut SheetApp, ctx: &egui::Context, d: &Dialog, cmd: &str, params: &Json, e: &str) -> bool {
+    use gridcraft_engine::cmd::sheet::UNMERGE_ERROR;
+    if !matches!(d.name.as_str(), "insertCells" | "deleteCells" | "insertPaste") || !e.contains(UNMERGE_ERROR) {
+        return false;
+    }
+    let lang = crate::i18n::current(ctx);
+    app.macros.question = Some(crate::macro_ui::Question {
+        doc: app.session.active().map_or(0, |doc| doc.uid),
+        title: d.title.clone(),
+        text: format!("{} {}", lang.tr(UNMERGE_ERROR), lang.tr("Do you wish to continue?")),
+        command: cmd.to_string(),
+        params: params.clone(),
+        choices: vec![(lang.tr("OK").to_string(), json!({"unmerge": true}))],
+    });
+    true
 }
 
 /// OK in Open Hyperlink; returns whether the prompt closes. A pass that carries control-channel
