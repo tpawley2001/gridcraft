@@ -16,6 +16,9 @@ mod tabs;
 
 use tabs::{activate, delete_sheet, hide_sheet, insert_sheet, move_sheet, rename_sheet, step_sheet, tab_color, unhide_sheet};
 
+/// The refusal Insert/Delete Cells give when a shift would split merged cells (see the task spec).
+pub const UNMERGE_ERROR: &str = "unmerge-stub-not-implemented";
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(
