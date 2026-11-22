@@ -68,6 +68,22 @@ pub(super) fn row_height(s: &mut Session, p: &Json) -> Result<Json> {
         _ => return Err(bad("home.rowHeight", "missing `height` (pixels) or `points`")),
     };
     let (si, lines) = line_targets(s, p, true)?;
+    // A height for every row is the sheet's default row height, as Excel stores it
+    // (`<sheetFormatPr defaultRowHeight customHeight="1">`), not a million listed rows. Height 0
+    // still lists the rows: a zero default height would not hide them.
+    if h > 0.0 && lines.iter().any(|&(a, b)| a == 0 && b >= gridcraft_core::MAX_ROWS - 1) {
+        return edit(s, |cx| {
+            let sh = cx.sheet_mut(si)?;
+            sh.default_row_height = h as f32;
+            for e in sh.rows.values_mut() {
+                e.size = Some(h as f32);
+                e.hidden = false;
+                e.custom = true;
+            }
+            cx.structural = true; // shows hidden rows: SUBTOTAL(10x) depends on it
+            Ok(Json::Null)
+        });
+    }
     edit(s, |cx| {
         let sh = cx.sheet_mut(si)?;
         for (a, b) in lines {
