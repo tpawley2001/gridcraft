@@ -291,6 +291,9 @@ pub struct Sheet {
     /// Allow Edit Ranges (meaningful while the sheet is protected).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edit_ranges: Vec<crate::EditRange>,
+    /// Cells whose error-checking warnings were dismissed, per rule.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignored_errors: Vec<crate::IgnoredError>,
     pub print: PrintSettings,
     /// Last selection and scroll position, saved with the file.
     pub view_active: CellRef,
@@ -421,6 +424,7 @@ impl Sheet {
             protection: None,
             inactive_protection: None,
             edit_ranges: vec![],
+            ignored_errors: vec![],
             print: PrintSettings::default(),
             view_active: CellRef::default(),
             view_top_left: CellRef::default(),

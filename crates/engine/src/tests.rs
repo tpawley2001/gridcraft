@@ -7765,3 +7765,26 @@ fn grouped_sheets_repeat_edits_and_undo_in_one_step() {
     s.execute("sheet.activate", json!({"sheet": 1})).unwrap();
     assert!(s.doc().unwrap().grouped.is_empty());
 }
+
+#[test]
+fn ignored_errors_follow_row_insert_and_delete() {
+    use gridcraft_core::RangeRef;
+    use gridcraft_model::{IgnoredError, IgnoredErrorRules};
+    let mut s = s();
+    let rules = IgnoredErrorRules::named("numberStoredAsText").unwrap();
+    let wb = std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().wb);
+    wb.sheet_mut(0).unwrap().ignored_errors = vec![
+        IgnoredError { ranges: vec![RangeRef::parse("A2").unwrap(), RangeRef::parse("C5:C8").unwrap()], rules },
+        IgnoredError { ranges: vec![RangeRef::parse("D3").unwrap()], rules },
+    ];
+    let ranges = |s: &Session| -> Vec<Vec<String>> {
+        s.doc().unwrap().wb.active().unwrap().ignored_errors.iter().map(|e| e.ranges.iter().map(|r| r.a1()).collect()).collect()
+    };
+    s.execute("home.insertRows", json!({"rows": "1:1"})).unwrap();
+    assert_eq!(ranges(&s), vec![vec!["A3", "C6:C9"], vec!["D4"]]);
+    // Deleting a row inside a range shrinks it; deleting an entry's only cell drops the entry.
+    s.execute("home.deleteRows", json!({"rows": "4:4"})).unwrap();
+    assert_eq!(ranges(&s), vec![vec!["A3", "C5:C8"]]);
+    s.execute("home.deleteRows", json!({"rows": "6:6"})).unwrap();
+    assert_eq!(ranges(&s), vec![vec!["A3", "C5:C7"]]);
+}
