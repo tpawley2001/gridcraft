@@ -327,6 +327,7 @@ pub fn read_sheet(cx: &mut Ctx<'_>, part: &str, name: &str) -> Result<(Sheet, cr
                 }
             }
             "headerFooter" => read_header_footer(e, &mut sheet.print),
+            "ignoredErrors" => read_ignored_errors(e, &mut sheet),
             "rowBreaks" => sheet.print.row_breaks = e.kids("brk").filter_map(|b| b.attr_u32("id")).filter(|&r| r > 0 && r < MAX_ROWS).collect(),
             "colBreaks" => sheet.print.col_breaks = e.kids("brk").filter_map(|b| b.attr_u32("id")).filter(|&c| c > 0 && c < MAX_COLS).collect(),
             "sheetProtection" => {
@@ -462,6 +463,25 @@ fn read_protected_ranges(e: &El, sheet: &mut Sheet) {
         let password = read_password(p, "");
         let title = p.attr("name").unwrap_or("").to_string();
         sheet.edit_ranges.push(EditRange { title, ranges, password, security_descriptor: p.attr("securityDescriptor").map(str::to_string) });
+    }
+}
+
+/// `<ignoredErrors>` (ECMA-376 Part 1 §18.3.1.51): each `<ignoredError>` with a usable sqref and at
+/// least one rule set.
+fn read_ignored_errors(e: &El, sheet: &mut Sheet) {
+    for i in e.kids("ignoredError") {
+        let ranges: Vec<RangeRef> = i.attr("sqref").unwrap_or("").split_whitespace().filter_map(RangeRef::parse).collect();
+        let mut rules = gridcraft_model::IgnoredErrorRules::NONE;
+        for name in gridcraft_model::IgnoredErrorRules::NAMES {
+            if i.flag(name, false)
+                && let Some(r) = gridcraft_model::IgnoredErrorRules::named(name)
+            {
+                rules.insert(r);
+            }
+        }
+        if !ranges.is_empty() && !rules.is_empty() {
+            sheet.ignored_errors.push(gridcraft_model::IgnoredError { ranges, rules });
+        }
     }
 }
 

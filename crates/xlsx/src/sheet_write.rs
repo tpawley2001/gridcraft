@@ -34,6 +34,57 @@ fn sqref(ranges: &[RangeRef]) -> String {
     ranges.iter().map(|r| r.a1()).collect::<Vec<_>>().join(" ")
 }
 
+/// Excel accepts at most this many `<ignoredError>` elements on a sheet.
+const MAX_IGNORED_ERROR_ELEMENTS: usize = 9;
+
+/// `<ignoredErrors>` (ECMA-376 Part 1 §18.3.1.51): one `<ignoredError>` per distinct rule set, or,
+/// when that would pass Excel's limit of 9, one per rule with every range that has it.
+fn write_ignored_errors(s: &mut String, sheet: &Sheet) {
+    use gridcraft_model::IgnoredErrorRules;
+    let mut groups: Vec<(IgnoredErrorRules, Vec<RangeRef>)> = vec![];
+    let add = |groups: &mut Vec<(IgnoredErrorRules, Vec<RangeRef>)>, rules: IgnoredErrorRules, ranges: &[RangeRef]| {
+        let list = match groups.iter_mut().position(|(r, _)| *r == rules) {
+            Some(i) => groups.get_mut(i).map(|(_, l)| l),
+            None => {
+                groups.push((rules, vec![]));
+                groups.last_mut().map(|(_, l)| l)
+            }
+        };
+        if let Some(list) = list {
+            for r in ranges {
+                if !list.contains(r) {
+                    list.push(*r);
+                }
+            }
+        }
+    };
+    for e in sheet.ignored_errors.iter().filter(|e| !e.rules.is_empty() && !e.ranges.is_empty()) {
+        add(&mut groups, e.rules, &e.ranges);
+    }
+    if groups.len() > MAX_IGNORED_ERROR_ELEMENTS {
+        let combined = std::mem::take(&mut groups);
+        for (rules, ranges) in &combined {
+            for rule in rules.each() {
+                add(&mut groups, rule, ranges);
+            }
+        }
+        // Keep the file order of the rules.
+        groups.sort_by_key(|(r, _)| *r);
+    }
+    if groups.is_empty() {
+        return;
+    }
+    s.push_str("<ignoredErrors>");
+    for (rules, ranges) in groups.iter().take(MAX_IGNORED_ERROR_ELEMENTS) {
+        let _ = write!(s, "<ignoredError sqref=\"{}\"", sqref(ranges));
+        for name in rules.names() {
+            let _ = write!(s, " {name}=\"1\"");
+        }
+        s.push_str("/>");
+    }
+    s.push_str("</ignoredErrors>");
+}
+
 /// Writes a table's kept query table part, related from table part number `n`.
 fn write_query_table(t: &Table, n: u32, out: &mut Out) {
     let Some(query) = &t.query_table else { return };
@@ -229,6 +280,7 @@ pub fn write_sheet(wb: &Workbook, si: usize, selected: bool, out: &mut Out) -> (
     }
     // Kept content that comes before <drawing> in CT_Worksheet (custom properties).
     s.push_str(&kept.early_elements());
+    write_ignored_errors(&mut s, sheet);
 
     write_sheet_drawing(&mut s, wb, si, sheet, &kept, &mut rels, out);
     write_sheet_notes(&mut s, sheet, si, &kept, &mut rels, out);

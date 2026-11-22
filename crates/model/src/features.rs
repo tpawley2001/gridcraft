@@ -6,11 +6,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::style::{Color, Style};
 
+mod ignored_errors;
 mod pivot;
 mod preset_geometry;
 mod print;
 mod table_sort;
 
+pub use ignored_errors::{IgnoredError, IgnoredErrorRules};
 pub use pivot::{
     PIVOT_INDEXER, PivotArea, PivotAreaField, PivotAreaItem, PivotAreaReference, PivotCalcField, PivotConditionalFormat, PivotDataCell,
     PivotDateGroup, PivotField, PivotFilter, PivotFormat, PivotFunc, PivotIndexer, PivotItemRef, PivotLayout, PivotLookup, PivotShowAs, PivotSort,
