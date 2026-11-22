@@ -120,6 +120,7 @@ mod shape_outline_width_tests;
 mod shape_preset_geometry;
 mod shape_rich_text_kept_tests;
 mod shape_style_refs_kept_tests;
+mod shape_text_link_tests;
 mod shape_text_rtl;
 mod shape_theme_color_kept_tests;
 mod shared_media;
