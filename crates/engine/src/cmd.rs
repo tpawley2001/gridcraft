@@ -495,6 +495,7 @@ pub(crate) fn commit<R>(d: &mut DocState, f: impl FnOnce(&mut Ctx) -> Result<R>)
         if !data_tables_checked {
             check_data_tables(&d.wb, &mut wb)?;
         }
+        check_pivots(&d.wb, &wb)?;
     }
     if wb.calc.precision_as_displayed {
         round_edited_as_displayed(&d.wb, &mut wb, &mut changed, structural);
@@ -805,6 +806,53 @@ fn check_data_tables(old: &Workbook, new: &mut Workbook) -> Result<()> {
     }
     Ok(())
 }
+
+/// Refuses an edit of a PivotTable report's value, subtotal or grand-total cells ("Cannot change
+/// this part of a PivotTable report.", as Excel says): the report would show a number its source
+/// doesn't have. Labels and headers are not checked here (a header is renamed by `cell.set`), and a
+/// PivotTable the command removed or re-rendered is not typed over.
+fn check_pivots(old: &Workbook, new: &Workbook) -> Result<()> {
+    for (si, sh) in old.sheets.iter().enumerate() {
+        if sh.pivots.is_empty() {
+            continue;
+        }
+        let Some(after) = new.sheet_index(&sh.name).and_then(|i| new.sheets.get(i)) else { continue };
+        if std::sync::Arc::ptr_eq(sh, after) {
+            continue;
+        }
+        let edited: Vec<CellRef> = sh.cells.diff(&after.cells).into_iter().filter(|&c| !same_content(sh.cell(c), after.cell(c))).collect();
+        if edited.is_empty() {
+            continue;
+        }
+        for pt in &sh.pivots {
+            let Some(area) = pt.last_range else { continue };
+            if !after.pivots.iter().any(|p| p.id == pt.id && p.name == pt.name && p.last_range == pt.last_range) {
+                continue;
+            }
+            let hits: std::collections::HashSet<(u32, u32)> =
+                edited.iter().filter(|c| area.contains(**c)).map(|c| (c.row - area.start.row, c.col - area.start.col)).collect();
+            if hits.is_empty() {
+                continue;
+            }
+            let computed;
+            let cells: &[gridcraft_model::PivotDataCell] = match pt.data_index.cells() {
+                Some(c) => c,
+                None => {
+                    computed =
+                        crate::pivot::index_cells(old, si, pt).or_else(|_| crate::pivot::compute(old, pt, si).map(|o| o.data)).unwrap_or_default();
+                    &computed
+                }
+            };
+            if cells.iter().any(|v| hits.contains(&(v.row, v.col))) {
+                return Err(EngineError::Other(PIVOT_PART.into()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Excel's refusal of an edit of a PivotTable report's value cells.
+const PIVOT_PART: &str = "Cannot change this part of a PivotTable report.";
 
 /// Two cells hold the same value, formula or Python code (formats aside; a Python cell's result
 /// is not something the person edits).

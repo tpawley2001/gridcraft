@@ -152,6 +152,8 @@ fn workbook() -> Workbook {
         values_position: None,
         formats: vec![],
         conditional_formats: vec![],
+        row_header_caption: None,
+        col_header_caption: None,
     };
     // Pivot 2: table source, date grouping on two levels, show-values-as, multi-select page
     // filter and a hidden-items filter on a column field.
@@ -215,6 +217,8 @@ fn workbook() -> Workbook {
         values_position: None,
         formats: vec![],
         conditional_formats: vec![],
+        row_header_caption: None,
+        col_header_caption: None,
     };
     // Pivot 3: defaults, defined-name source, compact.
     let p3 = PivotTable {
@@ -698,6 +702,27 @@ fn calculated_fields_round_trip() {
     for (a, b) in orig.iter().zip(read.iter()) {
         assert_eq!(a, b, "pivot {} differs", a.name);
     }
+}
+
+#[test]
+fn header_captions_round_trip() {
+    let mut wb = workbook();
+    {
+        let p = wb.sheet_mut(1).unwrap().pivots.get_mut(0).unwrap();
+        p.row_header_caption = Some("Region & \"list\" ".into());
+        p.col_header_caption = Some("By <product>".into());
+    }
+    let bytes = write_xlsx(&wb).unwrap();
+    let parts = unzip(&bytes);
+    let t1 = String::from_utf8(parts.get("xl/pivotTables/pivotTable1.xml").unwrap().clone()).unwrap();
+    assert!(t1.contains("rowHeaderCaption=") && t1.contains("colHeaderCaption="), "{t1}");
+    let t2 = String::from_utf8(parts.get("xl/pivotTables/pivotTable2.xml").unwrap().clone()).unwrap();
+    assert!(!t2.contains("HeaderCaption="), "a default caption is not written: {t2}");
+    let (back, _) = read_xlsx(&bytes).unwrap();
+    let read = &back.sheet(1).unwrap().pivots;
+    assert_eq!(read[0].row_header_caption.as_deref(), Some("Region & \"list\" "), "the trailing space is kept");
+    assert_eq!(read[0].col_header_caption.as_deref(), Some("By <product>"));
+    assert_eq!(read[1].row_header_caption, None);
 }
 
 /// The `x` attributes of an axis list (`rowFields`/`colFields`) in a pivotTable part.

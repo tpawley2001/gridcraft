@@ -151,6 +151,12 @@ pub struct PivotTable {
     /// §18.10.1.18/19), in file order. Each links to the sheet's `pivot` conditional-formatting
     /// rule of the same `priority`.
     pub conditional_formats: Vec<PivotConditionalFormat>,
+    /// Caption of the compact layout's "Row Labels" header (`rowHeaderCaption`, ECMA-376 Part 1
+    /// §18.10.1.73); `None` shows the default text.
+    pub row_header_caption: Option<String>,
+    /// Caption of the compact layout's "Column Labels" header (`colHeaderCaption`); `None` shows
+    /// the default text.
+    pub col_header_caption: Option<String>,
 }
 
 /// A PivotTable conditional format: the pivot areas a sheet `pivot` rule follows.
@@ -444,6 +450,8 @@ impl Default for PivotTable {
             values_position: None,
             formats: vec![],
             conditional_formats: vec![],
+            row_header_caption: None,
+            col_header_caption: None,
         }
     }
 }

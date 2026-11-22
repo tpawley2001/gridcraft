@@ -281,6 +281,10 @@ pub(super) fn cell_set(s: &mut Session, p: &Json) -> Result<Json> {
     {
         return Err(EngineError::Other(m));
     }
+    // A PivotTable's value-field header or Row/Column Labels caption is renamed, not overwritten.
+    if !array && let Some(out) = crate::cmd::pivot::rename_header(s, sheet, at, &input)? {
+        return Ok(out);
+    }
     let active_sheet = s.doc()?.wb.active_sheet();
     edit(s, |cx| {
         if array {
