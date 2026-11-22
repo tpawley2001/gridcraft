@@ -1,7 +1,7 @@
 //! Reference adjustment: copying formulas, inserting/deleting rows and columns, moving cells,
 //! renaming and deleting sheets.
 
-use gridcraft_core::{CellError, MAX_COLS, MAX_ROWS, RangeRef};
+use gridcraft_core::{CellError, CellRef, MAX_COLS, MAX_ROWS, RangeRef};
 
 use crate::ast::{Anchor, Expr, RefKind, Reference, SheetSel, clamp_anchor};
 
@@ -14,6 +14,55 @@ pub fn shift_relative(e: Expr, dr: i64, dc: i64) -> Expr {
         },
         other => other,
     })
+}
+
+/// Paste Special › Transpose: the formula's cell moves from `src` to `dest` and every relative
+/// reference turns a quarter turn with it, so a reference's row offset from `src` becomes its
+/// column offset from `dest` and the other way round. A reference with any `$` is left as it
+/// stands; one that would leave the sheet becomes `#REF!`.
+pub fn transpose_relative(e: Expr, src: CellRef, dest: CellRef) -> Expr {
+    e.map(&mut |x| match x {
+        Expr::Ref(r) if !has_absolute(&r) => match transpose_ref(&r, src, dest) {
+            Some(r) => Expr::Ref(r),
+            None => Expr::Error(CellError::Ref),
+        },
+        other => other,
+    })
+}
+
+fn has_absolute(r: &Reference) -> bool {
+    let abs = |a: &Anchor| a.row_abs || a.col_abs;
+    match &r.kind {
+        RefKind::Cell(a) => abs(a),
+        RefKind::Range(a, b) => abs(a) || abs(b),
+        RefKind::Rows(_, a0, _, a1) | RefKind::Cols(_, a0, _, a1) => *a0 || *a1,
+    }
+}
+
+fn transpose_anchor(a: &Anchor, src: CellRef, dest: CellRef) -> Option<Anchor> {
+    let (row, col) = clamp_anchor(dest.row as i64 + a.col as i64 - src.col as i64, dest.col as i64 + a.row as i64 - src.row as i64)?;
+    Some(Anchor { row, col, ..*a })
+}
+
+fn transpose_ref(r: &Reference, src: CellRef, dest: CellRef) -> Option<Reference> {
+    let end = |row: i64, col: i64, row_abs: bool, col_abs: bool| -> Option<Anchor> {
+        let (row, col) = clamp_anchor(row, col)?;
+        Some(Anchor { row, col, row_abs, col_abs })
+    };
+    let (sr, sc, dr, dc) = (src.row as i64, src.col as i64, dest.row as i64, dest.col as i64);
+    let kind = match &r.kind {
+        RefKind::Cell(a) => RefKind::Cell(transpose_anchor(a, src, dest)?),
+        RefKind::Range(a, b) => RefKind::Range(transpose_anchor(a, src, dest)?, transpose_anchor(b, src, dest)?),
+        // Whole rows turn into columns that run from the turned top row to the sheet's last row.
+        RefKind::Rows(r0, _, r1, _) => {
+            RefKind::Range(end(dr - sc, dc + *r0 as i64 - sr, true, false)?, end(MAX_ROWS as i64 - 1, dc + *r1 as i64 - sr, true, false)?)
+        }
+        // Whole columns turn into rows that run from the turned left column to the sheet's last column.
+        RefKind::Cols(c0, _, c1, _) => {
+            RefKind::Range(end(dr + *c0 as i64 - sc, dc - sr, false, true)?, end(dr + *c1 as i64 - sc, MAX_COLS as i64 - 1, false, true)?)
+        }
+    };
+    Some(Reference { sheet: r.sheet.clone(), kind })
 }
 
 /// Defined names: relative parts move by `(dr, dc)`, wrapping around the sheet's edges. Files
