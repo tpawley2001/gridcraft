@@ -2,7 +2,8 @@ use super::array::{Acc, Agg, broadcast_dim, broadcast_len, zip2, zip3};
 use super::format::same_kind;
 use super::reference_fns::RefArg;
 use super::special::{ev_shape, linked_parts, resized_sum_range, resizes_sum_range, takes_reference};
-use super::{Area, Arg, Array, CellError, Ev, Evaluator, Expr, FnCtx, Lambda, Pipe, Value, compare, err};
+use super::{Area, Arg, Array, CellError, Ev, Evaluator, Expr, FnCtx, Lambda, MAX_CELLS, Pipe, Value, compare, err};
+use gridcraft_core::{CellRef, RangeRef};
 use std::sync::Arc;
 
 impl<'h> Evaluator<'h> {
@@ -353,6 +354,18 @@ impl<'h> Evaluator<'h> {
         if let Some(is_range) = criteria_ranges(spec.name) {
             return self.criteria_call(spec, args, is_range);
         }
+        if matches!(spec.name, "MAXIFS" | "MINIFS") {
+            let mut evs = Vec::with_capacity(args.len());
+            for (i, a) in args.iter().enumerate() {
+                let ev = self.eval(a);
+                if let Some(refused) = self.refused_reference(spec.name, i, &ev, a) {
+                    return refused;
+                }
+                evs.push(ev);
+            }
+            let evaluated = self.criteria_args(spec, args, evs);
+            return Ev::V(self.call_builtin(spec, &evaluated, None, None));
+        }
         let mut state = ArgState::default();
         let mut evaluated = Vec::with_capacity(args.len());
         for (i, a) in args.iter().enumerate() {
@@ -488,8 +501,7 @@ impl<'h> Evaluator<'h> {
             evs.push(arg);
         }
         if !lifted {
-            let mut state = ArgState::default();
-            let mut evaluated = Vec::with_capacity(evs.len());
+            let mut one = Vec::with_capacity(evs.len());
             for (i, arg) in evs.into_iter().enumerate() {
                 let RefArg::One(ev) = arg else { return err(CellError::Value) };
                 if let Some(a) = args.get(i)
@@ -497,10 +509,9 @@ impl<'h> Evaluator<'h> {
                 {
                     return refused;
                 }
-                let missing = args.get(i).is_some_and(|a| matches!(a, Expr::Missing));
-                let arg = self.builtin_arg(spec, args.len(), i, ev, missing, &mut state);
-                evaluated.push(arg);
+                one.push(ev);
             }
+            let evaluated = self.criteria_args(spec, args, one);
             return Ev::V(self.call_builtin(spec, &evaluated, None, None));
         }
         let Some(n) = broadcast_len(rows, cols) else { return err(CellError::Num) };
@@ -533,6 +544,128 @@ impl<'h> Evaluator<'h> {
             }
         }
         Array::new(rows, cols, out).map_or(err(CellError::Value), |a| Ev::V(Value::from(a)))
+    }
+
+    /// The arguments of SUMIF, SUMIFS, COUNTIFS, AVERAGEIF(S), MAXIFS and MINIFS, with their
+    /// ranges read the way Excel reads them: the first criteria range in full, each later criteria
+    /// range only where the pairs before it matched, and the sum (average, max, min) range only
+    /// where every pair matched. Reading the other cells could calculate a formula that refers
+    /// back to this one: a circular reference Excel doesn't report. The cells not read are blank
+    /// for the function library, which never looks at them (it selects the same cells or fewer),
+    /// so results, errors and array lifting are unchanged. The dependency graph still covers the
+    /// whole ranges, so edits recalculate the formula. COUNTIF, SUMIF without a sum range, and
+    /// ranges that aren't single-area references are read in full.
+    fn criteria_args(&mut self, spec: &gridcraft_functions::FnSpec, args: &[Expr], mut evs: Vec<Ev>) -> Vec<Arg> {
+        let n = evs.len();
+        // The criteria ranges (each followed by its criteria) and the range the function adds up.
+        let (pairs, target): (Vec<usize>, Option<usize>) = match spec.name {
+            "SUMIF" | "AVERAGEIF" if n == 3 => (vec![0], Some(2)),
+            "COUNTIFS" if n >= 4 && n.is_multiple_of(2) => ((0..n).step_by(2).collect(), None),
+            "SUMIFS" | "AVERAGEIFS" | "MAXIFS" | "MINIFS" if n >= 3 && !n.is_multiple_of(2) => ((1..n).step_by(2).collect(), Some(0)),
+            _ => (Vec::new(), None),
+        };
+        let resize = resizes_sum_range(spec.name, n);
+        if resize
+            && let Some((h, w)) = evs.first().and_then(ev_shape)
+            && let Some(Ev::R(areas)) = evs.get_mut(2)
+            && let [area] = areas.as_mut_slice()
+        {
+            area.range = resized_sum_range(area.range, h, w);
+        }
+        // The ranges in reading order with the block each one reads.
+        let mut ranges: Vec<(usize, Area, RangeRef)> = Vec::new();
+        for &i in pairs.iter().chain(target.iter()) {
+            let one = match evs.get(i) {
+                Some(Ev::R(areas)) => match areas.as_slice() {
+                    [area] if linked_parts(area.sheet).is_none() => {
+                        let extent = self.read_range(area);
+                        (u64::from(extent.height()) * u64::from(extent.width()) <= MAX_CELLS).then_some((i, *area, extent))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            match one {
+                Some(r) => ranges.push(r),
+                None => {
+                    ranges.clear();
+                    break;
+                }
+            }
+        }
+        let mut state = ArgState::default();
+        let mut evaluated: Vec<Arg> = Vec::with_capacity(n);
+        for (i, ev) in evs.into_iter().enumerate() {
+            let arg = if let Some(&(_, area, _)) = ranges.iter().find(|(r, _, _)| *r == i) {
+                // Blank counts (COUNTIFS with `""`) add the cells reading the range leaves out.
+                let trimmed_blanks = self.trimmed_blanks(&area);
+                Arg { value: Value::Empty, from_ref: true, blank_value: false, trimmed_blanks }
+            } else {
+                let missing = args.get(i).is_some_and(|a| matches!(a, Expr::Missing));
+                self.builtin_arg(spec, n, i, ev, missing, &mut state)
+            };
+            evaluated.push(arg);
+        }
+        let Some(&(_, _, first)) = ranges.first() else { return evaluated };
+        let (h, w) = (first.height() as usize, first.width() as usize);
+        // Ranges of different sizes make the function `#VALUE!` without reading any cell.
+        // SUMIF's sum range has the criteria range's size, cut off at the sheet's edge.
+        let sized = ranges.iter().all(|(i, _, r)| (resize && Some(*i) == target) || (r.height() as usize, r.width() as usize) == (h, w));
+        let single_pair = pairs.len() == 1;
+        // Criteria arrays of different lengths are lifted together and the shorter one reads
+        // `#N/A` where it ends, which selects the `#N/A` cells there.
+        let criteria_values: Vec<&Value> = pairs.iter().filter_map(|&i| evaluated.get(i + 1)).map(|a| &a.value).collect();
+        let pads_na = gridcraft_functions::lifting_pads_na(&criteria_values);
+        let mut selected = vec![sized; h.saturating_mul(w)];
+        for (k, &(i, area, extent)) in ranges.iter().enumerate() {
+            let (rh, rw) = (extent.height() as usize, extent.width() as usize);
+            let cells = rh.saturating_mul(rw);
+            // Charged in full, as reading the whole range is.
+            if cells > 1 && !self.spend(cells as u64) {
+                break;
+            }
+            let data = if sized && (k == 0 || selected.iter().all(|s| *s)) {
+                self.block_values(area.sheet, extent)
+            } else {
+                let mut data = vec![Value::Empty; cells];
+                if sized {
+                    for r in 0..rh.min(h) {
+                        for c in 0..rw.min(w) {
+                            if selected.get(r * w + c).copied().unwrap_or(false)
+                                && let Some(slot) = data.get_mut(r * rw + c)
+                            {
+                                let cell = CellRef::new(extent.start.row.saturating_add(r as u32), extent.start.col.saturating_add(c as u32));
+                                *slot = self.cell(area.sheet, cell);
+                            }
+                        }
+                    }
+                }
+                data
+            };
+            // A criteria range given as a multi-cell reference is not a list of criteria the
+            // filter can follow: every cell stays selected.
+            if sized
+                && Some(i) != target
+                && let Some(criteria) = evaluated.get(i + 1)
+                && !(criteria.from_ref && matches!(criteria.value, Value::Array(_)))
+            {
+                let filter = gridcraft_functions::CriteriaFilter::new(&criteria.value, single_pair, pads_na);
+                for (s, v) in selected.iter_mut().zip(data.iter()) {
+                    if *s && !filter.selects(v) {
+                        *s = false;
+                    }
+                }
+            }
+            let value = if cells == 1 {
+                data.into_iter().next().unwrap_or_default()
+            } else {
+                Array::new(rh, rw, data).map(Value::from).unwrap_or(Value::Error(CellError::Value))
+            };
+            if let Some(slot) = evaluated.get_mut(i) {
+                slot.value = value;
+            }
+        }
+        evaluated
     }
 
     /// Performs aggregation operations without copying its ranges: blocks are folded over the stored
