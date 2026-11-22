@@ -126,6 +126,20 @@ impl SheetApp {
                 None => self.notice = Some(Notice { text: scan.into(), kind: NoticeKind::Warning, action: None }),
             }
         }
+        // An insert too large to format reports it; the cells were inserted all the same.
+        if let Ok(r) = &r
+            && r.get("formattingSkipped").and_then(Json::as_bool) == Some(true)
+        {
+            let skipped = "Some formatting was skipped because this insertion is too large. Review the inserted cells or insert smaller ranges.";
+            match self.notice.as_mut() {
+                Some(n) if n.text.contains(skipped) => {}
+                Some(n) => {
+                    n.text = format!("{} {skipped}", n.text);
+                    n.kind = NoticeKind::Warning;
+                }
+                None => self.notice = Some(Notice { text: skipped.into(), kind: NoticeKind::Warning, action: None }),
+            }
+        }
         r
     }
 

@@ -619,10 +619,11 @@ impl Sheet {
         if let Some(cell) = self.cells.get(c) {
             return cell.style;
         }
-        if let Some(s) = self.rows.get(&c.row).and_then(|r| r.style) {
-            return s;
-        }
-        self.cols.get(&c.col).and_then(|r| r.style).unwrap_or_default()
+        self.inherited_style_id(c)
+    }
+    /// The row's format, else the column's: what a cell with no stored style shows.
+    pub fn inherited_style_id(&self, c: CellRef) -> StyleId {
+        self.rows.get(&c.row).and_then(|r| r.style).or_else(|| self.cols.get(&c.col).and_then(|r| r.style)).unwrap_or_default()
     }
     pub fn set_value(&mut self, c: CellRef, v: Value) {
         let style = self.style_id(c);
@@ -632,7 +633,7 @@ impl Sheet {
     pub fn set_cell(&mut self, c: CellRef, cell: Cell) {
         self.cell_pictures.remove(&c);
         self.cell_mdx.remove(&c);
-        self.cells.set(c, cell);
+        self.store_cell(c, cell);
     }
     pub fn remove_cell(&mut self, c: CellRef) -> Option<Cell> {
         self.cell_pictures.remove(&c);
@@ -658,7 +659,16 @@ impl Sheet {
     pub fn set_style(&mut self, c: CellRef, style: StyleId) {
         let mut cell = self.cells.get(c).cloned().unwrap_or_default();
         cell.style = style;
-        self.cells.set(c, cell);
+        self.store_cell(c, cell);
+    }
+    /// Stores a cell. An empty default-format cell is kept only where it overrides a row or
+    /// column format (absent, the cell would inherit that format); elsewhere it is dropped.
+    fn store_cell(&mut self, c: CellRef, cell: Cell) {
+        if cell.is_blank() && self.inherited_style_id(c) != StyleId::DEFAULT {
+            self.cells.set_explicit(c, cell);
+        } else {
+            self.cells.set(c, cell);
+        }
     }
 
     // ---- geometry

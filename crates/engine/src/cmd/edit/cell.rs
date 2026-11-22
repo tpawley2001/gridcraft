@@ -24,8 +24,9 @@ pub(crate) fn is_formula_input(input: &str) -> bool {
 pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gridcraft_model::Workbook) -> Result<Option<Cell>> {
     let style = wb.sheet(sheet).map(|sh| sh.style_id(at)).unwrap_or_default();
     if input.is_empty() {
-        let c = Cell { value: Value::Empty, formula: None, style, py: None };
-        return Ok(if c.is_blank() { None } else { Some(c) });
+        // Kept even when blank: the sheet stores it only where it overrides a row or column
+        // format (an explicit default format), and drops it elsewhere.
+        return Ok(Some(Cell { value: Value::Empty, formula: None, style, py: None }));
     }
     let fmt_is_text = wb.styles.get(style).num_fmt.as_str() == "@";
     if fmt_is_text {

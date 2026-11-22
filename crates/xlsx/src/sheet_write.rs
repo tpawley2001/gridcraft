@@ -318,6 +318,8 @@ struct CellWriteInput<'a> {
     dynamic_range: Option<&'a RangeRef>,
     data_table: Option<&'a gridcraft_model::DataTable>,
     in_data_table: bool,
+    /// A stored default-format cell under a row or column format: `s="0"` must be written.
+    default_override: bool,
 }
 
 fn write_sheet_extensions(s: &mut String, sheet: &Sheet, x14_cf: &str) {
@@ -1111,6 +1113,7 @@ fn write_sheet_data(s: &mut String, data: SheetCellData<'_>, sid: &dyn Fn(gridcr
                     dynamic_range: array.as_ref(),
                     data_table: tables.get(&cell_ref).copied(),
                     in_data_table,
+                    default_override: cell.is_some() && sheet.inherited_style_id(cell_ref) != gridcraft_model::StyleId::DEFAULT,
                 },
                 sid,
                 out,
@@ -1282,12 +1285,14 @@ fn write_cell(s: &mut String, input: CellWriteInput<'_>, sid: &dyn Fn(gridcraft_
         dynamic_range: dynamic,
         data_table,
         in_data_table,
+        default_override,
     } = input;
     let style = cell.map(|x| sid(x.style)).unwrap_or(0);
     s.push_str("<c r=\"");
     push_a1(s, c);
     s.push('"');
-    if style != 0 {
+    // Without `s` the cell would take its row's or column's format.
+    if style != 0 || default_override {
         let _ = write!(s, " s=\"{style}\"");
     }
     if let Some(picture) = picture {

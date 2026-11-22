@@ -12,7 +12,10 @@ use super::{
     str_param, target_range, target_sheet, u32_param,
 };
 
+mod insert_format;
 mod tabs;
+
+use insert_format::{copy_inserted_formats, default_overrides, format_inserted, inherit_line_format, insert_result, restore_default_overrides};
 
 use tabs::{activate, delete_sheet, hide_sheet, insert_sheet, move_sheet, rename_sheet, step_sheet, tab_color, unhide_sheet};
 
@@ -27,15 +30,19 @@ pub fn specs() -> Vec<CommandSpec> {
             "Insert Sheet Rows",
             ["Home", "Cells", "Insert"],
             Some("Ctrl+Shift+="),
-            "{rows?: \"3:5\", count?}",
+            "{rows?: \"3:5\", count?}: the new rows take the formats of the row above (the row below, at row 1); returns formattingSkipped: true with formattingCellLimit (1,000,000) and formattingComparisonLimit (4,000,000) when either budget is exceeded",
             has_doc,
             |s, p| insert_lines(s, p, Axis::Rows)
         ),
-        cmd!("home.insertColumns", "Insert Sheet Columns", ["Home", "Cells", "Insert"], None, "{cols?: \"B:C\"}", has_doc, |s, p| insert_lines(
-            s,
-            p,
-            Axis::Cols
-        )),
+        cmd!(
+            "home.insertColumns",
+            "Insert Sheet Columns",
+            ["Home", "Cells", "Insert"],
+            None,
+            "{cols?: \"B:C\"}: the new columns take the formats of the column to the left (to the right, at column A); returns formattingSkipped like home.insertRows",
+            has_doc,
+            |s, p| insert_lines(s, p, Axis::Cols)
+        ),
         cmd!("home.deleteRows", "Delete Sheet Rows", ["Home", "Cells", "Delete"], Some("Cmd+-"), "{rows?}", has_doc, |s, p| delete_lines(
             s,
             p,
@@ -52,7 +59,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Insert Cells…",
             ["Home", "Cells", "Insert"],
             None,
-            "{range?, shift: right|down|row|column, unmerge?}",
+            "{range?, shift: right|down|row|column, unmerge?}: the new cells take the formats of the cells above (down) or to the left (right); returns formattingSkipped like home.insertRows",
             has_doc,
             insert_cells
         ),
@@ -378,19 +385,6 @@ fn cancel_copy_mode(s: &mut Session) {
     }
 }
 
-fn inherit_line_format(sh: &mut Sheet, axis: Axis, at: u32, count: u32) {
-    if at == 0 {
-        return;
-    }
-    let prev = if axis == Axis::Rows { sh.rows.get(&(at - 1)).copied() } else { sh.cols.get(&(at - 1)).copied() };
-    if let Some(info) = prev {
-        for i in at..at + count {
-            let map = if axis == Axis::Rows { &mut sh.rows } else { &mut sh.cols };
-            map.insert(i, gridcraft_model::LineInfo { hidden: false, outline: 0, collapsed: false, ..info });
-        }
-    }
-}
-
 fn check_push_off_sheet(s: &Session, sheet: usize, axis: Axis, at: u32, count: u32, limit: u32) -> Result<()> {
     if let Some(u) = s.doc()?.wb.sheet(sheet).and_then(|sh| sh.used_range()) {
         let last = if axis == Axis::Rows { u.end.row } else { u.end.col };
@@ -416,6 +410,9 @@ fn insert_lines(s: &mut Session, p: &Json, axis: Axis) -> Result<Json> {
         cx.protection_checked = true;
         {
             let sh = cx.sheet_mut(sheet)?;
+            let last = CellRef::new(MAX_ROWS - 1, MAX_COLS - 1);
+            let moving = RangeRef::new(if axis == Axis::Rows { CellRef::new(at, 0) } else { CellRef::new(0, at) }, last);
+            let overrides = default_overrides(sh, moving);
             match axis {
                 Axis::Rows => sh.cells.shift_rows(at, count as i64),
                 Axis::Cols => sh.cells.shift_cols(at, count as i64),
@@ -423,10 +420,14 @@ fn insert_lines(s: &mut Session, p: &Json, axis: Axis) -> Result<Json> {
             shift_sheet_features(sh, axis, at, count, true);
             // New lines take the format of the line before (Excel's "Format Same As Above").
             inherit_line_format(sh, axis, at, count);
+            let (dr, dc) = if axis == Axis::Rows { (i64::from(count), 0) } else { (0, i64::from(count)) };
+            restore_default_overrides(sh, overrides, |c| c.offset(dr, dc));
         }
+        let across = if axis == Axis::Rows { MAX_COLS } else { MAX_ROWS };
+        let skipped = format_inserted(&mut cx.wb, sheet, axis, at, count, (0, across - 1), true);
         rewrite(cx, &name, &Edit::Insert { axis, at, count })?;
         cx.structural = true;
-        Ok(Json::Null)
+        Ok(insert_result(skipped))
     })?;
     cancel_copy_mode(s);
     Ok(out)
@@ -624,16 +625,29 @@ fn insert_cells(s: &mut Session, p: &Json) -> Result<Json> {
     let out = edit(s, |cx| {
         let sh = cx.sheet_mut(sheet)?;
         sh.merges.retain(|m| !split.contains(m));
+        let (moving, dr, dc) = if right {
+            (RangeRef::new(r.start, CellRef::new(r.end.row, MAX_COLS - 1)), 0, i64::from(r.width()))
+        } else {
+            (RangeRef::new(r.start, CellRef::new(MAX_ROWS - 1, r.end.col)), i64::from(r.height()), 0)
+        };
+        let overrides = default_overrides(sh, moving);
         if right {
             sh.cells.shift_cols_in_rows(r.start.row, r.end.row, r.start.col, r.width() as i64);
         } else {
             sh.cells.shift_rows_in_cols(r.start.col, r.end.col, r.start.row, r.height() as i64);
         }
         shift_cell_features(sh, &e);
+        restore_default_overrides(sh, overrides, |c| c.offset(dr, dc));
+        // The new cells take the formats of the cells above them, or to their left for a shift right.
+        let skipped = if right {
+            format_inserted(&mut cx.wb, sheet, Axis::Cols, r.start.col, r.width(), (r.start.row, r.end.row), false)
+        } else {
+            format_inserted(&mut cx.wb, sheet, Axis::Rows, r.start.row, r.height(), (r.start.col, r.end.col), false)
+        };
         let name = cx.wb.sheet(sheet).map(|s| s.name.clone()).unwrap_or_default();
         rewrite(cx, &name, &e)?;
         cx.structural = true;
-        Ok(Json::Null)
+        Ok(insert_result(skipped))
     })?;
     cancel_copy_mode(s);
     Ok(out)
@@ -817,6 +831,7 @@ fn insert_copied_steps(
     s.clipboard = Some(clip.clone());
     let out = s.execute("edit.pasteSpecial", json!({"what": "all", "at": paste_at.a1(), "sheet": sheet}))?;
     if !cut {
+        copy_inserted_formats(s, &clip, sheet, inserted)?;
         return Ok((inserted, out));
     }
     // Close the gap the moved lines left behind.
