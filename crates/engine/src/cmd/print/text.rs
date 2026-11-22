@@ -159,45 +159,98 @@ const CALIBRI_ASCII: [u16; 95] = [
     1076, 1076, 714, 801, 686, 1076, 925, 1464, 887, 927, 809, 638, 948, 638, 1038, // p..~
 ];
 
-/// Pixels (at 100 %) of a cell's width that wrapped text with a measured width table does not use:
-/// fitted to Excel's wrapped line counts of Calibri 11 text in columns of 49 to 208 px.
+/// Whole-pixel advances (at 100 %, 96 dpi) of regular Calibri 11 (a 15 px em) for printable ASCII
+/// (U+0020..=U+007E): the screen-hinted widths Excel wraps this text at, measured from Excel's
+/// wrapped line counts (the hyphen's 5 px is fitted from counts of hyphenated text).
+const CALIBRI_11_PX: [u8; 95] = [
+    3, 5, 6, 7, 7, 11, 10, 3, 5, 5, 7, 7, 4, 5, 4, 6, // ' '../
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 4, 4, 7, 7, 7, 7, // 0..?
+    13, 9, 8, 8, 9, 7, 7, 9, 9, 4, 5, 8, 6, 12, 10, 10, // @..O
+    8, 10, 8, 7, 7, 9, 9, 13, 8, 7, 7, 5, 6, 5, 7, 7, // P.._
+    4, 7, 8, 6, 8, 8, 5, 7, 8, 4, 4, 7, 4, 12, 8, 8, // `..o
+    8, 8, 5, 6, 5, 8, 7, 11, 7, 7, 6, 5, 7, 5, 7, // p..~
+];
+
+/// [`CALIBRI_11_PX`] for bold Calibri 11. Letters and digits are measured (wider than regular in
+/// G, M, U, W and Y); punctuation and space were not measured and keep the regular widths.
+const CALIBRI_11_BOLD_PX: [u8; 95] = [
+    3, 5, 6, 7, 7, 11, 10, 3, 5, 5, 7, 7, 4, 5, 4, 6, // ' '../
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 4, 4, 7, 7, 7, 7, // 0..?
+    13, 9, 8, 8, 9, 7, 7, 10, 9, 4, 5, 8, 6, 13, 10, 10, // @..O
+    8, 10, 8, 7, 7, 10, 9, 14, 8, 8, 7, 5, 6, 5, 7, 7, // P.._
+    4, 7, 8, 6, 8, 8, 5, 7, 8, 4, 4, 7, 4, 12, 8, 8, // `..o
+    8, 8, 5, 6, 5, 8, 7, 11, 7, 7, 6, 5, 7, 5, 7, // p..~
+];
+
+/// Pixels (at 100 %) of a cell's width that wrapped text with the linear Calibri table does not use:
+/// fitted to Excel's wrapped line counts of Calibri text in columns of 49 to 208 px.
 const MEASURED_WRAP_MARGIN_PX: f32 = 7.25;
 
+/// The cell font's own measured advances.
+#[derive(Clone, Copy)]
+enum Metrics {
+    /// Linear advances (1/2048 em) and the em in printed points.
+    Linear(&'static [u16; 95], f32),
+    /// Whole-pixel advances at 100 % and printed points per pixel.
+    Pixel(&'static [u8; 95], f32),
+}
+
 /// How a cell's folded text is measured for wrapping: the printed stand-in's advance widths, or a
-/// measured table of the cell font's own widths at the whole-pixel size a 96 dpi screen renders it.
+/// measured table of the cell font's own widths at the size a 96 dpi screen renders it.
 #[derive(Clone, Copy)]
 pub(super) struct CellWrap {
     font: Font,
     /// Printed size in points.
     size: f32,
-    /// The cell font's own ASCII advances (1/2048 em) and its em in printed points.
-    table: Option<(&'static [u16; 95], f32)>,
+    /// The cell font's own ASCII advances.
+    table: Option<Metrics>,
 }
 
 impl CellWrap {
     /// The measure for text in style `st` printed at `scale`.
     pub(super) fn new(st: &Style, scale: f32) -> Self {
         let size = st.font.size.clamp(1.0, 409.0);
-        let regular_calibri = st.font.name.trim().eq_ignore_ascii_case("calibri") && !st.font.bold && !st.font.italic;
-        let table = regular_calibri.then(|| (&CALIBRI_ASCII, (size * 4.0 / 3.0).round().max(1.0) * 0.75 * scale));
+        let calibri = st.font.name.trim().eq_ignore_ascii_case("calibri") && !st.font.italic;
+        let em_px = (size * 4.0 / 3.0).round().max(1.0);
+        let table = match (calibri, st.font.bold) {
+            (true, bold) if em_px == 15.0 => Some(Metrics::Pixel(if bold { &CALIBRI_11_BOLD_PX } else { &CALIBRI_11_PX }, super::PX_TO_PT * scale)),
+            (true, false) => Some(Metrics::Linear(&CALIBRI_ASCII, em_px * 0.75 * scale)),
+            _ => None,
+        };
         Self { font: font_for(st), size: size * scale, table }
     }
 
     /// Width of `c` in printed points.
     fn width(&self, c: char) -> f32 {
-        if let Some((table, em)) = self.table {
-            let i = (c as usize).wrapping_sub(0x20);
-            if let Some(&u) = table.get(i) {
-                return f32::from(u) * em / 2048.0;
-            }
-            return f32::from(self.font.char_width(c)) * em / 1000.0;
+        let i = (c as usize).wrapping_sub(0x20);
+        match self.table {
+            Some(Metrics::Linear(table, em)) => match table.get(i) {
+                Some(&u) => f32::from(u) * em / 2048.0,
+                None => f32::from(self.font.char_width(c)) * em / 1000.0,
+            },
+            Some(Metrics::Pixel(table, pt_per_px)) => match table.get(i) {
+                Some(&u) => f32::from(u) * pt_per_px,
+                // Characters outside the table: the stand-in's widths at the 15 px em.
+                None => f32::from(self.font.char_width(c)) * 15.0 * pt_per_px / 1000.0,
+            },
+            None => f32::from(self.font.char_width(c)) * self.size / 1000.0,
         }
-        f32::from(self.font.char_width(c)) * self.size / 1000.0
     }
 
-    /// Unscaled pixels of the cell width the text does not wrap into, both sides together.
-    pub(super) fn margin_px(&self) -> f32 {
-        if self.table.is_some() { MEASURED_WRAP_MARGIN_PX } else { 2.0 * PAD_PX }
+    /// Unscaled pixels the text may use in a column `col_px` wide (at 100 %, before indent).
+    pub(super) fn usable_px(&self, col_px: f32) -> f32 {
+        match self.table {
+            // A fit, not a documented rule: floor(0.97 * W - 4.7) reproduces Excel's measured wrapped
+            // line counts in columns of 49 to 210 px (any constant in 4.6..4.8 fits as well).
+            // `col_px` is rounded to 1/1000 px first so a width recovered from scaled points floors
+            // the same way.
+            Some(Metrics::Pixel(..)) => {
+                let w = (f64::from(col_px) * 1000.0).round() / 1000.0;
+                (((97.0 * w - 470.0) / 100.0 + 1e-9).floor().max(0.0)) as f32
+            }
+            Some(Metrics::Linear(..)) => col_px - MEASURED_WRAP_MARGIN_PX,
+            None => col_px - 2.0 * PAD_PX,
+        }
     }
 }
 
@@ -288,7 +341,7 @@ pub(crate) fn folded_line_count_at(wb: &gridcraft_model::Workbook, sh: &Sheet, c
     let m = CellWrap::new(st, 1.0);
     let size = st.font.size.clamp(1.0, 409.0);
     let indent = f32::from(st.align.indent) * indent_level_pt(wb);
-    let avail = (width_px * k - m.margin_px() * k - indent).max(0.0);
+    let avail = (m.usable_px(width_px) * k - indent).max(0.0);
     Some(wrap_cell_lines(&text, &m, avail.max(size)).len())
 }
 
@@ -709,7 +762,8 @@ pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) 
     let lines: Vec<TextLine> = match (wrap, rotated) {
         (true, false) => {
             let m = CellWrap::new(st, b.scale);
-            let wrap_avail = (w - m.margin_px() * b.k - indent).max(0.0);
+            let col_px = if b.k > 0.0 { w / b.k } else { 0.0 };
+            let wrap_avail = (m.usable_px(col_px) * b.k - indent).max(0.0);
             if measured(&text) {
                 wrap_lines(&text, font, size, wrap_avail.max(size), direction)
             } else {
