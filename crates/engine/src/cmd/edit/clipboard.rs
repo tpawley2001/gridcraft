@@ -7,6 +7,9 @@ use super::{
 
 // ---------------------------------------------------------------- clipboard
 
+/// Largest copied block a paste walks without trimming, so a huge range can't run the process out of memory.
+pub(super) const CLIP_WALK_CAP: u64 = 16_000_000;
+
 fn copy_impl(s: &mut Session, p: &Json, cut: bool) -> Result<Json> {
     let multiple = || EngineError::Other("This action won't work on multiple selections.".into());
     let sheet = target_sheet(s, p)?;
@@ -18,16 +21,12 @@ fn copy_impl(s: &mut Session, p: &Json, cut: bool) -> Result<Json> {
     let mut selected = ranges.first().copied().unwrap_or_default();
     let d = s.doc()?;
     let Some(sh) = d.wb.sheet(sheet) else { return Err(EngineError::NoDocument) };
-    let trim = |range: RangeRef| {
-        if range.is_full_cols() || range.is_full_rows() {
-            let used = sh.used_range().unwrap_or(RangeRef::cell(range.start));
-            range.intersection(&used.union(&RangeRef::cell(range.start))).unwrap_or(range)
-        } else {
-            range
-        }
+    let trim = |range: RangeRef| match needs_trim(range) {
+        true => trimmed(range, used_in(sh, range)),
+        false => range,
     };
     let (wb, range, areas) = if ranges.len() > 1 {
-        let areas: Vec<RangeRef> = ranges.iter().map(|r| trim(*r)).collect();
+        let areas = trim_areas(sh, &ranges);
         let (wb, block) = slide_together(&d.wb, sheet, &areas).ok_or_else(multiple)?;
         (std::sync::Arc::new(wb), block, areas)
     } else {
@@ -64,6 +63,84 @@ fn copy_impl(s: &mut Session, p: &Json, cut: bool) -> Result<Json> {
         result["html"] = Json::String(html);
     }
     Ok(result)
+}
+
+/// A copied area is trimmed to what it holds when it is whole rows or columns, or too large for
+/// a paste to walk cell by cell.
+fn needs_trim(range: RangeRef) -> bool {
+    range.is_full_cols() || range.is_full_rows() || range.count() > CLIP_WALK_CAP
+}
+
+/// `range` cut down to its top-left corner through the bottom-right of `used` (just the corner
+/// cell when it holds nothing).
+fn trimmed(range: RangeRef, used: Option<RangeRef>) -> RangeRef {
+    let Some(used) = used else { return RangeRef::cell(range.start) };
+    let end = CellRef::new(used.end.row.max(range.start.row), used.end.col.max(range.start.col));
+    RangeRef::new(range.start, end).intersection(&range).unwrap_or(RangeRef::cell(range.start))
+}
+
+/// What a trimmed area keeps up to. Whole rows or columns keep what they did before the cap:
+/// up to the end of the sheet's used range (so a filtered copy keeps the rows below its data).
+fn used_in(sh: &gridcraft_model::Sheet, range: RangeRef) -> Option<RangeRef> {
+    if range.is_full_cols() || range.is_full_rows() { sh.used_range() } else { used_bounds(sh, range) }
+}
+
+/// The bounds of what `range` holds: stored cells, spill ranges reaching into it, merged areas
+/// wholly inside it and cells with notes. Costs what the sheet holds, not what `range` covers.
+fn used_bounds(sh: &gridcraft_model::Sheet, range: RangeRef) -> Option<RangeRef> {
+    let mut out: Option<RangeRef> = None;
+    let mut add = |r: RangeRef| out = Some(out.map_or(r, |o| o.union(&r)));
+    for (c, _) in sh.cells.iter_range(range) {
+        add(RangeRef::cell(c));
+    }
+    for sr in sh.spill_ranges.values() {
+        if let Some(x) = sr.intersection(&range) {
+            add(x);
+        }
+    }
+    for m in sh.merges.iter().filter(|m| range.contains_range(m)) {
+        add(*m);
+    }
+    for c in sh.comments.keys().filter(|c| range.contains(**c)) {
+        add(RangeRef::cell(*c));
+    }
+    out
+}
+
+/// Trims the areas of a multi-area copy. Areas side by side (or stacked) that need trimming
+/// share one row (or column) band, from what all of them hold, so they still line up.
+fn trim_areas(sh: &gridcraft_model::Sheet, ranges: &[RangeRef]) -> Vec<RangeRef> {
+    let Some(first) = ranges.first().copied() else { return Vec::new() };
+    if !ranges.iter().any(|r| needs_trim(*r)) {
+        return ranges.to_vec();
+    }
+    let across = ranges.iter().all(|a| a.start.row == first.start.row && a.end.row == first.end.row);
+    let down = ranges.iter().all(|a| a.start.col == first.start.col && a.end.col == first.end.col);
+    if !across && !down {
+        return ranges.iter().map(|r| if needs_trim(*r) { trimmed(*r, used_in(sh, *r)) } else { *r }).collect();
+    }
+    let bounds: Vec<Option<RangeRef>> = ranges.iter().map(|r| used_in(sh, *r)).collect();
+    let all = bounds.iter().flatten().copied().reduce(|a, b| a.union(&b));
+    // The shared band, as the last row (side by side) or column (stacked) the areas keep.
+    let band_end = match all {
+        Some(u) if across => u.end.row.clamp(first.start.row, first.end.row),
+        Some(u) => u.end.col.clamp(first.start.col, first.end.col),
+        None if across => first.start.row,
+        None => first.start.col,
+    };
+    ranges
+        .iter()
+        .zip(&bounds)
+        .map(|(r, used)| {
+            let mut out = if needs_trim(*r) { trimmed(*r, *used) } else { *r };
+            if across {
+                out.end.row = band_end;
+            } else {
+                out.end.col = band_end;
+            }
+            out
+        })
+        .collect()
 }
 
 /// The runs of consecutive rows of `range` not in `hidden`, as ranges of `range`'s columns.
@@ -453,4 +530,25 @@ pub(crate) fn parse_tsv(text: &str) -> Vec<Vec<String>> {
         rows.push(row);
     }
     rows
+}
+
+#[cfg(test)]
+mod huge_area_tests {
+    use super::super::{Session, json};
+
+    #[test]
+    fn huge_areas_side_by_side_stay_lined_up_after_trimming() {
+        // Only the wide area is over the cap; both keep one row band so they still slide together.
+        let mut s = Session::new();
+        s.new_workbook();
+        s.execute("cell.set", json!({"cell": "A1", "input": "1"})).unwrap();
+        s.execute("cell.set", json!({"cell": "AB3", "input": "2"})).unwrap();
+        s.execute("selection.set", json!({"range": "A1:Z1000000,AB1:AB1000000"})).unwrap();
+        let copied = s.execute("edit.copy", json!({})).unwrap();
+        let clip = s.clipboard.as_ref().map(|c| c.range.count()).unwrap_or(u64::MAX);
+        assert!(clip < super::CLIP_WALK_CAP, "{copied}");
+        s.execute("edit.paste", json!({"at": "A10"})).unwrap();
+        assert_eq!(s.execute("cell.get", json!({"cell": "A10"})).unwrap()["value"], json!(1.0));
+        assert_eq!(s.execute("cell.get", json!({"cell": "B12"})).unwrap()["value"], json!(2.0));
+    }
 }
