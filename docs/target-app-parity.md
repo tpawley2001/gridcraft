@@ -334,6 +334,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | G0494: conditional-formatting colour scales: in-between values truncate each channel toward the earlier stop's colour, as Excel paints them, instead of rounding (no score change) |
 | 2026-11-22 | minor | G0489: PivotTables: value, subtotal and grand-total cells refuse edits ("Cannot change this part of a PivotTable report."); typing into a value header renames the field and into Row/Column Labels sets the caption (`rowHeaderCaption`/`colHeaderCaption` round-trip); clearing the whole report deletes it (no score change) |
 | 2026-11-21 | minor | G0485: open: the `.xlsx` row re-fit counts wrapped text in hidden columns at their stored width, like Excel; AutoFit and `.xls` unchanged (no score change) |
 | 2026-11-21 | minor | G0484: open: an `.xlsx` row without customHeight holding wrapped text with a value re-fits on open to the lines it prints to (Calibri 11: 15 pt a line), not its stored `ht`; `.xls` unchanged (no score change) |
