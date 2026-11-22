@@ -174,13 +174,13 @@ fn threshold(wb: &Workbook, sheet: usize, at: CellRef, st: &RuleStats, k: &CfVal
     }
 }
 
+/// Mixes two stop colours as Excel paints a colour scale: each channel moves from the earlier
+/// stop's byte toward the later stop's and drops the fraction (truncation toward the earlier stop),
+/// so a rising channel is floored and a falling one ceiled, rather than rounded.
 fn lerp(a: [u8; 3], b: [u8; 3], t: f64) -> [u8; 3] {
     let t = t.clamp(0.0, 1.0);
-    [
-        (a[0] as f64 + (b[0] as f64 - a[0] as f64) * t).round() as u8,
-        (a[1] as f64 + (b[1] as f64 - a[1] as f64) * t).round() as u8,
-        (a[2] as f64 + (b[2] as f64 - a[2] as f64) * t).round() as u8,
-    ]
+    let mix = |i: usize| (a[i] as f64 + ((b[i] as f64 - a[i] as f64) * t).trunc()) as u8;
+    [mix(0), mix(1), mix(2)]
 }
 
 pub use gridcraft_model::icon_count;
