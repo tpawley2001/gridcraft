@@ -4,6 +4,7 @@ use gridcraft_model::{Cell, Formula, Workbook};
 use crate::Calc;
 
 mod spill_overlap;
+mod unused_error_fallback;
 
 fn c(s: &str) -> CellRef {
     CellRef::parse(s).unwrap()
