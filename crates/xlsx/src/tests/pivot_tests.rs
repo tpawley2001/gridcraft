@@ -1097,6 +1097,7 @@ fn kept_pivot_format_dxf_ids_point_at_equal_dxfs() {
     let table = saved_part(&saved, "xl/pivotTables/pivotTable");
     let id: usize = table.split("<format dxfId=\"").nth(1).and_then(|s| s.split('"').next()).unwrap().parse().unwrap();
     assert!(saved_dxf(&saved, id).contains("FF0000FF"), "{table}");
+}
 
 const KV_CACHE: &str = r#"<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" refreshOnLoad="1"><cacheSource type="worksheet"><worksheetSource ref="A1:B3"/></cacheSource><cacheFields count="2"><cacheField name="K"><sharedItems><s v="a"/><s v="b"/></sharedItems></cacheField><cacheField name="V"><sharedItems/></cacheField></cacheFields></pivotCacheDefinition>"#;
 
