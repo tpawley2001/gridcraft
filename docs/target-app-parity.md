@@ -334,6 +334,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | G0510: conditional formatting: a colour-scale or data-bar stop of kind number, percent or percentile whose value is a formula keeps its kind through open and save (2006 and x14 `cfvo`) instead of becoming a formula stop, and draws as that kind; a Percentile stop's formula counts only as a single cell reference, as Excel does (from storytold/gridcraft#1885) (no score change) |
 | 2026-11-22 | minor | G0497: formulas: a single whole row (`1:1`) is read up to the used range like `A:A` and `1:2` (from storytold/gridcraft#1572); COUNTBLANK, COUNTIF and COUNTIFS count every empty cell of a whole column or row, past the used range too (`COUNTBLANK(A:A)` on an empty sheet is 1,048,576) (no score change) |
 | 2026-11-22 | minor | G0494: conditional-formatting colour scales: in-between values truncate each channel toward the earlier stop's colour, as Excel paints them, instead of rounding (no score change) |
 | 2026-11-22 | minor | G0489: PivotTables: value, subtotal and grand-total cells refuse edits ("Cannot change this part of a PivotTable report."); typing into a value header renames the field and into Row/Column Labels sets the caption (`rowHeaderCaption`/`colHeaderCaption` round-trip); clearing the whole report deletes it (no score change) |

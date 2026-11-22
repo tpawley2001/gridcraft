@@ -110,8 +110,14 @@ fn check_cf_formula(cmd: &str, what: &str, formula: &str) -> Result<()> {
 }
 
 fn check_cf_value(what: &str, v: &gridcraft_model::features::CfValueKind) -> Result<()> {
-    if let gridcraft_model::features::CfValueKind::Formula(f) = v {
-        check_cf_formula("home.conditionalFormat", what, f)?;
+    use gridcraft_model::features::CfValueKind;
+    // A Number, Percent or Percentile stop may hold a formula too: what the writer puts in
+    // `cfvo val="…"` has to parse, or Excel refuses the saved file.
+    match v {
+        CfValueKind::Formula(f) | CfValueKind::FormulaNumber(f) | CfValueKind::FormulaPercent(f) | CfValueKind::FormulaPercentile(f) => {
+            check_cf_formula("home.conditionalFormat", what, f)?;
+        }
+        _ => {}
     }
     Ok(())
 }
@@ -163,17 +169,36 @@ pub(super) fn add_cf(s: &mut Session, p: &Json) -> Result<Json> {
             Some(Json::Object(o)) => {
                 let t = o.get("type").and_then(Json::as_str).unwrap_or("num");
                 let val = o.get("value").and_then(Json::as_f64).unwrap_or(0.0);
+                // A string value is the stop's own formula and the stop keeps its kind. `min`,
+                // `max` and `formula` stops read their value elsewhere. A string that empties out
+                // is refused rather than read as 0.
+                let formula = match o.get("value").and_then(Json::as_str).filter(|_| !matches!(t, "min" | "max" | "formula")) {
+                    Some(s) => {
+                        // Exactly one leading '=' is dropped, as `check_cf_formula` and the writer do.
+                        let f = s.trim();
+                        let f = f.strip_prefix('=').unwrap_or(f);
+                        if f.is_empty() {
+                            return Err(bad("home.conditionalFormat", format!("the `{t}` stop's formula is empty")));
+                        }
+                        if f.starts_with('=') {
+                            return Err(bad("home.conditionalFormat", format!("the `{t}` stop's formula `{s}` starts with more than one `=`")));
+                        }
+                        super::edit::refuse_linked_books(f)?;
+                        Some(f.to_string())
+                    }
+                    None => None,
+                };
                 match t {
                     "min" => CfValueKind::Min,
                     "max" => CfValueKind::Max,
-                    "percent" => CfValueKind::Percent(val),
-                    "percentile" => CfValueKind::Percentile(val),
+                    "percent" => formula.map_or(CfValueKind::Percent(val), CfValueKind::FormulaPercent),
+                    "percentile" => formula.map_or(CfValueKind::Percentile(val), CfValueKind::FormulaPercentile),
                     "formula" => {
                         let f = o.get("value").and_then(Json::as_str).unwrap_or("");
                         super::edit::refuse_linked_books(f)?;
                         CfValueKind::Formula(f.into())
                     }
-                    _ => CfValueKind::Number(val),
+                    _ => formula.map_or(CfValueKind::Number(val), CfValueKind::FormulaNumber),
                 }
             }
             _ => default,

@@ -223,6 +223,14 @@ pub enum CfValueKind {
     Percent(f64),
     Percentile(f64),
     Formula(String),
+    /// A formula in a stop that keeps its kind: `<cfvo type="num" val="$Z$2"/>`. Excel reads such a
+    /// stop as its kind with a formula for a value, so the type survives the round trip and the
+    /// formula is evaluated where the threshold is needed.
+    FormulaNumber(String),
+    /// `<cfvo type="percent" val="$Z$1*10"/>`: the formula's result is a percent of the span.
+    FormulaPercent(String),
+    /// `<cfvo type="percentile" val="$Z$3"/>`: the formula's result is a percentile of the values.
+    FormulaPercentile(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

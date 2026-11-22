@@ -134,6 +134,7 @@ Ranked; estimates in Opus 5.5 agent-hours. Detail and the full beta-gate list in
 
 | Date | What landed |
 |---|---|
+| 2026-11-22 | Conditional formatting: a colour-scale or data-bar stop whose value is a formula keeps its kind (number, percent or percentile) through open and save instead of turning into a formula stop, and draws as that kind; a Percentile stop's formula is read only as a single cell reference, as Excel does (from storytold/gridcraft#1885) |
 | 2026-11-16 | A selected chart outlines its data as Excel does (series names red, category labels purple, values one blue block), and dragging a corner of the values outline changes the cells the chart plots: series keep their formatting, a wider block adds series, aligned names and labels follow, one undo step, Esc cancels; `chart.setValuesRange` does the same for scripts, the CLI and MCP (#4389, #4390) |
 | 2026-11-16 | G0476: EMF and WMF text runs draw at their saved angle on screen. |
 | 2026-11-15 | G0437: `.xls` property sets with oversized declared sizes retain readable properties; orphaned XFExt records are ignored silently, while malformed records still warn. |
