@@ -164,6 +164,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | POISSON.DIST, BINOM.DIST, BINOM.DIST.RANGE and HYPGEOM.DIST (and POISSON, BINOMDIST, HYPGEOMDIST) return #NUM! for a negative count before truncating it (`POISSON.DIST(-0.5,2,FALSE)` is #NUM!, not the value at 0), as measured in Excel; HYPGEOM.DIST accepts a zero sample size or zero population successes and needs a population of at least 1 (`distribution_counts_check_the_sign_before_truncating`) |
 | 2026-11-16 | minor | G0475: Generate GetPivotData done: in formula point mode a click on a PivotTable value, subtotal or grand total cell inserts `GETPIVOTDATA("<data field>",<report corner>,"<field>",<item>,...)` (`pivot.getPivotDataFormula`; option `options.generateGetPivotData`, on by default) (`pivot_generate_getpivotdata.rs`, `formula_point_getpivotdata.rs`). |
 | 2026-11-16 | minor | IFS and SWITCH return the number 0 for an omitted chosen result or default (`=IFS(TRUE,)&"x"` is `0x`), and COUNT counts the empty value of an omitted IF branch (`=COUNT(IF(TRUE,))` is 1), as measured in Excel; IF, CHOOSE, IFERROR, IFNA and LET still return an empty value (`switch_ifs_omitted_result_tests.rs`) |
 | 2026-11-15 | minor | G0428: NOW() and TODAY() (and the `&D`/`&T` header fields, "Today" conditional formats, Ctrl+; and the year for dates typed without one) read the computer's local wall clock with daylight saving, as Excel does, instead of UTC (`crates/calc/tests/local_clock.rs`). |
