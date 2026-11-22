@@ -352,11 +352,6 @@ fn parse_date(t: &str, sys: DateSystem) -> Option<(f64, &'static str)> {
             let y = if c.len() <= 2 { if y < 30 { 2000 + y } else { 1900 + y } } else { y };
             return valid_ymd(sys, y, m, d).map(|s| (s, "m/d/yyyy"));
         }
-        // 4-Mar-2026
-        if let (Some(d), Some(m), Some(y)) = (num(a), month_from_name(b), num(c)) {
-            let y = if c.len() <= 2 { if y < 30 { 2000 + y } else { 1900 + y } } else { y };
-            return valid_ymd(sys, y, m as i64, d).map(|s| (s, "d-mmm-yy"));
-        }
     }
     if parts.len() == 2 {
         let (a, b) = (parts[0].trim(), parts[1].trim());
@@ -372,36 +367,124 @@ fn parse_date(t: &str, sys: DateSystem) -> Option<(f64, &'static str)> {
                 return valid_ymd(sys, d, m, 1).map(|s| (s, "mmm-yy"));
             }
         }
-        if let (Some(d), Some(m)) = (num(a), month_from_name(b)) {
-            return valid_ymd(sys, current_year(), m as i64, d).map(|s| (s, "d-mmm"));
-        }
-        if let (Some(m), Some(y)) = (month_from_name(a), num(b)) {
-            // A one- or two-digit number that is a day of that month is a day in the current
-            // year ("Feb-01" is 1 February this year); otherwise it is a year ("Mar-45").
-            let year = current_year();
-            let max = crate::date::days_in_month(year as i32, m) as i64;
-            if b.len() <= 2 && (1..=max).contains(&y) {
-                return valid_ymd(sys, year, m as i64, y).map(|s| (s, "d-mmm"));
+    }
+    month_name_date(t, sys)
+}
+
+/// Where a part of month-name date text sits against the part before it.
+#[derive(Clone, Copy, PartialEq)]
+enum Sep {
+    /// Touching the previous part, or only spaces between them.
+    Plain,
+    /// A `-` or `/` (spaces around it allowed).
+    Dash,
+    /// A `,` (spaces around it allowed).
+    Comma,
+}
+
+/// Date text with a month name, as Excel reads it: day first (`1Jan`, `15 Mar`, `1-Jan-2021`,
+/// `15Mar2024`) or month first (`Jan1`, `Mar 15`, `March 2024`, `Jan 1, 2021`). Parts touch or are
+/// separated by spaces, `-` or `/`; a comma only goes before the year of `month day, year`. A missing
+/// day is the 1st and a missing year the current year. A month name then one or two digits is a day
+/// when that day exists in the current year, otherwise a two-digit year (`Jan 32` is January 1932).
+fn month_name_date(t: &str, sys: DateSystem) -> Option<(f64, &'static str)> {
+    // At most three parts of at most nine characters ("September"), so long text stops early.
+    let mut parts: [(Sep, &str); 3] = [(Sep::Plain, ""); 3];
+    let mut n = 0usize;
+    let mut sep = Sep::Plain;
+    let mut seen_sep = false;
+    let mut chars = t.char_indices().peekable();
+    while let Some((start, c)) = chars.next() {
+        match c {
+            ' ' => continue,
+            '-' | '/' | ',' => {
+                if seen_sep || n == 0 {
+                    return None;
+                }
+                seen_sep = true;
+                sep = if c == ',' { Sep::Comma } else { Sep::Dash };
+                continue;
             }
-            let y = if b.len() <= 2 { if y < 30 { 2000 + y } else { 1900 + y } } else { y };
-            return valid_ymd(sys, y, m as i64, 1).map(|s| (s, "mmm-yy"));
+            _ if c.is_ascii_alphanumeric() => {}
+            _ => return None,
         }
+        let digit = c.is_ascii_digit();
+        let mut end = start + 1;
+        while let Some(&(i, c)) = chars.peek() {
+            if !c.is_ascii_alphanumeric() || c.is_ascii_digit() != digit {
+                break;
+            }
+            if i + 1 - start > 9 {
+                return None;
+            }
+            end = i + 1;
+            chars.next();
+        }
+        *parts.get_mut(n)? = (sep, t.get(start..end)?);
+        n += 1;
+        sep = Sep::Plain;
+        seen_sep = false;
     }
-    // "Mar 4, 2026" / "March 4 2026" / "4 March 2026"
-    let words: Vec<&str> = t.split([' ', ',']).filter(|w| !w.is_empty()).collect();
-    if words.len() == 3 {
-        // Two-digit years follow the same 2029 rule as the dashed forms above.
-        let expand = |w: &str, y: i64| if w.len() <= 2 { if y < 30 { 2000 + y } else { 1900 + y } } else { y };
-        if let (Some(m), Some(d), Some(y)) = (month_from_name(words[0]), num(words[1]), num(words[2])) {
-            let y = expand(words[2], y);
-            return valid_ymd(sys, y, m as i64, d).map(|s| (s, "d-mmm-yy"));
-        }
-        if let (Some(d), Some(m), Some(y)) = (num(words[0]), month_from_name(words[1]), num(words[2])) {
-            let y = expand(words[2], y);
-            return valid_ymd(sys, y, m as i64, d).map(|s| (s, "d-mmm-yy"));
-        }
+    if seen_sep {
+        return None;
     }
-    None
+    let parts = parts.get(..n)?;
+    let is_num = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    let num = |s: &str| if is_num(s) && s.len() <= 4 { s.parse::<i64>().ok() } else { None };
+    // Two-digit years: 00-29 are 20xx, 30-99 are 19xx.
+    let year = |s: &str| {
+        let y = num(s)?;
+        match s.len() {
+            1 | 2 => Some(if y < 30 { 2000 + y } else { 1900 + y }),
+            4 => Some(y),
+            _ => None,
+        }
+    };
+    let day = |s: &str| if s.len() <= 2 { num(s) } else { None };
+    let comma_at = |k: usize| parts.get(k).is_some_and(|(s, _)| *s == Sep::Comma);
+    match *parts {
+        // 1Jan, 15-Mar, 2 March
+        [(_, d), (_, m)] if is_num(d) => {
+            if comma_at(1) {
+                return None;
+            }
+            let (d, m) = (day(d)?, month_from_name(m)?);
+            valid_ymd(sys, current_year(), m as i64, d).map(|s| (s, "d-mmm"))
+        }
+        // 1Jan21, 1 Jan 2021, 1-Jan-2021
+        [(_, d), (_, m), (_, y)] if is_num(d) => {
+            if comma_at(1) || comma_at(2) {
+                return None;
+            }
+            let (d, m, y) = (day(d)?, month_from_name(m)?, year(y)?);
+            valid_ymd(sys, y, m as i64, d).map(|s| (s, "d-mmm-yy"))
+        }
+        // Jan1, Mar 15, Jan-21, Jan 32, March 2024
+        [(_, m), (_, v)] => {
+            if comma_at(1) {
+                return None;
+            }
+            let m = month_from_name(m)?;
+            let d = num(v)?;
+            if v.len() <= 2 {
+                let y = current_year();
+                let max = crate::date::days_in_month(y as i32, m) as i64;
+                if (1..=max).contains(&d) {
+                    return valid_ymd(sys, y, m as i64, d).map(|s| (s, "d-mmm"));
+                }
+            }
+            valid_ymd(sys, year(v)?, m as i64, 1).map(|s| (s, "mmm-yy"))
+        }
+        // Jan 1, 2021 / March 4 26
+        [(_, m), (_, d), (_, y)] => {
+            if comma_at(1) {
+                return None;
+            }
+            let (m, d, y) = (month_from_name(m)?, day(d)?, year(y)?);
+            valid_ymd(sys, y, m as i64, d).map(|s| (s, "d-mmm-yy"))
+        }
+        _ => None,
+    }
 }
 
 fn valid_ymd(sys: DateSystem, y: i64, m: i64, d: i64) -> Option<f64> {
@@ -530,6 +613,31 @@ mod tests {
         assert_eq!(p("Mar 4, 99").value, p("Mar 4, 1999").value);
         assert_eq!(p("Mar 4, 1776").value, Value::text("Mar 4, 1776"));
         assert_eq!(p("Feb 30, 26").value, Value::text("Feb 30, 26"));
+    }
+
+    /// #1342: month-name date text, touching or separated, read as Excel 365 reads it.
+    #[test]
+    fn month_name_dates_without_separators() {
+        let ymd = |y: i64, m: i64, d: i64| Value::Number(serial_from_ymd(DateSystem::D1900, y, m, d).unwrap_or(f64::NAN));
+        let y = current_year();
+        for (s, want) in [
+            ("1Jan", ymd(y, 1, 1)),
+            ("Jan1", ymd(y, 1, 1)),
+            ("Sept 5", ymd(y, 9, 5)),
+            ("Jan2021", ymd(2021, 1, 1)),
+            ("15Mar2024", ymd(2024, 3, 15)),
+            ("Jan 32", ymd(1932, 1, 1)),
+        ] {
+            assert_eq!(p(s).value, want, "{s}");
+        }
+        for s in ["32Jan", "0Jan", "001Jan", "Jan", "Jan 123", "2021Jan", "Jan.21", "1Jan, 2021", "4.Mar.2026", "4 Mar, 2026", "Ja 5"] {
+            assert_eq!(p(s).value, Value::text(s), "{s}");
+        }
+        // The 1904 system counts from its own epoch.
+        assert_eq!(parse_input("15Mar2024", DateSystem::D1904).value, Value::Number(45366.0 - 1462.0));
+        // Long text stops at the first over-long run instead of scanning it all.
+        let long = format!("1Jan{}", "9".repeat(10_000));
+        assert_eq!(p(&long).value, Value::text(long.as_str()));
     }
 
     #[test]
