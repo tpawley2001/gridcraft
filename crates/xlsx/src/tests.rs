@@ -48,6 +48,7 @@ mod drawing_locked_title_kept_tests;
 mod dxf_font_charset;
 mod encrypted_tests;
 mod equation_tests;
+mod errbars;
 mod fit_to_stored_tests;
 mod fixtures;
 mod form_check_option_controls_tests;

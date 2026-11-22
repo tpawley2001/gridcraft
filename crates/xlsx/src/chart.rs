@@ -161,6 +161,7 @@ fn read_series(s: &El) -> Series {
         .or_else(|| sp.and_then(|p| p.path(&["ln", "solidFill"])).and_then(dml_color))
         .or_else(|| s.path(&["marker", "spPr", "solidFill"]).and_then(dml_color));
     Series {
+        error_bars: Vec::new(),
         name,
         categories: data_ref(s.child("cat")).or_else(|| data_ref(s.child("xVal"))),
         values: data_ref(s.child("val")).or_else(|| data_ref(s.child("yVal"))).unwrap_or_default(),
