@@ -96,7 +96,11 @@ Excel writes a workbook-scoped name as `[0]!Name` in `<c:f>`. GridCraft reads it
 name and writes it back with `[0]!`; a sheet-scoped name is written `Sheet!Name`. Excel needs the
 qualifier: with a bare name in `<c:f>` it draws the whole chart blank, without a repair prompt
 (observed in Excel for Windows, Microsoft 365). External books (`[1]Sheet1!…`) are kept as they
-are (#1686). Such series get no `numCache`/`strCache` on save (#1690).
+are (#1686). A series through a name is saved with the cache Excel writes for the plain
+reference when the name stands for cells without calculating (a reference, a name of a name,
+`OFFSET` with literal arguments); a name that needs calculating (`OFFSET(…,COUNT(…),…)`) gets no
+cache, and Excel recalculates it on open (#1690). A `numCache` carries the first source cell's
+number format (`m/d/yyyy`, `0.00`), and all-number (date) categories are `numRef`/`numCache` (#1689).
 
 Chart-space settings kept on save: rounded chart-area corners (`c:roundedCorners`; an absent element
 means rounded, as Excel re-saves it), the editing language (`c:lang`) and `c:date1904` from the
@@ -115,6 +119,7 @@ workbook's date system. Rounded corners are not drawn yet.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | Series through defined names (names of names, `OFFSET` names) are saved with Excel's `numCache`/`strCache` and drawn with their cells' number formats; caches carry the source cell's `formatCode`, and number categories are written as `numRef` (#1689, #1690). No readiness score change. |
 | 2026-11-16 | minor | A selected chart outlines its series names (red), category labels (purple) and values (one blue block), and the values outline has corner handles: dragging one changes the block the series plot through the new `chart.setValuesRange` command, keeping each series' formatting (#4389, #4390). Engine and real-input UI tests cover growing, shrinking, adding series, undo and Esc. No readiness score change. |
 | 2026-11-12 | minor | G0335: sparklines draw their group settings on screen and in print: High / Low / First / Last / Negative points and the markers colour (circles on lines, bar fills on columns and win/loss), the axis line at zero when values go below zero, empty cells as gap / zero / span, Individual / Group / Custom axis limits, right-to-left and line weight. Negative columns use the series colour unless Negative points is on; a new Win/Loss sparkline has it on. No readiness score change. |
 | 2026-11-11 | minor | G0293: chart parts keep rounded chart-area corners (`c:roundedCorners`, absent = rounded, §21.2.2.156) and the editing language (`c:lang`) on open and save, and write `c:date1904` from the workbook's date system, in CT_ChartSpace order; new charts stay square-cornered. Corners not drawn yet (`chart_space_settings.rs`). |

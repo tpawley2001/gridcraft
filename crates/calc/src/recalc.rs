@@ -975,6 +975,22 @@ pub fn evaluate(wb: &Workbook, sheet: usize, at: CellRef, formula: &str) -> Valu
     evaluate_expr(wb, sheet, at, &expr)
 }
 
+/// The single block of cells a formula refers to (`Sheet1!$A$2:$A$4`, a defined name, an
+/// `OFFSET(...)` whose size is calculated), evaluated like [`evaluate`] without reading the
+/// cells; `None` when the result is a value, a union or an error.
+pub fn evaluate_area(wb: &Workbook, sheet: usize, at: CellRef, formula: &str) -> Option<crate::eval::Area> {
+    let body = formula.strip_prefix('=').unwrap_or(formula);
+    let expr = gridcraft_formula::parse(body).ok()?;
+    let exprs = HashMap::default();
+    let mut rng = 0x1234_5678_9ABC_DEF0u64;
+    let mut host = PassHost::new(wb, &exprs, &mut rng, now_serial(), None);
+    let mut ev = Evaluator::new(&mut host, sheet, at);
+    match ev.eval(&expr) {
+        crate::eval::Ev::R(mut areas) if areas.len() == 1 => areas.pop(),
+        _ => None,
+    }
+}
+
 pub fn evaluate_expr(wb: &Workbook, sheet: usize, at: CellRef, expr: &Expr) -> Value {
     let exprs = HashMap::default();
     let mut rng = 0x1234_5678_9ABC_DEF0u64;
