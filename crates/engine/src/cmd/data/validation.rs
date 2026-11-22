@@ -107,7 +107,10 @@ pub(in super::super) fn remove_validation_cells(validations: &mut Vec<Validation
             out.push(dv);
             continue;
         }
-        for area in std::mem::take(&mut dv.ranges) {
+        // The part holding the new top-left cell comes first, where the rule was.
+        let mut areas = std::mem::take(&mut dv.ranges);
+        areas.sort_by_key(|r| (r.start.row, r.start.col));
+        for area in areas {
             let mut part = dv.clone();
             part.ranges = vec![area];
             part.f1 = move_rule_formula(&dv.f1, from, area.start);
