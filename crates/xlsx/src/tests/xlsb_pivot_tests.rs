@@ -41,6 +41,9 @@ fn same_as_xlsx(case: PivotCase) -> PivotTable {
     assert_eq!((g.subtotals, g.subtotals_top), (w.subtotals, w.subtotals_top));
     assert_eq!((g.style.as_str(), g.show_headers, g.enable_show_details), (w.style.as_str(), w.show_headers, w.enable_show_details));
     assert_eq!((g.values_on_rows, g.values_position), (w.values_on_rows, w.values_position));
+    // Only an xlsx file's PivotTables are rebuilt when it opens; the definitions match otherwise.
+    assert!(!g.refresh_on_load);
+    let w = &PivotTable { refresh_on_load: false, ..w.clone() };
     assert_eq!(g, w);
     g.clone()
 }

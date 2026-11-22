@@ -157,6 +157,10 @@ pub struct PivotTable {
     /// Caption of the compact layout's "Column Labels" header (`colHeaderCaption`); `None` shows
     /// the default text.
     pub col_header_caption: Option<String>,
+    /// The file asked for a refresh when it opens (the cache's `refreshOnLoad`, ECMA-376 Part 1
+    /// §18.10.1.67): set by the reader, acted on (and cleared) once the workbook is open. Not
+    /// saved separately: the writer always asks other readers for a refresh.
+    pub refresh_on_load: bool,
 }
 
 /// A PivotTable conditional format: the pivot areas a sheet `pivot` rule follows.
@@ -452,6 +456,7 @@ impl Default for PivotTable {
             conditional_formats: vec![],
             row_header_caption: None,
             col_header_caption: None,
+            refresh_on_load: false,
         }
     }
 }
