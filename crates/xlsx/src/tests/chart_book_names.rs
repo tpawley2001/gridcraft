@@ -37,6 +37,7 @@ fn this_book_prefix_is_dropped_only_in_front_of_names() {
 
 fn series(name: &str, values: &str) -> Series {
     Series {
+        error_bars: Vec::new(),
         name: Some(name.into()),
         categories: Some("Items".into()),
         values: values.into(),

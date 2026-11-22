@@ -1,6 +1,6 @@
 # Chart parity
 
-> **Last reviewed:** 2026-10-18 · **Last updated:** 2026-11-16 · **Change:** minor (a selected chart outlines its series names, category labels and values in Excel's colours, and dragging a corner of the values outline changes the plotted block, #4389, #4390; earlier: chart-data-table keys pass the series index to the shared combo plot-kind rule, restoring compilation after #1150; earlier: doughnut charts: every series is a concentric ring, the first series innermost; hole size and first slice angle kept; rotated slices cover their own sweep; legend names categories; earlier: charts resize from eight handles, chart data tables, legend keys and borders, native XLSX round-trip and print/PDF; earlier: selected chart source outlines stay beneath floating objects) · **Target:** Microsoft Excel (Microsoft 365), Excel for Mac 16.113.4
+> **Last reviewed:** 2026-10-18 · **Last updated:** 2026-11-22 · **Change:** minor (error bars kept on open and save, drawn, and added through `chart.addElement`; earlier: a selected chart outlines its series names, category labels and values in Excel's colours, and dragging a corner of the values outline changes the plotted block, #4389, #4390; earlier: chart-data-table keys pass the series index to the shared combo plot-kind rule, restoring compilation after #1150; earlier: doughnut charts: every series is a concentric ring, the first series innermost; hole size and first slice angle kept; rotated slices cover their own sweep; legend names categories; earlier: charts resize from eight handles, chart data tables, legend keys and borders, native XLSX round-trip and print/PDF; earlier: selected chart source outlines stay beneath floating objects) · **Target:** Microsoft Excel (Microsoft 365), Excel for Mac 16.113.4
 
 Excel's chart types and chart elements against GridCraft. Part of
 [target-app-parity.md](target-app-parity.md). **Breadth ~50%, ready ~30%, 40–60 h** (estimated).
@@ -52,7 +52,7 @@ Sources: `crates/model/src/features.rs` (`ChartKind`, `Chart`, `Series`), `crate
 | Doughnut hole size, first slice angle | 10–90% hole (Excel default 75%), 0–359° first slice | Format Chart pane sliders; read from and written to `c:holeSize` / `c:firstSliceAng`; documents saved before the setting existed keep their old 50% hole |
 | Secondary axis | any series | line series in combo charts |
 | Trendlines | linear, exponential, logarithmic, polynomial, power, moving average, equation and R² | all six types, several per series, name, forward/backward forecast, set intercept, equation and R² label, line colour/width/dash; read, written and drawn on 2-D column, bar, line, area, scatter and bubble series; `chart.addElement` `trendline` adds/removes them. No Format Trendline pane, label position/number format not kept |
-| Error bars | fixed, %, standard deviation/error, custom | **missing** |
+| Error bars | fixed, %, standard deviation/error, custom | fixed value, percentage, standard deviation (centred on the series mean, as Excel draws it), standard error (sample deviation / √n at each point) and custom plus/minus references or arrays; X and Y, plus/minus/both, cap or no cap, line colour/width/dash; read and written as `c:errBars`, drawn on 2-D column, bar, line, area (stacked too), scatter and bubble series, the value axis grows to hold them; `chart.addElement` `errorBars` adds, replaces and removes them. No Format Error Bars pane; 100% stacked series keep theirs in the file but don't draw them |
 | Up/down bars, high-low lines, drop lines, series lines | yes | **missing** |
 | Data table under the chart | yes | yes for column, bar, line, area and compatible combo charts: live formatted values, blank cells, grouped category headers, optional legend keys, horizontal/vertical borders and outline; native `c:dTable` XLSX round-trip; shared UI/print/PDF rendering |
 | Per-series / per-point fill, line, marker, effects | Format pane for every element | series colour only; Format Chart pane covers chart-level options |
@@ -86,7 +86,7 @@ Analysis ToolPak Chart Output creates embedded charts for Histogram (including P
 ## XLSX round-trip
 
 Charts are read from and written to DrawingML chart parts, but only the fields the model holds
-survive: anything else (axis scaling, label options, error bars, per-point formats, chartex
+survive: anything else (axis scaling, label options, per-point formats, chartex
 extensions) is lost when GridCraft saves a workbook it opened. That is the main reason charts are
 **~30% ready**: a user who opens an Excel workbook with charts and saves it gets simpler charts
 back.
@@ -110,7 +110,7 @@ workbook's date system. Rounded corners are not drawn yet.
 
 1. Preserve unmodelled chart XML on round-trip (keep the original part, patch only edited fields): 6–10 h.
 2. Axis options, label options, gridlines per axis, legend formatting: 10–15 h.
-3. Error bars; Format Trendline pane (trendlines landed): 4–6 h.
+3. Format Trendline and Format Error Bars panes (trendlines and error bars landed): 3–4 h.
 4. Per-element Format pane parity, smoothed lines, 100% variants: 8–12 h.
 5. 3-D column/bar/line/area in Insert ▸ Chart (opening, drawing and saving landed), Pareto: 6–10 h.
 6. Chart sheets, templates and PivotChart field buttons: 5–8 h. Filled map: owner decision on boundary data.
@@ -119,6 +119,7 @@ workbook's date system. Rounded corners are not drawn yet.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | G0507: error bars (`c:errBars`, from storytold/gridcraft#2623): fixed value, percentage, standard deviation, standard error and custom amounts, X and Y, sides, end caps and line format are kept on XLSX open and save in every series type that has them (bar/line: one Y set; area, scatter, bubble: one per direction), drawn on 2-D column, bar, line, area, scatter and bubble charts on screen and in print, and kept through PivotChart refresh; `chart.addElement` `errorBars` adds and removes them. No readiness score change. |
 | 2026-11-22 | minor | Series through defined names (names of names, `OFFSET` names) are saved with Excel's `numCache`/`strCache` and drawn with their cells' number formats; caches carry the source cell's `formatCode`, and number categories are written as `numRef` (#1689, #1690). No readiness score change. |
 | 2026-11-16 | minor | A selected chart outlines its series names (red), category labels (purple) and values (one blue block), and the values outline has corner handles: dragging one changes the block the series plot through the new `chart.setValuesRange` command, keeping each series' formatting (#4389, #4390). Engine and real-input UI tests cover growing, shrinking, adding series, undo and Esc. No readiness score change. |
 | 2026-11-12 | minor | G0335: sparklines draw their group settings on screen and in print: High / Low / First / Last / Negative points and the markers colour (circles on lines, bar fills on columns and win/loss), the axis line at zero when values go below zero, empty cells as gap / zero / span, Individual / Group / Custom axis limits, right-to-left and line weight. Negative columns use the series colour unless Negative points is on; a new Win/Loss sparkline has it on. No readiness score change. |

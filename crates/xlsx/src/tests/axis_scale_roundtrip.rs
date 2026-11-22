@@ -25,6 +25,7 @@ fn chart(id: u32, kind: ChartKind, scale: ChartScale) -> Chart {
         anchor: Anchor { cell: gridcraft_core::CellRef::new(0, 3), width: 480.0, height: 300.0, ..Anchor::default() },
         title: None,
         series: vec![Series {
+            error_bars: Vec::new(),
             name: None,
             categories: Some("Data!$A$2:$A$5".into()),
             values: "Data!$B$2:$B$5".into(),

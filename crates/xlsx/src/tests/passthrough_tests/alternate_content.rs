@@ -240,6 +240,7 @@ fn added_chart_keeps_control_anchor() {
         anchor: Anchor { cell: CellRef::new(4, 4), width: 480.0, height: 300.0, ..Anchor::default() },
         title: None,
         series: vec![Series {
+            error_bars: Vec::new(),
             name: None,
             categories: None,
             values: "Controls!$C$1:$C$1".into(),

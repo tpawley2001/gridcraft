@@ -98,6 +98,7 @@ fn series(name: &str, values: &[f64], color: Rgba, kind: ChartKind) -> SeriesDat
         secondary: false,
         smooth: false,
         trendlines: Vec::new(),
+        error_bars: Vec::new(),
         number_format: "$#,##0".into(),
     }
 }
@@ -570,6 +571,7 @@ fn resolve_from_workbook() {
     let mut c = chart(ChartKind::ColumnClustered);
     c.series = vec![
         Series {
+            error_bars: Vec::new(),
             name: Some("Sales!$B$1".into()),
             categories: Some("Sales!$A$2:$A$4".into()),
             values: "Sales!$B$2:$B$4".into(),
@@ -585,6 +587,7 @@ fn resolve_from_workbook() {
             bar_shape: None,
         },
         Series {
+            error_bars: Vec::new(),
             name: None,
             categories: None,
             values: "=Sales!$C$2:$C$4".into(),
@@ -600,6 +603,7 @@ fn resolve_from_workbook() {
             bar_shape: None,
         },
         Series {
+            error_bars: Vec::new(),
             name: Some("Literal".into()),
             categories: None,
             values: "{1,2,3,4}".into(),
@@ -642,6 +646,7 @@ fn resolve_from_workbook() {
     let mut c = chart(ChartKind::Combo);
     c.series = vec![
         Series {
+            error_bars: Vec::new(),
             name: None,
             categories: None,
             values: "Sales!B2:B4".into(),
@@ -657,6 +662,7 @@ fn resolve_from_workbook() {
             bar_shape: None,
         },
         Series {
+            error_bars: Vec::new(),
             name: None,
             categories: None,
             values: "Sales!B2:B4".into(),
@@ -677,6 +683,7 @@ fn resolve_from_workbook() {
     assert_eq!(d.series[1].kind, ChartKind::Line);
     let mut c = chart(ChartKind::Bubble);
     c.series = vec![Series {
+        error_bars: Vec::new(),
         name: None,
         categories: Some("Sales!B2:B4".into()),
         values: "Sales!B2:B4".into(),
@@ -698,6 +705,7 @@ fn resolve_from_workbook() {
     // Bad formulas never panic.
     let mut c = chart(ChartKind::Line);
     c.series = vec![Series {
+        error_bars: Vec::new(),
         name: Some("=Nope!A1".into()),
         categories: Some("((".into()),
         values: "Missing!A1:A3".into(),
@@ -1022,6 +1030,26 @@ fn fuzz_random_data_and_sizes() {
                             ..Trendline::default()
                         },
                         color: [0, 0, 0, 255],
+                    })
+                    .collect(),
+                error_bars: (0..r.next() % 3)
+                    .map(|_| {
+                        let v = [0.0, 1.5, -2.0, f64::NAN, 1e300][(r.next() % 5) as usize];
+                        ErrorBarData {
+                            spec: ErrorBars {
+                                direction: if r.next().is_multiple_of(2) { ErrorBarDirection::X } else { ErrorBarDirection::Y },
+                                sides: [ErrorBarSides::Both, ErrorBarSides::Plus, ErrorBarSides::Minus][(r.next() % 3) as usize],
+                                amount: [ErrorAmount::Fixed(v), ErrorAmount::Percentage(v), ErrorAmount::StdDev(v), ErrorAmount::StdErr]
+                                    [(r.next() % 4) as usize]
+                                    .clone(),
+                                no_end_cap: r.next().is_multiple_of(2),
+                                width: [None, Some(0.0), Some(f32::NAN), Some(3.0)][(r.next() % 4) as usize],
+                                ..ErrorBars::default()
+                            },
+                            color: [0, 0, 0, 255],
+                            plus: (0..r.next() % 4).map(|_| val(&mut r)).collect(),
+                            minus: (0..r.next() % 4).map(|_| val(&mut r)).collect(),
+                        }
                     })
                     .collect(),
                 number_format: ["General", "$#,##0", "0.00%", "yyyy-mm-dd", "#,##0.0;[Red]-#,##0.0", "@"][(r.next() % 6) as usize].into(),
@@ -1406,6 +1434,7 @@ fn pie_points_follow_workbook_theme() {
     wb.theme.colors[5] = 0x8AA1B8;
     let mut c = chart(ChartKind::Pie);
     c.series = vec![Series {
+        error_bars: Vec::new(),
         name: None,
         categories: None,
         values: "{5,3}".into(),
@@ -1791,6 +1820,7 @@ fn a_series_named_by_a_name_on_a_sheet_with_an_apostrophe_resolves() {
     });
     let mut c = chart(ChartKind::ColumnClustered);
     c.series = vec![Series {
+        error_bars: Vec::new(),
         name: Some("'Bob''s'!Title".into()),
         categories: None,
         values: "'Bob''s'!$A$2:$A$3".into(),
@@ -1830,6 +1860,7 @@ fn a_series_named_by_a_name_on_a_sheet_with_a_bang_resolves() {
     });
     let mut c = chart(ChartKind::ColumnClustered);
     c.series = vec![Series {
+        error_bars: Vec::new(),
         name: Some("'a!b'!Title".into()),
         categories: None,
         values: "'a!b'!$A$2:$A$3".into(),
@@ -1854,6 +1885,7 @@ fn volatile_series_formulas_are_detected() {
     let with = |values: &str, name: Option<&str>| {
         let mut c = chart(ChartKind::Line);
         c.series.push(Series {
+            error_bars: Vec::new(),
             name: name.map(Into::into),
             categories: None,
             values: values.into(),
@@ -1886,6 +1918,7 @@ fn volatile_defined_names_are_followed() {
     let with = |values: &str| {
         let mut c = chart(ChartKind::Line);
         c.series.push(Series {
+            error_bars: Vec::new(),
             name: None,
             categories: None,
             values: values.into(),
