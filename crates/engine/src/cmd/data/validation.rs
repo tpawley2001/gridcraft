@@ -89,17 +89,37 @@ fn subtract_ranges(r: RangeRef, cuts: &[RangeRef]) -> Vec<RangeRef> {
 
 /// Removes the cells of `cuts` from every validation, keeping the rest of each rule's ranges.
 /// When the rule's top-left cell goes, its relative formulas are rewritten for the new top-left
-/// cell, so the cells left keep checking the same cells.
+/// cell, so the cells left keep checking the same cells. A rule with several areas is split into
+/// one rule per area left, each rewritten for its own top-left cell, as relative references are
+/// read from each cell's distance to the rule's top-left cell.
 pub(in super::super) fn remove_validation_cells(validations: &mut Vec<Validation>, cuts: &[RangeRef]) {
-    for dv in validations.iter_mut() {
+    let mut out = Vec::with_capacity(validations.len());
+    for mut dv in validations.drain(..) {
         let before = RangeRef::top_left(&dv.ranges);
         dv.ranges = dv.ranges.iter().flat_map(|r| subtract_ranges(*r, cuts)).collect();
-        if let (Some(from), Some(to)) = (before, RangeRef::top_left(&dv.ranges)) {
+        let (Some(from), Some(to)) = (before, RangeRef::top_left(&dv.ranges)) else {
+            out.push(dv);
+            continue;
+        };
+        if from == to || dv.ranges.len() <= 1 {
             dv.f1 = move_rule_formula(&dv.f1, from, to);
             dv.f2 = dv.f2.take().map(|f| move_rule_formula(&f, from, to));
+            out.push(dv);
+            continue;
+        }
+        // The part holding the new top-left cell comes first, where the rule was.
+        let mut areas = std::mem::take(&mut dv.ranges);
+        areas.sort_by_key(|r| (r.start.row, r.start.col));
+        for area in areas {
+            let mut part = dv.clone();
+            part.ranges = vec![area];
+            part.f1 = move_rule_formula(&dv.f1, from, area.start);
+            part.f2 = dv.f2.as_deref().map(|f| move_rule_formula(f, from, area.start));
+            out.push(part);
         }
     }
-    validations.retain(|d| !d.ranges.is_empty());
+    out.retain(|d| !d.ranges.is_empty());
+    *validations = out;
 }
 
 pub(super) fn validation(s: &mut Session, p: &Json) -> Result<Json> {
@@ -183,12 +203,36 @@ pub(super) fn validation(s: &mut Session, p: &Json) -> Result<Json> {
     })
 }
 
-/// Whether a list rule's source is a literal list (`"a,b"`, or `a,b` typed without quotes) rather
-/// than a reference or a name to evaluate.
+/// Whether a list source typed in the Source box is a literal list (`"a,b"`, or `a,b` typed
+/// without quotes) rather than a reference or a name to evaluate. Only the command entry guesses;
+/// a stored source is a literal list only when quoted (ECMA-376 §18.3.1.32).
 fn is_literal_list(f: &str) -> bool {
     f.starts_with('"')
         || (!f.contains('!')
             && gridcraft_formula::parse(f).map(|e| !matches!(e, gridcraft_formula::Expr::Ref(_) | gridcraft_formula::Expr::Name(_))).unwrap_or(true))
+}
+
+/// Splits a literal list source into its items. A quoted list is a string literal: `""` inside
+/// stands for one `"`.
+fn literal_items(f: &str) -> Vec<String> {
+    let items = match f.strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
+        Some(body) => body.replace("\"\"", "\""),
+        None => f.trim_matches('"').to_string(),
+    };
+    items.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()
+}
+
+/// Whether a parsed source is only bare words (names, constants and unions of them, `a,b,c`),
+/// as an old file may store a word list without its quotes: no reference, call or structured reference.
+fn only_bare_words(e: &gridcraft_formula::Expr) -> bool {
+    use gridcraft_formula::Expr;
+    let mut words = true;
+    e.walk(&mut |n| {
+        if matches!(n, Expr::Ref(_) | Expr::Struct(_) | Expr::Call(..) | Expr::Invoke(..) | Expr::LinkedRefError(_)) {
+            words = false;
+        }
+    });
+    words
 }
 
 /// A list rule's source as a file stores it. A literal list typed without quotes, as in Excel's
@@ -208,17 +252,19 @@ fn list_source(f: &str) -> String {
 /// A1:A9 lists B5:B7 at A5).
 pub fn list_items(wb: &Workbook, sheet: usize, at: CellRef, dv: &Validation) -> Vec<String> {
     let f = dv.f1.trim();
-    if is_literal_list(f) {
-        // A quoted list is a string literal: `""` inside stands for one `"`.
-        let items = match f.strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
-            Some(body) => body.replace("\"\"", "\""),
-            None => f.trim_matches('"').to_string(),
-        };
-        return items.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+    if f.starts_with('"') {
+        return literal_items(f);
     }
+    // Any other source is a formula whose range or array gives the items (`=INDIRECT(B1)`,
+    // `=OFFSET($K$1,0,0,3,1)`, `=$L$1#`). One that doesn't parse, or a word list an old file
+    // stored without quotes that doesn't evaluate, is still read as a comma list.
+    let Ok(parsed) = gridcraft_formula::parse(f.trim_start_matches('=')) else {
+        return literal_items(f);
+    };
     let first = RangeRef::top_left(&dv.ranges).unwrap_or(at);
     match gridcraft_calc::evaluate(wb, sheet, at, &formula_at(f, first, at)) {
         Value::Array(a) => a.data.iter().filter(|v| !v.is_empty()).map(Value::display).collect(),
+        v if v.is_error() && f.contains(',') && !f.contains('!') && only_bare_words(&parsed) => literal_items(f),
         v if !v.is_empty() && !v.is_error() => vec![v.display()],
         _ => vec![],
     }
@@ -359,4 +405,23 @@ pub(super) fn circle_invalid(s: &mut Session, _: &Json) -> Result<Json> {
         }
     }
     Ok(json!({"invalid": bad_cells, "truncated": truncated}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Session;
+
+    #[test]
+    fn a_word_list_stored_without_quotes_still_lists_its_words() {
+        let mut s = Session::new();
+        s.new_workbook();
+        s.execute("data.validation", json!({"range": "A1", "type": "list", "formula1": "Open,Closed"})).unwrap();
+        let wb = s.doc().unwrap().wb.clone();
+        let at = CellRef::parse("A1").unwrap();
+        let mut dv = wb.active().unwrap().validations.first().unwrap().clone();
+        // As an old file may store it: no quotes, so it parses as a formula that doesn't evaluate.
+        dv.f1 = "Open,Closed".into();
+        assert_eq!(list_items(&wb, 0, at, &dv), ["Open", "Closed"]);
+    }
 }
