@@ -334,6 +334,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | G0510: conditional formatting: a colour-scale or data-bar stop of kind number, percent or percentile whose value is a formula keeps its kind through open and save (2006 and x14 `cfvo`) instead of becoming a formula stop, and draws as that kind; a Percentile stop's formula counts only as a single cell reference, as Excel does (from storytold/gridcraft#1885) (no score change) |
 | 2026-11-22 | minor | G0505: sort: `textAsNumbers` (data.sort for all keys or per key, and the A-to-Z / Z-to-A commands) orders numeric-looking text by its value among the numbers, like the Sort Warning option; cells keep their text and custom-list keys still match text (no score change) |
 | 2026-11-22 | minor | Remove Duplicates and Sort: a legacy (Ctrl+Shift+Enter) array in one row of the range moves with its row and stays an array; one that spans rows or reaches past the range is refused with "You can't change part of an array.", as Excel (from storytold/gridcraft#1953 by Harrison-Booth; no score change) |
 | 2026-11-22 | minor | G0502: data validation: a list rule sourced from a formula (`=INDIRECT(B1)`, `=OFFSET($K$1,0,0,3,1)`, `=$L$1#`) lists and accepts the formula's values instead of its text; only a quoted source is a literal list. Clearing the top-left cell of a multi-area rule splits it into one rule per area so relative sources keep their cells (port of upstream #2844; no score change) |

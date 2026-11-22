@@ -1158,6 +1158,34 @@ fn spill_and_calc_errors_are_cached_as_value_errors() {
 
 /// `CT_IconSet` needs one `cfvo` per icon (at least two); a rule without stored thresholds
 /// gets Excel's defaults, one without the lower bound gets it prepended (#235).
+/// A colour-scale stop whose value is a formula keeps its own kind through save and open, so
+/// Excel still sees a percent, number or percentile stop instead of a plain formula one
+/// (storytold/gridcraft#1848).
+#[test]
+fn cfvo_formula_stops_keep_their_kind() {
+    let mut wb = Workbook::new();
+    let s = wb.sheet_mut(0).unwrap();
+    let stops = vec![
+        (CfValueKind::FormulaPercent("$Z$1*10".into()), Color::Rgb(0x0000FF)),
+        (CfValueKind::FormulaNumber("$Z$2".into()), Color::Rgb(0xFF0000)),
+        (CfValueKind::FormulaPercentile("$Z$3".into()), Color::Rgb(0x00FF00)),
+    ];
+    s.cond_formats.push(CondFormat {
+        pivot: false,
+        ranges: vec![rr("A1:A5")],
+        rule: CfRule::ColorScale { stops: stops.clone() },
+        priority: 1,
+        stop_if_true: false,
+    });
+    let bytes = write_xlsx(&wb).unwrap();
+    let (back, _) = read_xlsx(&bytes).unwrap();
+    let kinds: Vec<CfValueKind> = match &back.sheet(0).unwrap().cond_formats[0].rule {
+        CfRule::ColorScale { stops } => stops.iter().map(|(k, _)| k.clone()).collect(),
+        other => panic!("expected a colour scale, got {other:?}"),
+    };
+    assert_eq!(kinds, stops.into_iter().map(|(k, _)| k).collect::<Vec<_>>());
+}
+
 #[test]
 fn icon_sets_always_write_one_cfvo_per_icon() {
     let mut wb = Workbook::new();

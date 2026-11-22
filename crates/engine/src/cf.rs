@@ -164,14 +164,34 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
 fn threshold(wb: &Workbook, sheet: usize, at: CellRef, st: &RuleStats, k: &CfValueKind) -> f64 {
     let min = st.sorted.first().copied().unwrap_or(0.0);
     let max = st.sorted.last().copied().unwrap_or(0.0);
+    // A stop's own formula: evaluate it, then read the result as that stop's kind.
+    let eval = |f: &str| gridcraft_calc::evaluate(wb, sheet, at, f).to_number().unwrap_or(0.0);
     match k {
         CfValueKind::Min => min,
         CfValueKind::Max => max,
         CfValueKind::Number(n) => *n,
         CfValueKind::Percent(p) => min + (max - min) * p / 100.0,
         CfValueKind::Percentile(p) => percentile(&st.sorted, *p),
-        CfValueKind::Formula(f) => gridcraft_calc::evaluate(wb, sheet, at, f).to_number().unwrap_or(0.0),
+        CfValueKind::Formula(f) | CfValueKind::FormulaNumber(f) => eval(f),
+        CfValueKind::FormulaPercent(f) => min + (max - min) * eval(f) / 100.0,
+        // Excel reads a Percentile stop's formula as a percentile only when it is a single cell
+        // reference; any other formula gives the threshold 0.
+        CfValueKind::FormulaPercentile(f) => {
+            if single_cell_ref(f) {
+                percentile(&st.sorted, eval(f))
+            } else {
+                0.0
+            }
+        }
     }
+}
+
+/// Whether the whole formula is one cell reference (`$Z$10`, `Sheet1!$A$1`).
+fn single_cell_ref(f: &str) -> bool {
+    matches!(
+        gridcraft_formula::parse(f.strip_prefix('=').unwrap_or(f)),
+        Ok(gridcraft_formula::Expr::Ref(r)) if matches!(r.kind, gridcraft_formula::RefKind::Cell(_))
+    )
 }
 
 /// Mixes two stop colours as Excel paints a colour scale: each channel moves from the earlier
@@ -826,5 +846,75 @@ mod tests {
         assert_eq!([look("C1"), look("C2"), look("C3")], [false, true, false]);
         // Does not contain "a": #N/A and xyz, not abc.
         assert_eq!([look("D1"), look("D2"), look("D3")], [true, false, true]);
+    }
+
+    /// Sets a two-stop colour scale on A1:A11, `stop` red and Max green.
+    fn set_scale_from(s: &mut crate::Session, stop: CfValueKind) {
+        let sh = std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().wb).sheet_mut(0).unwrap();
+        sh.cond_formats = vec![CondFormat {
+            pivot: false,
+            ranges: vec![RangeRef::parse("A1:A11").unwrap()],
+            rule: CfRule::ColorScale { stops: vec![(stop, Color::rgb(0xFF, 0, 0)), (CfValueKind::Max, Color::rgb(0, 0xFF, 0))] },
+            priority: 1,
+            stop_if_true: false,
+        }];
+    }
+
+    fn scale_fill(s: &crate::Session, a: &str) -> Option<[u8; 3]> {
+        let d = s.doc().unwrap();
+        CfCache::new().look(&d.wb, 0, CellRef::parse(a).unwrap()).and_then(|l| l.scale_fill)
+    }
+
+    /// A percent stop whose value is a formula keeps its kind: the formula's result is a percent
+    /// of the span, not the threshold itself (storytold/gridcraft#1848).
+    #[test]
+    fn color_scale_formula_percent_stop_is_read_as_a_percent() {
+        let mut s = crate::Session::new();
+        s.new_workbook();
+        s.execute("range.setValues", json!({"range": "A1", "values": [[0], [1], [2], [3], [4], [5], [6], [7], [8], [9], [10]]})).unwrap();
+        s.execute("range.setValues", json!({"range": "Z1", "values": [[2]]})).unwrap();
+        set_scale_from(&mut s, CfValueKind::FormulaPercent("$Z$1*10".into()));
+        // $Z$1*10 = 20, a percent of the 0..10 span: the threshold is 2, not 20.
+        assert_eq!(scale_fill(&s, "A1"), Some([0xFF, 0, 0]));
+        assert_eq!(scale_fill(&s, "A3"), Some([0xFF, 0, 0]));
+        assert_eq!(scale_fill(&s, "A11"), Some([0, 0xFF, 0]));
+        let mid = scale_fill(&s, "A7").unwrap();
+        assert_ne!(mid, [0xFF, 0, 0]);
+        assert_ne!(mid, [0, 0xFF, 0]);
+    }
+
+    /// A number stop whose value is a formula uses the formula's result as the threshold.
+    #[test]
+    fn color_scale_formula_number_stop_is_the_result() {
+        let mut s = crate::Session::new();
+        s.new_workbook();
+        s.execute("range.setValues", json!({"range": "A1", "values": [[0], [1], [2], [3], [4], [5], [6], [7], [8], [9], [10]]})).unwrap();
+        s.execute("range.setValues", json!({"range": "Z1", "values": [[4]]})).unwrap();
+        set_scale_from(&mut s, CfValueKind::FormulaNumber("$Z$1".into()));
+        assert_eq!(scale_fill(&s, "A5"), Some([0xFF, 0, 0]));
+        assert_ne!(scale_fill(&s, "A6"), Some([0xFF, 0, 0]));
+    }
+
+    /// Excel reads a Percentile stop's formula as a percentile only when it is a single cell
+    /// reference; any other formula gives the threshold 0 (storytold/gridcraft#1848).
+    #[test]
+    fn color_scale_percentile_formula_counts_only_a_single_cell_reference() {
+        let mut s = crate::Session::new();
+        s.new_workbook();
+        s.execute("range.setValues", json!({"range": "A1", "values": [[10], [11], [12], [13], [14], [15], [16], [17], [18], [19], [20]]})).unwrap();
+        s.execute("range.setValues", json!({"range": "Z1", "values": [[2]]})).unwrap();
+        s.execute("range.setValues", json!({"range": "Z10", "values": [[20]]})).unwrap();
+        // $Z$10 is a cell reference: its 20 is a percentile of 10..20, so the threshold is 12.
+        set_scale_from(&mut s, CfValueKind::FormulaPercentile("$Z$10".into()));
+        assert_eq!(scale_fill(&s, "A1"), Some([0xFF, 0, 0]));
+        assert_eq!(scale_fill(&s, "A3"), Some([0xFF, 0, 0]));
+        assert_eq!(scale_fill(&s, "A11"), Some([0, 0xFF, 0]));
+        // A computed formula gives 0: 10 is halfway between the threshold and 20, so it is mixed.
+        for f in ["$Z$1*10", "($Z$10)", "MAX($Z$10)"] {
+            set_scale_from(&mut s, CfValueKind::FormulaPercentile(f.into()));
+            let low = scale_fill(&s, "A1").unwrap();
+            assert_ne!(low, [0xFF, 0, 0], "{f}");
+            assert_ne!(low, [0, 0xFF, 0], "{f}");
+        }
     }
 }
