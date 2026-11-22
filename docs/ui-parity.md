@@ -296,6 +296,7 @@ scrollbar bugs 2–4 · pixel/feel pass against observed Excel 7–12.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | Row height over Select All (or rows `1:1048576`) sets the sheet default row height, as Excel stores it (`sheetFormatPr defaultRowHeight customHeight="1"`), instead of listing every row (#2762). |
 | 2026-11-22 | minor | Paste Special › Transpose: relative formula references turn with the cell, as in Excel (from #2606) |
 | 2026-11-22 | minor | G0496: Insert and Delete Cells ask before a shift splits merged cells ("This operation will cause some merged cells to unmerge. Do you wish to continue?"); OK unmerges every merge reaching into the shifted cells but sticking out of them sideways, in the same undo step, instead of leaving overlapping merges (`unmerge: true` for automation; from storytold/gridcraft#2004 by Harrison-Booth). |
 | 2026-11-16 | minor | G0476: EMF and WMF text runs draw at their saved angle on screen, with the baseline origin and clipping preserved. |
