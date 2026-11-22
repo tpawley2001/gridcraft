@@ -1,6 +1,6 @@
 //! Pulls chart data (names, categories, values, formats, colours) out of a workbook.
 
-use gridcraft_calc::evaluate;
+use gridcraft_calc::{evaluate, evaluate_area};
 use gridcraft_core::{CellRef, MAX_COLS, MAX_ROWS, RangeRef, Value, category_levels, number_to_text};
 use gridcraft_model::{Chart, ChartKind, Theme, Workbook, style::apply_tint};
 use gridcraft_numfmt::{NumberFormat, format_value};
@@ -57,6 +57,19 @@ fn parse_ref(wb: &Workbook, sheet: usize, formula: &str) -> Option<(usize, Range
     };
     let r = RangeRef::parse(addr)?;
     Some((sh, r))
+}
+
+/// The sheet and block of cells a series formula reads: a plain reference, or what a defined
+/// name (a name of a name, an `OFFSET` whose size is calculated…) refers to, evaluated.
+fn source_range(wb: &Workbook, sheet: usize, formula: &str) -> Option<(usize, RangeRef)> {
+    if let Some(r) = parse_ref(wb, sheet, formula) {
+        return Some(r);
+    }
+    let f = formula.trim().trim_start_matches('=').trim();
+    if f.is_empty() || f.starts_with('{') {
+        return None;
+    }
+    evaluate_area(wb, sheet, CellRef::default(), f).map(|a| (a.sheet, a.range))
 }
 
 /// The parts of a union reference `(Sheet1!$A$1:$A$3,Sheet1!$A$5)`, or `None`.
@@ -291,9 +304,10 @@ fn nums(wb: &Workbook, sheet: usize, formula: &str, limit: usize) -> Vec<Option<
     eval_list_in(wb, sheet, formula, limit, 0).iter().map(to_num).collect()
 }
 
-/// Number format code of the first cell of a reference ("General" when not a reference).
+/// Number format code of the first cell a series formula reads, through defined names too
+/// ("General" when it reads no cells).
 fn ref_format(wb: &Workbook, sheet: usize, formula: &str) -> String {
-    parse_ref(wb, sheet, formula)
+    source_range(wb, sheet, formula)
         .and_then(|(sh, r)| wb.sheet(sh).map(|s| wb.styles.get(s.style_id(r.start)).num_fmt.0.to_string()))
         .unwrap_or_else(|| "General".into())
 }
@@ -361,8 +375,8 @@ fn category_label(wb: &Workbook, src: Option<(&gridcraft_model::Sheet, RangeRef)
 /// taller than a row of values) groups its innermost labels, year beside month. Each outer level
 /// has one entry per category, non-empty where a group starts, as the cells are.
 fn category_table(wb: &Workbook, sheet: usize, formula: &str, values: &str, limit: usize) -> (Vec<String>, Vec<Vec<String>>) {
-    let cells: Option<(usize, RangeRef)> = parse_ref(wb, sheet, formula);
-    let value_range = parse_ref(wb, sheet, values).map(|(_, r)| r);
+    let cells: Option<(usize, RangeRef)> = source_range(wb, sheet, formula);
+    let value_range = source_range(wb, sheet, values).map(|(_, r)| r);
     // Bound the category dimension by `limit` and read only the cells the levels use (the
     // innermost label line and up to three outer ones), so that every kept category keeps its
     // cells in every level. Counting raw cells would cut a two-level axis in the middle.
@@ -382,7 +396,8 @@ fn category_table(wb: &Workbook, sheet: usize, formula: &str, values: &str, limi
                 CellRef::new(r.start.row.max(end.row.saturating_sub(outer)), r.start.col)
             };
             let r = RangeRef::new(start, end);
-            let prefix = formula.rfind('!').and_then(|i| formula.get(..=i)).unwrap_or("");
+            // Read on the sheet the cells are on: the formula may be a name.
+            let prefix = wb.sheet(sh).map(|s| format!("{}!", gridcraft_core::quote_sheet(&s.name))).unwrap_or_default();
             let cap = (r.width() as usize).saturating_mul(r.height() as usize);
             (Some((sh, r)), Some((format!("{prefix}{r}"), cap)))
         }

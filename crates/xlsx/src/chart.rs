@@ -767,9 +767,84 @@ fn ref_target(wb: &Workbook, sheet_idx: usize, f: &str) -> Option<(usize, RangeR
     Some((si, r.range()))
 }
 
+/// Names followed inside names (and `OFFSET` bases) before a series reference counts as
+/// unresolvable, so that `A -> B -> A` ends.
+const MAX_NAME_DEPTH: u32 = 8;
+
+/// The sheet and range a series reference stands for: a plain reference, a defined name whose
+/// formula is one (`Sheet1!$B$2:$B$9`), a name of a name (`Base`, `'My Sheet'!Base`), or
+/// `OFFSET(ref_or_name, rows, cols[, height, width])` with literal numbers. `None` when that
+/// takes a calculation (Excel recalculates such a name on open), the name is undefined or
+/// the chain is too deep.
+fn series_target(wb: &Workbook, sheet_idx: usize, f: &str) -> Option<(usize, RangeRef)> {
+    let e = gridcraft_formula::parse(f.trim().trim_start_matches('=')).ok()?;
+    expr_target(wb, sheet_idx, &e, 0)
+}
+
+fn expr_target(wb: &Workbook, sheet_idx: usize, e: &Expr, depth: u32) -> Option<(usize, RangeRef)> {
+    if depth > MAX_NAME_DEPTH {
+        return None;
+    }
+    match e {
+        Expr::Paren(inner) => expr_target(wb, sheet_idx, inner, depth + 1),
+        Expr::Ref(r) => {
+            let si = match &r.sheet {
+                SheetSel::Current => sheet_idx,
+                SheetSel::Named(n) => wb.sheet_index(n)?,
+                SheetSel::Span(..) => return None,
+            };
+            Some((si, r.range()))
+        }
+        Expr::Name(n) => {
+            let (at, bare) = match n.rsplit_once('!') {
+                Some((s, bare)) => (wb.sheet_index(s)?, bare),
+                None => (sheet_idx, n.as_str()),
+            };
+            let def = wb.name(bare, at)?;
+            let body = gridcraft_formula::parse(def.formula.trim().trim_start_matches('=')).ok()?;
+            expr_target(wb, def.scope.unwrap_or(at), &body, depth + 1)
+        }
+        Expr::Call(fun, args) if fun == "OFFSET" && (3..=5).contains(&args.len()) => {
+            let (si, base) = expr_target(wb, sheet_idx, args.first()?, depth + 1)?;
+            // A literal whole number, or the default when the argument is left out.
+            let lit = |i: usize, default: i64| -> Option<i64> {
+                let n = match args.get(i) {
+                    None | Some(Expr::Missing) => return Some(default),
+                    Some(Expr::Number(n)) => *n,
+                    Some(Expr::Unary(gridcraft_formula::UnOp::Neg, b)) => match b.as_ref() {
+                        Expr::Number(n) => -n,
+                        _ => return None,
+                    },
+                    Some(_) => return None,
+                };
+                (n.is_finite() && n.abs() < 1e9).then_some(n.trunc() as i64)
+            };
+            let (rows, cols) = (lit(1, 0)?, lit(2, 0)?);
+            let (h, w) = (lit(3, i64::from(base.height()))?, lit(4, i64::from(base.width()))?);
+            if h < 1 || w < 1 {
+                return None;
+            }
+            let start = base.start.offset(rows, cols)?;
+            let end = start.offset(h - 1, w - 1)?;
+            Some((si, RangeRef::new(start, end)))
+        }
+        _ => None,
+    }
+}
+
 /// Values of a same-workbook reference (`Sheet1!$B$2:$B$9`), row-major.
 pub(crate) fn ref_values(wb: &Workbook, sheet_idx: usize, f: &str) -> Option<Vec<Value>> {
-    let (si, mut range) = ref_target(wb, sheet_idx, f)?;
+    range_values(wb, ref_target(wb, sheet_idx, f)?).map(|(v, _)| v)
+}
+
+/// Values of the cells a series reference stands for (names followed, [`series_target`]),
+/// row-major, with the number format of the first cell for `<c:formatCode>`.
+fn series_values(wb: &Workbook, sheet_idx: usize, f: &str) -> Option<(Vec<Value>, String)> {
+    range_values(wb, series_target(wb, sheet_idx, f)?)
+}
+
+/// Values of `range` on sheet `si` and the number format code of its first cell.
+fn range_values(wb: &Workbook, (si, mut range): (usize, RangeRef)) -> Option<(Vec<Value>, String)> {
     let sheet = wb.sheet(si)?;
     // Whole columns/rows: cut the far end at the used range. The start stays put, so point indices keep matching the reference.
     if let Some(u) = sheet.used_range() {
@@ -783,7 +858,9 @@ pub(crate) fn ref_values(wb: &Workbook, sheet_idx: usize, f: &str) -> Option<Vec
     if range.count() > MAX_CACHE {
         return None;
     }
-    Some(range.iter().map(|c| sheet.value(c)).collect())
+    let code = &wb.styles.get(sheet.style_id(range.start)).num_fmt.0;
+    let code = if code.trim().is_empty() { "General".to_string() } else { code.to_string() };
+    Some((range.iter().map(|c| sheet.value(c)).collect(), code))
 }
 
 fn is_ref(f: &str) -> bool {
@@ -844,8 +921,8 @@ fn num_data(tag: &str, f: Option<&str>, wb: &Workbook, si: usize) -> String {
         return s;
     }
     let mut s = format!("<c:{tag}><c:numRef><c:f>{}</c:f>", esc(&chart_ref_to_file(wb, si, f)));
-    if let Some(vals) = ref_values(wb, si, f) {
-        let _ = write!(s, "<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val=\"{}\"/>", vals.len());
+    if let Some((vals, code)) = series_values(wb, si, f) {
+        let _ = write!(s, "<c:numCache><c:formatCode>{}</c:formatCode><c:ptCount val=\"{}\"/>", esc(&code), vals.len());
         for (i, v) in vals.iter().enumerate() {
             if let Value::Number(n) = v {
                 let _ = write!(s, "<c:pt idx=\"{i}\"><c:v>{}</c:v></c:pt>", num(*n));
@@ -905,7 +982,7 @@ fn str_data(tag: &str, f: &str, wb: &Workbook, si: usize) -> String {
         return s;
     }
     let mut s = format!("<c:{tag}><c:strRef><c:f>{}</c:f>", esc(&chart_ref_to_file(wb, si, f)));
-    if let Some(vals) = ref_values(wb, si, f) {
+    if let Some((vals, _)) = series_values(wb, si, f) {
         let _ = write!(s, "<c:strCache><c:ptCount val=\"{}\"/>", vals.len());
         for (i, v) in vals.iter().enumerate() {
             if !v.is_empty() {
@@ -922,13 +999,21 @@ fn str_data(tag: &str, f: &str, wb: &Workbook, si: usize) -> String {
 /// category range has more columns than a column of values (or more rows than a row of values:
 /// year beside month). Its cache lists the innermost level first, then each outer level with
 /// only the cells that start a group, as Excel writes it.
+/// Categories whose cells all hold numbers (dates included) are a number reference
+/// (`numRef`/`numCache`), as Excel writes them; any text makes them a string reference.
 fn cat_data(f: &str, values: &str, wb: &Workbook, si: usize) -> String {
-    multi_level_cat(f.trim(), values, wb, si).unwrap_or_else(|| str_data("cat", f, wb, si))
+    if let Some(s) = multi_level_cat(f.trim(), values, wb, si) {
+        return s;
+    }
+    let numeric = series_values(wb, si, f).is_some_and(|(vals, _)| {
+        vals.iter().any(|v| matches!(v, Value::Number(_))) && vals.iter().all(|v| v.is_empty() || matches!(v, Value::Number(_)))
+    });
+    if numeric { num_data("cat", Some(f), wb, si) } else { str_data("cat", f, wb, si) }
 }
 
 fn multi_level_cat(f: &str, values: &str, wb: &Workbook, si: usize) -> Option<String> {
-    let (sheet, range) = ref_target(wb, si, f)?;
-    let value_range = ref_target(wb, si, values).map(|(_, r)| r);
+    let (sheet, range) = series_target(wb, si, f)?;
+    let value_range = series_target(wb, si, values).map(|(_, r)| r);
     let levels = category_levels(&range, value_range.as_ref())?;
     if range.count() > MAX_CACHE {
         return None;
@@ -945,7 +1030,7 @@ fn multi_level_cat(f: &str, values: &str, wb: &Workbook, si: usize) -> Option<St
     } else {
         (w, (0..=levels.outer as usize).filter_map(|k| (h - 1).checked_sub(k)).map(|r| (0..w).map(|c| text(r, c)).collect()).collect())
     };
-    let mut s = format!("<c:cat><c:multiLvlStrRef><c:f>{}</c:f><c:multiLvlStrCache><c:ptCount val=\"{n}\"/>", esc(&crate::fmla::text_to_file(f)));
+    let mut s = format!("<c:cat><c:multiLvlStrRef><c:f>{}</c:f><c:multiLvlStrCache><c:ptCount val=\"{n}\"/>", esc(&chart_ref_to_file(wb, si, f)));
     for lvl in &lvls {
         s.push_str("<c:lvl>");
         for (i, v) in lvl.iter().enumerate() {
