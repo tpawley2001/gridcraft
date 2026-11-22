@@ -4,8 +4,12 @@ use super::{
     json, shared_links, str_param, target_sheet,
 };
 
-/// Refuses a copied block over [`super::clipboard::CLIP_WALK_CAP`] cells (stub: see the task spec).
-pub(super) fn check_clip_size(_cell_count: u64) -> Result<()> {
+/// Refuses a copied block over [`super::clipboard::CLIP_WALK_CAP`] cells: a paste walks the
+/// block, and a larger one could run the process out of memory.
+pub(super) fn check_clip_size(cell_count: u64) -> Result<()> {
+    if cell_count > super::clipboard::CLIP_WALK_CAP {
+        return Err(EngineError::Other("The copied area is too large to paste.".into()));
+    }
     Ok(())
 }
 
@@ -40,6 +44,8 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
     // visited sparsely below, so this costs what the columns hold, not 1,048,576 rows.
     let whole = clip.areas.is_empty() && (clip.selected.is_full_cols() || clip.selected.is_full_rows()) && clip.selected.contains_range(&clip.range);
     let src = if whole { clip.selected } else { clip.range };
+    // Whole rows or columns are visited sparsely, so what they cost is their used part.
+    check_clip_size(clip.range.count())?;
     let (h, w) = if transpose { (src.width(), src.height()) } else { (src.height(), src.width()) };
     // Tile the copy over a larger destination that is a multiple of its size. A selection
     // narrower than the copy but a multiple of its height takes it down every row, at the copy's

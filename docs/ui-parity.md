@@ -296,6 +296,7 @@ scrollbar bugs 2–4 · pixel/feel pass against observed Excel 7–12.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | Copy of a huge block (over 16 million cells) keeps only the part that holds something; a paste of a used block that large is refused with an error instead of running the process out of memory (from storytold/gridcraft#2772 by Harrison-Booth) |
 | 2026-11-22 | minor | Paste Special › Transpose: relative formula references turn with the cell, as in Excel (from #2606) |
 | 2026-11-16 | minor | G0476: EMF and WMF text runs draw at their saved angle on screen, with the baseline origin and clipping preserved. |
 | 2026-11-15 | minor | G0426: elbow connectors (`bentConnector2/3/4`) draw and print as open strokes, including elbows outside the shape box. |
