@@ -429,11 +429,9 @@ impl<'h> Evaluator<'h> {
         self.eval(&expr)
     }
 
-    /// Dereferences: one cell → its value; a block → an array (trimmed to the used range);
-    /// several areas → `#VALUE!`.
     /// Dereferences: one cell → its value; a block → an array; several areas → `#VALUE!`.
     ///
-    /// A block keeps its full shape (blanks included) when it holds at most `FULL_SIZE_CELLS` cells, or when it holds at most `FULL_SIZE_BOUNDED_CELLS` cells (one full column's worth) and does not run to the sheet's last row or column. Every other block (larger, or a bigger one that runs to the sheet's edge, such as `A:A` or `1:1`) is trimmed to the sheet's used range before its values are read. An array over `MAX_CELLS` is `#NUM!`.
+    /// A block keeps its full shape (blanks included) when it holds at most `FULL_SIZE_CELLS` cells and does not span whole rows, or when it holds at most `FULL_SIZE_BOUNDED_CELLS` cells (one full column's worth) and does not run to the sheet's last row or column. Every other block (larger, or one that runs to the sheet's edge, such as `A:A`, `1:2` or a single whole row `1:1`) is trimmed to the sheet's used range before its values are read. An array over `MAX_CELLS` is `#NUM!`.
     pub fn deref(&mut self, ev: Ev) -> Value {
         match ev {
             Ev::V(v) => v,
@@ -470,8 +468,22 @@ impl<'h> Evaluator<'h> {
         // `A:A`, `1:1` and `A2:A1048576` run to the edge of the sheet: they stand for "the rest of
         // the column", not for a block of a chosen size.
         let to_edge = a.range.end.row == MAX_ROWS - 1 || a.range.end.col == MAX_COLS - 1;
-        let full_size = cells <= FULL_SIZE_CELLS || (!to_edge && cells <= FULL_SIZE_BOUNDED_CELLS);
+        // A single whole row is exactly `FULL_SIZE_CELLS` cells, but it is trimmed like `A:A` and
+        // `1:2`: read at full width, a whole-row lookup value is 16,384 lookups per formula.
+        let full_size = (cells <= FULL_SIZE_CELLS && !a.range.is_full_rows()) || (!to_edge && cells <= FULL_SIZE_BOUNDED_CELLS);
         if full_size { a.range } else { self.trim(a) }
+    }
+
+    /// How many cells of `a` reading it leaves out (see `read_range`). They lie past the sheet's
+    /// used range, so they are all empty; blank counts (COUNTBLANK, COUNTIF with `""`) add them.
+    /// Past a linked sheet that failed to refresh the cells are `#REF!`, not empty: 0 there.
+    pub(crate) fn trimmed_blanks(&mut self, a: &Area) -> u64 {
+        if a.range.is_single() || self.linked_sheet(a.sheet).is_some_and(|s| s.refresh_error) {
+            return 0;
+        }
+        let read = self.read_range(a);
+        let cells = |r: RangeRef| u64::from(r.height()) * u64::from(r.width());
+        cells(a.range).saturating_sub(cells(read))
     }
 
     /// Trims the bottom/right of an area to the sheet's used range (keeps the top-left so

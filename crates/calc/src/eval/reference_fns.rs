@@ -327,7 +327,7 @@ impl<'h> Evaluator<'h> {
                         Some(e) => {
                             let value = self.value(e);
                             let blank_value = value == Value::Empty;
-                            xargs.push(Arg { value, from_ref: false, blank_value });
+                            xargs.push(Arg { value, from_ref: false, blank_value, trimmed_blanks: 0 });
                         }
                     }
                 }

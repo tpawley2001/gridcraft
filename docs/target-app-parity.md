@@ -334,6 +334,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | G0497: formulas: a single whole row (`1:1`) is read up to the used range like `A:A` and `1:2` (from storytold/gridcraft#1572); COUNTBLANK, COUNTIF and COUNTIFS count every empty cell of a whole column or row, past the used range too (`COUNTBLANK(A:A)` on an empty sheet is 1,048,576) (no score change) |
 | 2026-11-21 | minor | G0485: open: the `.xlsx` row re-fit counts wrapped text in hidden columns at their stored width, like Excel; AutoFit and `.xls` unchanged (no score change) |
 | 2026-11-21 | minor | G0484: open: an `.xlsx` row without customHeight holding wrapped text with a value re-fits on open to the lines it prints to (Calibri 11: 15 pt a line), not its stored `ht`; `.xls` unchanged (no score change) |
 | 2026-11-16 | minor | G0475: PivotTables: Generate GetPivotData (a click on a value cell while typing a formula inserts GETPIVOTDATA) no longer missing. |
