@@ -192,7 +192,41 @@ fn structured_ref(src: &str, chars: &[(usize, char)], i: usize, start: usize, ou
     Ok(j)
 }
 
-fn number(src: &str, chars: &[(usize, char)], locale: crate::FormulaLocale, i: usize, start: usize, out: &mut Vec<Token>) -> Result<usize, LexError> {
+/// Largest number literal Excel takes in a formula (9.99999999999999E+307 is the last one below it).
+const LITERAL_TOO_LARGE: f64 = 1E+308;
+/// Smallest non-zero number literal Excel takes in a formula; from it up to the smallest normal f64 the
+/// literal reads as 0.
+const LITERAL_SMALLEST: f64 = 1E-309;
+
+/// The value of a number literal's text (`.` as the decimal point), within the range Excel takes: 0, or
+/// from 1E-309 up to below 1E+308. Literals under the smallest normal number read as 0. A literal is
+/// zero when its digits before the exponent are, so `0E-400` is 0.
+fn literal_value(text: &str) -> Result<f64, &'static str> {
+    let mantissa = text.split(['e', 'E']).next().unwrap_or(text);
+    if !mantissa.bytes().any(|b| (b'1'..=b'9').contains(&b)) {
+        return Ok(0.0);
+    }
+    let value: f64 = text.parse().map_err(|_| "bad number")?;
+    if !value.is_finite() || value >= LITERAL_TOO_LARGE {
+        Err("number too large")
+    } else if value < LITERAL_SMALLEST {
+        Err("number too small")
+    } else if value < f64::MIN_POSITIVE {
+        Ok(0.0)
+    } else {
+        Ok(value)
+    }
+}
+
+fn number(
+    src: &str,
+    chars: &[(usize, char)],
+    locale: crate::FormulaLocale,
+    typed: bool,
+    i: usize,
+    start: usize,
+    out: &mut Vec<Token>,
+) -> Result<usize, LexError> {
     let ch = |index| char_at(chars, index);
     let mut j = i;
     while ch(j).is_some_and(|c| c.is_ascii_digit()) {
@@ -238,11 +272,9 @@ fn number(src: &str, chars: &[(usize, char)], locale: crate::FormulaLocale, i: u
         }
     }
     let text = src.get(start..byte_pos(src, chars, j)).unwrap_or("");
-    let value: f64 =
-        text.replace(locale.decimal_separator(), ".").parse().map_err(|_| LexError { msg: format!("bad number `{text}`"), pos: start })?;
-    if !value.is_finite() {
-        return Err(LexError { msg: format!("number too large `{text}`"), pos: start });
-    }
+    let canonical = text.replace(locale.decimal_separator(), ".");
+    let canonical = if typed { gridcraft_core::parse::keep_15_digits(&canonical) } else { canonical };
+    let value = literal_value(&canonical).map_err(|msg| LexError { msg: format!("{msg} `{text}`"), pos: start })?;
     emit(src, chars, out, Tok::Number(value), start, j);
     Ok(j)
 }
@@ -302,6 +334,12 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, LexError> {
 
 /// Tokenizes UI syntax while retaining byte spans in the original text.
 pub fn tokenize_locale(src: &str, locale: crate::FormulaLocale) -> Result<Vec<Token>, LexError> {
+    tokenize_with(src, locale, false)
+}
+
+/// [`tokenize_locale`]; `typed` text (entered by the user, not read from a file) keeps only the first 15
+/// significant digits of each number literal, as Excel stores them (truncated, not rounded).
+pub(crate) fn tokenize_with(src: &str, locale: crate::FormulaLocale, typed: bool) -> Result<Vec<Token>, LexError> {
     let chars: Vec<(usize, char)> = src.char_indices().collect();
     let n = chars.len();
     let pos_of = |i: usize| chars.get(i).map(|c| c.0).unwrap_or(src.len());
@@ -368,7 +406,7 @@ pub fn tokenize_locale(src: &str, locale: crate::FormulaLocale) -> Result<Vec<To
                 }
             }
             c if c.is_ascii_digit() || (c == locale.decimal_separator() && ch(i + 1).is_some_and(|d| d.is_ascii_digit())) => {
-                i = number(src, &chars, locale, i, start, &mut out)?;
+                i = number(src, &chars, locale, typed, i, start, &mut out)?;
             }
             '(' => {
                 push(&mut out, Tok::LParen, i + 1);

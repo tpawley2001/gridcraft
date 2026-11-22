@@ -66,6 +66,13 @@ pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gri
         return Ok(Some(cell));
     }
     let mut parsed = gridcraft_core::parse::parse_input(input, wb.date_system);
+    // Excel keeps the first 15 significant digits of a typed number and drops the rest.
+    if matches!(parsed.value, Value::Number(_)) {
+        let cut = gridcraft_core::parse::parse_input(&gridcraft_core::parse::keep_15_digits(input), wb.date_system);
+        if matches!(cut.value, Value::Number(_)) {
+            parsed = cut;
+        }
+    }
     // Like Excel's automatic percent entry: a bare number of 1 or more typed into a cell already
     // formatted as a percentage is a percent (3 -> 3%); smaller numbers are taken as fractions.
     if parsed.format.is_none()
@@ -238,7 +245,7 @@ pub(crate) fn drop_linked_books(expr: gridcraft_formula::Expr, shared: &[bool]) 
 /// Parses a formula as it is typed (without the `=`). Excel closes missing parentheses for you,
 /// and refuses a formula that still doesn't parse.
 pub(crate) fn parse_typed_formula(body: &str) -> Result<gridcraft_formula::Expr> {
-    let parsed = gridcraft_formula::parse_closing_parens(body, gridcraft_formula::parse);
+    let parsed = gridcraft_formula::parse_closing_parens(body, gridcraft_formula::parse_typed);
     parsed.map_err(|e| EngineError::Other(format!("There's a problem with this formula: {e}")))
 }
 
