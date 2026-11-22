@@ -112,6 +112,7 @@ mod trace_error;
 mod typed_apostrophe_quote_prefix;
 mod unavailable_functions_na;
 mod view_zoom_per_view;
+mod whole_line_borders;
 mod workbook_author;
 mod wrap_row_height;
 mod xls_pivot_refresh;
