@@ -1228,4 +1228,7 @@ fn distribution_counts_check_the_sign_before_truncating() {
     is_err(ev("HYPGEOM.DIST", vec![n(0.0), n(2.0), n(-0.1), n(4.0), b(false)]), CellError::Num);
     is_err(ev("HYPGEOM.DIST", vec![n(0.0), n(2.0), n(2.0), n(-0.1), b(false)]), CellError::Num);
     close(ev("HYPGEOM.DIST", vec![n(0.9), n(2.0), n(2.0), n(4.0), b(false)]), 1.0 / 6.0);
+    // The compatibility names check the same way (measured in Excel 365).
+    is_err(ev("POISSON", vec![n(-0.1), n(1.0), b(false)]), CellError::Num);
+    is_err(ev("HYPGEOMDIST", vec![n(-0.1), n(2.0), n(2.0), n(4.0)]), CellError::Num);
 }
