@@ -1221,7 +1221,8 @@ fn distribution_counts_check_the_sign_before_truncating() {
     is_err(ev("HYPGEOM.DIST", vec![n(0.0), n(-0.1), n(2.0), n(4.0), b(false)]), CellError::Num);
     close(ev("HYPGEOM.DIST", vec![n(0.0), n(0.0), n(2.0), n(4.0), b(false)]), 1.0);
     close(ev("HYPGEOM.DIST", vec![n(0.0), n(0.0), n(2.0), n(4.0), b(true)]), 1.0);
-    is_err(ev("HYPGEOM.DIST", vec![n(0.0), n(0.0), n(0.0), n(0.5), b(false)]), CellError::Num);
+    // Measured in Excel 365: a population of 0.5 truncates to 0, so 0 of 0 drawn from nothing is 1.
+    close(ev("HYPGEOM.DIST", vec![n(0.0), n(0.0), n(0.0), n(0.5), b(false)]), 1.0);
     close(ev("HYPGEOM.DIST", vec![n(0.0), n(2.0), n(0.0), n(4.0), b(false)]), 1.0);
     close(ev("HYPGEOM.DIST", vec![n(0.0), n(2.0), n(0.0), n(4.0), b(true)]), 1.0);
     is_err(ev("HYPGEOM.DIST", vec![n(0.0), n(2.0), n(-0.1), n(4.0), b(false)]), CellError::Num);
