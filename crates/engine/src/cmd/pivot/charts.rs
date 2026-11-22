@@ -54,6 +54,7 @@ pub(super) fn insert_pivot_chart(s: &mut Session, p: &Json) -> Result<Json> {
         rounded_corners: false,
         lang: None,
         print_settings: None,
+        show_hidden_data: false,
         of_pie: None,
         alt: String::new(),
         theme_override: None,

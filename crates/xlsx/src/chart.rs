@@ -457,6 +457,7 @@ pub fn read_chart(root: &El) -> Option<Chart> {
         },
         view_3d: if groups.len() == 1 { read_3d(chart, plot, first) } else { None },
         print_settings: root.child("printSettings").map(read_print_settings),
+        show_hidden_data: false,
     })
 }
 

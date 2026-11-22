@@ -108,6 +108,7 @@ fn chart(kind: ChartKind) -> Chart {
         scale: Default::default(),
         view_3d: None,
         print_settings: None,
+        show_hidden_data: false,
         rounded_corners: false,
         lang: None,
         of_pie: None,

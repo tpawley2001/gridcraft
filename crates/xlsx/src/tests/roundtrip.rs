@@ -527,6 +527,7 @@ fn sample() -> Workbook {
         rounded_corners: false,
         lang: None,
         print_settings: None,
+        show_hidden_data: false,
         of_pie: None,
         alt: String::new(),
         theme_override: None,

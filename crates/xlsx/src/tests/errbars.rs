@@ -67,6 +67,7 @@ fn chart(id: u32, kind: ChartKind, error_bars: Vec<ErrorBars>) -> Chart {
         pivot: None,
         scale: Default::default(),
         print_settings: None,
+        show_hidden_data: false,
         view_3d: Default::default(),
         rounded_corners: false,
         lang: None,

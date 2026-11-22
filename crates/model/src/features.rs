@@ -1199,6 +1199,11 @@ pub struct Chart {
     /// chart is printed on its own; `None` when the chart part had none (new charts).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub print_settings: Option<ChartPrintSettings>,
+    /// Select Data > Hidden and Empty Cells > Show data in hidden rows and columns (`c:plotVisOnly`
+    /// off, ECMA-376 Part 1 §21.2.2.143). Off (the default, as in Excel) plots visible cells only:
+    /// rows hidden by hand or by a filter, and hidden columns, leave the chart.
+    #[serde(default)]
+    pub show_hidden_data: bool,
 }
 
 /// A chart's print settings (`c:printSettings`, §21.2.2.149), kept as the file had them.
@@ -2925,6 +2930,7 @@ mod tests {
             rounded_corners: false,
             lang: None,
             print_settings: None,
+            show_hidden_data: false,
             of_pie: None,
             alt: String::new(),
             theme_override: None,
