@@ -1153,6 +1153,12 @@ fn push_data_table_formula(s: &mut String, t: &gridcraft_model::DataTable) {
     s.push_str("/>");
 }
 
+/// `<sheetView topLeftCell>`: the scroll position of an unfrozen sheet, or the frozen area's own kept position
+/// (ECMA-376 Part 1 §18.3.1.87); the scrolling pane's cell goes on `<pane>`.
+fn view_top_left_cell(sheet: &Sheet) -> Option<CellRef> {
+    if sheet.freeze.is_some() { sheet.view_top_left_frozen } else { Some(sheet.view_top_left).filter(|c| *c != CellRef::default()) }
+}
+
 fn write_sheet_views(s: &mut String, sheet: &Sheet, selected: bool) {
     s.push_str("<sheetViews><sheetView");
     if selected {
@@ -1204,9 +1210,7 @@ fn write_sheet_views(s: &mut String, sheet: &Sheet, selected: bool) {
             let _ = write!(s, " {attr}=\"{z}\"");
         }
     }
-    if sheet.view_top_left != CellRef::default() && sheet.freeze.is_none() {
-        let _ = write!(s, " topLeftCell=\"{}\"", sheet.view_top_left.a1());
-    } else if let Some(c) = sheet.view_top_left_frozen.filter(|_| sheet.freeze.is_some()) {
+    if let Some(c) = view_top_left_cell(sheet) {
         let _ = write!(s, " topLeftCell=\"{}\"", c.a1());
     }
     s.push_str(" workbookViewId=\"0\">");
