@@ -3,9 +3,14 @@ use super::legend::{cat_label, plot_kind};
 use super::lines::{decimate_area, draw_markers, draw_runs};
 use super::trend::{draw_trend_labels, draw_trendlines, max_backward, max_forward, max_forward_slots, supports_trendline};
 use super::{
-    Chart, ChartData, ChartKind, Ctx, Fmt, HAlign, LABEL_SIZE, MAX_CATS, MAX_LABELS, MAX_LINE_PTS, MAX_MARKERS, MIN_BAR_PX, Prim, Rgba, Scale,
-    SeriesData, TEXT, VAlign, WHITE, clean, nice_scale, with_fixed,
+    Chart, ChartData, ChartKind, Ctx, ErrSeg, ErrorBarData, ErrorBarDirection, Fmt, HAlign, LABEL_SIZE, MAX_CATS, MAX_ERR_BARS, MAX_LABELS,
+    MAX_LINE_PTS, MAX_MARKERS, MIN_BAR_PX, Prim, Rgba, Scale, SeriesData, TEXT, VAlign, WHITE, clean, draw_error_bar, error_segments, nice_scale,
+    with_fixed,
 };
+use crate::errbars::supports_error_bars;
+
+/// Per series: the Y error bars drawn on it and their segments (`None` when it has none).
+type ErrSegs<'a> = Vec<Option<(&'a ErrorBarData, Vec<ErrSeg>)>>;
 
 // ---------------------------------------------------------------- cartesian (column/bar/line/area/combo)
 
@@ -233,7 +238,14 @@ pub(super) fn series_spans(data: &ChartData, fams: &[Fam], sec: &[bool], ncat: u
     spans
 }
 
-pub(super) fn axis_scales(chart: &Chart, data: &ChartData, fams: &[Fam], sec: &[bool], spans: &[Vec<Option<(f64, f64)>>]) -> Vec<(Scale, Fmt)> {
+pub(super) fn axis_scales(
+    chart: &Chart,
+    data: &ChartData,
+    fams: &[Fam],
+    sec: &[bool],
+    spans: &[Vec<Option<(f64, f64)>>],
+    err_segs: &ErrSegs<'_>,
+) -> Vec<(Scale, Fmt)> {
     // Axis scales.
     let mut axes: Vec<(Scale, Fmt)> = Vec::new();
     for axis in [false, true] {
@@ -243,11 +255,17 @@ pub(super) fn axis_scales(chart: &Chart, data: &ChartData, fams: &[Fam], sec: &[
         }
         let force_zero = members.iter().any(|i| fams.get(*i).is_some_and(|f| !is_line(*f)));
         let all100 = members.iter().all(|i| fams.get(*i).is_some_and(|f| is_100(*f)));
-        let range = value_range(members.iter().flat_map(|i| {
-            let line = fams.get(*i).is_some_and(|f| is_line(*f));
-            // Lines contribute only their top value, bars both ends (no per-point `Vec`).
-            spans.get(*i).into_iter().flatten().flatten().flat_map(move |(b, t)| [*b, *t].into_iter().skip(usize::from(line)))
-        }));
+        let range = value_range(
+            members
+                .iter()
+                .flat_map(|i| {
+                    let line = fams.get(*i).is_some_and(|f| is_line(*f));
+                    // Lines contribute only their top value, bars both ends (no per-point `Vec`).
+                    spans.get(*i).into_iter().flatten().flatten().flat_map(move |(b, t)| [*b, *t].into_iter().skip(usize::from(line)))
+                })
+                // Error bars widen the axis to their ends.
+                .chain(members.iter().filter_map(|i| err_segs.get(*i)?.as_ref()).flat_map(|(_, segs)| segs.iter().flat_map(|e| [e.lo, e.hi]))),
+        );
         let (lo, hi) = range.unwrap_or((0.0, 0.0));
         let (scale, fmt) = if all100 {
             (Scale { min: if lo < -1e-9 { -1.0 } else { 0.0 }, max: if hi > 1e-9 || lo >= -1e-9 { 1.0 } else { 0.0 }, step: 0.2 }, Fmt::new("0%"))
@@ -309,8 +327,9 @@ pub(super) fn cartesian(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx
     let sec: Vec<bool> = data.series.iter().map(|s| s.secondary && any_primary && !horizontal).collect();
 
     let spans = series_spans(data, &fams, &sec, ncat);
+    let err_segs = cartesian_error_segments(data, &kinds, &fams, &spans, ncat);
 
-    let axes = axis_scales(chart, data, &fams, &sec, &spans);
+    let axes = axis_scales(chart, data, &fams, &sec, &spans, &err_segs);
     let Some((s1, f1)) = axes.first() else { return };
     let y1 = ValAxis { units: chart.scale.y.display_units, cross: chart.scale.cat_crosses, at: chart.scale.y.crosses, ..ValAxis::new(*s1, f1) };
     let y2 = axes.get(1).map(|(s, f)| ValAxis::new(*s, f));
@@ -478,10 +497,121 @@ pub(super) fn cartesian(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx
         draw_trendlines(ctx, s, &pts, &frac, &px, &mut trend_labels, (0.5, ncat_slots as f64 + 0.5));
     }
     draw_trend_labels(ctx, plot, &trend_labels);
+    // Error bars over everything, at the column's slot or the line/area point.
+    draw_error_bars(ctx, plot, &err_segs, |i, e| {
+        let fam = fams.get(i).copied().unwrap_or(Fam::Col);
+        let k = slot_of.get(i).copied().unwrap_or(0) as f32;
+        let c = center(e.j) + slot_offset(fam, horizontal, nslots, bw, k);
+        let sc = scale_of(i);
+        let (a, b) = (vpos(e.lo, &sc), vpos(e.hi, &sc));
+        if horizontal { ([a, c], [b, c]) } else { ([c, a], [c, b]) }
+    });
     super::table::draw(ctx, chart, data, plot, table.as_ref());
 }
 
+/// The Y error bars of every series on a category chart, anchored at the plotted point (the
+/// stack top); none on 100% stacked series (shares, not data units) or kinds without them.
+fn cartesian_error_segments<'a>(
+    data: &'a ChartData,
+    kinds: &[ChartKind],
+    fams: &[Fam],
+    spans: &[Vec<Option<(f64, f64)>>],
+    ncat: usize,
+) -> ErrSegs<'a> {
+    data.series
+        .iter()
+        .enumerate()
+        .map(|(i, series)| {
+            let family = fams.get(i).copied()?;
+            let kind = kinds.get(i).copied()?;
+            if is_100(family) || !supports_error_bars(kind) {
+                return None;
+            }
+            let bars = series.error_bars.iter().find(|bar| bar.spec.direction == ErrorBarDirection::Y)?;
+            let anchors: Vec<Option<f64>> = spans.get(i)?.iter().map(|span| span.map(|(_, top)| top)).collect();
+            let values: Vec<Option<f64>> = series.values.iter().take(ncat).copied().collect();
+            Some((bars, error_segments(bars, &values, &anchors)))
+        })
+        .collect()
+}
+
+/// Draws the error bars of every series, at most [`MAX_ERR_BARS`] in all; `ends` gives the
+/// pixel ends of series `i`'s segment.
+fn draw_error_bars(ctx: &mut Ctx, plot: Bx, err_segs: &ErrSegs<'_>, ends: impl Fn(usize, &ErrSeg) -> ([f32; 2], [f32; 2])) {
+    let mut budget = MAX_ERR_BARS;
+    for (i, segs) in err_segs.iter().enumerate() {
+        let Some((eb, segs)) = segs else { continue };
+        let n = segs.len().min(budget);
+        budget = budget.saturating_sub(n);
+        for e in segs.iter().take(n) {
+            let (a, b) = ends(i, e);
+            draw_error_bar(ctx, plot, a, b, (e.cap_lo, e.cap_hi), eb);
+        }
+    }
+}
+
+/// Offset from the category centre to the middle of a column/bar series' slot (0 for lines and areas).
+fn slot_offset(fam: Fam, horizontal: bool, nslots: f32, bw: f32, k: f32) -> f32 {
+    if !is_col(fam) {
+        0.0
+    } else if horizontal {
+        nslots * bw / 2.0 - (k + 0.5) * bw
+    } else {
+        -nslots * bw / 2.0 + (k + 0.5) * bw
+    }
+}
+
 // ---------------------------------------------------------------- scatter & bubble
+
+/// The size of bubble `j`, `None` when it is not drawn (a missing or non-positive size; no sizes
+/// at all means 1).
+fn bubble_size(s: &SeriesData, j: usize) -> Option<f64> {
+    let sizes = s.sizes.as_deref().unwrap_or(&[]);
+    let sz = if sizes.is_empty() { Some(1.0) } else { sizes.get(j).copied().flatten() };
+    sz.filter(|sz| *sz > 0.0)
+}
+
+/// Per series, its error bars by direction (the first set of each) and their segments; a bubble
+/// that is not drawn (no or non-positive size, or past the marker cap) carries no error bar.
+fn scatter_error_bars<'a>(
+    data: &'a ChartData,
+    all: &[Vec<Option<(f64, f64)>>],
+    bubble_chart: bool,
+) -> Vec<Vec<(ErrorBarDirection, &'a ErrorBarData, Vec<ErrSeg>)>> {
+    data.series
+        .iter()
+        .zip(all)
+        .map(|(s, pts)| {
+            let mut room = MAX_MARKERS;
+            let shown: Vec<bool> = pts
+                .iter()
+                .enumerate()
+                .map(|(j, p)| {
+                    let drawn = !bubble_chart || (p.is_some() && bubble_size(s, j).is_some() && room > 0);
+                    if bubble_chart && drawn {
+                        room -= 1;
+                    }
+                    drawn
+                })
+                .collect();
+            let xs: Vec<Option<f64>> = pts.iter().zip(&shown).map(|(p, on)| p.filter(|_| *on).map(|p| p.0)).collect();
+            let ys: Vec<Option<f64>> = pts.iter().zip(&shown).map(|(p, on)| p.filter(|_| *on).map(|p| p.1)).collect();
+            let mut seen = Vec::new();
+            s.error_bars
+                .iter()
+                .filter(|e| {
+                    let new = !seen.contains(&e.spec.direction);
+                    seen.push(e.spec.direction);
+                    new
+                })
+                .map(|e| {
+                    let v = if e.spec.direction == ErrorBarDirection::X { &xs } else { &ys };
+                    (e.spec.direction, e, error_segments(e, v, v))
+                })
+                .collect()
+        })
+        .collect()
+}
 
 pub(super) fn scatter(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) {
     let pts_of = |s: &SeriesData| -> Vec<Option<(f64, f64)>> {
@@ -509,7 +639,20 @@ pub(super) fn scatter(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) 
             xhi = xhi.max(hi + max_forward(s));
         }
     }
-    let Some((ylo, yhi)) = value_range(all.iter().flatten().flatten().map(|p| p.1)) else { return };
+    let Some((mut ylo, mut yhi)) = value_range(all.iter().flatten().flatten().map(|p| p.1)) else { return };
+    // Error bars, X and Y, widen the axes to their ends.
+    let err = scatter_error_bars(data, &all, chart.kind == ChartKind::Bubble);
+    for (dir, _, segs) in err.iter().flatten() {
+        if let Some((lo, hi)) = value_range(segs.iter().flat_map(|e| [e.lo, e.hi])) {
+            if *dir == ErrorBarDirection::X {
+                xlo = xlo.min(lo);
+                xhi = xhi.max(hi);
+            } else {
+                ylo = ylo.min(lo);
+                yhi = yhi.max(hi);
+            }
+        }
+    }
     let xs = with_fixed(nice_scale(xlo, xhi, false), &chart.scale.x);
     let ys = with_fixed(nice_scale(ylo, yhi, false), &chart.scale.y);
     let fx = Fmt::new("General");
@@ -528,18 +671,8 @@ pub(super) fn scatter(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) 
         if bubble {
             let sizes = s.sizes.as_deref().unwrap_or(&[]);
             let smax = sizes.iter().flatten().fold(0.0f64, |a, b| a.max(*b));
-            let mut bubbles: Vec<([f32; 2], f64)> = px
-                .iter()
-                .enumerate()
-                .filter_map(|(j, p)| {
-                    let sz = if sizes.is_empty() { Some(1.0) } else { sizes.get(j).copied().flatten() };
-                    match (p, sz) {
-                        (Some(p), Some(sz)) if sz > 0.0 => Some((*p, sz)),
-                        _ => None,
-                    }
-                })
-                .take(MAX_MARKERS)
-                .collect();
+            let mut bubbles: Vec<([f32; 2], f64)> =
+                px.iter().enumerate().filter_map(|(j, p)| Some(((*p)?, bubble_size(s, j)?))).take(MAX_MARKERS).collect();
             bubbles.sort_by(|a, b| b.1.total_cmp(&a.1));
             let smax = if sizes.is_empty() { 1.0 } else { smax };
             let fill = [s.color[0], s.color[1], s.color[2], 0xC0];
@@ -575,6 +708,18 @@ pub(super) fn scatter(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) 
         draw_trendlines(ctx, s, &pts, &frac, &px, &mut trend_labels, (xs.min, xs.max));
     }
     draw_trend_labels(ctx, plot, &trend_labels);
+    let mut budget = MAX_ERR_BARS;
+    for (pts, bars) in all.iter().zip(&err) {
+        for (dir, eb, segs) in bars {
+            let n = segs.len().min(budget);
+            budget = budget.saturating_sub(n);
+            for e in segs.iter().take(n) {
+                let Some((x, y)) = pts.get(e.j).copied().flatten() else { continue };
+                let (a, b) = if *dir == ErrorBarDirection::X { (map((e.lo, y)), map((e.hi, y))) } else { (map((x, e.lo)), map((x, e.hi))) };
+                draw_error_bar(ctx, plot, a, b, (e.cap_lo, e.cap_hi), eb);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

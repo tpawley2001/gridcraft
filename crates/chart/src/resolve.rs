@@ -2,10 +2,10 @@
 
 use gridcraft_calc::evaluate;
 use gridcraft_core::{CellRef, MAX_COLS, MAX_ROWS, RangeRef, Value, category_levels, number_to_text};
-use gridcraft_model::{Chart, ChartKind, Theme, Workbook, style::apply_tint};
+use gridcraft_model::{Chart, ChartKind, ErrorAmount, Theme, Workbook, style::apply_tint};
 use gridcraft_numfmt::{NumberFormat, format_value};
 
-use crate::{ChartData, Rgba, SeriesData, TrendlineData};
+use crate::{ChartData, ErrorBarData, Rgba, SeriesData, TrendlineData};
 
 /// Cap on points per series (keeps whole-column references from exploding).
 pub(crate) const MAX_POINTS: usize = 100_000;
@@ -16,6 +16,8 @@ pub(crate) const MAX_TRENDLINES: usize = 16;
 /// Budget for series x points in one chart. When a chart would hold more, every series (and the
 /// category list) keeps its first `MAX_TOTAL_POINTS / series` points; no series is dropped.
 pub(crate) const MAX_TOTAL_POINTS: usize = 2_000_000;
+/// Automatic error bar colour (a dark grey, like the axis text).
+pub(crate) const ERROR_BAR_GREY: Rgba = [0x59, 0x59, 0x59, 0xFF];
 
 /// Points kept per series (and categories) in a chart of `series` series: `MAX_POINTS`, or less
 /// when `series x MAX_POINTS` would pass `MAX_TOTAL_POINTS`.
@@ -518,6 +520,26 @@ pub fn resolve(wb: &Workbook, sheet: usize, chart: &Chart) -> ChartData {
             })
             .collect::<Vec<_>>();
         trend_left = trend_left.saturating_sub(trendlines.len());
+        let error_bars = s
+            .error_bars
+            .iter()
+            .take(2)
+            .map(|e| {
+                let (plus, minus) = match &e.amount {
+                    ErrorAmount::Custom { plus, minus } => {
+                        let eval = |f: &Option<String>| f.as_deref().map(|f| nums(wb, sheet, f, limit)).unwrap_or_default();
+                        (eval(plus), eval(minus))
+                    }
+                    _ => (Vec::new(), Vec::new()),
+                };
+                ErrorBarData {
+                    spec: e.clone(),
+                    color: e.color.as_ref().and_then(|c| c.resolve(&wb.theme)).map(|[r, g, b]| [r, g, b, 0xFF]).unwrap_or(ERROR_BAR_GREY),
+                    plus,
+                    minus,
+                }
+            })
+            .collect();
         series.push(SeriesData {
             name,
             values,
@@ -528,6 +550,7 @@ pub fn resolve(wb: &Workbook, sheet: usize, chart: &Chart) -> ChartData {
             secondary: s.secondary,
             smooth: s.smooth,
             trendlines,
+            error_bars,
             number_format: ref_format(wb, sheet, &s.values),
         });
     }
