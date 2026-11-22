@@ -2,6 +2,7 @@ use super::{
     Cell, CellRef, CfOperator, EngineError, ErrorStyle, Json, RangeRef, Result, Session, Validation, ValidationKind, Value, Workbook, bad,
     bool_param, cell_param, edit, json, ok, str_param, target_ranges, target_sheet,
 };
+use gridcraft_core::CellError;
 
 // ---------------------------------------------------------------- validation
 
@@ -280,35 +281,60 @@ pub fn check_validation(wb: &Workbook, sheet: usize, at: CellRef, input: &str) -
     if input.is_empty() && dv.allow_blank {
         return None;
     }
-    let v = gridcraft_core::parse::parse_input(input, wb.date_system).value;
+    // Formula input is checked by its result, as if entered here (Excel); a cell formatted as Text
+    // stores it as typed.
+    let text_fmt = wb.styles.get(sh.style_id(at)).num_fmt.as_str() == "@";
+    let is_formula = !text_fmt && edit::is_formula_input(input);
     // The formulas are written for the top-left cell of all the areas and see the value being entered,
     // as in Excel (a custom `=A1>10` on A1:A9 checks A5's new value at A5).
     let first = RangeRef::top_left(&dv.ranges).unwrap_or(at);
     let original = wb;
     let entered;
-    let wb = if sh.value(at) == v {
-        wb
-    } else {
+    let (v, wb) = if is_formula {
         let mut w = wb.clone();
-        if let Some(sh) = w.sheet_mut(sheet) {
-            let style = sh.style_id(at);
-            sh.cells.set(at, Cell { value: v.clone(), style, ..Default::default() });
-        }
+        let v = formula_result(&mut w, sheet, at, input);
         entered = w;
-        &entered
+        (v, &entered)
+    } else {
+        let v = if text_fmt && edit::is_formula_input(input) {
+            Value::text(input)
+        } else {
+            gridcraft_core::parse::parse_input(input, wb.date_system).value
+        };
+        if sh.value(at) == v {
+            (v, wb)
+        } else {
+            let mut w = wb.clone();
+            if let Some(sh) = w.sheet_mut(sheet) {
+                let style = sh.style_id(at);
+                sh.cells.set(at, Cell { value: v.clone(), style, ..Default::default() });
+            }
+            entered = w;
+            (v, &entered)
+        }
+    };
+    // An array result is checked by its first item (the value the cell shows), except by lists.
+    let shown = match &v {
+        Value::Array(a) => a.data.first().cloned().unwrap_or(Value::Empty),
+        x => x.clone(),
     };
     let eval = |f: &str| gridcraft_calc::evaluate(wb, sheet, at, &formula_at(f, first, at));
     let num = |f: &str| eval(f).to_number().ok();
     let ok = match dv.kind {
         // The list is the one the dropdown showed before the entry, as in Excel: a source that takes
         // in the cell itself (`=$A1:$A2` on A2:A3 is A2:A3 at A3) doesn't list the value being typed.
+        ValidationKind::List if is_formula => match &v {
+            Value::Array(a) => a.data.iter().any(|x| list_accepts(original, sheet, at, dv, x)),
+            x => list_accepts(original, sheet, at, dv, x),
+        },
         ValidationKind::List => list_items(original, sheet, at, dv).iter().any(|x| x.eq_ignore_ascii_case(input)),
         ValidationKind::Custom => eval(&dv.f1).to_bool().unwrap_or(false),
+        ValidationKind::TextLength if is_formula && shown.is_error() => false,
         ValidationKind::TextLength => {
-            let n = input.chars().count() as f64;
+            let n = if is_formula { shown.display().chars().count() } else { input.chars().count() } as f64;
             compare_op(dv.op, n, num(&dv.f1), dv.f2.as_deref().and_then(num))
         }
-        _ => match v.as_f64() {
+        _ => match shown.as_f64() {
             Some(n) => {
                 if dv.kind == ValidationKind::Whole && n.fract() != 0.0 {
                     false
@@ -328,6 +354,58 @@ pub fn check_validation(wb: &Workbook, sheet: usize, at: CellRef, input: &str) -
         dv.error_message.clone()
     };
     Some((dv.clone(), msg))
+}
+
+/// The result of formula input typed at `at`, entered into `w` (a copy of the workbook) as cell
+/// entry would enter it. A formula that reads its own cell is a circular reference: it shows 0, as
+/// recalculation leaves it. Input that isn't a valid formula gives an error, which no rule accepts.
+fn formula_result(w: &mut Workbook, sheet: usize, at: CellRef, input: &str) -> Value {
+    let cell = match edit::input_to_cell(input, sheet, at, w) {
+        Ok(Some(c)) => c,
+        _ => return Value::Error(CellError::Name),
+    };
+    let expr = match cell.formula.as_ref() {
+        Some(f) => match f.expr.as_deref().cloned().map(Ok).unwrap_or_else(|| gridcraft_formula::parse(&f.text)) {
+            Ok(e) => e,
+            Err(_) => return Value::Error(CellError::Name),
+        },
+        // A constant (input_to_cell keeps text-formatted input as text).
+        None => return cell.value,
+    };
+    let Some(sh) = w.sheet_mut(sheet) else { return Value::Error(CellError::Ref) };
+    // The cell reads as a marker first: a result that carries it reads the cell itself.
+    sh.cells.set(at, Cell { value: Value::Error(CellError::Circ), ..cell.clone() });
+    let circular = gridcraft_calc::recalc::evaluate_expr(w, sheet, at, &expr) == Value::Error(CellError::Circ);
+    let v = if circular { Value::Number(0.0) } else { gridcraft_calc::recalc::evaluate_expr(w, sheet, at, &expr) };
+    if let Some(sh) = w.sheet_mut(sheet) {
+        sh.cells.set(at, Cell { value: v.clone(), ..cell });
+    }
+    v
+}
+
+/// Whether a list rule accepts a formula's result. A literal list matches the displayed result
+/// without regard to case; a reference or name source keeps number and text apart (number 11 is not
+/// text "11") and compares numbers at spreadsheet precision. Errors never match.
+fn list_accepts(wb: &Workbook, sheet: usize, at: CellRef, dv: &Validation, v: &Value) -> bool {
+    if v.is_error() {
+        return false;
+    }
+    let f = dv.f1.trim();
+    let literal = || {
+        let shown = v.display();
+        list_items(wb, sheet, at, dv).iter().any(|x| x.eq_ignore_ascii_case(&shown))
+    };
+    if f.starts_with('"') || is_literal_list(f.trim_start_matches('=')) {
+        return literal();
+    }
+    let first = RangeRef::top_left(&dv.ranges).unwrap_or(at);
+    let item = |x: &Value| !x.is_empty() && !x.is_error() && gridcraft_core::compare(x, v) == std::cmp::Ordering::Equal;
+    match gridcraft_calc::evaluate(wb, sheet, at, &formula_at(f, first, at)) {
+        Value::Array(a) => a.data.iter().any(item),
+        // A source that doesn't evaluate may be an old word list (see `list_items`).
+        x if x.is_error() => literal(),
+        x => item(&x),
+    }
 }
 
 /// A formula written for `first`, as seen from `at` (relative references shifted).
