@@ -62,6 +62,16 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("sheet.hide", "Hide Sheet", ["Home", "Cells", "Format", "Hide & Unhide"], None, "{sheet?}", has_doc, hide_sheet),
         cmd!("sheet.unhide", "Unhide Sheet…", ["Home", "Cells", "Format", "Hide & Unhide"], None, "{sheet}", has_doc, unhide_sheet),
         cmd!(noundo "sheet.activate", "Activate Sheet", [], None, "{sheet: index | name}", has_doc, activate),
+        cmd!(
+            noundo "sheet.group",
+            "Group Sheets",
+            [],
+            None,
+            "{sheets: [index, ...]} — edits on the active sheet repeat on every grouped sheet; the active sheet joins the group",
+            has_doc,
+            group_sheets
+        ),
+        cmd!(noundo "sheet.ungroup", "Ungroup Sheets", [], None, "{}", has_doc, ungroup_sheets),
         cmd!(noundo "sheet.next", "Next Sheet", [], Some("Ctrl+PageDown"), "{}", has_doc, |s, _| step_sheet(s, 1)),
         cmd!(noundo "sheet.previous", "Previous Sheet", [], Some("Ctrl+PageUp"), "{}", has_doc, |s, _| step_sheet(s, -1)),
     ]
@@ -956,6 +966,30 @@ pub(crate) fn check_table_shift(sh: &Sheet, e: &Edit) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// `sheet.group`: groups the listed visible sheets with the active one. Fewer than two sheets
+/// leave no group.
+fn group_sheets(s: &mut Session, p: &Json) -> Result<Json> {
+    let listed = p.get("sheets").and_then(Json::as_array).ok_or_else(|| bad("sheet.group", "missing `sheets`"))?;
+    let d = s.doc_mut()?;
+    let mut g: Vec<usize> = listed
+        .iter()
+        .filter_map(Json::as_u64)
+        .filter_map(|v| usize::try_from(v).ok())
+        .filter(|i| d.wb.sheet(*i).is_some_and(|sh| sh.visibility == Visibility::Visible))
+        .collect();
+    g.push(d.wb.active_sheet());
+    g.sort_unstable();
+    g.dedup();
+    d.grouped = if g.len() > 1 { g } else { vec![] };
+    Ok(json!({"grouped": d.grouped}))
+}
+
+/// `sheet.ungroup`: ends the sheet group.
+fn ungroup_sheets(s: &mut Session, _p: &Json) -> Result<Json> {
+    s.doc_mut()?.grouped.clear();
+    Ok(json!({"grouped": []}))
 }
 
 #[cfg(test)]

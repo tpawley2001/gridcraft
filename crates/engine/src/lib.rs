@@ -208,6 +208,9 @@ pub struct DocState {
     /// The format `path`'s content was recognised as when its extension doesn't name one (an
     /// XLSX called `budget.dat`): Save writes it back in that format.
     pub content_kind: Option<io::FileKind>,
+    /// Grouped sheets (Shift/Ctrl+click on tabs): indices in workbook order, the active sheet
+    /// among them. Empty means no group. (Stub: wired up by the task.)
+    pub grouped: Vec<usize>,
     /// Whether the scripts stored in this workbook may run (`automate.runScript`). A workbook
     /// that arrives already carrying scripts (opened from a file) starts untrusted until the
     /// user trusts it in this session (`automate.trustScripts`); one with no scripts starts
@@ -361,6 +364,7 @@ impl DocState {
             sheet_selections: vec![],
             unlocked_ranges: vec![],
             content_kind: None,
+            grouped: vec![],
             scripts_trusted,
             last_data_tables_recalculated: 0,
             trust,
@@ -840,6 +844,15 @@ impl Session {
         if result.is_err() {
             self.rollback_groups_from(first_group);
         }
+        // Grouped sheets: a top-level edit on the active sheet repeats on the other grouped sheets
+        // inside this command, so one undo step covers them all.
+        if result.is_ok()
+            && self.depth == 0
+            && let Some(before) = &before
+        {
+            let opened_dialog = self.ui_requests.get(requests_before..).is_some_and(|new| new.iter().any(|q| matches!(q, UiRequest::Dialog(..))));
+            self.after_command_group(id, spec, &params, before, opened_dialog);
+        }
         if spec.journal && result.is_ok() {
             // A command that started recording is not part of the recording; one that stopped it
             // finds no recorder. A menu-style call that only opened a dialog (`file.open` with no
@@ -942,6 +955,73 @@ impl Session {
             self.bound_tail(uid);
         }
         result
+    }
+
+    /// Repeats a grouped edit on the other grouped sheets of document `uid`, and drops a group the
+    /// command made stale (sheets added, removed, renamed or moved, or a sheet outside the group
+    /// activated). `before` is the document's uid, workbook and selection before the command.
+    fn after_command_group(
+        &mut self,
+        id: &str,
+        spec: &cmd::CommandSpec,
+        params: &Json,
+        before: &(u64, Arc<Workbook>, Selection),
+        opened_dialog: bool,
+    ) {
+        let (uid, wb, sel) = (before.0, &before.1, &before.2);
+        let Some(di) = self.docs.iter().position(|d| d.uid == uid) else { return };
+        let Some(d) = self.docs.get_mut(di) else { return };
+        if d.grouped.is_empty() {
+            return;
+        }
+        let same_sheets = d.wb.sheets.len() == wb.sheets.len() && d.wb.sheets.iter().zip(wb.sheets.iter()).all(|(a, b)| a.name == b.name);
+        if d.grouped.len() < 2 || !same_sheets || !d.grouped.contains(&d.wb.active_sheet()) {
+            d.grouped.clear();
+            return;
+        }
+        if !spec.undoable || opened_dialog || !groupable(id) || params.get("sheet").is_some() {
+            return;
+        }
+        let home = d.wb.active_sheet();
+        let others: Vec<usize> = d
+            .grouped
+            .iter()
+            .copied()
+            .filter(|g| *g != home && d.wb.sheet(*g).is_some_and(|sh| sh.visibility == gridcraft_model::Visibility::Visible))
+            .collect();
+        if others.is_empty() {
+            return;
+        }
+        let after_sel = d.selection.clone();
+        let (saved_active, requests) = (self.active, self.ui_requests.len());
+        self.journal_paused = self.journal_paused.saturating_add(1);
+        self.depth = self.depth.saturating_add(1);
+        for g in others {
+            self.active = di;
+            let Some(d) = self.docs.get_mut(di) else { break };
+            let (wb_before, undo_len) = (d.wb.clone(), d.undo.len());
+            d.wb.set_active_sheet(g);
+            d.selection = sel.clone();
+            let ok = matches!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (spec.run)(self, params))), Ok(Ok(_)));
+            let Some(d) = self.docs.get_mut(di) else { break };
+            // A sheet where the edit fails (a protected sheet, a locked cell) keeps its contents.
+            if !ok && !Arc::ptr_eq(&d.wb, &wb_before) {
+                d.wb = wb_before;
+                d.calc.rebuild(&d.wb);
+            }
+            // The command's own step covers the repeat.
+            d.undo.truncate(undo_len);
+        }
+        self.depth = self.depth.saturating_sub(1);
+        self.journal_paused = self.journal_paused.saturating_sub(1);
+        self.ui_requests.truncate(requests);
+        self.active = saved_active;
+        if let Some(d) = self.docs.get_mut(di) {
+            d.wb.set_active_sheet(home);
+            d.selection = after_sel;
+        }
+        // The active sheet is shared view state, so the workbook before the command gets its own back.
+        wb.set_active_sheet(home);
     }
 
     /// Runs `f` as one undo step labelled `label` on the active document: whatever commands `f`
@@ -1179,6 +1259,29 @@ impl Session {
         }
         r
     }
+}
+
+/// Commands that a sheet group repeats on every grouped sheet: cell entry, clearing, filling,
+/// pasting, and cell, row and column formatting and structure. Undo and redo, sheet insertion and
+/// deletion, tables, conditional formatting rules, cell styles, Flash Fill, Format Painter and
+/// Find & Replace run once.
+fn groupable(id: &str) -> bool {
+    const NOT: [&str; 12] = [
+        "edit.undo",
+        "edit.redo",
+        "home.insertSheet",
+        "home.deleteSheet",
+        "home.formatAsTable",
+        "home.manageRules",
+        "home.newCellStyle",
+        "home.conditionalFormat",
+        "home.clearRules",
+        "edit.flashFill",
+        "edit.formatPainter",
+        "edit.replace",
+    ];
+    let family = ["cell.", "range.", "edit.", "home."].iter().any(|f| id.starts_with(f));
+    family && !NOT.contains(&id)
 }
 
 /// Convenience: the active workbook's active sheet.
