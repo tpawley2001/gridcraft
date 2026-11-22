@@ -709,6 +709,8 @@ mod format_only_merges_tests;
 #[cfg(test)]
 mod hash_fit_tests;
 #[cfg(test)]
+mod hyphen_wrap_excel_tests;
+#[cfg(test)]
 mod imported_file_field_tests;
 #[cfg(test)]
 mod indent_width_tests;
