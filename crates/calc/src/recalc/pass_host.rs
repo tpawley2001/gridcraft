@@ -86,6 +86,9 @@ pub(super) struct PassHost<'a> {
     /// Formulas on a loop met with iterative calculation off: each ends the pass with its
     /// previous value, so recalculating does not advance the loop.
     kept: HashSet<Key>,
+    /// Formulas that read their own cell (iteration off): the read is `#CIRC!`, and an array
+    /// result still spills (flagged circular) while any other result keeps the value it showed.
+    self_read: HashSet<Key>,
     /// Formulas found on a circular reference (when iterating).
     pub(super) members: HashSet<Key>,
     /// Results that read a previous value, directly or through other formulas.
@@ -115,6 +118,11 @@ pub(super) struct PassHost<'a> {
     /// result is laid out (an array spills from the cell, as a formula's does). Each one is in
     /// `pending` until it is laid out, so a formula that reads it first gets its new value.
     python: HashMap<Key, Value>,
+    /// The areas the formulas of the pass spilled before it, still laid out on the sheet until
+    /// write-back. A read of one calculates its formula first and sees the new array; while that
+    /// formula is itself being calculated its old area reads blank, as in a full recalculation
+    /// (iterating, the old array is the previous value the loop reads).
+    old_spills: SpillIndex,
 }
 
 impl<'a> PassHost<'a> {
@@ -154,6 +162,7 @@ impl<'a> PassHost<'a> {
             prev: HashMap::default(),
             stack: Vec::new(),
             kept: HashSet::default(),
+            self_read: HashSet::default(),
             members: HashSet::default(),
             tainted: HashSet::default(),
             taint: false,
@@ -164,6 +173,7 @@ impl<'a> PassHost<'a> {
             out_of_stack: false,
             sums: HashMap::default(),
             python: HashMap::default(),
+            old_spills: old_spills(wb, exprs),
         }
     }
 
@@ -174,6 +184,17 @@ impl<'a> PassHost<'a> {
         self.python = python;
         self
     }
+}
+
+/// The multi-cell areas the formulas in `exprs` spill on their sheets now.
+fn old_spills(wb: &Workbook, exprs: &HashMap<Key, std::sync::Arc<Expr>>) -> SpillIndex {
+    let mut index = SpillIndex::default();
+    for &(sheet, anchor) in exprs.keys() {
+        if let Some(r) = wb.sheet(sheet).and_then(|s| s.spill_ranges.get(&anchor)).filter(|r| !r.is_single()) {
+            index.insert_rect((sheet, anchor), *r, false);
+        }
+    }
+    index
 }
 
 /// Most spill areas a range read meets before they are checked for overlapping one another by
@@ -319,6 +340,24 @@ impl PassHost<'_> {
         }
     }
 
+    /// Before a read of `range` on `sheet`: whether the old spill areas of formulas in this pass
+    /// (see [`Self::old_spills`]) meet it, each such formula calculated first unless it is being
+    /// calculated. Iterating, they don't count: the old arrays are what the loop reads.
+    fn old_spills_meeting(&mut self, sheet: usize, range: RangeRef) -> bool {
+        if self.iterate {
+            return false;
+        }
+        let mut anchors = Vec::new();
+        self.old_spills.meeting(sheet, range, &mut anchors);
+        for &a in &anchors {
+            let k = (sheet, a);
+            if self.pending.contains(&k) && !self.in_progress.contains(&k) && !self.waiting.contains(&k) {
+                self.compute(k);
+            }
+        }
+        !anchors.is_empty()
+    }
+
     fn compute(&mut self, k: Key) -> Value {
         if let Some(v) = self.results.get(&k) {
             let v = v.clone();
@@ -349,6 +388,11 @@ impl PassHost<'_> {
             // Once each, though a suspended evaluation meets it again.
             if self.cycle_seen.insert(k) {
                 self.cycles.push(k);
+            }
+            // A formula reading its own cell: see `self_read`.
+            if self.stack.last() == Some(&k) {
+                self.self_read.insert(k);
+                return Value::Error(CellError::Circ);
             }
             // The value it shows, as in Excel; the formulas around the loop keep theirs too.
             match self.stack.iter().rposition(|s| *s == k) {
@@ -406,7 +450,8 @@ impl PassHost<'_> {
             return Value::Error(CellError::Calc);
         }
         // On a loop with iteration off: the value it showed before this calculation.
-        let v = if self.kept.contains(&k) { self.previous(k) } else { v };
+        let kept = self.kept.contains(&k) || (self.self_read.contains(&k) && !matches!(v, Value::Array(_)));
+        let v = if kept { self.previous(k) } else { v };
         // Excel keeps showing what it saved for a formula over a linked value it can't calculate,
         // until the formula has to be calculated again.
         let v = if unknown && !self.reached.is_some_and(|r| r.contains(&k)) { self.saved_value(k).unwrap_or(v) } else { v };
@@ -666,6 +711,8 @@ impl Host for PassHost<'_> {
         if self.pending.contains(&k) || self.results.contains_key(&k) {
             return self.compute(k);
         }
+        // A cell an array of this pass spilled before it: not its old value.
+        let replaced = self.wb.sheet(sheet).is_some_and(|s| s.spill.contains_key(&c)) && self.old_spills_meeting(sheet, RangeRef::new(c, c));
         // A cell covered by a spill computed in this pass. Where several overlap, the first in
         // `spills`' iteration order counts, as it always has.
         let covering = match self.spill_index.covering(sheet, c) {
@@ -680,12 +727,18 @@ impl Host for PassHost<'_> {
             }
             return arr.get(dr, dc).cloned().unwrap_or_default();
         }
+        if replaced {
+            return Value::Empty;
+        }
         self.wb.sheet(sheet).map(|s| s.value(c)).unwrap_or_default()
     }
     fn range_values(&mut self, sheet: usize, range: RangeRef) -> Vec<Value> {
         let (h, w) = (range.height() as usize, range.width() as usize);
         let mut out = vec![Value::Empty; h * w];
-        let Some(sh) = self.wb.sheet(sheet) else { return out };
+        let wb = self.wb;
+        let Some(sh) = wb.sheet(sheet) else { return out };
+        let replaced = stored_spill_in(sh, range, &mut |_, _| false) > 0 && self.old_spills_meeting(sheet, range);
+        let old_spills = &self.old_spills;
         // Sparse walk: only stored cells; formula and Python cells that are (or were) dirty go
         // through `compute`, constants are copied straight from the store.
         let mut formulas: Vec<(usize, CellRef)> = Vec::new();
@@ -701,6 +754,7 @@ impl Host for PassHost<'_> {
             let i = (c.row - range.start.row) as usize * w + (c.col - range.start.col) as usize;
             if let Some(slot) = out.get_mut(i)
                 && slot.is_empty()
+                && !(replaced && !matches!(old_spills.covering(sheet, c), Cover::None))
             {
                 *slot = v.clone();
             }
