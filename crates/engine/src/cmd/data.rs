@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use gridcraft_core::{CellRef, RangeRef, Value, sort_compare};
 use gridcraft_model::{
-    Anchor, AnchorMode, AutoFilter, Cell, CfOperator, Comment, ErrorStyle, FilterCriterion, Hyperlink, LineInfo, Sheet, Validation, ValidationKind,
-    Workbook,
+    Anchor, AnchorMode, AutoFilter, Cell, CfOperator, Comment, ErrorStyle, FilterCriterion, Formula, Hyperlink, LineInfo, Sheet, Validation,
+    ValidationKind, Workbook,
 };
 use serde_json::{Value as Json, json};
 
@@ -244,6 +244,29 @@ fn guess_header(wb: &Workbook, sh: &Sheet, r: RangeRef) -> bool {
         }
     }
     votes > 0
+}
+
+/// Refuses a command that moves the lines of `block` (rows, or columns when `by_cols`) one by
+/// one when a legacy (Ctrl+Shift+Enter) array would be split: Excel only moves an array that lies
+/// in one line and inside the block's span across the lines ("You can't change part of an
+/// array."). It refuses even when nothing would move, so this runs before any edit.
+fn refuse_split_arrays(sh: &Sheet, block: RangeRef, by_cols: bool) -> Result<()> {
+    let split = sh.cells.iter().filter_map(|(_, c)| c.formula.as_ref()?.array).any(|a| {
+        if !a.intersects(&block) {
+            return false;
+        }
+        let one_line = if by_cols { a.width() == 1 } else { a.height() == 1 };
+        !(one_line && block.contains_range(&a))
+    });
+    if split { Err(EngineError::Other("You can't change part of an array.".into())) } else { Ok(()) }
+}
+
+/// `a` moved `dr` rows and `dc` columns (unchanged if that would leave the sheet).
+fn shifted_range(a: RangeRef, dr: i64, dc: i64) -> RangeRef {
+    match (a.start.offset(dr, dc), a.end.offset(dr, dc)) {
+        (Some(s), Some(e)) => RangeRef::new(s, e),
+        _ => a,
+    }
 }
 
 #[cfg(test)]
