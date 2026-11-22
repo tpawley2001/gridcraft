@@ -819,7 +819,7 @@ pub(super) fn hypgeom_dist(a: &[Arg], _: C) -> R<Value> {
     let kk = count(a, 2)?;
     let nn = count(a, 3)?;
     let cum = if a.len() > 4 { boolean(a, 4)? } else { false };
-    if nn < 1.0 || n > nn || kk > nn || k > n.min(kk) || k < (n - nn + kk).max(0.0) {
+    if n > nn || kk > nn || k > n.min(kk) || k < (n - nn + kk).max(0.0) {
         return Err(CellError::Num);
     }
     let pmf = |i: f64| (ln_comb(kk, i) + ln_comb(nn - kk, n - i) - ln_comb(nn, n)).exp();
