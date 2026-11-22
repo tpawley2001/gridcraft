@@ -12,6 +12,7 @@ generated ribbon checklist is [`parity-checklist.md`](parity-checklist.md).
 
 | Number | Value | Kind |
 |---|---|---|
+| 2026-11-22 | minor | AutoFilter value lists match cells case-insensitively for accented and other non-ASCII text ("árbol" ticked keeps "ÁRBOL"; accents still matter), and the dropdown ticks both, agreeing with the custom `=` filter, as Excel (from storytold/gridcraft#3341 by AnhNgoo; no score change) |
 | Feature breadth (weighted by use) | **~75%** | estimated from the area table below; anchored on two measurements |
 | Ribbon and menu catalog | **281 / 296 (94.9%)** | measured: `cargo xtask parity` (`crates/engine/src/catalog.rs` ∩ registered command ids) |
 | Worksheet functions, by name | **514 / 523 (98.3%)** | measured: registered functions vs Microsoft's published function list (method below) |
