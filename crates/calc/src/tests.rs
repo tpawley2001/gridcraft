@@ -3469,13 +3469,14 @@ fn aggregates_over_ranges_match_a_plain_fold_bit_for_bit() {
 #[test]
 fn concat_operator_cuts_at_the_cell_limit() {
     // Excel: LEN(REPT("x",20000)&REPT("x",20000)) is 32767, and REPT("x",32767)&"y" is 32767.
+    // LEN counts UTF-16 units as Excel does (G0302): 16,383 emoji (2 units each) + "x" = 32,767.
     let mut t = T::new();
     t.set("A1", "=LEN(REPT(\"x\",20000)&REPT(\"x\",20000))");
     t.set("A2", "=LEN(REPT(\"x\",32767)&\"y\")");
     t.set("A3", "=LEN(\"é\"&REPT(\"é\",32767))");
     t.set("A4", "=LEN(REPT(UNICHAR(128512),16383)&\"x\")");
     t.set("A5", "=LEN(REPT(UNICHAR(128512),16384))");
-    assert_eq!((t.num("A1"), t.num("A2"), t.num("A3"), t.num("A4")), (32767.0, 32767.0, 32767.0, 16384.0));
+    assert_eq!((t.num("A1"), t.num("A2"), t.num("A3"), t.num("A4")), (32767.0, 32767.0, 32767.0, 32767.0));
     assert_eq!(t.get("A5"), Value::Error(CellError::Value));
 }
 
