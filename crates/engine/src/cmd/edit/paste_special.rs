@@ -82,11 +82,13 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
     let src_sheet_name = src_sheet.name.clone();
     let shared = if same_doc { vec![] } else { shared_links(&src_wb, &s.doc()?.wb) };
     edit(s, |cx| {
-        // Styles from another workbook must be re-interned.
+        // A copy's styles come from the clipboard's snapshot of the catalog, re-interned here even
+        // in the same workbook: undo can hand a numeric style id to another format. A cut moves
+        // live cells, whose ids are the current catalog's.
         let dest_name = cx.wb.sheet(dest_sheet).map(|sh| sh.name.clone()).unwrap_or_default();
         let mut style_map = std::collections::HashMap::new();
         let mut map_style = |id: StyleId, wb: &mut gridcraft_model::Workbook| -> StyleId {
-            if same_doc {
+            if cut_move {
                 return id;
             }
             *style_map.entry(id).or_insert_with(|| wb.styles.intern(src_wb.styles.get(id).clone()))

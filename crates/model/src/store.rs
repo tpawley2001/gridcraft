@@ -58,6 +58,11 @@ impl CellStore {
             self.remove(c);
             return;
         }
+        self.set_explicit(c, cell);
+    }
+    /// Stores a cell as given, including an empty default-format cell that overrides a row or
+    /// column format (the sheet decides when that is needed).
+    pub fn set_explicit(&mut self, c: CellRef, cell: Cell) {
         let band = Arc::make_mut(self.bands.entry(c.row / BAND).or_default());
         if band.rows.entry(c.row).or_default().insert(c.col, cell).is_none() {
             self.len += 1;
@@ -74,7 +79,7 @@ impl CellStore {
                 for (col, cell) in cols.iter() {
                     let at = CellRef::new(*row, *col);
                     if at.is_valid() {
-                        out.set(at, cell.clone());
+                        out.set_explicit(at, cell.clone());
                     } else {
                         dropped += 1;
                     }
