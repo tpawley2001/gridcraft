@@ -82,11 +82,11 @@ fn table_filter_range(t: &Table) -> RangeRef {
     }
 }
 
-/// The table whose own filter `r` is, if any. A file can't hold a sheet AutoFilter over part of
-/// a table, so a range that only partly covers one is refused.
+/// The table whose own filter `r` is, if any: rows of a table across all its columns. A file
+/// can't hold a sheet AutoFilter over part of a table, so any other overlap is refused.
 fn table_for_range(sh: &Sheet, r: RangeRef) -> Result<Option<usize>> {
     let Some((i, t)) = sh.tables.iter().enumerate().find(|(_, t)| t.range.intersects(&r)) else { return Ok(None) };
-    if t.header_row && (r == t.range || r == table_filter_range(t)) {
+    if t.header_row && t.range.contains_range(&r) && r.start.col == t.range.start.col && r.end.col == t.range.end.col {
         return Ok(Some(i));
     }
     Err(bad(
