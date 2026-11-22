@@ -1365,6 +1365,77 @@ fn references_keep_their_size_past_the_used_range() {
 }
 
 #[test]
+fn a_whole_row_stops_at_the_used_range_like_a_whole_column() {
+    // Port of storytold/gridcraft#1572 (Harrison-Booth). One whole row is exactly 16,384 cells; it
+    // is read up to the used range like `1:2` or `A:A`, so a whole-row lookup value runs one lookup per
+    // used column instead of 16,384 lookups over 16,384 cells.
+    let mut t = T::new();
+    for (i, col) in ["A", "B", "C"].iter().enumerate() {
+        let n = (i + 1) as f64;
+        t.set(&format!("{col}1"), &n.to_string());
+        t.set(&format!("{col}2"), &n.to_string());
+        t.set(&format!("{col}3"), &(n * 10.0).to_string());
+    }
+    // The array a whole row gives is trimmed, as `1:2` already is.
+    t.set("A10", "=COLUMNS(1:1*1)");
+    t.set("A11", "=COLUMNS(1:2*1)");
+    t.set("A12", "=SUM(1:1)");
+    assert_eq!(t.num("A10"), 3.0);
+    assert_eq!(t.num("A11"), 3.0);
+    assert_eq!(t.num("A12"), 6.0);
+    // Counting blanks still sees the whole row (Excel: 16,384 - 3).
+    t.set("A13", "=COUNTBLANK(1:1)");
+    t.set("A14", "=COUNTIF(1:1,\"\")");
+    assert_eq!(t.num("A13"), 16_381.0);
+    assert_eq!(t.num("A14"), 16_381.0);
+    // A whole-row lookup value: the second result of looking row 1 up in row 2.
+    t.set("A15", "=INDEX(XLOOKUP(1:1,2:2,3:3),1,2)");
+    assert_eq!(t.num("A15"), 20.0);
+    // The same inside a one-cell Ctrl+Shift+Enter formula, which shows the first result.
+    let mut fm = Formula::new("=IFERROR(XLOOKUP(1:1,2:2,3:3),0)");
+    fm.array = Some(gridcraft_core::RangeRef::cell(c("B40")));
+    t.wb.sheet_mut(0).unwrap().cells.set(c("B40"), Cell::formula(fm));
+    t.calc.cells_changed(&mut t.wb, &[(0, c("B40"))]);
+    assert_eq!(t.num("B40"), 10.0);
+    // `$5:$5` (an absolute whole row away from the data) is trimmed too: the used range ends in
+    // column C, so its array is three columns wide.
+    t.set("A16", "=COLUMNS($5:$5*1)");
+    assert_eq!(t.num("A16"), 3.0);
+}
+
+#[test]
+fn blank_counts_over_whole_columns_and_rows_count_every_empty_cell() {
+    // Excel counts every empty cell of a whole column (1,048,576 rows) or whole row (16,384
+    // columns), not only those inside the used range.
+    let mut t = T::new();
+    t.set("A1", "1");
+    t.set("A3", "3");
+    t.set("B3", "x");
+    t.set("F1", "=COUNTBLANK(A:A)");
+    t.set("F2", "=COUNTIF(A:A,\"\")");
+    t.set("F3", "=COUNTIFS(A:A,\"\",B:B,\"\")");
+    t.set("F4", "=COUNTBLANK(D:D)");
+    t.set("F5", "=COUNTIF(A:A,\"<>\")");
+    t.set("F6", "=COUNTBLANK(7:7)");
+    t.set("G1", "=COUNTIF(9:9,\"\")");
+    t.set("G2", "=COUNTIFS(A:A,\"\",B:B,\"<>\")");
+    t.set("G3", "=COUNTBLANK(A1:A4)");
+    for (at, want) in [
+        ("F1", 1_048_574.0),
+        ("F2", 1_048_574.0),
+        ("F3", 1_048_574.0),
+        ("F4", 1_048_576.0),
+        ("F5", 2.0),
+        ("F6", 16_384.0),
+        ("G1", 16_384.0),
+        ("G2", 0.0),
+        ("G3", 2.0),
+    ] {
+        assert_eq!(t.num(at), want, "{at}");
+    }
+}
+
+#[test]
 fn spilled_blank_cells_show_zero() {
     let mut t = T::new();
     t.set("A1", "5");

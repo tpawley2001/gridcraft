@@ -61,7 +61,29 @@ fn masked_numbers(target: &Array, mask: &[bool]) -> R<Vec<f64>> {
 pub(super) fn countifs(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let first = criteria_range(crate::util::arg(a, 0)?)?;
     let mask = criteria_mask(a, 0, first.rows, first.cols)?;
-    num_val(mask.iter().filter(|m| **m).count() as f64)
+    let n = mask.iter().filter(|m| **m).count() as f64;
+    num_val(n + countifs_trimmed_blanks(a) as f64)
+}
+
+/// The empty cells left out of COUNTIFS's ranges (past the used range) that count: only when
+/// every range left out the same cells (same shapes, so the cut-off cells line up) and every
+/// criterion matches an empty cell. The shapes already match once `criteria_mask` passed.
+fn countifs_trimmed_blanks(a: &[Arg]) -> u64 {
+    let Some(first) = a.first() else { return 0 };
+    let cut = first.trimmed_blanks;
+    if cut == 0 {
+        return 0;
+    }
+    let single_pair = a.len() == 2;
+    let all = a.chunks(2).all(|pair| match pair {
+        [range, crit] => {
+            let scalar = crit.value.scalar();
+            let c = if single_pair { Criterion::parse_arg(&scalar).ok() } else { Some(Criterion::parse_arg_truncated(&scalar)) };
+            range.trimmed_blanks == cut && c.is_some_and(|c| c.matches(&Value::Empty))
+        }
+        _ => false,
+    });
+    if all { cut } else { 0 }
 }
 
 /// The values of the `*IFS` target range with the mask from its pairs.
@@ -96,7 +118,10 @@ pub(super) fn minifs(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 pub(super) fn countif(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let range = criteria_range(crate::util::arg(a, 0)?)?;
     let c = Criterion::parse_arg(&crate::util::arg(a, 1)?.value.scalar())?;
-    num_val(range.iter().filter(|v| c.matches(v)).count() as f64)
+    let n = range.iter().filter(|v| c.matches(v)).count() as f64;
+    // The empty cells past the used range that reading a whole column or row left out.
+    let cut = if c.matches(&Value::Empty) { crate::util::arg(a, 0)?.trimmed_blanks } else { 0 };
+    num_val(n + cut as f64)
 }
 
 /// SUMIF / AVERAGEIF: matched numbers from the sum range, read at the criteria range's positions.
