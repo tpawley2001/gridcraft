@@ -19,7 +19,21 @@ fn table(range: &str, cols: &[&str]) -> Table {
         totals_row: false,
         columns: cols
             .iter()
-            .map(|n| TableColumn { name: (*n).into(), totals: TotalsFn::None, totals_label: None, formula: None, unique_name: None, xml: None })
+            .map(|n| TableColumn {
+                query_field_id: None,
+                name: (*n).into(),
+                totals: TotalsFn::None,
+                totals_label: None,
+                formula: None,
+                unique_name: None,
+                xml: None,
+                header_row_dxf: None,
+                data_dxf: None,
+                totals_row_dxf: None,
+                header_row_cell_style: None,
+                data_cell_style: None,
+                totals_row_cell_style: None,
+            })
             .collect(),
         style: String::new(),
         banded_rows: true,
@@ -30,6 +44,23 @@ fn table(range: &str, cols: &[&str]) -> Table {
         filter: vec![],
         table_type: None,
         connection_id: None,
+        alt_text: None,
+        alt_text_summary: None,
+        query_table: None,
+        header_row_dxf: None,
+        data_dxf: None,
+        totals_row_dxf: None,
+        header_row_cell_style: None,
+        data_cell_style: None,
+        totals_row_cell_style: None,
+        header_row_border_dxf: None,
+        table_border_dxf: None,
+        totals_row_border_dxf: None,
+        sort: None,
+        comment: None,
+        insert_row: None,
+        insert_row_shift: None,
+        published: None,
     }
 }
 
