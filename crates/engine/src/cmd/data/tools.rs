@@ -1,6 +1,8 @@
+use std::sync::Arc;
+
 use super::{
     Cell, CellRef, EngineError, Json, RangeRef, Result, Session, bad, bool_param, cell_param_on, col_param, data_target, edit, guess_header, json,
-    ok, str_param, target_range, target_sheet,
+    ok, refuse_split_arrays, shifted_range, str_param, target_range, target_sheet,
 };
 
 // ---------------------------------------------------------------- tools
@@ -35,6 +37,9 @@ pub(super) fn remove_duplicates(s: &mut Session, p: &Json) -> Result<Json> {
     let mut removed = 0;
     edit(s, |cx| {
         let Some(sh) = cx.wb.sheet(sheet) else { return Ok(()) };
+        if start <= r.end.row {
+            refuse_split_arrays(sh, RangeRef::new(CellRef::new(start, r.start.col), r.end), false)?;
+        }
         let mut seen = std::collections::HashSet::new();
         let mut keep: Vec<u32> = Vec::new();
         // Cells are compared by the text they show, as in Excel: the same date in two formats
@@ -74,8 +79,27 @@ pub(super) fn remove_duplicates(s: &mut Session, p: &Json) -> Result<Json> {
                     .filter_map(move |col| sh.hyperlinks.get(&CellRef::new(*row, col)).map(|h| (CellRef::new(start + i as u32, col), h.clone())))
             })
             .collect();
-        let rows: Vec<Vec<Option<Cell>>> =
-            keep.iter().map(|row| (r.start.col..=r.end.col).map(|c| sh.cell(CellRef::new(*row, c)).cloned()).collect()).collect();
+        // A legacy array moves with its row (only one-row arrays inside the range get here), so
+        // its recorded range moves too. Formulas themselves aren't re-pointed, as in Excel.
+        let rows: Vec<Vec<Option<Cell>>> = keep
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let down = (start + i as u32) as i64 - *row as i64;
+                (r.start.col..=r.end.col)
+                    .map(|c| {
+                        let mut cell = sh.cell(CellRef::new(*row, c)).cloned();
+                        if let Some(x) = cell.as_mut()
+                            && let Some(f) = x.formula.as_mut()
+                            && let Some(a) = f.array
+                        {
+                            Arc::make_mut(f).array = Some(shifted_range(a, down, 0));
+                        }
+                        cell
+                    })
+                    .collect()
+            })
+            .collect();
         let shm = cx.sheet_mut(sheet)?;
         for row in start..=r.end.row {
             for c in r.start.col..=r.end.col {
