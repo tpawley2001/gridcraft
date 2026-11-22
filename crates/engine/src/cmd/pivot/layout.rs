@@ -2,8 +2,8 @@ use super::create::source_param;
 use super::fields::{canonical, in_axes, shift_values, update};
 use super::params::{group_param, layout_name};
 use super::{
-    Chart, Json, PivotDateGroup, PivotField, PivotFilter, PivotLayout, PivotSort, PivotTable, Result, Session, bad, bool_param, edit, find_pivot,
-    json, other, pv, str_param,
+    Chart, Ctx, Json, PivotDateGroup, PivotField, PivotFilter, PivotLayout, PivotSort, PivotTable, Result, Session, Workbook, bad, bool_param, edit,
+    find_pivot, json, other, pv, str_param,
 };
 
 pub(super) fn filter(s: &mut Session, p: &Json) -> Result<Json> {
@@ -205,7 +205,31 @@ pub(super) fn grand_totals(s: &mut Session, p: &Json) -> Result<Json> {
 }
 
 pub(super) fn refresh(s: &mut Session, p: &Json) -> Result<Json> {
+    // A refresh that changes nothing (the report already shows its source) makes no undo step,
+    // so Undo after it still undoes the edit before it.
+    let (si, pi) = find_pivot(s, p)?;
+    {
+        let d = s.doc()?;
+        let mut wb = (*d.wb).clone();
+        if let Ok(area) = pv::refresh(&mut wb, si, pi, bool_param(p, "replace").unwrap_or(false))
+            && unchanged(&d.wb, &wb)
+            && let Some(pt) = d.wb.sheet(si).and_then(|sh| sh.pivots.get(pi))
+            && let Ok(src) = pv::read_source(&d.wb, &pt.source, si)
+        {
+            return Ok(json!({"records": src.rows.len(), "range": area.a1()}));
+        }
+    }
     update(s, p, |_, src, _| Ok(json!({"records": src.rows.len()})))
+}
+
+/// Whether a refresh left the workbook as it was: the same cells, column widths, PivotTables,
+/// charts and styles on every sheet.
+fn unchanged(old: &Workbook, new: &Workbook) -> bool {
+    old.sheets.len() == new.sheets.len()
+        && old.styles.len() == new.styles.len()
+        && old.sheets.iter().zip(&new.sheets).all(|(a, b)| {
+            std::sync::Arc::ptr_eq(a, b) || (a.cells.diff(&b.cells).is_empty() && a.cols == b.cols && a.pivots == b.pivots && a.charts == b.charts)
+        })
 }
 
 pub(super) fn refresh_all(s: &mut Session, p: &Json) -> Result<Json> {
@@ -269,24 +293,30 @@ pub(super) fn change_source(s: &mut Session, p: &Json) -> Result<Json> {
 pub(super) fn delete(s: &mut Session, p: &Json) -> Result<Json> {
     let (si, pi) = find_pivot(s, p)?;
     edit(s, |cx| {
-        // Its PivotCharts become ordinary charts.
-        let link = cx.wb.sheet(si).and_then(|sh| sh.pivots.get(pi).map(|pt| (sh.name.clone(), pt.name.clone())));
-        if let Some((sheet, name)) = link {
-            for i in 0..cx.wb.sheets.len() {
-                let linked = |c: &Chart| c.pivot.as_deref().is_some_and(|l| pv::links_to(l, &sheet, &name));
-                if cx.wb.sheet(i).is_some_and(|sh| sh.charts.iter().any(linked)) {
-                    for c in cx.sheet_mut(i)?.charts.iter_mut().filter(|c| linked(c)) {
-                        c.pivot = None;
-                    }
-                }
-            }
-        }
-        pv::clear_output(&mut cx.wb, si, pi);
-        let sh = cx.sheet_mut(si)?;
-        if pi < sh.pivots.len() {
-            sh.pivots.remove(pi);
-        }
+        remove(cx, si, pi)?;
         cx.structural = true;
         Ok(json!({}))
     })
+}
+
+/// Removes the PivotTable at index `pi` of sheet `si`: its report's cells and styles, the
+/// PivotTable itself, and the link of its PivotCharts (they become ordinary charts).
+pub(crate) fn remove(cx: &mut Ctx, si: usize, pi: usize) -> Result<()> {
+    let link = cx.wb.sheet(si).and_then(|sh| sh.pivots.get(pi).map(|pt| (sh.name.clone(), pt.name.clone())));
+    if let Some((sheet, name)) = link {
+        for i in 0..cx.wb.sheets.len() {
+            let linked = |c: &Chart| c.pivot.as_deref().is_some_and(|l| pv::links_to(l, &sheet, &name));
+            if cx.wb.sheet(i).is_some_and(|sh| sh.charts.iter().any(linked)) {
+                for c in cx.sheet_mut(i)?.charts.iter_mut().filter(|c| linked(c)) {
+                    c.pivot = None;
+                }
+            }
+        }
+    }
+    pv::clear_output(&mut cx.wb, si, pi);
+    let sh = cx.sheet_mut(si)?;
+    if pi < sh.pivots.len() {
+        sh.pivots.remove(pi);
+    }
+    Ok(())
 }

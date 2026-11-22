@@ -1,6 +1,6 @@
 use super::items::{Acc, FieldItems, build_tree, collect_siblings, is_collapsed, item_label};
 use super::output::{
-    AggMap, CellKind, ColKind, ColSpec, Ctx, Grid, Line, LineKind, Output, RowKind, ValSrc, caption, data_cols_exceed_sheet, flatten_cols,
+    AggMap, CellKind, ColKind, ColSpec, Ctx, Grid, HeaderRole, Line, LineKind, Output, RowKind, ValSrc, caption, data_cols_exceed_sheet, flatten_cols,
 };
 use super::{
     CalcSet, CellError, CellRef, HashMap, HashSet, MAX_AXIS_FIELDS, MAX_COLS, MAX_INDEXED_CELLS, MAX_VALUE_FIELDS, PivotDataCell, PivotDateGroup,
@@ -193,18 +193,37 @@ struct HeaderInput<'a> {
     k: usize,
     l: usize,
     headers_on: bool,
+    row_caption: Option<&'a str>,
+    col_caption: Option<&'a str>,
 }
 
 fn write_headers(g: &mut Grid, input: HeaderInput<'_>) -> Result<(), String> {
-    let HeaderInput { vals, row_fields, col_fields, col_items, col_fmts, vpos, data_cols, specs, row_levels, compact, on_rows, k, l, headers_on } =
-        input;
+    let HeaderInput {
+        vals,
+        row_fields,
+        col_fields,
+        col_items,
+        col_fmts,
+        vpos,
+        data_cols,
+        specs,
+        row_levels,
+        compact,
+        on_rows,
+        k,
+        l,
+        headers_on,
+        row_caption,
+        col_caption,
+    } = input;
     let val_name = |vi: usize| vals.get(vi).map(|(_, v)| v.name.clone()).unwrap_or_default();
     let row_header = |g: &mut Grid, r: usize| {
         if row_levels == 0 || !headers_on {
             return;
         }
         if compact {
-            g.set(r, 0, Value::text("Row Labels"), CellKind::Header, 0, None);
+            g.set(r, 0, Value::text(row_caption.unwrap_or("Row Labels")), CellKind::Header, 0, None);
+            g.role(r, 0, HeaderRole::RowCaption);
         } else {
             // One column per row field, Σ Values ("Values") at its place.
             let mut names: Vec<&str> = row_fields.iter().map(|f| f.source_col.as_str()).collect();
@@ -223,7 +242,10 @@ fn write_headers(g: &mut Grid, input: HeaderInput<'_>) -> Result<(), String> {
         row_header(g, r);
         for (j, (_, vi)) in data_cols.iter().enumerate() {
             match vi {
-                Some(vi) => g.set(r, l + j, Value::text(val_name(*vi)), CellKind::Header, 0, None),
+                Some(vi) => {
+                    g.set(r, l + j, Value::text(val_name(*vi)), CellKind::Header, 0, None);
+                    g.role(r, l + j, HeaderRole::Value(val_name(*vi)));
+                }
                 // Values on rows, no column field: the one data column is the grand total.
                 None if on_rows => g.set(r, l + j, Value::text("Total"), CellKind::Header, 0, None),
                 None => {}
@@ -233,10 +255,18 @@ fn write_headers(g: &mut Grid, input: HeaderInput<'_>) -> Result<(), String> {
         let cap = g.push_row(RowKind::Header)?;
         if l > 0 && k == 1 {
             g.set(cap, 0, Value::text(val_name(0)), CellKind::Header, 0, None);
+            g.role(cap, 0, HeaderRole::Value(val_name(0)));
         }
         if headers_on {
-            let caption = if compact { "Column Labels".to_string() } else { col_fields.first().map(|f| f.source_col.clone()).unwrap_or_default() };
+            let caption = if compact {
+                col_caption.unwrap_or("Column Labels").to_string()
+            } else {
+                col_fields.first().map(|f| f.source_col.clone()).unwrap_or_default()
+            };
             g.set(cap, l, Value::text(caption), CellKind::Header, 0, None);
+            if compact {
+                g.role(cap, l, HeaderRole::ColCaption);
+            }
         }
         let levels = col_fields.len() + usize::from(k > 1 && !on_rows);
         let first_level = g.rows.len();
@@ -261,6 +291,7 @@ fn write_headers(g: &mut Grid, input: HeaderInput<'_>) -> Result<(), String> {
                         && let Some(vi) = vi
                     {
                         g.set(first_level + col_fields.len(), c, Value::text(val_name(*vi)), CellKind::ColLabel, 0, None);
+                        g.role(first_level + col_fields.len(), c, HeaderRole::Value(val_name(*vi)));
                     }
                 }
                 ColKind::Subtotal => {
@@ -623,7 +654,7 @@ pub(super) fn compute_from(wb: &Workbook, pt: &PivotTable, src: &Source, mut pro
         width = width.max(1);
     }
     let width = width.max(1);
-    let mut g = Grid { rows: vec![], kinds: vec![], width };
+    let mut g = Grid { rows: vec![], kinds: vec![], width, headers: vec![] };
 
     // ---- report filters
     for (c, f, _, _) in &shown_filters {
@@ -654,6 +685,7 @@ pub(super) fn compute_from(wb: &Workbook, pt: &PivotTable, src: &Source, mut pro
             chart_cols: vec![],
             label_col: None,
             data: vec![],
+            headers: vec![],
         });
     }
 
@@ -674,6 +706,8 @@ pub(super) fn compute_from(wb: &Workbook, pt: &PivotTable, src: &Source, mut pro
             k,
             l,
             headers_on: pt.show_headers,
+            row_caption: pt.row_header_caption.as_deref(),
+            col_caption: pt.col_header_caption.as_deref(),
         },
     )?;
     let val_name = |vi: usize| vals.get(vi).map(|(_, value)| value.name.clone()).unwrap_or_default();
@@ -795,5 +829,5 @@ pub(super) fn compute_from(wb: &Workbook, pt: &PivotTable, src: &Source, mut pro
             g.set(r, l + j, shown, ck.1, 0, data_fmt.get(*vi).cloned().flatten());
         }
     }
-    Ok(Output { width: g.width as u32, grid: g.rows, row_kinds: g.kinds, body_offset, chart_rows, chart_cols, label_col, data })
+    Ok(Output { width: g.width as u32, grid: g.rows, row_kinds: g.kinds, body_offset, chart_rows, chart_cols, label_col, data, headers: g.headers })
 }

@@ -290,6 +290,18 @@ fn clear(s: &mut Session, p: &Json, what: &str) -> Result<Json> {
         }
     }
     edit(s, |cx| {
+        // Clearing a whole PivotTable report (its page fields too) deletes the PivotTable, as
+        // Excel does; clearing part of one is refused by the commit (`check_pivots`).
+        if matches!(what, "contents" | "all") {
+            while let Some(pi) = cx
+                .wb
+                .sheet(sheet)
+                .and_then(|sh| sh.pivots.iter().position(|pt| pt.last_range.is_some_and(|r| ranges.iter().any(|w| w.contains_range(&r)))))
+            {
+                crate::cmd::pivot::remove_pivot(cx, sheet, pi)?;
+                cx.recalc_all = true;
+            }
+        }
         for &whole in &ranges {
             // Cells are only stored inside the used range. Notes and links are kept apart from
             // them, so they are cleared over the whole range: one from a file can sit on a cell

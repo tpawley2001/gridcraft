@@ -840,6 +840,12 @@ fn table_xml(pt: &PivotTable, idx: usize, cache_id: u32, c: &Cache, formats: &st
     if !pt.grand_totals_rows {
         s.push_str(" colGrandTotals=\"0\"");
     }
+    // Typed "Row Labels" / "Column Labels" captions (ECMA-376 Part 1 §18.10.1.73).
+    for (attr, caption) in [("rowHeaderCaption", &pt.row_header_caption), ("colHeaderCaption", &pt.col_header_caption)] {
+        if let Some(c) = caption {
+            s.push_str(&format!(" {attr}=\"{}\"", esc_attr(c)));
+        }
+    }
     s.push_str(" multipleFieldFilters=\"0\">");
 
     // Location: the body (report filters sit above it).

@@ -32,7 +32,7 @@ pub use gpd::getpivotdata_formula;
 pub use items::{distinct_labels, func_caption, item_label};
 #[cfg(test)]
 use output::data_cols_exceed_sheet;
-pub use output::{CellKind, OutCell, Output, RowKind};
+pub use output::{CellKind, HeaderRole, OutCell, Output, RowKind};
 use output::{cell_style, look};
 
 /// Largest source block read (cells).

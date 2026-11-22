@@ -1,3 +1,4 @@
+use super::CellRef;
 use super::create::pivot_json;
 use super::params::{area_param, func_param, position_param, show_as_param};
 use super::{
@@ -209,6 +210,17 @@ fn remove_from_area(cmd: &str, pt: &mut PivotTable, field: &str, area: &str) -> 
 pub(super) fn update(s: &mut Session, p: &Json, f: impl FnOnce(&mut PivotTable, &pv::Source, &Workbook) -> Result<Json>) -> Result<Json> {
     let (si, pi) = find_pivot(s, p)?;
     let replace = bool_param(p, "replace").unwrap_or(false);
+    update_at(s, si, pi, replace, f)
+}
+
+/// [`update`] for the pivot at index `pi` of sheet `si`.
+fn update_at(
+    s: &mut Session,
+    si: usize,
+    pi: usize,
+    replace: bool,
+    f: impl FnOnce(&mut PivotTable, &pv::Source, &Workbook) -> Result<Json>,
+) -> Result<Json> {
     edit(s, |cx| {
         let pt = cx.wb.sheet(si).and_then(|sh| sh.pivots.get(pi)).cloned().ok_or_else(|| other("There's no such PivotTable."))?;
         let src = pv::read_source(&cx.wb, &pt.source, si).map_err(other)?;
@@ -546,4 +558,47 @@ pub(super) fn value_settings(s: &mut Session, p: &Json) -> Result<Json> {
         }
         Ok(json!({"name": name}))
     })
+}
+
+/// Typing into a report header: a value field's caption ("Sum of Sales") renames that value
+/// field, and the compact layout's "Row Labels" / "Column Labels" cell sets its caption (empty
+/// input brings the default back). `Ok(None)` when `at` is no such header. The typed text is kept
+/// as is: a trailing space is how a value field gets its source column's name.
+pub(crate) fn rename_header(s: &mut Session, sheet: usize, at: CellRef, input: &str) -> Result<Option<Json>> {
+    let role = {
+        let d = s.doc()?;
+        let Some(sh) = d.wb.sheet(sheet) else { return Ok(None) };
+        let Some((pi, pt, area)) = sh.pivots.iter().enumerate().find_map(|(i, pt)| pt.last_range.filter(|r| r.contains(at)).map(|r| (i, pt, r)))
+        else {
+            return Ok(None);
+        };
+        let Ok(out) = pv::compute(&d.wb, pt, sheet) else { return Ok(None) };
+        let (r, c) = (at.row - area.start.row, at.col - area.start.col);
+        match out.headers.into_iter().find(|(hr, hc, _)| *hr == r && *hc == c) {
+            Some((_, _, role)) => (pi, role),
+            None => return Ok(None),
+        }
+    };
+    let (pi, role) = role;
+    let text = input.to_string();
+    let out = update_at(s, sheet, pi, false, |pt, src, _| {
+        match role {
+            pv::HeaderRole::Value(name) => {
+                let i = pt.values.iter().position(|v| v.name == name).ok_or_else(|| other("There's no such value field."))?;
+                if text.is_empty() {
+                    return Err(other("The name isn't valid."));
+                }
+                if src.col(&text).is_some() || pt.values.iter().enumerate().any(|(j, x)| j != i && x.name.eq_ignore_ascii_case(&text)) {
+                    return Err(other("PivotTable field name already exists."));
+                }
+                if let Some(v) = pt.values.get_mut(i) {
+                    v.name = text.clone();
+                }
+            }
+            pv::HeaderRole::RowCaption => pt.row_header_caption = (!text.is_empty()).then(|| text.clone()),
+            pv::HeaderRole::ColCaption => pt.col_header_caption = (!text.is_empty()).then(|| text.clone()),
+        }
+        Ok(json!({}))
+    })?;
+    Ok(Some(out))
 }

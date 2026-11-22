@@ -33,6 +33,17 @@ pub enum RowKind {
     Placeholder,
 }
 
+/// What typing into a report header cell renames.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HeaderRole {
+    /// A value field's caption; the field's current name.
+    Value(String),
+    /// The compact layout's "Row Labels" caption.
+    RowCaption,
+    /// The compact layout's "Column Labels" caption.
+    ColCaption,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct OutCell {
     pub value: Value,
@@ -63,6 +74,8 @@ pub struct Output {
     pub label_col: Option<u32>,
     /// Every value cell with the items that locate it (for GETPIVOTDATA).
     pub data: Vec<PivotDataCell>,
+    /// Header cells that typing renames: (row, column) from the top-left, and what they name.
+    pub headers: Vec<(u32, u32, HeaderRole)>,
 }
 
 impl Output {
@@ -79,6 +92,7 @@ pub(super) struct Grid {
     pub(super) rows: Vec<Vec<OutCell>>,
     pub(super) kinds: Vec<RowKind>,
     pub(super) width: usize,
+    pub(super) headers: Vec<(u32, u32, HeaderRole)>,
 }
 
 impl Grid {
@@ -93,6 +107,12 @@ impl Grid {
     pub(super) fn set(&mut self, r: usize, c: usize, value: Value, kind: CellKind, indent: u8, fmt: Option<String>) {
         if let Some(cell) = self.rows.get_mut(r).and_then(|row| row.get_mut(c)) {
             *cell = OutCell { value, kind, indent, num_fmt: fmt };
+        }
+    }
+    /// Notes that the cell at (r, c) is a header typing renames.
+    pub(super) fn role(&mut self, r: usize, c: usize, role: HeaderRole) {
+        if let (Ok(r), Ok(c)) = (u32::try_from(r), u32::try_from(c)) {
+            self.headers.push((r, c, role));
         }
     }
 }
