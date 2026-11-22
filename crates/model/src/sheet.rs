@@ -298,6 +298,10 @@ pub struct Sheet {
     /// Last selection and scroll position, saved with the file.
     pub view_active: CellRef,
     pub view_top_left: CellRef,
+    /// The `<sheetView topLeftCell>` kept for a frozen sheet: the frozen top-left area's own scroll position
+    /// (ECMA-376 Part 1 §18.3.1.87), while `view_top_left` is the scrolling pane's first cell. `None` when unfrozen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_top_left_frozen: Option<CellRef>,
     /// Normal, Page Layout or Page Break Preview.
     #[serde(default)]
     pub view: SheetViewMode,
@@ -428,6 +432,7 @@ impl Sheet {
             print: PrintSettings::default(),
             view_active: CellRef::default(),
             view_top_left: CellRef::default(),
+            view_top_left_frozen: None,
             view: SheetViewMode::Normal,
             preserved: None,
         }

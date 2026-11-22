@@ -191,6 +191,7 @@ fn set_freeze(s: &mut Session, si: usize, f: Option<(u32, u32)>) -> Result<Json>
         sh.freeze = f;
         // Panes frozen or unfrozen in the app are a plain freeze.
         sh.freeze_was_split = false;
+        sh.view_top_left_frozen = None;
         // Frozen panes replace a window split.
         if f.is_some() {
             sh.split = None;

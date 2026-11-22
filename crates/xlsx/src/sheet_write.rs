@@ -1206,6 +1206,8 @@ fn write_sheet_views(s: &mut String, sheet: &Sheet, selected: bool) {
     }
     if sheet.view_top_left != CellRef::default() && sheet.freeze.is_none() {
         let _ = write!(s, " topLeftCell=\"{}\"", sheet.view_top_left.a1());
+    } else if let Some(c) = sheet.view_top_left_frozen.filter(|_| sheet.freeze.is_some()) {
+        let _ = write!(s, " topLeftCell=\"{}\"", c.a1());
     }
     s.push_str(" workbookViewId=\"0\">");
     let active = sheet.view_active.a1();

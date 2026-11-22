@@ -505,7 +505,8 @@ fn read_views(e: &El, sheet: &mut Sheet) {
     sheet.zoom_normal = view_zoom("zoomScaleNormal");
     sheet.zoom_page_break = view_zoom("zoomScaleSheetLayoutView");
     sheet.zoom_page_layout = view_zoom("zoomScalePageLayoutView");
-    if let Some(c) = v.attr("topLeftCell").and_then(CellRef::parse) {
+    let view_cell = v.attr("topLeftCell").and_then(CellRef::parse);
+    if let Some(c) = view_cell {
         sheet.view_top_left = c;
     }
     let mut active_pane = None;
@@ -516,6 +517,8 @@ fn read_views(e: &El, sheet: &mut Sheet) {
             if rows > 0 || cols > 0 {
                 sheet.freeze = Some((rows, cols));
                 sheet.freeze_was_split = p.attr("state") == Some("frozenSplit");
+                // The view's own top-left cell is then the frozen area's scroll position; kept for saving.
+                sheet.view_top_left_frozen = view_cell;
                 // With frozen panes the scroll position is the scrolling pane's first cell.
                 if let Some(c) = p.attr("topLeftCell").and_then(CellRef::parse) {
                     sheet.view_top_left = c;

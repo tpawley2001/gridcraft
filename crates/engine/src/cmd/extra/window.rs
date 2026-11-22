@@ -104,6 +104,7 @@ pub(super) fn custom_views(s: &mut Session, p: &Json) -> Result<Json> {
                 sh.freeze = freeze;
                 // Panes frozen or unfrozen in the app are a plain freeze.
                 sh.freeze_was_split = false;
+                sh.view_top_left_frozen = None;
                 if freeze.is_some() {
                     sh.split = None;
                 }
