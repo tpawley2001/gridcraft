@@ -60,6 +60,9 @@ pub struct Ctx<'a> {
     pub format_scheme: crate::drawing::shape_style::FormatScheme,
     /// Cell elements read so far, across every sheet (capped by `sheet_read::MAX_CELLS`).
     pub cells: u64,
+    /// Warnings raised so far, repeats included: a reader compares it before and after a part to
+    /// tell whether anything in that part was left out.
+    pub warned: usize,
 }
 
 impl<'a> Ctx<'a> {
@@ -90,6 +93,7 @@ impl<'a> Ctx<'a> {
             theme_colors: gridcraft_model::Theme::default().colors,
             format_scheme: Default::default(),
             cells: 0,
+            warned: 0,
         }
     }
 }
@@ -145,6 +149,7 @@ impl SheetNames {
 
 impl Ctx<'_> {
     pub fn warn(&mut self, m: impl Into<String>) {
+        self.warned = self.warned.saturating_add(1);
         self.report.warn(m);
     }
     /// Stores the phonetic data read from `xl/sharedStrings.xml`.

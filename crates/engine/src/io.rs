@@ -166,7 +166,70 @@ fn open_plain(name: &str, bytes: &[u8], password: Option<&str>, csv_as_text: boo
     crate::cmd::controls::load_action_names(&mut wb);
     warnings.extend(adopt_python(&mut wb));
     warnings.extend(enforce_python_limits(&mut wb));
+    warnings.extend(refresh_pivots_on_load(&mut wb));
     Ok((wb, warnings))
+}
+
+/// The most PivotTables [`refresh_pivots_on_load`] rebuilds in one open: each recomputes over its
+/// whole source, so a file of thousands would open slowly. The rest keep the cells the file stored.
+pub const MAX_PIVOT_REFRESHES_ON_OPEN: usize = 256;
+
+/// Rebuilds the PivotTables whose file asks for a refresh on open (`refreshOnLoad`, ECMA-376 Part 1
+/// §18.10.1.67) from their source, as Excel does, without overwriting other data. A PivotTable
+/// that can't be rebuilt keeps the cells the file stored, with a warning saying why; past
+/// [`MAX_PIVOT_REFRESHES_ON_OPEN`] the rest keep theirs, with one warning. Returns the warnings.
+pub fn refresh_pivots_on_load(wb: &mut Workbook) -> Vec<String> {
+    let flagged: Vec<(usize, usize)> = wb
+        .sheets
+        .iter()
+        .enumerate()
+        .flat_map(|(si, sh)| sh.pivots.iter().enumerate().filter(|(_, pt)| pt.refresh_on_load).map(move |(pi, _)| (si, pi)))
+        .collect();
+    let mut warnings = Vec::new();
+    for &(si, pi) in flagged.iter().take(MAX_PIVOT_REFRESHES_ON_OPEN) {
+        let name = wb.sheet(si).and_then(|sh| sh.pivots.get(pi)).map(|pt| pt.name.clone()).unwrap_or_default();
+        if let Err(e) = refresh_pivot_on_load(wb, si, pi) {
+            warnings.push(format!("PivotTable \"{name}\" couldn't be refreshed on open, so it shows the values saved in the file: {e}"));
+        }
+    }
+    let rest = flagged.len().saturating_sub(MAX_PIVOT_REFRESHES_ON_OPEN);
+    if rest > 0 {
+        warnings.push(format!(
+            "{rest} more PivotTables weren't refreshed on open (at most {MAX_PIVOT_REFRESHES_ON_OPEN} are), so they show the values saved in the file"
+        ));
+    }
+    warnings
+}
+
+/// Refreshes one PivotTable for [`refresh_pivots_on_load`]. The report range the file stored spans
+/// the report's width on its filter rows too, where only the filters are the report's: when those
+/// rows hold other content, a clone is refreshed first, and the refresh is refused if it would
+/// empty any of it.
+fn refresh_pivot_on_load(wb: &mut Workbook, sheet: usize, idx: usize) -> std::result::Result<(), String> {
+    let sh = wb.sheet(sheet).ok_or("There's no such sheet.")?;
+    let pt = sh.pivots.get(idx).ok_or("There's no such PivotTable.")?;
+    let beside: Vec<CellRef> = match pt.last_range {
+        Some(r) if r.start.row < pt.anchor.row => {
+            let filter_rows = RangeRef::new(r.start, CellRef::new(pt.anchor.row - 1, r.end.col));
+            sh.cells
+                .iter_range(filter_rows)
+                .filter(|(c, cell)| cell.has_content() && (c.col > r.start.col.saturating_add(1) || c.row + 1 == pt.anchor.row))
+                .map(|(c, _)| c)
+                .collect()
+        }
+        _ => vec![],
+    };
+    if beside.is_empty() {
+        return crate::pivot::refresh(wb, sheet, idx, false).map(|_| ());
+    }
+    let mut trial = wb.clone();
+    crate::pivot::refresh(&mut trial, sheet, idx, false)?;
+    let tsh = trial.sheet(sheet).ok_or("There's no such sheet.")?;
+    if let Some(c) = beside.iter().find(|c| tsh.cells.get(**c).is_none_or(|cell| !cell.has_content())) {
+        return Err(format!("the cell {} beside its report filters isn't part of the report", c.a1()));
+    }
+    *wb = trial;
+    Ok(())
 }
 
 /// The most result cells [`adopt_python`] rebuilds from a file's cached spills, over all its

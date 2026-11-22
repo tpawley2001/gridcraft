@@ -41,6 +41,10 @@ mod write;
 pub use read::{CachesIn, ExternalPivot, KeptSource, read_pivots};
 pub use write::{PivotWriter, drop_rebuildable_kept};
 
+/// The `refreshedBy` the writer gives its pivot caches. A cache that says so was refreshed by this
+/// app, which wrote the report cells beside it: they are current, so it isn't rebuilt on open.
+pub const REFRESHED_BY: &str = "GridCraft";
+
 pub const CT_PIVOT_TABLE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotTable+xml";
 pub const CT_PIVOT_CACHE_DEF: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml";
 pub const CT_PIVOT_CACHE_REC: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheRecords+xml";

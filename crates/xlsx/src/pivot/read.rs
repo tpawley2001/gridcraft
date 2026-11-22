@@ -36,6 +36,10 @@ struct CacheIn {
     fields: Vec<FieldIn>,
     /// Set when the PivotTables on this cache are kept as they are, not modelled.
     kept: Option<KeptSource>,
+    /// The cache asks for a refresh on open (`refreshOnLoad`) and wasn't refreshed by this app.
+    refresh_on_load: bool,
+    /// Something in the cache was left out when it was read (it warned).
+    lossy: bool,
 }
 
 /// Where the data of a PivotTable GridCraft keeps unchanged (doesn't model) comes from.
@@ -179,7 +183,7 @@ fn read_cache(cx: &mut Ctx<'_>, part: &str, sheet_name: &str, connections: &Hash
             return None;
         };
         let kept = if model { KeptSource::DataModel } else { KeptSource::Connection };
-        return Some(CacheIn { source: String::new(), fields: vec![], kept: Some(kept) });
+        return Some(CacheIn { kept: Some(kept), ..CacheIn::default() });
     }
     if ty != "worksheet" {
         cx.warn(format!("PivotTables with a data source of type \"{ty}\" are not supported; kept as plain cells"));
@@ -187,17 +191,19 @@ fn read_cache(cx: &mut Ctx<'_>, part: &str, sheet_name: &str, connections: &Hash
     }
     let ws = src.and_then(|s| s.child("worksheetSource"));
     // A source in another workbook: `r:id` names the cache's link to that workbook's path.
+    // One that names no relationship at all is read from this workbook's sheet of that name,
+    // which stands in for it (with a warning).
     if let Some(rid) = ws.and_then(|w| w.attr("id")) {
-        let linked = cx
-            .pkg
-            .rels(part)
-            .ok()
-            .is_some_and(|rels| rels.iter().any(|r| r.id == rid && r.external && crate::passthrough::is_workbook_path_rel(&r.kind)));
-        if !linked {
+        let rels = cx.pkg.rels(part).unwrap_or_default();
+        let linked = rels.iter().any(|r| r.id == rid && r.external && crate::passthrough::is_workbook_path_rel(&r.kind));
+        if linked {
+            return Some(CacheIn { kept: Some(KeptSource::OtherWorkbook), ..CacheIn::default() });
+        }
+        if rels.iter().any(|r| r.id == rid) {
             cx.warn("a PivotTable's source is in another workbook that its cache doesn't name; kept as plain cells");
             return None;
         }
-        return Some(CacheIn { source: String::new(), fields: vec![], kept: Some(KeptSource::OtherWorkbook) });
+        cx.warn("a PivotTable's source is in another workbook the file doesn't link to; it is read from this workbook's sheet of the same name");
     }
     let source = match ws {
         Some(w) if w.attr("name").is_some_and(|n| !n.trim().is_empty()) => w.attr("name").unwrap_or("").trim().to_string(),
@@ -249,7 +255,12 @@ fn read_cache(cx: &mut Ctx<'_>, part: &str, sheet_name: &str, connections: &Hash
         cx.warn("a PivotTable's cache has no fields; kept as plain cells");
         return None;
     }
-    Some(CacheIn { source, fields, kept: None })
+    // Calculated items (§18.10.1.9) live on the cache; they aren't modelled.
+    if x.child("calculatedItems").is_some() {
+        cx.warn("calculated items in PivotTables are not supported");
+    }
+    let refresh_on_load = x.flag("refreshOnLoad", false) && x.attr("refreshedBy") != Some(super::REFRESHED_BY);
+    Some(CacheIn { source, fields, kept: None, refresh_on_load, lossy: false })
 }
 
 /// A part's bytes for keeping: `None` when it is missing, unreadable or Strict Open XML (what is
@@ -333,7 +344,11 @@ pub fn read_pivots(cx: &mut Ctx<'_>, caches: &mut CachesIn, sheet_part: &str, sh
         let cache = match caches.parsed.get(&cache_part) {
             Some(c) => c.clone(),
             None => {
-                let c = read_cache(cx, &cache_part, sheet_name, &caches.connections);
+                let before = cx.warned;
+                let mut c = read_cache(cx, &cache_part, sheet_name, &caches.connections);
+                if let Some(c) = &mut c {
+                    c.lossy = cx.warned > before;
+                }
                 caches.parsed.insert(cache_part.clone(), c.clone());
                 c
             }
@@ -348,8 +363,18 @@ pub fn read_pivots(cx: &mut Ctx<'_>, caches: &mut CachesIn, sheet_part: &str, sh
             out.external.push(ExternalPivot { rel_id: rel.id.clone(), cache_part, source });
             continue;
         }
-        if let Some(pt) = read_table(cx, &x, &cache, caches.next_id) {
+        let before = cx.warned;
+        if let Some(mut pt) = read_table(cx, &x, &cache, caches.next_id) {
             caches.next_id = caches.next_id.saturating_add(1);
+            // A refresh on open rebuilds the report from the model: one read with something left
+            // out would come out different from what the file shows, so it keeps its saved cells.
+            if cache.refresh_on_load {
+                if cache.lossy || cx.warned > before {
+                    cx.warn(format!("PivotTable \"{}\" isn't refreshed on open, so it shows the values saved in the file", pt.name));
+                } else {
+                    pt.refresh_on_load = true;
+                }
+            }
             if let Some(table) = raw_part(cx, &rel.target, CT_PIVOT_TABLE)?
                 && let Some((def, records)) = raw_cache(cx, caches, &cache_part)?
             {
@@ -542,7 +567,22 @@ fn read_table(cx: &mut Ctx<'_>, x: &El, cache: &CacheIn, id: u32) -> Option<Pivo
         }
         let labels: &[String] = cache.fields.get(i).map(|f| f.labels()).unwrap_or(&[]);
         let selected = if let Some(k) = p.attr_u32("item") {
-            labels.get(k as usize).map(|l| vec![l.clone()])
+            // `item` counts the pivot field's items, whose `x` names the cache item (§18.10.1.45);
+            // a field that lists no items counts the cache's.
+            let shared = match pf(i).and_then(|e| e.child("items")) {
+                Some(items) => {
+                    items.kids("item").nth(k as usize).filter(|it| it.attr("t").is_none_or(|t| t == "data")).and_then(|it| it.attr_u32("x"))
+                }
+                None => Some(k),
+            };
+            let one = shared.and_then(|x| labels.get(x as usize)).map(|l| vec![l.clone()]);
+            if one.is_none() {
+                cx.warn(format!(
+                    "PivotTable \"{}\": the item its report filter \"{name}\" shows isn't one of the field's values; it shows all",
+                    pt.name
+                ));
+            }
+            one
         } else {
             pf(i).and_then(|e| {
                 let items = items_of(e);
@@ -633,9 +673,18 @@ fn read_table(cx: &mut Ctx<'_>, x: &El, cache: &CacheIn, id: u32) -> Option<Pivo
     }
 
     pt.anchor = loc.start;
-    let above = if pages.is_empty() { 0 } else { pages.len() as u32 + 1 };
+    let above = if pages.is_empty() { 0 } else { filter_rows(x, pages.len()).saturating_add(1) };
     pt.last_range = Some(RangeRef::new(CellRef::new(loc.start.row.saturating_sub(above), loc.start.col), loc.end));
     Some(pt)
+}
+
+/// How many rows the report filters take above the report (§18.10.1.73): one filter per row,
+/// wrapping to a new column after `pageWrap` of them, or with `pageOverThenDown` across a row,
+/// wrapping to a new row after `pageWrap`. `pageWrap` 0 doesn't wrap.
+fn filter_rows(x: &El, filters: usize) -> u32 {
+    let wrap = x.attr_u32("pageWrap").map(|w| w as usize).filter(|w| *w > 0);
+    let rows = if x.flag("pageOverThenDown", false) { wrap.map_or(1, |w| filters.div_ceil(w)) } else { wrap.map_or(filters, |w| filters.min(w)) };
+    u32::try_from(rows).unwrap_or(u32::MAX)
 }
 
 /// Most `format` elements read per PivotTable.
