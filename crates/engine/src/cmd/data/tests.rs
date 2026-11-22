@@ -22,7 +22,8 @@ fn text_as_numbers_sorts_numeric_text_only_when_requested() {
         json!({"range": "A1:A5", "header": false, "textAsNumbers": true, "keys": [{"column": "A", "order": "asc", "customList": ["10", "9"]}]}),
     )
     .unwrap();
-    assert_eq!(values(&s), ["10", "9", "a", "", "-2"]);
+    // Values not in the custom list follow it in normal sort order (#3949), blanks last.
+    assert_eq!(values(&s), ["10", "9", "-2", "a", ""]);
 }
 
 #[test]
