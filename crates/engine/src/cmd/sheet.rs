@@ -16,8 +16,9 @@ mod tabs;
 
 use tabs::{activate, delete_sheet, hide_sheet, insert_sheet, move_sheet, rename_sheet, step_sheet, tab_color, unhide_sheet};
 
-/// The refusal Insert/Delete Cells give when a shift would split merged cells (see the task spec).
-pub const UNMERGE_ERROR: &str = "unmerge-stub-not-implemented";
+/// The refusal Insert/Delete Cells give when a shift would split merged cells; run again with
+/// `unmerge: true` to unmerge them and shift.
+pub const UNMERGE_ERROR: &str = "This operation will cause some merged cells to unmerge.";
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -46,17 +47,33 @@ pub fn specs() -> Vec<CommandSpec> {
             Axis::Cols
         )),
         cmd!("sheet.moveColumns", "Move Columns", [], None, "{cols?: \"B:C\", before: zero-based column index}", has_doc, move_columns),
-        cmd!("home.insertCells", "Insert Cells…", ["Home", "Cells", "Insert"], None, "{range?, shift: right|down|row|column}", has_doc, insert_cells),
+        cmd!(
+            "home.insertCells",
+            "Insert Cells…",
+            ["Home", "Cells", "Insert"],
+            None,
+            "{range?, shift: right|down|row|column, unmerge?}",
+            has_doc,
+            insert_cells
+        ),
         cmd!(
             "home.insertCopiedCells",
             "Insert Copied Cells",
             ["Home", "Cells", "Insert"],
             None,
-            "{at?: \"B3\", shift?: down|right}: inserts the copied cells at `at` (the active cell) and pastes them there. Whole copied rows or columns insert whole rows or columns; other blocks shift the cells at `at` down (default) or right. A cut of whole rows or columns moves them (Insert Cut Cells)",
+            "{at?: \"B3\", shift?: down|right, unmerge?}: inserts the copied cells at `at` (the active cell) and pastes them there. Whole copied rows or columns insert whole rows or columns; other blocks shift the cells at `at` down (default) or right. A cut of whole rows or columns moves them (Insert Cut Cells). `unmerge: true` unmerges merged cells the shift would split, as Insert Cells does",
             has_clipboard,
             insert_copied_cells
         ),
-        cmd!("home.deleteCells", "Delete Cells…", ["Home", "Cells", "Delete"], None, "{range?, shift: left|up|row|column}", has_doc, delete_cells),
+        cmd!(
+            "home.deleteCells",
+            "Delete Cells…",
+            ["Home", "Cells", "Delete"],
+            None,
+            "{range?, shift: left|up|row|column, unmerge?}",
+            has_doc,
+            delete_cells
+        ),
         cmd!("home.insertSheet", "Insert Sheet", ["Home", "Cells", "Insert"], Some("Shift+F11"), "{name?, before?: index}", has_doc, insert_sheet),
         cmd!("home.deleteSheet", "Delete Sheet", ["Home", "Cells", "Delete"], None, "{sheet?}", has_doc, delete_sheet),
         cmd!("sheet.rename", "Rename Sheet", ["Home", "Cells", "Format"], None, "{sheet?, name}", has_doc, rename_sheet),
@@ -588,9 +605,11 @@ fn insert_cells(s: &mut Session, p: &Json) -> Result<Json> {
             return Err(EngineError::Other("To prevent possible loss of data, this app cannot shift nonblank cells off of the worksheet.".into()));
         }
     }
+    let split = split_merges(s, sheet, &e, p)?;
     let right = shift == "right";
     let out = edit(s, |cx| {
         let sh = cx.sheet_mut(sheet)?;
+        sh.merges.retain(|m| !split.contains(m));
         if right {
             sh.cells.shift_cols_in_rows(r.start.row, r.end.row, r.start.col, r.width() as i64);
         } else {
@@ -619,11 +638,13 @@ fn delete_cells(s: &mut Session, p: &Json) -> Result<Json> {
     if let Some(sh) = s.doc()?.wb.sheet(sheet) {
         check_table_shift(sh, &e)?;
     }
+    let split = split_merges(s, sheet, &e, p)?;
     let left = shift == "left";
     let out = edit(s, |cx| {
         let name = cx.wb.sheet(sheet).map(|s| s.name.clone()).unwrap_or_default();
         {
             let sh = cx.sheet_mut(sheet)?;
+            sh.merges.retain(|m| !split.contains(m));
             sh.take_cells(r);
             if left {
                 sh.cells.shift_cols_in_rows(r.start.row, r.end.row, r.end.col + 1, -(r.width() as i64));
@@ -639,6 +660,37 @@ fn delete_cells(s: &mut Session, p: &Json) -> Result<Json> {
     })?;
     cancel_copy_mode(s);
     Ok(out)
+}
+
+/// The merged areas an Insert/Delete Cells shift would split: those reaching into the cells that
+/// move (the edited range and everything past it in the shift direction) but sticking out of that
+/// band sideways. Merges within the band's width shift, grow or shrink with it instead. When there
+/// are any, the shift is refused with [`UNMERGE_ERROR`] unless `unmerge: true` asks to unmerge them.
+fn split_merges(s: &Session, sheet: usize, e: &Edit, p: &Json) -> Result<Vec<RangeRef>> {
+    let (axis, r) = match e {
+        Edit::InsertCells { axis, range } | Edit::DeleteCells { axis, range } => (*axis, *range),
+        _ => return Ok(vec![]),
+    };
+    let rows = matches!(axis, Axis::Rows);
+    let band = if rows {
+        RangeRef::new(r.start, CellRef::new(MAX_ROWS - 1, r.end.col))
+    } else {
+        RangeRef::new(r.start, CellRef::new(r.end.row, MAX_COLS - 1))
+    };
+    let Some(sh) = s.doc()?.wb.sheet(sheet) else { return Ok(vec![]) };
+    let split: Vec<RangeRef> = sh
+        .merges
+        .iter()
+        .filter(|m| m.intersects(&band))
+        .filter(|m| {
+            if rows { m.start.col < band.start.col || m.end.col > band.end.col } else { m.start.row < band.start.row || m.end.row > band.end.row }
+        })
+        .copied()
+        .collect();
+    if !split.is_empty() && !bool_param(p, "unmerge").unwrap_or(false) {
+        return Err(EngineError::Other(format!("{UNMERGE_ERROR} Run again with `unmerge: true` to unmerge them and continue.")));
+    }
+    Ok(split)
 }
 
 /// Insert Copied Cells / Insert Cut Cells: makes room at the destination, then pastes (or, for a
@@ -674,7 +726,8 @@ fn insert_copied_cells(s: &mut Session, p: &Json) -> Result<Json> {
     let before = (d.wb.clone(), d.selection.clone());
     // Inside an undo group the nested steps add no undo entries of their own.
     let nested_entries = !s.in_group(d.uid);
-    let result = insert_copied_steps(s, &clip, sheet, at, shift, cut);
+    let unmerge = bool_param(p, "unmerge").unwrap_or(false);
+    let result = insert_copied_steps(s, &clip, sheet, at, shift, cut, unmerge);
     let d = s.doc_mut()?;
     // The nested steps collapse into this command's single undo step.
     if nested_entries {
@@ -699,7 +752,15 @@ fn insert_copied_cells(s: &mut Session, p: &Json) -> Result<Json> {
     }
 }
 
-fn insert_copied_steps(s: &mut Session, clip: &crate::Clipboard, sheet: usize, at: CellRef, shift: &str, cut: bool) -> Result<(RangeRef, Json)> {
+fn insert_copied_steps(
+    s: &mut Session,
+    clip: &crate::Clipboard,
+    sheet: usize,
+    at: CellRef,
+    shift: &str,
+    cut: bool,
+    unmerge: bool,
+) -> Result<(RangeRef, Json)> {
     let sel = clip.selected;
     let rows = sel.is_full_rows();
     let cols = sel.is_full_cols();
@@ -723,7 +784,7 @@ fn insert_copied_steps(s: &mut Session, clip: &crate::Clipboard, sheet: usize, a
             .offset(clip.range.height() as i64 - 1, clip.range.width() as i64 - 1)
             .ok_or_else(|| EngineError::Other("The copied cells don't fit on the sheet at this position.".into()))?;
         let block = RangeRef::new(at, end);
-        s.execute("home.insertCells", json!({"range": block.a1(), "shift": shift, "sheet": sheet}))?;
+        s.execute("home.insertCells", json!({"range": block.a1(), "shift": shift, "sheet": sheet, "unmerge": unmerge}))?;
         (block, at)
     };
     // Inserting ended copy mode; bring the clipboard back for the paste. A cut reads the live
