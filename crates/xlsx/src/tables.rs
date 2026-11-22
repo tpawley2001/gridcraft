@@ -1,8 +1,9 @@
 //! Fixed lookup tables: built-in number formats, the legacy indexed colour palette, paper sizes,
 //! functions that need the `_xlfn.` prefix in files, and unit conversions.
 
-/// Built-in number format codes (en-US) by id. Ids not listed (23–36 are East Asian
-/// locale formats) read as General.
+/// Built-in number format codes (en-US) by id. The locale-specific ids 27–36 and 50–81
+/// (ECMA-376 Part 1 §18.8.30) read as the en-US built-in Excel shows them as (`locale_builtin`);
+/// other ids not listed read as General.
 const BUILTIN_FORMATS: [(u32, &str); 36] = [
     (0, "General"),
     (1, "0"),
@@ -44,6 +45,24 @@ const BUILTIN_FORMATS: [(u32, &str); 36] = [
 
 pub fn builtin_format(id: u32) -> Option<&'static str> {
     BUILTIN_FORMATS.iter().find(|(i, _)| *i == id).map(|(_, c)| *c)
+}
+
+/// The en-US built-in id Excel shows a locale-specific built-in id (27–36, 50–81) as when the file
+/// has no `<numFmt>` for it: their dates show as the short date (14), their times as `h:mm:ss` (21).
+/// Never used for writing, so a format read through one of these ids is saved as the id it shows as.
+pub fn locale_builtin(id: u32) -> Option<u32> {
+    Some(match id {
+        27..=31 | 36 | 50..=58 | 71 | 72 => 14,
+        32..=35 | 77 => 21,
+        59..=68 => id - 58,
+        69 => 12,
+        70 => 13,
+        73..=75 => id - 58,
+        76 => 20,
+        78 => 22,
+        79..=81 => id - 34,
+        _ => return None,
+    })
 }
 
 /// Id to write for a format code when it is a locale-independent built-in. The currency formats
