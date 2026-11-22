@@ -144,6 +144,7 @@ mod table_dxfs;
 mod table_header_space_tests;
 mod table_hidden_totals_tests;
 mod table_ids;
+mod tablefilter;
 mod theme_fmt_scheme_tests;
 mod thick_row_flags_tests;
 mod third_party_workbook_parts;

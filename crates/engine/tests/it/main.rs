@@ -101,6 +101,7 @@ mod spill_operator_single_value_excel;
 mod stat_one_cell_ref;
 mod stored_list_shape;
 mod structural_edit_rewrite;
+mod subtotal_filter_roundtrip;
 mod tab_unlocked_cells;
 mod table_resize_overlap;
 mod table_style_looks;
