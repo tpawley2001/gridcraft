@@ -104,6 +104,7 @@ mod structural_edit_rewrite;
 mod tab_unlocked_cells;
 mod table_resize_overlap;
 mod table_style_looks;
+mod table_total_row_below;
 mod table_total_row_last_row;
 mod text_elapsed_tokens_excel;
 mod text_excel_edges;
