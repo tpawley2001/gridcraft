@@ -164,9 +164,15 @@ pub(super) fn amordegrc(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
         return Err(CellError::Num);
     }
     let life = 1.0 / rate;
-    let coef = if life < 3.0 {
-        1.0
-    } else if life < 5.0 {
+    // Excel answers #NUM! for a life under 3 years other than 1 or 2, a life strictly between 4 and 5
+    // years, and a first period that ends on the purchase date.
+    if (life > 0.0 && life < 1.0) || (life > 1.0 && life < 2.0) || (life > 2.0 && life < 3.0) || (life > 4.0 && life < 5.0) {
+        return Err(CellError::Num);
+    }
+    if first == purchased {
+        return Err(CellError::Num);
+    }
+    let coef = if life < 5.0 {
         1.5
     } else if life <= 6.0 {
         2.0
