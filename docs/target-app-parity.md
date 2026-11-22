@@ -334,6 +334,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | G0502: data validation: a list rule sourced from a formula (`=INDIRECT(B1)`, `=OFFSET($K$1,0,0,3,1)`, `=$L$1#`) lists and accepts the formula's values instead of its text; only a quoted source is a literal list. Clearing the top-left cell of a multi-area rule splits it into one rule per area so relative sources keep their cells (port of upstream #2844; no score change) |
 | 2026-11-22 | minor | G0494: conditional-formatting colour scales: in-between values truncate each channel toward the earlier stop's colour, as Excel paints them, instead of rounding (no score change) |
 | 2026-11-22 | minor | G0489: PivotTables: value, subtotal and grand-total cells refuse edits ("Cannot change this part of a PivotTable report."); typing into a value header renames the field and into Row/Column Labels sets the caption (`rowHeaderCaption`/`colHeaderCaption` round-trip); clearing the whole report deletes it (no score change) |
 | 2026-11-21 | minor | G0485: open: the `.xlsx` row re-fit counts wrapped text in hidden columns at their stored width, like Excel; AutoFit and `.xls` unchanged (no score change) |
