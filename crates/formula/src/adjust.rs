@@ -16,6 +16,11 @@ pub fn shift_relative(e: Expr, dr: i64, dc: i64) -> Expr {
     })
 }
 
+/// Paste Special › Transpose: turns every relative reference with the formula's cell (stub; see the task spec).
+pub fn transpose_relative(_e: Expr, _src: gridcraft_core::CellRef, _dest: gridcraft_core::CellRef) -> Expr {
+    unimplemented!("transpose_relative")
+}
+
 /// Defined names: relative parts move by `(dr, dc)`, wrapping around the sheet's edges. Files
 /// store a name's relative references as seen from A1 (a name for "the cell to the left" defined
 /// in B1 is `Sheet1!XFD1`), and a use in another cell moves them by that cell's offset from A1.
