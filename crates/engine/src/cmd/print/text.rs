@@ -237,6 +237,12 @@ impl CellWrap {
         }
     }
 
+    /// Printed points the text may use in a column `col_pt` printed points wide, `k` points a pixel.
+    pub(super) fn usable_pt(&self, col_pt: f32, k: f32) -> f32 {
+        let col_px = if k > 0.0 { col_pt / k } else { 0.0 };
+        self.usable_px(col_px) * k
+    }
+
     /// Unscaled pixels the text may use in a column `col_px` wide (at 100 %, before indent).
     pub(super) fn usable_px(&self, col_px: f32) -> f32 {
         match self.table {
@@ -762,8 +768,7 @@ pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) 
     let lines: Vec<TextLine> = match (wrap, rotated) {
         (true, false) => {
             let m = CellWrap::new(st, b.scale);
-            let col_px = if b.k > 0.0 { w / b.k } else { 0.0 };
-            let wrap_avail = (m.usable_px(col_px) * b.k - indent).max(0.0);
+            let wrap_avail = (m.usable_pt(w, b.k) - indent).max(0.0);
             if measured(&text) {
                 wrap_lines(&text, font, size, wrap_avail.max(size), direction)
             } else {
