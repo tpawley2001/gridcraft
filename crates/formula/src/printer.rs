@@ -218,8 +218,10 @@ fn write_struct_ref(s: &StructRef, at_shorthand: bool) -> String {
 fn number(n: f64) -> String {
     // Formula text keeps big constants in E notation (`=1E+20`), unlike a number turned into a text value.
     let text = number_to_short_text(n);
-    // 15 significant digits can round past f64::MAX, which no longer parses.
-    if text.parse::<f64>().is_ok_and(f64::is_finite) {
+    // 15 significant digits can round up to 1E+308 or past f64::MAX, which a formula literal can't be,
+    // or down below the smallest normal number, which a literal reads as 0: those print every digit.
+    let reads_back = |t: f64| t.is_finite() && t.abs() < 1E+308 && (n == 0.0 || t.abs() >= f64::MIN_POSITIVE);
+    if text.parse::<f64>().is_ok_and(reads_back) {
         return text;
     }
     let exact = format!("{:E}", n);

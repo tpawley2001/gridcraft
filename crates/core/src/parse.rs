@@ -39,6 +39,68 @@ pub fn parse_input(s: &str, sys: DateSystem) -> Parsed {
     Parsed { value: Value::text(s), format: None }
 }
 
+/// Number text as Excel stores a number the user types: only the first 15 significant digits are kept,
+/// the rest are cut (not rounded). Whole-number digits past the 15th become `0`, fraction digits past
+/// it are dropped; leading zeros don't count, and the exponent after `e`/`E` is kept as typed. Other
+/// characters (sign, `$`, `,`, `%`) pass through, so the result reads the way the input did.
+pub fn keep_15_digits(num: &str) -> String {
+    let mut out = String::with_capacity(num.len());
+    let mut significant = 0usize;
+    // Byte offset of the `.` in `out`, and whether a fraction digit was kept / dropped after it.
+    let mut point: Option<usize> = None;
+    let (mut kept_frac, mut dropped_frac) = (false, false);
+    let mut in_exponent = false;
+    let finish_fraction = |out: &mut String, point: Option<usize>, kept: bool, dropped: bool| {
+        // `1234567890123456.7` keeps no fraction digit: drop the point too, so the text stays a plain number.
+        if let Some(at) = point
+            && dropped
+            && !kept
+            && out.get(at..at + 1) == Some(".")
+            && at + 1 == out.len()
+        {
+            out.truncate(at);
+        }
+    };
+    for c in num.chars() {
+        if in_exponent {
+            out.push(c);
+            continue;
+        }
+        match c {
+            'e' | 'E' => {
+                finish_fraction(&mut out, point, kept_frac, dropped_frac);
+                in_exponent = true;
+                out.push(c);
+            }
+            '.' => {
+                point = Some(out.len());
+                out.push(c);
+            }
+            '0'..='9' => {
+                if significant > 0 || c != '0' {
+                    significant += 1;
+                }
+                if significant <= 15 {
+                    out.push(c);
+                    kept_frac |= point.is_some();
+                } else if point.is_none() {
+                    out.push('0');
+                } else {
+                    dropped_frac = true;
+                }
+            }
+            _ => {
+                finish_fraction(&mut out, point, kept_frac, dropped_frac);
+                out.push(c);
+            }
+        }
+    }
+    if !in_exponent {
+        finish_fraction(&mut out, point, kept_frac, dropped_frac);
+    }
+    out
+}
+
 /// Numeric text as arithmetic coerces it ("1,000", "50%", "$3", "1/2/2020", "10:00").
 pub fn parse_number_text(s: &str) -> Option<f64> {
     parse_number_text_in(s, DateSystem::D1900)
@@ -401,6 +463,16 @@ mod tests {
 
     fn p(s: &str) -> Parsed {
         parse_input(s, DateSystem::D1900)
+    }
+
+    /// Typed numbers keep 15 significant digits; a fraction left with no digits loses its point too.
+    #[test]
+    fn keep_15_digits_cuts_without_rounding() {
+        assert_eq!(keep_15_digits("1234567890123456.7"), "1234567890123450");
+        assert_eq!(keep_15_digits("$1234567890123456.79"), "$1234567890123450");
+        assert_eq!(keep_15_digits("1234567890123456.7%"), "1234567890123450%");
+        assert_eq!(keep_15_digits("0.0000999999999999999999E-5"), "0.0000999999999999999E-5");
+        assert_eq!(keep_15_digits("12.5"), "12.5");
     }
 
     /// #2163: digits too many for a finite number don't make one (∞/∞ was NaN).
