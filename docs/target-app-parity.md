@@ -12,7 +12,6 @@ generated ribbon checklist is [`parity-checklist.md`](parity-checklist.md).
 
 | Number | Value | Kind |
 |---|---|---|
-| 2026-11-22 | minor | G0494: conditional-formatting colour scales: in-between values truncate each channel toward the earlier stop's colour, as Excel paints them, instead of rounding (no score change) |
 | Feature breadth (weighted by use) | **~75%** | estimated from the area table below; anchored on two measurements |
 | Ribbon and menu catalog | **281 / 296 (94.9%)** | measured: `cargo xtask parity` (`crates/engine/src/catalog.rs` ∩ registered command ids) |
 | Worksheet functions, by name | **514 / 523 (98.3%)** | measured: registered functions vs Microsoft's published function list (method below) |
@@ -335,6 +334,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | G0494: conditional-formatting colour scales: in-between values truncate each channel toward the earlier stop's colour, as Excel paints them, instead of rounding (no score change) |
 | 2026-11-21 | minor | G0485: open: the `.xlsx` row re-fit counts wrapped text in hidden columns at their stored width, like Excel; AutoFit and `.xls` unchanged (no score change) |
 | 2026-11-21 | minor | G0484: open: an `.xlsx` row without customHeight holding wrapped text with a value re-fits on open to the lines it prints to (Calibri 11: 15 pt a line), not its stored `ht`; `.xls` unchanged (no score change) |
 | 2026-11-16 | minor | G0475: PivotTables: Generate GetPivotData (a click on a value cell while typing a formula inserts GETPIVOTDATA) no longer missing. |
