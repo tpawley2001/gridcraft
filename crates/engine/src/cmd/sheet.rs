@@ -968,6 +968,30 @@ pub(crate) fn check_table_shift(sh: &Sheet, e: &Edit) -> Result<()> {
     Ok(())
 }
 
+/// `sheet.group`: groups the listed visible sheets with the active one. Fewer than two sheets
+/// leave no group.
+fn group_sheets(s: &mut Session, p: &Json) -> Result<Json> {
+    let listed = p.get("sheets").and_then(Json::as_array).ok_or_else(|| bad("sheet.group", "missing `sheets`"))?;
+    let d = s.doc_mut()?;
+    let mut g: Vec<usize> = listed
+        .iter()
+        .filter_map(Json::as_u64)
+        .filter_map(|v| usize::try_from(v).ok())
+        .filter(|i| d.wb.sheet(*i).is_some_and(|sh| sh.visibility == Visibility::Visible))
+        .collect();
+    g.push(d.wb.active_sheet());
+    g.sort_unstable();
+    g.dedup();
+    d.grouped = if g.len() > 1 { g } else { vec![] };
+    Ok(json!({"grouped": d.grouped}))
+}
+
+/// `sheet.ungroup`: ends the sheet group.
+fn ungroup_sheets(s: &mut Session, _p: &Json) -> Result<Json> {
+    s.doc_mut()?.grouped.clear();
+    Ok(json!({"grouped": []}))
+}
+
 #[cfg(test)]
 mod table_column_dxf_tests {
     use gridcraft_core::RangeRef;
@@ -1038,28 +1062,4 @@ mod table_column_dxf_tests {
         super::shift_table_columns(&mut t, 2, 1, false);
         assert!(t.columns.iter().all(|c| c.data_dxf.is_none()));
     }
-}
-
-/// `sheet.group`: groups the listed visible sheets with the active one. Fewer than two sheets
-/// leave no group.
-fn group_sheets(s: &mut Session, p: &Json) -> Result<Json> {
-    let listed = p.get("sheets").and_then(Json::as_array).ok_or_else(|| bad("sheet.group", "missing `sheets`"))?;
-    let d = s.doc_mut()?;
-    let mut g: Vec<usize> = listed
-        .iter()
-        .filter_map(Json::as_u64)
-        .filter_map(|v| usize::try_from(v).ok())
-        .filter(|i| d.wb.sheet(*i).is_some_and(|sh| sh.visibility == Visibility::Visible))
-        .collect();
-    g.push(d.wb.active_sheet());
-    g.sort_unstable();
-    g.dedup();
-    d.grouped = if g.len() > 1 { g } else { vec![] };
-    Ok(json!({"grouped": d.grouped}))
-}
-
-/// `sheet.ungroup`: ends the sheet group.
-fn ungroup_sheets(s: &mut Session, _p: &Json) -> Result<Json> {
-    s.doc_mut()?.grouped.clear();
-    Ok(json!({"grouped": []}))
 }
