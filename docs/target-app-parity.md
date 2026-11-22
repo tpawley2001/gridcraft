@@ -334,6 +334,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | G0505: sort: `textAsNumbers` (data.sort for all keys or per key, and the A-to-Z / Z-to-A commands) orders numeric-looking text by its value among the numbers, like the Sort Warning option; cells keep their text and custom-list keys still match text (no score change) |
 | 2026-11-22 | minor | G0494: conditional-formatting colour scales: in-between values truncate each channel toward the earlier stop's colour, as Excel paints them, instead of rounding (no score change) |
 | 2026-11-22 | minor | G0489: PivotTables: value, subtotal and grand-total cells refuse edits ("Cannot change this part of a PivotTable report."); typing into a value header renames the field and into Row/Column Labels sets the caption (`rowHeaderCaption`/`colHeaderCaption` round-trip); clearing the whole report deletes it (no score change) |
 | 2026-11-21 | minor | G0485: open: the `.xlsx` row re-fit counts wrapped text in hidden columns at their stored width, like Excel; AutoFit and `.xls` unchanged (no score change) |
