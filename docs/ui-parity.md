@@ -14,6 +14,7 @@ Sources: `crates/ui-egui/src` (ribbon, grid, editor, formula bar, dialogs, panes
 
 | Element | Excel | GridCraft | Status |
 |---|---|---|---|
+| 2026-11-23 | minor | Each workbook window keeps its own formula-bar height and expansion: with two windows open the grid no longer shakes, and expanding or resizing the bar in one window leaves the others alone (from storytold/gridcraft#3615 by i0ntempest) |
 | 2026-11-23 | minor | A lone `+` or `-` typed into a cell starts a formula: a click on a cell or an arrow key then inserts its reference (`+C3`) and the edit stays in the cell, as Excel (from storytold/gridcraft#3557 by msaulc) |
 | 2026-11-23 | minor | Data Validation list dropdowns from a range, name, table column or `OFFSET`/`INDIRECT` source show each cell with its number format (`Jan-26` for `mmm-yy`, not the serial `46023`); checking accepts the shown label, the raw value and an equal value (from storytold/gridcraft#3147 by Cherif) |
 | 2026-11-22 | minor | Data › Outline › Ungroup is a split button whose menu holds Clear Outline (`data.clearOutline`, keytip Alt A U C): it removes the sheet's or the range's outline and shows the hidden detail (from storytold/gridcraft#3235 by hectorviov) |
