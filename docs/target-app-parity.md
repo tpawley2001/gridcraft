@@ -12,7 +12,6 @@ generated ribbon checklist is [`parity-checklist.md`](parity-checklist.md).
 
 | Number | Value | Kind |
 |---|---|---|
-| 2026-11-22 | minor | AutoFilter value lists match cells case-insensitively for accented and other non-ASCII text ("árbol" ticked keeps "ÁRBOL"; accents still matter), and the dropdown ticks both, agreeing with the custom `=` filter, as Excel (from storytold/gridcraft#3341 by AnhNgoo; no score change) |
 | Feature breadth (weighted by use) | **~75%** | estimated from the area table below; anchored on two measurements |
 | Ribbon and menu catalog | **281 / 296 (94.9%)** | measured: `cargo xtask parity` (`crates/engine/src/catalog.rs` ∩ registered command ids) |
 | Worksheet functions, by name | **514 / 523 (98.3%)** | measured: registered functions vs Microsoft's published function list (method below) |
@@ -335,6 +334,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | AutoFilter value lists match cells case-insensitively for accented and other non-ASCII text ("árbol" ticked keeps "ÁRBOL"; accents still matter), and the dropdown ticks both, agreeing with the custom `=` filter, as Excel (from storytold/gridcraft#3341 by AnhNgoo; no score change) |
 | 2026-11-22 | minor | Remove Duplicates and Sort: a legacy (Ctrl+Shift+Enter) array in one row of the range moves with its row and stays an array; one that spans rows or reaches past the range is refused with "You can't change part of an array.", as Excel (from storytold/gridcraft#1953 by Harrison-Booth; no score change) |
 | 2026-11-22 | minor | G0502: data validation: a list rule sourced from a formula (`=INDIRECT(B1)`, `=OFFSET($K$1,0,0,3,1)`, `=$L$1#`) lists and accepts the formula's values instead of its text; only a quoted source is a literal list. Clearing the top-left cell of a multi-area rule splits it into one rule per area so relative sources keep their cells (port of upstream #2844; no score change) |
 | 2026-11-22 | minor | G0497: formulas: a single whole row (`1:1`) is read up to the used range like `A:A` and `1:2` (from storytold/gridcraft#1572); COUNTBLANK, COUNTIF and COUNTIFS count every empty cell of a whole column or row, past the used range too (`COUNTBLANK(A:A)` on an empty sheet is 1,048,576) (no score change) |
