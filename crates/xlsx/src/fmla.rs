@@ -110,7 +110,7 @@ fn expr_to_file(e: Expr) -> String {
         },
         // Files have no `#` operator: Excel writes `A1#` as `_xlfn.ANCHORARRAY(A1)`, and a spill
         // reference that became `#REF!` (its cell was deleted) as plain `#REF!`.
-        Expr::Unary(gridcraft_formula::UnOp::Spill, r) if matches!(*r, Expr::Error(_)) => *r,
+        Expr::Unary(gridcraft_formula::UnOp::Spill, r) if matches!(*r, Expr::Error(_) | Expr::SheetRefError(_)) => *r,
         Expr::Unary(gridcraft_formula::UnOp::Spill, r) => Expr::Call("_xlfn.ANCHORARRAY".into(), vec![*r]),
         // Nor an `@` operator: Excel writes `@x` as `_xlfn.SINGLE(x)`. The reader puts back the
         // parentheses of `@(A1:A3*2)`, `@(-A1:A3)` and the like, so only those are dropped;
@@ -242,6 +242,7 @@ fn unwrap_dummy_functions(e: Expr, known: &dyn Fn(&str) -> bool) -> Option<Expr>
             | Expr::Text(_)
             | Expr::Bool(_)
             | Expr::Error(_)
+            | Expr::SheetRefError(_)
             | Expr::Paren(_)
             | Expr::Array(_)
             | Expr::Struct(_)),

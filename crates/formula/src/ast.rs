@@ -221,6 +221,10 @@ pub enum Expr {
     /// A reference Excel found deleted in a linked workbook, kept with its link
     /// (`[1]Data!#REF!`, `[1]Jan:Dec!#REF!`): `#REF!`, written back with the sheet it was in.
     LinkedRefError(SheetSel),
+    /// `Sheet1!#REF!`: a reference whose cells were deleted, which keeps the sheet it pointed into. Excel writes and
+    /// shows it that way, and renames the sheet here with the others; it evaluates to `#REF!`. A bare `#REF!` is
+    /// [`Expr::Error`].
+    SheetRefError(SheetSel),
     Paren(Box<Expr>),
 }
 
@@ -340,6 +344,7 @@ impl Clone for Expr {
             Expr::Missing => Expr::Missing,
             Expr::Paren(e) => Expr::Paren(e.clone()),
             Expr::LinkedRefError(s) => Expr::LinkedRefError(s.clone()),
+            Expr::SheetRefError(s) => Expr::SheetRefError(s.clone()),
         };
         while let Some((op, b)) = spine.pop() {
             acc = Expr::Binary(op, Box::new(acc), b.clone());
@@ -379,6 +384,7 @@ impl PartialEq for Expr {
                 (Expr::Missing, Expr::Missing) => break true,
                 (Expr::Paren(a), Expr::Paren(b)) => break a == b,
                 (Expr::LinkedRefError(a), Expr::LinkedRefError(b)) => break a == b,
+                (Expr::SheetRefError(a), Expr::SheetRefError(b)) => break a == b,
                 _ => break false,
             }
         };

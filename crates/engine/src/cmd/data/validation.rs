@@ -229,7 +229,7 @@ fn only_bare_words(e: &gridcraft_formula::Expr) -> bool {
     use gridcraft_formula::Expr;
     let mut words = true;
     e.walk(&mut |n| {
-        if matches!(n, Expr::Ref(_) | Expr::Struct(_) | Expr::Call(..) | Expr::Invoke(..) | Expr::LinkedRefError(_)) {
+        if matches!(n, Expr::Ref(_) | Expr::Struct(_) | Expr::Call(..) | Expr::Invoke(..) | Expr::LinkedRefError(_) | Expr::SheetRefError(_)) {
             words = false;
         }
     });

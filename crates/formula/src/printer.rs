@@ -274,7 +274,7 @@ fn write_expr(s: &mut String, e: &Expr, r1c1: Option<CellRef>) {
             Some(at) => s.push_str(&reference_r1c1(r, at)),
             None => push_range_a1(s, r, ":"),
         },
-        Expr::LinkedRefError(sheet) => {
+        Expr::LinkedRefError(sheet) | Expr::SheetRefError(sheet) => {
             s.push_str(&sheet_prefix(sheet));
             s.push_str("#REF!");
         }
@@ -310,7 +310,7 @@ fn write_expr(s: &mut String, e: &Expr, r1c1: Option<CellRef>) {
             UnOp::Spill => {
                 write_expr(s, x, r1c1);
                 // A reference that became #REF! (its sheet or cell was deleted) stays `#REF!`.
-                if !matches!(**x, Expr::Error(_)) {
+                if !matches!(**x, Expr::Error(_) | Expr::SheetRefError(_)) {
                     s.push('#');
                 }
             }
@@ -325,7 +325,7 @@ fn write_expr(s: &mut String, e: &Expr, r1c1: Option<CellRef>) {
                     write_expr(s, b, r1c1);
                 }
                 // A reference that became #REF! stays `#REF!`.
-                Expr::Error(_) => write_expr(s, x, r1c1),
+                Expr::Error(_) | Expr::SheetRefError(_) => write_expr(s, x, r1c1),
                 // No operator form (e.g. a range shrunk to one cell): the equivalent call.
                 other => {
                     s.push_str("TRIMRANGE(");

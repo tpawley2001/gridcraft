@@ -457,7 +457,7 @@ pub(crate) fn reads_differently(old: &gridcraft_formula::Expr, new: &gridcraft_f
         let mut out = Vec::new();
         e.walk(&mut |x| match x {
             Expr::Ref(r) => out.push(Some((r.range().height(), r.range().width()))),
-            Expr::Error(gridcraft_core::CellError::Ref) | Expr::LinkedRefError(_) => out.push(None),
+            Expr::Error(gridcraft_core::CellError::Ref) | Expr::LinkedRefError(_) | Expr::SheetRefError(_) => out.push(None),
             _ => {}
         });
         out

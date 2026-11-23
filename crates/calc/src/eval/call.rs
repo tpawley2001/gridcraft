@@ -399,7 +399,7 @@ impl<'h> Evaluator<'h> {
     /// `[1]Data!#REF!`) is that error. `None`: the argument is taken.
     fn refused_reference(&mut self, name: &str, i: usize, ev: &Ev, a: &Expr) -> Option<Ev> {
         let linked = matches!(ev, Ev::R(areas) if areas.iter().any(|x| linked_parts(x.sheet).is_some()));
-        if !(takes_reference(name, i) && (linked || matches!(a, Expr::Error(_) | Expr::LinkedRefError(_)))) {
+        if !(takes_reference(name, i) && (linked || matches!(a, Expr::Error(_) | Expr::LinkedRefError(_) | Expr::SheetRefError(_)))) {
             return None;
         }
         Some(err(match self.deref(ev.clone()) {

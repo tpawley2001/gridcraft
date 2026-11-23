@@ -373,10 +373,11 @@ impl Parser {
                 match self.next() {
                     Tok::Word(w) => self.reference_from_word(sheet, &w),
                     // A reference Excel found deleted in a linked workbook keeps the link
-                    // (`[1]Data!#REF!`), so it prints back as written.
+                    // (`[1]Data!#REF!`), so it prints back as written; one in this workbook keeps its
+                    // sheet (`Sheet1!#REF!`).
                     Tok::Error(CellError::Ref) => Ok(match &sheet {
                         SheetSel::Named(s) | SheetSel::Span(s, _) if book_prefix(s).is_some_and(|(n, _)| n > 0) => Expr::LinkedRefError(sheet),
-                        _ => Expr::Error(CellError::Ref),
+                        _ => Expr::SheetRefError(sheet),
                     }),
                     t => Err(self.err(format!("expected a reference after the sheet name, found {}", describe(&t)))),
                 }

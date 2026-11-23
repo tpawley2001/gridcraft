@@ -36,7 +36,7 @@ fn value(e: Expr, depth: usize) -> Expr {
         return e;
     }
     match e {
-        Expr::Number(_) | Expr::Text(_) | Expr::Bool(_) | Expr::Error(_) | Expr::Missing => e,
+        Expr::Number(_) | Expr::Text(_) | Expr::Bool(_) | Expr::Error(_) | Expr::SheetRefError(_) | Expr::Missing => e,
         Expr::Ref(ref r) if matches!(r.kind, RefKind::Cell(_)) && !matches!(r.sheet, SheetSel::Span(_, _)) => e,
         Expr::Unary(UnOp::At, _) => e,
         Expr::Unary(op @ (UnOp::Neg | UnOp::Plus | UnOp::Percent), x) => Expr::Unary(op, Box::new(value(*x, depth + 1))),
