@@ -14,6 +14,7 @@ Sources: `crates/ui-egui/src` (ribbon, grid, editor, formula bar, dialogs, panes
 
 | Element | Excel | GridCraft | Status |
 |---|---|---|---|
+| 2026-11-23 | minor | A lone `+` or `-` typed into a cell starts a formula: a click on a cell or an arrow key then inserts its reference (`+C3`) and the edit stays in the cell, as Excel (from storytold/gridcraft#3557 by msaulc) |
 | 2026-11-22 | minor | Data › Outline › Ungroup is a split button whose menu holds Clear Outline (`data.clearOutline`, keytip Alt A U C): it removes the sheet's or the range's outline and shows the hidden detail (from storytold/gridcraft#3235 by hectorviov) |
 | 2026-11-22 | minor | Ctrl+Shift+V / Cmd+Shift+V pastes values into the destination's formatting, as Excel for Microsoft 365; the host's paired Paste event no longer pastes in full on top |
 | 2026-11-22 | minor | Sheet groups: Shift/Ctrl+click tabs and Select All Sheets group sheets; edits on the active sheet repeat on every grouped sheet (#991) |
