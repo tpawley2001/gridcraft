@@ -563,7 +563,8 @@ impl<'h> Evaluator<'h> {
             Expr::Text(t) => Ev::V(Value::Text(t.clone())),
             Expr::Bool(b) => Ev::V(Value::Bool(*b)),
             Expr::Error(x) => err(*x),
-            Expr::LinkedRefError(_) => err(CellError::Ref),
+            // `[1]Data!#REF!` and `Sheet1!#REF!` keep the sheet they pointed into, and are the `#REF!` they print as.
+            Expr::LinkedRefError(_) | Expr::SheetRefError(_) => err(CellError::Ref),
             Expr::Missing => Ev::V(Value::Empty),
             Expr::Paren(x) => self.eval(x),
             Expr::Array(rows) => {

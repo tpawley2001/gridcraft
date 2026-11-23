@@ -90,7 +90,7 @@ pub(super) fn linked_definition_readable(b: &ExternalBook, def: &ExternalName, e
     let mut readable = true;
     expr.walk(&mut |e| {
         readable &= match e {
-            Expr::Error(CellError::Ref) | Expr::Struct(_) | Expr::LinkedRefError(_) => false,
+            Expr::Error(CellError::Ref) | Expr::Struct(_) | Expr::LinkedRefError(_) | Expr::SheetRefError(_) => false,
             Expr::Ref(r) => match &r.sheet {
                 SheetSel::Named(s) => b.sheet_index(s).is_some(),
                 SheetSel::Current => scope.is_some(),
@@ -221,7 +221,16 @@ impl Precedents<'_> {
                 }
                 (
                     _,
-                    Some(Expr::Number(_) | Expr::Text(_) | Expr::Bool(_) | Expr::Error(_) | Expr::LinkedRefError(_) | Expr::Array(_) | Expr::Missing),
+                    Some(
+                        Expr::Number(_)
+                        | Expr::Text(_)
+                        | Expr::Bool(_)
+                        | Expr::Error(_)
+                        | Expr::LinkedRefError(_)
+                        | Expr::SheetRefError(_)
+                        | Expr::Array(_)
+                        | Expr::Missing,
+                    ),
                 ) => {}
                 _ => self.dynamic = true,
             },

@@ -143,7 +143,9 @@ fn deleted_references_into_linked_workbooks_keep_the_link() {
     for src in ["[1]Data!#REF!+1", "SUM('[1]My Data'!#REF!)", "SUM([1]Jan:Dec!#REF!)"] {
         assert_eq!(print(&parse(src).unwrap()), src);
     }
-    assert_eq!(print(&parse("Data!#REF!+1").unwrap()), "#REF!+1");
+    // One in this workbook keeps its sheet too (`Sheet1!#REF!`); a bare `#REF!` stays bare.
+    assert_eq!(print(&parse("Data!#REF!+1").unwrap()), "Data!#REF!+1");
+    assert_eq!(print(&parse("#REF!+1").unwrap()), "#REF!+1");
 }
 
 #[test]

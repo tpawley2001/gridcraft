@@ -470,6 +470,20 @@ fn pop_n(stack: &mut Stack, n: usize, kids: &mut usize) -> Result<Vec<Expr>, Uns
     Ok(popped.into_iter().map(|(e, _)| e).collect())
 }
 
+/// Reads the sheet header of a PtgRefErr3d / PtgAreaErr3d: `Sheet1!#REF!` when it names a sheet of this
+/// workbook that is still there, else a bare `#REF!`.
+fn ref_err3d(t: &mut Bytes<'_>, biff5: bool, links: &Links) -> Result<Expr, Unsupported> {
+    if biff5 {
+        t.take(BIFF5_3D_HEADER)?;
+        return Ok(Expr::Error(CellError::Ref));
+    }
+    let ixti = t.u16()?;
+    Ok(match links.sheet_sel(ixti, false) {
+        Ok(Some(sheet)) => Expr::SheetRefError(sheet),
+        _ => Expr::Error(CellError::Ref),
+    })
+}
+
 /// Pushes the result of a token one level above the operands it consumed.
 fn push(stack: &mut Stack, kids: usize, e: Expr) -> Result<(), Unsupported> {
     let depth = kids.saturating_add(1);
@@ -922,13 +936,18 @@ fn decode_in(
                     },
                 )?;
             }
+            // PtgRefErr3d / PtgAreaErr3d ([MS-XLS] 2.5.198.84, 2.5.198.30): a deleted cell or range on a
+            // sheet. One still in this workbook is kept (`Sheet1!#REF!`); one in another workbook, on a sheet
+            // that is gone too, or in a BIFF5 file stays a bare `#REF!`.
             0x3C => {
-                t.take(if biff5.is_some() { BIFF5_3D_HEADER } else { 2 } + grid.loc_len())?;
-                push(&mut stack, kids, Expr::Error(CellError::Ref))?;
+                let e = ref_err3d(&mut t, biff5.is_some(), links)?;
+                t.take(grid.loc_len())?;
+                push(&mut stack, kids, e)?;
             }
             0x3D => {
-                t.take(if biff5.is_some() { BIFF5_3D_HEADER } else { 2 } + grid.loc_len() * 2)?;
-                push(&mut stack, kids, Expr::Error(CellError::Ref))?;
+                let e = ref_err3d(&mut t, biff5.is_some(), links)?;
+                t.take(grid.loc_len() * 2)?;
+                push(&mut stack, kids, e)?;
             }
             0x01 => return Err(Unsupported("nested shared or array formula reference")),
             0x02 => return Err(Unsupported("what-if data tables")),
@@ -1200,9 +1219,12 @@ mod tests {
         assert_eq!(one(&far).unwrap(), "'My Data'!$XFD$1048576");
         // PtgName: a u32 one-based index into the defined names = 5 bytes.
         assert_eq!(xlsb_linked(&[0x43, 1, 0, 0, 0, 0x1E, 2, 0, 0x05], Mode::Cell).unwrap(), "Rate*2");
-        // PtgRefErr3d (2 + 6 bytes) and PtgAreaErr3d (2 + 12 bytes) become #REF!.
+        // PtgRefErr3d (2 + 6 bytes) and PtgAreaErr3d (2 + 12 bytes) become #REF!, keeping the sheets of this
+        // workbook they name; a deleted sheet leaves a bare #REF!.
         let err = [&[0x3Cu8][..], &[0; 8], &[0x3D], &[0; 14], &[0x10]].concat();
-        assert_eq!(xlsb_linked(&err, Mode::Cell).unwrap(), "#REF!,#REF!");
+        assert_eq!(xlsb_linked(&err, Mode::Cell).unwrap(), "'Sheet1:My Data'!#REF!,'Sheet1:My Data'!#REF!");
+        let err_gone = [&[0x3Cu8][..], &3u16.to_le_bytes(), &[0; 6]].concat();
+        assert_eq!(xlsb_linked(&err_gone, Mode::Cell).unwrap(), "#REF!");
         // Name formulas: a relative 3-D reference is an offset; a deleted sheet is #REF!.
         let rel = [&[0x3Au8][..], &0u16.to_le_bytes(), &loc(2, 0xC001)].concat();
         assert_eq!(xlsb_linked(&rel, Mode::Name).unwrap(), "'Sheet1:My Data'!B3");

@@ -327,19 +327,13 @@ fn adjust_ref(r: Reference, edit: &Edit) -> Option<Reference> {
 pub fn rename_sheet(e: Expr, old: &str, new: &str) -> Expr {
     e.map(&mut |x| match x {
         Expr::Ref(mut r) => {
-            match &mut r.sheet {
-                SheetSel::Named(n) if n.eq_ignore_ascii_case(old) => *n = new.to_string(),
-                SheetSel::Span(a, b) if !linked_span(a) => {
-                    if a.eq_ignore_ascii_case(old) {
-                        *a = new.to_string();
-                    }
-                    if b.eq_ignore_ascii_case(old) {
-                        *b = new.to_string();
-                    }
-                }
-                _ => {}
-            }
+            rename_in(&mut r.sheet, old, new);
             Expr::Ref(r)
+        }
+        // `Sheet1!#REF!` names its sheet like any reference, so it is renamed with them.
+        Expr::SheetRefError(mut sheet) => {
+            rename_in(&mut sheet, old, new);
+            Expr::SheetRefError(sheet)
         }
         // Sheet-qualified defined name `Old!MyName` is stored as one string, with the bare sheet name as the parser
         // stores it (the printer adds the quotes).
@@ -351,31 +345,72 @@ pub fn rename_sheet(e: Expr, old: &str, new: &str) -> Expr {
     })
 }
 
+fn rename_in(sheet: &mut SheetSel, old: &str, new: &str) {
+    match sheet {
+        SheetSel::Named(n) if n.eq_ignore_ascii_case(old) => *n = new.to_string(),
+        SheetSel::Span(a, b) if !linked_span(a) => {
+            if a.eq_ignore_ascii_case(old) {
+                *a = new.to_string();
+            }
+            if b.eq_ignore_ascii_case(old) {
+                *b = new.to_string();
+            }
+        }
+        _ => {}
+    }
+}
+
 /// References to a deleted sheet become `#REF!`. `order` lists the sheet names (before the deletion) in tab order:
 /// a 3-D span that loses an end sheet shrinks to the neighbouring surviving sheet, as in Excel.
 pub fn delete_sheet(e: Expr, name: &str, order: &[String]) -> Expr {
-    let pos = |n: &str| order.iter().position(|o| o.eq_ignore_ascii_case(n));
     e.map(&mut |x| match x {
         Expr::Ref(r) if r.sheet_name().is_some_and(|n| n.eq_ignore_ascii_case(name)) => Expr::Error(CellError::Ref),
-        Expr::Ref(mut r) => {
-            if let SheetSel::Span(a, b) = &r.sheet
-                && !linked_span(a)
-                && (a.eq_ignore_ascii_case(name) || b.eq_ignore_ascii_case(name))
-            {
-                let (Some(ia), Some(ib)) = (pos(a), pos(b)) else { return Expr::Ref(r) };
-                if ia == ib {
-                    return Expr::Error(CellError::Ref);
-                }
-                // The deleted end moves one sheet towards the other end; the span keeps its direction.
-                let inward = |from: usize, to: usize| order.get(if from < to { from + 1 } else { from.saturating_sub(1) });
-                let (na, nb) = if a.eq_ignore_ascii_case(name) { (inward(ia, ib), order.get(ib)) } else { (order.get(ia), inward(ib, ia)) };
-                let (Some(na), Some(nb)) = (na, nb) else { return Expr::Error(CellError::Ref) };
-                r.sheet = if na.eq_ignore_ascii_case(nb) { SheetSel::Named(na.clone()) } else { SheetSel::Span(na.clone(), nb.clone()) };
+        Expr::Ref(mut r) => match span_after_delete(&r.sheet, name, order) {
+            SpanAfterDelete::Kept => Expr::Ref(r),
+            SpanAfterDelete::Gone => Expr::Error(CellError::Ref),
+            SpanAfterDelete::Now(sheet) => {
+                r.sheet = sheet;
+                Expr::Ref(r)
             }
-            Expr::Ref(r)
-        }
+        },
+        // The sheet a `Sheet1!#REF!` names going away leaves a bare `#REF!`, as for a reference.
+        Expr::SheetRefError(SheetSel::Named(n)) if n.eq_ignore_ascii_case(name) => Expr::Error(CellError::Ref),
+        Expr::SheetRefError(sheet) => match span_after_delete(&sheet, name, order) {
+            SpanAfterDelete::Kept => Expr::SheetRefError(sheet),
+            SpanAfterDelete::Gone => Expr::Error(CellError::Ref),
+            SpanAfterDelete::Now(sheet) => Expr::SheetRefError(sheet),
+        },
         other => other,
     })
+}
+
+/// What deleting sheet `name` does to the 3-D span of `sheet`.
+enum SpanAfterDelete {
+    /// Not a span of this workbook, or neither end is the deleted sheet.
+    Kept,
+    /// The span covered only the deleted sheet.
+    Gone,
+    /// The span lost an end sheet and now covers these.
+    Now(SheetSel),
+}
+
+/// `order` lists the sheet names (before the deletion) in tab order: a span that loses an end sheet shrinks to the
+/// neighbouring surviving sheet, as in Excel.
+fn span_after_delete(sheet: &SheetSel, name: &str, order: &[String]) -> SpanAfterDelete {
+    let pos = |n: &str| order.iter().position(|o| o.eq_ignore_ascii_case(n));
+    let SheetSel::Span(a, b) = sheet else { return SpanAfterDelete::Kept };
+    if linked_span(a) || !(a.eq_ignore_ascii_case(name) || b.eq_ignore_ascii_case(name)) {
+        return SpanAfterDelete::Kept;
+    }
+    let (Some(ia), Some(ib)) = (pos(a), pos(b)) else { return SpanAfterDelete::Kept };
+    if ia == ib {
+        return SpanAfterDelete::Gone;
+    }
+    // The deleted end moves one sheet towards the other end; the span keeps its direction.
+    let inward = |from: usize, to: usize| order.get(if from < to { from + 1 } else { from.saturating_sub(1) });
+    let (na, nb) = if a.eq_ignore_ascii_case(name) { (inward(ia, ib), order.get(ib)) } else { (order.get(ia), inward(ib, ia)) };
+    let (Some(na), Some(nb)) = (na, nb) else { return SpanAfterDelete::Gone };
+    SpanAfterDelete::Now(if na.eq_ignore_ascii_case(nb) { SheetSel::Named(na.clone()) } else { SheetSel::Span(na.clone(), nb.clone()) })
 }
 
 /// Whether a 3-D span whose first sheet is `first` is into a linked workbook (`[1]Jan:Dec`).

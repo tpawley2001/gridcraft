@@ -418,5 +418,6 @@ mod codex_day_table_metadata;
 mod codex_day_text_body;
 mod frozen_view_top_left_tests;
 mod locale_builtin_numfmt_tests;
+mod sheet_ref_error_roundtrip;
 mod split_panes_kept_tests;
 mod vba_signature_kept_tests;
