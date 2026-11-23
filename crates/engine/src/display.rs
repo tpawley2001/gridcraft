@@ -204,8 +204,8 @@ fn with_fill_space(f: Formatted) -> String {
 }
 
 /// Tab-separated text of a range, as the system clipboard gets it.
-pub fn range_text(wb: &Workbook, sheet: usize, r: RangeRef) -> String {
-    let Some(sh) = wb.sheet(sheet) else { return String::new() };
+pub fn range_text(wb: &Workbook, sheet: usize, r: RangeRef) -> crate::Result<String> {
+    let Some(sh) = wb.sheet(sheet) else { return Ok(String::new()) };
     let mut out = String::new();
     let r = clipboard_range(r);
     for row in r.start.row..=r.end.row {
@@ -231,7 +231,7 @@ pub fn range_text(wb: &Workbook, sheet: usize, r: RangeRef) -> String {
         }
         out.push('\n');
     }
-    out
+    Ok(out)
 }
 
 /// The existing plain-text clipboard limit, shared with its HTML representation.
