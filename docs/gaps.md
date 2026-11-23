@@ -312,6 +312,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-23 | minor | G0559: `.xlsx` drawing parts keep each picture, shape and chart frame in its stacking order with its `cNvPr id` and name on save; only a missing, zero or duplicate id gets the next free one. Bring Forward / Send Backward edit the saved order (from storytold/gridcraft#982). |
 | 2026-11-23 | minor | G0543: §4: chart point formats (`c:dPt`: solid fill, line, marker, explosion), Invert if Negative with its inverted fill, and each chart group's vary colors are read, written and drawn (from storytold/gridcraft#1952). |
 | 2026-11-23 | minor | Hyperlinks to documents on this computer (PDF, pictures, text and office files; absolute, `file:` or relative to the workbook's folder) open after the Open Hyperlink prompt, as Excel; programs, other file types and network paths stay refused (from storytold/gridcraft#3093). |
 | 2026-11-23 | minor | G0544: grid cell text sits on Excel's baseline: the line is laid out by the font's OS/2 win ascent and descent (Calibri 11 in a 20 px row: Bottom 3.9 px, Middle 5.0 px from baseline to bottom), not ~3 px high (from storytold/gridcraft#3303 and #1370). |

@@ -12,9 +12,9 @@ use std::sync::Arc;
 
 use gridcraft_core::{CellRef, MAX_COLS, MAX_ROWS};
 use gridcraft_model::{
-    Anchor, AnchorEnd, AnchorMode, CameraTool, Color, DiagramFrame, DrawingHyperlink, GeometryPath, Image, KeptDmlColor, LineDash, PathCommand,
-    PathShade, PictureBorder, PictureLocks, Shape, ShapeFormat, ShapeGeometry, ShapeKind, ShapeTextAlign, ShapeTextAnchor, ShapeTextAutofit,
-    ShapeTextHorzOverflow, ShapeTextVert, ShapeTextVertOverflow, ShapeTextWrap, Sheet, Theme, Workbook,
+    Anchor, AnchorEnd, AnchorMode, CameraTool, Color, DiagramFrame, DrawingHyperlink, DrawingIdentity, GeometryPath, Image, KeptDmlColor, LineDash,
+    ObjKind, ObjRef, PathCommand, PathShade, PictureBorder, PictureLocks, Shape, ShapeFormat, ShapeGeometry, ShapeKind, ShapeTextAlign,
+    ShapeTextAnchor, ShapeTextAutofit, ShapeTextHorzOverflow, ShapeTextVert, ShapeTextVertOverflow, ShapeTextWrap, Sheet, Theme, Workbook,
 };
 
 use crate::IoError;
@@ -341,6 +341,17 @@ fn read_hyperlink(props: Option<&El>, rels: &[crate::package::Rel]) -> Option<Dr
     Some(DrawingHyperlink { target: rel.target.clone(), tooltip: link.attr("tooltip").map(str::to_string) })
 }
 
+/// An object's file identity: its `cNvPr id` (0 when missing or not a number), its stacking
+/// position and, with `named`, its `cNvPr name`.
+fn identity(kind: ObjKind, id: u32, cnvpr: Option<&El>, z: u32, named: bool) -> DrawingIdentity {
+    DrawingIdentity {
+        obj: ObjRef::new(kind, id),
+        cnvpr_id: cnvpr.and_then(|p| p.attr("id")).and_then(|v| v.trim().parse().ok()).unwrap_or(0),
+        z,
+        name: if named { cnvpr.and_then(|p| p.attr("name")).map(str::to_string) } else { None },
+    }
+}
+
 pub fn read_drawing(cx: &mut Ctx<'_>, part: &str, sheet: &mut Sheet) -> Result<(), IoError> {
     let Some(x) = cx.optional_xml(part)? else { return Ok(()) };
     let rels = cx.pkg.rels(part)?;
@@ -362,6 +373,8 @@ pub fn read_drawing(cx: &mut Ctx<'_>, part: &str, sheet: &mut Sheet) -> Result<(
     let mut lookup = blip_ext::Lookup::default();
     for (n, a) in x.children.iter().enumerate() {
         let Some(anchor) = read_anchor(a, sheet) else { continue };
+        // The anchor's place in the part: later anchors draw on top (ECMA-376 Part 1 §20.5.2).
+        let z = u32::try_from(n).unwrap_or(u32::MAX);
         let n = n + 1;
         // "Print object" off (ECMA-376 Part 1 §20.5.2.3, `fPrintsWithSheet`, default true).
         let no_print = a.child("clientData").is_some_and(|c| !c.flag("fPrintsWithSheet", true));
@@ -425,6 +438,7 @@ pub fn read_drawing(cx: &mut Ctx<'_>, part: &str, sheet: &mut Sheet) -> Result<(
                         .unwrap_or_default();
                     let blip_ext = blip_ext::read(cx, part, &mut lookup, exts)?;
                     let id = cx.next_object_id();
+                    sheet.drawing_identity.push(identity(ObjKind::Image, id, obj.path(&["nvPicPr", "cNvPr"]), z, false));
                     sheet.images.push(Image {
                         camera: obj.path(&["nvPicPr", "cNvPicPr", "extLst"]).and_then(|list| {
                             let camera = list
@@ -488,6 +502,7 @@ pub fn read_drawing(cx: &mut Ctx<'_>, part: &str, sheet: &mut Sheet) -> Result<(
                                     let cnvpr = obj.path(&["nvGraphicFramePr", "cNvPr"]);
                                     ch.alt = cnvpr.and_then(|p| p.attr("descr")).unwrap_or("").to_string();
                                     ch.alt_title = cnvpr.and_then(|p| p.attr("title")).unwrap_or("").to_string();
+                                    sheet.drawing_identity.push(identity(ObjKind::Chart, ch.id, cnvpr, z, true));
                                     sheet.charts.push(ch);
                                 }
                                 None => cx.warn(format!("chart {target} has no supported plot and was skipped")),
@@ -540,6 +555,8 @@ pub fn read_drawing(cx: &mut Ctx<'_>, part: &str, sheet: &mut Sheet) -> Result<(
                             s.alt = descr.to_string();
                         }
                         let id = cx.next_object_id();
+                        let cnvpr = obj.path(&["nvSpPr", "cNvPr"]).or_else(|| obj.path(&["nvCxnSpPr", "cNvPr"]));
+                        sheet.drawing_identity.push(identity(ObjKind::Shape, id, cnvpr, z, false));
                         sheet.shapes.push(Shape { id, ..s });
                     }
                 }
@@ -1455,9 +1472,55 @@ fn cnvpr_flags(o: &Obj<'_>) -> (&'static str, String) {
     (hidden, text)
 }
 
+/// A chart frame's `cNvPr name`, escaped: the one it was read with, else "Chart N".
+fn chart_name(sheet: &Sheet, ch: &gridcraft_model::Chart, id: usize) -> String {
+    match sheet.drawing_identity_of(ObjRef::new(ObjKind::Chart, ch.id)).and_then(|d| d.name.as_deref()) {
+        Some(name) => esc_attr(name),
+        None => format!("Chart {}", id.saturating_sub(1)),
+    }
+}
+
+/// The object an [`Obj`] writes, as the sheet's [`DrawingIdentity`] entries name it.
+fn obj_ref(o: &Obj<'_>) -> ObjRef {
+    match o {
+        Obj::Image(i, ..) => ObjRef::new(ObjKind::Image, i.id),
+        Obj::Chart(c, _) => ObjRef::new(ObjKind::Chart, c.id),
+        Obj::Shape(s) => ObjRef::new(ObjKind::Shape, s.id),
+    }
+}
+
+/// The order to write `objs` in (indices, bottom to top, ECMA-376 Part 1 §20.5.2) with each one's
+/// stacking position as read and its `cNvPr id`. Objects read from the file keep their order and
+/// their id; one without an id, with 0, or with the id of an object (or kept anchor, `taken`)
+/// written before it gets the next free id, as do objects inserted here, which go on top.
+fn stacking(sheet: &Sheet, objs: &[Obj<'_>], taken: &HashSet<usize>) -> Vec<(usize, Option<u32>, usize)> {
+    let found: Vec<Option<&DrawingIdentity>> = objs.iter().map(|o| sheet.drawing_identity_of(obj_ref(o))).collect();
+    let mut order: Vec<usize> = (0..objs.len()).collect();
+    order.sort_by_key(|&i| found.get(i).copied().flatten().map_or((true, 0), |d| (false, d.z)));
+    let mut used = taken.clone();
+    let mut ids: Vec<Option<usize>> = Vec::with_capacity(order.len());
+    for &i in &order {
+        let read = found.get(i).copied().flatten().map_or(0, |d| d.cnvpr_id as usize);
+        ids.push((read > 0 && used.insert(read)).then_some(read));
+    }
+    let mut next = used.iter().copied().max().unwrap_or(1).max(1);
+    order
+        .iter()
+        .zip(ids)
+        .map(|(&i, id)| {
+            let id = id.unwrap_or_else(|| {
+                next = next.saturating_add(1);
+                next
+            });
+            (i, found.get(i).copied().flatten().map(|d| d.z), id)
+        })
+        .collect()
+}
+
 /// The drawing part for a sheet's objects (relationship ids already assigned), with the kept
 /// anchors GridCraft doesn't model (`(position, XML)`, relationship ids rewritten) back at their
-/// positions. Object ids skip the ids the kept anchors use; adds click hyperlink relationships.
+/// positions. Objects are written in their stacking order with the ids and names they were read
+/// with ([`stacking`]); adds click hyperlink relationships.
 pub fn write_drawing(
     wb: &Workbook,
     sheet: &Sheet,
@@ -1467,23 +1530,23 @@ pub fn write_drawing(
     rels: &mut crate::write::Rels,
 ) -> String {
     let taken = kept_ids(kept);
-    let mut next_id = 1usize;
     let mut written = 0usize;
     let mut kept = kept.iter().peekable();
     let mut s = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<xdr:wsDr xmlns:xdr=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">",
     );
-    for o in objs {
-        while let Some((_, x)) = kept.next_if(|(i, _)| *i <= written) {
+    for (index, z, id) in stacking(sheet, objs, &taken) {
+        let Some(o) = objs.get(index) else { continue };
+        // A kept anchor goes back below the first object read after it; without positions as
+        // read (objects inserted here), at its count.
+        while let Some((_, x)) = kept.next_if(|(i, _)| match z {
+            Some(z) => *i < z as usize,
+            None => *i <= written,
+        }) {
             s.push_str(x);
             written += 1;
         }
         written += 1;
-        next_id = next_id.saturating_add(1);
-        while taken.contains(&next_id) {
-            next_id = next_id.saturating_add(1);
-        }
-        let id = next_id;
         let (hidden, descr) = cnvpr_flags(o);
         let close_tag;
         match o {
@@ -1517,8 +1580,8 @@ pub fn write_drawing(
                 let (prefix, ns) = crate::chartex::requires(ch.kind);
                 let _ = write!(
                     s,
-                    "<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\"><mc:Choice xmlns:{prefix}=\"{ns}\" Requires=\"{prefix}\"><xdr:graphicFrame macro=\"\"><xdr:nvGraphicFramePr><xdr:cNvPr id=\"{id}\" name=\"Chart {}\"{descr}{hidden}/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>{}<a:graphic><a:graphicData uri=\"http://schemas.microsoft.com/office/drawing/2014/chartex\"><cx:chart xmlns:cx=\"http://schemas.microsoft.com/office/drawing/2014/chartex\" r:id=\"{rid}\"/></a:graphicData></a:graphic></xdr:graphicFrame></mc:Choice><mc:Fallback><xdr:sp macro=\"\" textlink=\"\"><xdr:nvSpPr><xdr:cNvPr id=\"0\" name=\"\"{hidden}/><xdr:cNvSpPr><a:spLocks noTextEdit=\"1\"/></xdr:cNvSpPr></xdr:nvSpPr><xdr:spPr>{}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr><xdr:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\"/><a:t>This chart type can't be shown by this application.</a:t></a:r></a:p></xdr:txBody></xdr:sp></mc:Fallback></mc:AlternateContent>",
-                    id - 1,
+                    "<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\"><mc:Choice xmlns:{prefix}=\"{ns}\" Requires=\"{prefix}\"><xdr:graphicFrame macro=\"\"><xdr:nvGraphicFramePr><xdr:cNvPr id=\"{id}\" name=\"{}\"{descr}{hidden}/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>{}<a:graphic><a:graphicData uri=\"http://schemas.microsoft.com/office/drawing/2014/chartex\"><cx:chart xmlns:cx=\"http://schemas.microsoft.com/office/drawing/2014/chartex\" r:id=\"{rid}\"/></a:graphicData></a:graphic></xdr:graphicFrame></mc:Choice><mc:Fallback><xdr:sp macro=\"\" textlink=\"\"><xdr:nvSpPr><xdr:cNvPr id=\"0\" name=\"\"{hidden}/><xdr:cNvSpPr><a:spLocks noTextEdit=\"1\"/></xdr:cNvSpPr></xdr:nvSpPr><xdr:spPr>{}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr><xdr:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\"/><a:t>This chart type can't be shown by this application.</a:t></a:r></a:p></xdr:txBody></xdr:sp></mc:Fallback></mc:AlternateContent>",
+                    chart_name(sheet, ch, id),
                     xfrm(&ch.anchor, "xdr:xfrm"),
                     xfrm(&ch.anchor, "a:xfrm")
                 );
@@ -1529,8 +1592,8 @@ pub fn write_drawing(
                 s.push_str(&open);
                 let _ = write!(
                     s,
-                    "<xdr:graphicFrame macro=\"\"><xdr:nvGraphicFramePr><xdr:cNvPr id=\"{id}\" name=\"Chart {}\"{descr}{hidden}/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>{}<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\"><c:chart r:id=\"{rid}\"/></a:graphicData></a:graphic></xdr:graphicFrame>",
-                    id - 1,
+                    "<xdr:graphicFrame macro=\"\"><xdr:nvGraphicFramePr><xdr:cNvPr id=\"{id}\" name=\"{}\"{descr}{hidden}/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>{}<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\"><c:chart r:id=\"{rid}\"/></a:graphicData></a:graphic></xdr:graphicFrame>",
+                    chart_name(sheet, ch, id),
                     xfrm(&ch.anchor, "xdr:xfrm")
                 );
             }
