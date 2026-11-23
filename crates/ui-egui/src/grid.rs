@@ -25,6 +25,7 @@ type DetailsCache = ((u64, u64, usize, usize), Option<std::collections::HashSet<
 mod active_row;
 pub use active_row::active_row_band;
 mod cell_paint;
+mod cell_runs;
 mod cursor;
 mod editor;
 mod geo;

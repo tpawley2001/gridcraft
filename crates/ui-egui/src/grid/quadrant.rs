@@ -365,40 +365,35 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
     let color = ncolor.unwrap_or(lk.text_color);
     let direction = crate::text_direction::cell_direction(st.align.reading_order, &text);
     let halign = match st.align.h {
-        HAlign::General => match v {
-            Value::Number(_) => HAlign::Right,
-            Value::Bool(_) | Value::Error(_) => HAlign::Center,
-            _ if numeric => HAlign::Right,
-            _ if direction == egui::epaint::text::TextDirection::RightToLeft && !sh.right_to_left => HAlign::Right,
-            _ => HAlign::Left,
-        },
+        HAlign::General => general_halign(&v, numeric, direction == egui::epaint::text::TextDirection::RightToLeft && !sh.right_to_left),
         h => painted_halign(h, geo.rtl),
     };
     let indent = st.align.indent as f32 * 9.0 * z;
     let pad = 2.5 * z;
     let rotated = st.align.rotation != 0 && st.align.rotation != 255;
+    // Rich text runs: the text draws one section per run, each in its own font and colour (a
+    // number format's colour doesn't override them). Runs that don't cover the shown text draw flat.
+    let runs = sh.cell_runs.get(&c).filter(|_| !sh.show_formulas);
+    let runs_job = |one_line: bool| runs.and_then(|r| super::cell_runs::job(&text, r, &st.font, lk.text_color, wb, z, one_line));
     // Rotated text wraps along its own direction (below), not across the column width.
     if !rotated && st.align.folds() {
         let wrap_w = (rect.width() - 2.0 * pad - indent).max(4.0);
-        let mut job = egui::text::LayoutJob::simple(text.clone(), font.clone(), color, wrap_w);
+        let rich = runs_job(false);
+        let has_runs = rich.is_some();
+        let mut job = rich.unwrap_or_else(|| egui::text::LayoutJob::simple(text.clone(), font.clone(), color, wrap_w));
+        job.wrap.max_width = wrap_w;
         job.direction = direction;
         job.halign_min_is_start = false;
-        job.halign = match painted_halign(halign, geo.rtl) {
-            HAlign::Center | HAlign::CenterAcross | HAlign::Distributed => egui::Align::Center,
-            HAlign::Right => egui::Align::RIGHT,
-            _ => egui::Align::LEFT,
-        };
+        job.halign = folded_align(painted_halign(halign, geo.rtl));
         let galley = p.layout_job(job);
-        let x = match halign {
-            HAlign::Center | HAlign::CenterAcross | HAlign::Distributed => rect.center().x - galley.rect.center().x,
-            HAlign::Right => rect.right() - pad - galley.rect.right(),
-            _ => text_left + pad + indent - galley.rect.left(),
-        };
+        let x = folded_x(halign, *rect, &galley, text_left + pad + indent, pad);
         let (text_top, text_bottom) = galley_baseline_bounds(&galley);
         let y = wrapped_cell_text_y(st.align.v, *rect, text_bottom - text_top, z) - text_top;
         let text_clip = wrapped_text_clip(p, *rect, &galley, y, st.align.v);
         let cp = p.with_clip_rect(text_clip);
-        paint_folded_decorations(&cp, &galley, pos2(x, y), color, &st.font);
+        if !has_runs {
+            paint_folded_decorations(&cp, &galley, pos2(x, y), color, &st.font);
+        }
         cp.galley(pos2(x, y), galley, color);
         return;
     }
@@ -419,7 +414,17 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         job.halign_min_is_start = false;
         p.layout_job(job)
     };
-    let mut galley = layout(first_line.clone());
+    // Shrink to fit and fill characters re-lay the text in one font: those cells draw flat.
+    let rich = if shrunk || fill_char.is_some() { None } else { runs_job(true) };
+    let mut runs_drawn = rich.is_some();
+    let mut galley = match rich {
+        Some(mut job) => {
+            job.direction = direction;
+            job.halign_min_is_start = false;
+            p.layout_job(job)
+        }
+        None => layout(first_line.clone()),
+    };
     let mut w = galley.size().x;
     // Numbers and dates never overflow: they show #### when too narrow.
     let hashed = !shrunk && (numeric || matches!(v, Value::Number(_))) && w > avail_w - 2.0 * pad && st.align.h != HAlign::Fill;
@@ -429,6 +434,7 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         let n = ((avail_w - 2.0 * pad) / hash_w).floor().max(1.0) as usize;
         galley = layout("#".repeat(n));
         w = galley.size().x;
+        runs_drawn = false;
     }
     // Repeat fill (`*` in number formats) / Fill alignment. A number already shown as #### keeps
     // it: rebuilding it from the text would overflow and clip its leading digits.
@@ -495,12 +501,7 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
             }
         }
     }
-    let x = match halign {
-        HAlign::CenterAcross => clip.center().x - w / 2.0,
-        HAlign::Center | HAlign::Distributed => rect.center().x - w / 2.0,
-        HAlign::Right => rect.right() - pad - w - indent,
-        _ => text_left + pad + indent,
-    };
+    let x = line_x(halign, (clip, *rect), w, text_left + pad + indent, pad + indent);
     let (text_top, text_bottom) = galley_baseline_bounds(&galley);
     let text_height = text_bottom - text_top;
     let y = cell_text_y(st.align.v, *rect, text_height, z) - text_top;
@@ -509,7 +510,10 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         let angle = -(st.align.rotation as f32).to_radians();
         // Upright (±90°) wrapped text wraps to the row height: lines then stack across the column.
         let galley = if st.align.folds() && st.align.rotation.abs() == 90 {
-            let mut job = egui::text::LayoutJob::simple(text.clone(), font.clone(), color, (rect.height() - 2.0 * pad).max(4.0));
+            let wrap_h = (rect.height() - 2.0 * pad).max(4.0);
+            let mut job =
+                runs_job(false).filter(|_| runs_drawn).unwrap_or_else(|| egui::text::LayoutJob::simple(text.clone(), font.clone(), color, wrap_h));
+            job.wrap.max_width = wrap_h;
             job.direction = direction;
             p.layout_job(job)
         } else {
@@ -522,10 +526,53 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
     } else {
         cp.galley(pos2(x, y), galley.clone(), color);
     }
-    paint_text_decorations(
-        &cp,
-        TextDecoration { x, y: y + text_top, width: w, height: text_height, color, underline: st.font.underline, strike: st.font.strike },
-    );
+    // A runs galley carries each run's own underline and strikethrough.
+    if !runs_drawn {
+        paint_text_decorations(
+            &cp,
+            TextDecoration { x, y: y + text_top, width: w, height: text_height, color, underline: st.font.underline, strike: st.font.strike },
+        );
+    }
+}
+
+/// Where General alignment puts a value: numbers right, logicals and errors centred, and text
+/// left, or right when it reads right to left on a left-to-right sheet (`rtl_text`).
+fn general_halign(v: &Value, numeric: bool, rtl_text: bool) -> HAlign {
+    match v {
+        Value::Number(_) => HAlign::Right,
+        Value::Bool(_) | Value::Error(_) => HAlign::Center,
+        _ if numeric || rtl_text => HAlign::Right,
+        _ => HAlign::Left,
+    }
+}
+
+/// Where one line of text `w` wide starts across its cell (`rect`, or `clip` for Center Across
+/// Selection): `left` for left-aligned text, `right_in` in from the right edge for right-aligned.
+fn line_x(h: HAlign, (clip, rect): (Rect, Rect), w: f32, left: f32, right_in: f32) -> f32 {
+    match h {
+        HAlign::CenterAcross => clip.center().x - w / 2.0,
+        HAlign::Center | HAlign::Distributed => rect.center().x - w / 2.0,
+        HAlign::Right => rect.right() - right_in - w,
+        _ => left,
+    }
+}
+
+/// How the lines of folded text line up with each other.
+fn folded_align(h: HAlign) -> egui::Align {
+    match h {
+        HAlign::Center | HAlign::CenterAcross | HAlign::Distributed => egui::Align::Center,
+        HAlign::Right => egui::Align::RIGHT,
+        _ => egui::Align::LEFT,
+    }
+}
+
+/// Where folded text's galley goes across the cell: `left` is where left-aligned text starts.
+fn folded_x(h: HAlign, rect: Rect, galley: &egui::Galley, left: f32, pad: f32) -> f32 {
+    match h {
+        HAlign::Center | HAlign::CenterAcross | HAlign::Distributed => rect.center().x - galley.rect.center().x,
+        HAlign::Right => rect.right() - pad - galley.rect.right(),
+        _ => left - galley.rect.left(),
+    }
 }
 
 /// Underline and strikethrough under each line of folded text at `origin`, as long as the line.

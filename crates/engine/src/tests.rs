@@ -8249,6 +8249,7 @@ mod picture_aspect_lock;
 mod python_cells;
 mod python_commands;
 mod python_files;
+mod rich_text_runs;
 
 #[test]
 fn text_to_columns_keeps_a_mid_field_quote() {
