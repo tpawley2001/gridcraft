@@ -418,3 +418,55 @@ fn span_after_delete(sheet: &SheetSel, name: &str, order: &[String]) -> SpanAfte
 fn linked_span(first: &str) -> bool {
     first.starts_with('[')
 }
+
+/// Copy Sheet: in the copy's formulas, a single-sheet reference naming the sheet it was copied from (`from`, any case)
+/// names the copy (`to`) instead, as in Excel. References to other sheets, other workbooks and 3-D spans are kept.
+pub fn retarget_self_refs(e: Expr, from: &str, to: &str) -> Expr {
+    let retarget = |sheet: &mut SheetSel| {
+        if let SheetSel::Named(n) = sheet
+            && n.eq_ignore_ascii_case(from)
+        {
+            *n = to.to_string();
+        }
+    };
+    e.map(&mut |x| match x {
+        Expr::Ref(mut r) => {
+            retarget(&mut r.sheet);
+            Expr::Ref(r)
+        }
+        Expr::SheetRefError(mut sheet) => {
+            retarget(&mut sheet);
+            Expr::SheetRefError(sheet)
+        }
+        other => other,
+    })
+}
+
+/// Move Sheet: a 3-D span read by tab position whose end sheet `moved` crossed the other end (between the tab orders
+/// `before` and `after`) leaves that end behind: the span shrinks by one sheet towards the other end, as when the
+/// end sheet is deleted. Moves that keep both ends in their order leave the span as it is.
+pub fn move_sheet_ends(e: Expr, moved: &str, before: &[String], after: &[String]) -> Expr {
+    let crossed = |sheet: &SheetSel| {
+        let SheetSel::Span(a, b) = sheet else { return false };
+        if linked_span(a) || !(a.eq_ignore_ascii_case(moved) || b.eq_ignore_ascii_case(moved)) {
+            return false;
+        }
+        let pos = |order: &[String], n: &str| order.iter().position(|o| o.eq_ignore_ascii_case(n));
+        match (pos(before, a), pos(before, b), pos(after, a), pos(after, b)) {
+            (Some(ia), Some(ib), Some(ja), Some(jb)) => ia != ib && (ia < ib) != (ja < jb),
+            _ => false,
+        }
+    };
+    let shrink = |sheet: SheetSel| match span_after_delete(&sheet, moved, before) {
+        SpanAfterDelete::Now(s) => s,
+        SpanAfterDelete::Kept | SpanAfterDelete::Gone => sheet,
+    };
+    e.map(&mut |x| match x {
+        Expr::Ref(mut r) if crossed(&r.sheet) => {
+            r.sheet = shrink(r.sheet);
+            Expr::Ref(r)
+        }
+        Expr::SheetRefError(sheet) if crossed(&sheet) => Expr::SheetRefError(shrink(sheet)),
+        other => other,
+    })
+}
