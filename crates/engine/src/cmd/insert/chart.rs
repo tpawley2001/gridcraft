@@ -120,6 +120,7 @@ pub fn series_from_range(sh: &Sheet, r: RangeRef, by_rows: bool) -> Vec<Series> 
                 points: Vec::new(),
                 invert_if_negative: false,
                 invert_color: None,
+                group_vary_colors: None,
             });
         }
     } else {
@@ -142,6 +143,7 @@ pub fn series_from_range(sh: &Sheet, r: RangeRef, by_rows: bool) -> Vec<Series> 
                 points: Vec::new(),
                 invert_if_negative: false,
                 invert_color: None,
+                group_vary_colors: None,
             });
         }
     }

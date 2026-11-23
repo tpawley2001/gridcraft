@@ -615,6 +615,7 @@ fn resolve_from_workbook() {
             points: Vec::new(),
             invert_if_negative: false,
             invert_color: None,
+            group_vary_colors: None,
         },
         Series {
             error_bars: Vec::new(),
@@ -633,6 +634,7 @@ fn resolve_from_workbook() {
             points: Vec::new(),
             invert_if_negative: false,
             invert_color: None,
+            group_vary_colors: None,
         },
         Series {
             error_bars: Vec::new(),
@@ -651,6 +653,7 @@ fn resolve_from_workbook() {
             points: Vec::new(),
             invert_if_negative: false,
             invert_color: None,
+            group_vary_colors: None,
         },
     ];
     let d = resolve(&wb, 0, &c);
@@ -696,6 +699,7 @@ fn resolve_from_workbook() {
             points: Vec::new(),
             invert_if_negative: false,
             invert_color: None,
+            group_vary_colors: None,
         },
         Series {
             error_bars: Vec::new(),
@@ -714,6 +718,7 @@ fn resolve_from_workbook() {
             points: Vec::new(),
             invert_if_negative: false,
             invert_color: None,
+            group_vary_colors: None,
         },
     ];
     let d = resolve(&wb, 0, &c);
@@ -737,6 +742,7 @@ fn resolve_from_workbook() {
         points: Vec::new(),
         invert_if_negative: false,
         invert_color: None,
+        group_vary_colors: None,
     }];
     let d = resolve(&wb, 0, &c);
     assert_eq!(d.series[0].x.as_ref().map(|x| x.len()), Some(3));
@@ -761,6 +767,7 @@ fn resolve_from_workbook() {
         points: Vec::new(),
         invert_if_negative: false,
         invert_color: None,
+        group_vary_colors: None,
     }];
     let d = resolve(&wb, 7, &c);
     assert_eq!(d.series.len(), 1);
@@ -1488,6 +1495,7 @@ fn pie_points_follow_workbook_theme() {
         points: Vec::new(),
         invert_if_negative: false,
         invert_color: None,
+        group_vary_colors: None,
     }];
     let d = resolve(&wb, 0, &c);
     let expected = vec![series_color(&wb.theme, 0), series_color(&wb.theme, 1)];
@@ -1877,6 +1885,7 @@ fn a_series_named_by_a_name_on_a_sheet_with_an_apostrophe_resolves() {
         points: Vec::new(),
         invert_if_negative: false,
         invert_color: None,
+        group_vary_colors: None,
     }];
     let d = resolve(&wb, 0, &c);
     assert_eq!(d.series.first().map(|s| s.name.as_str()), Some("Takings"));
@@ -1919,6 +1928,7 @@ fn a_series_named_by_a_name_on_a_sheet_with_a_bang_resolves() {
         points: Vec::new(),
         invert_if_negative: false,
         invert_color: None,
+        group_vary_colors: None,
     }];
     let d = resolve(&wb, 0, &c);
     assert_eq!(d.series.first().map(|s| s.name.as_str()), Some("Takings"));
@@ -1945,6 +1955,7 @@ fn volatile_series_formulas_are_detected() {
             points: Vec::new(),
             invert_if_negative: false,
             invert_color: None,
+            group_vary_colors: None,
             bar_shape: None,
         });
         c
@@ -1980,6 +1991,7 @@ fn volatile_defined_names_are_followed() {
             points: Vec::new(),
             invert_if_negative: false,
             invert_color: None,
+            group_vary_colors: None,
             bar_shape: None,
         });
         c

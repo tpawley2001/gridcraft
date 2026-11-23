@@ -67,6 +67,7 @@ fn chart(id: u32, kind: ChartKind, trendlines: Vec<Trendline>) -> Chart {
             points: Vec::new(),
             invert_if_negative: false,
             invert_color: None,
+            group_vary_colors: None,
         }],
         legend: LegendPos::Bottom,
         data_labels: false,

@@ -476,6 +476,7 @@ fn forecast_sheet(s: &mut Session, p: &Json) -> Result<Json> {
                 points: Vec::new(),
                 invert_if_negative: false,
                 invert_color: None,
+                group_vary_colors: None,
             })
             .collect();
         sheet.charts.push(Chart {

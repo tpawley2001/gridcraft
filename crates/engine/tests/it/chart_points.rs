@@ -104,3 +104,13 @@ fn chart_wide_and_series_settings_leave_a_named_point_alone() {
     s.execute("chart.formatSelection", json!({"series": 1, "point": 2})).unwrap();
     assert!(chart(&s).series[1].points.is_empty());
 }
+
+#[test]
+fn a_point_on_a_surface_chart_is_refused() {
+    let mut s = Session::new();
+    s.new_workbook();
+    s.execute("range.setValues", json!({"range": "A1", "values": [["", "P", "Q"], ["w", 5, 4], ["x", 3, 2], ["y", 4, 6]]})).unwrap();
+    s.execute("insert.chart", json!({"type": "surface", "range": "A1:C4"})).unwrap();
+    assert!(s.execute("chart.formatSelection", json!({"series": 0, "point": 1, "color": "#FF0000"})).is_err());
+    assert!(chart(&s).series.iter().all(|x| x.points.is_empty()));
+}

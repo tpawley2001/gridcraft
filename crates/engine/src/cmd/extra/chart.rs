@@ -485,8 +485,17 @@ pub(super) fn format_series(s: &mut Session, p: &Json) -> Result<Json> {
     let explosion = u32_param(p, "explosion").map(|v| v.min(400));
     let reset = bool_param(p, "reset").unwrap_or(false);
     with_chart(s, p, |c| {
+        // Surface and contour series have no points of their own (CT_SurfaceSer has no dPt).
+        let surface = |k: ChartKind| matches!(k, ChartKind::Surface | ChartKind::SurfaceWireframe | ChartKind::Contour | ChartKind::ContourWireframe);
+        if point.is_some() && c.series.get(idx).is_some_and(|se| surface(se.kind.unwrap_or(c.kind))) {
+            return Err(bad(CMD, "surface and contour charts have no Format Data Point"));
+        }
         if let Some(v) = vary {
             c.vary_colors = Some(v);
+            // A chart-level setting replaces the per-group flags read from a combo chart.
+            for se in &mut c.series {
+                se.group_vary_colors = None;
+            }
         }
         let Some(se) = c.series.get_mut(idx) else { return Ok(()) };
         let Some(pi) = point else {

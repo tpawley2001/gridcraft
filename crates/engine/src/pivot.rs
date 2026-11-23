@@ -390,6 +390,7 @@ mod carry_error_bars_tests {
             points: Vec::new(),
             invert_if_negative: false,
             invert_color: None,
+            group_vary_colors: None,
             bar_shape: None,
             error_bars: vec![Default::default(); bars],
         }

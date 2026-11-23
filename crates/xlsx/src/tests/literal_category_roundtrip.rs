@@ -37,6 +37,7 @@ fn literal_category_with_separators_survives_save() {
             points: Vec::new(),
             invert_if_negative: false,
             invert_color: None,
+            group_vary_colors: None,
         })
         .collect();
     s.charts.push(Chart {

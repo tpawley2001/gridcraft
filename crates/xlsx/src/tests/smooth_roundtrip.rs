@@ -26,6 +26,7 @@ fn smooth_line_setting_round_trips() {
         points: Vec::new(),
         invert_if_negative: false,
         invert_color: None,
+        group_vary_colors: None,
     };
     s.charts.push(Chart {
         rounded_corners: false,

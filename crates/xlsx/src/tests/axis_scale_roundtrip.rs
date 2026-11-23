@@ -42,6 +42,7 @@ fn chart(id: u32, kind: ChartKind, scale: ChartScale) -> Chart {
             points: Vec::new(),
             invert_if_negative: false,
             invert_color: None,
+            group_vary_colors: None,
             bar_shape: None,
         }],
         legend: LegendPos::Bottom,

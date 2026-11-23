@@ -777,6 +777,11 @@ pub struct Series {
     /// is white. Excel uses it only when the series has an explicit fill (`color`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invert_color: Option<Color>,
+    /// Combo charts: the `c:varyColors` of the chart group this series was read from, so each
+    /// group writes back its own flag; `None` follows [`Chart::vary_colors`] (first group) or the
+    /// group's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_vary_colors: Option<bool>,
 }
 
 /// One point's own formatting (Format Data Point, `c:dPt`). `None` fields follow the series.

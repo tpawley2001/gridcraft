@@ -204,6 +204,7 @@ fn read_series(s: &El) -> Series {
             .find(|e| e.attr("uri").is_some_and(|u| u.eq_ignore_ascii_case(INVERT_EXT)))
             .and_then(|e| e.path(&["invertSolidFillFmt", "spPr", "solidFill"]))
             .and_then(dml_color),
+        group_vary_colors: None,
     }
 }
 
@@ -451,6 +452,13 @@ fn axis_ids(g: &El) -> Vec<String> {
     g.kids("axId").filter_map(|a| a.attr("val")).map(str::to_string).collect()
 }
 
+/// A chart group's `c:varyColors` (§21.2.2.227). An absent one is on (the CT_Boolean default;
+/// Excel draws it so). `None` for stock and surface groups, whose schema has none.
+fn group_vary_colors(g: &El) -> Option<bool> {
+    let schema_has = !matches!(g.name.as_str(), "stockChart" | "surfaceChart" | "surface3DChart");
+    schema_has.then(|| g.child("varyColors").is_none_or(|v| v.flag("val", true)))
+}
+
 pub fn read_chart(root: &El) -> Option<Chart> {
     let chart = root.child("chart")?;
     let plot = chart.child("plotArea")?;
@@ -459,11 +467,14 @@ pub fn read_chart(root: &El) -> Option<Chart> {
     let first_axes = axis_ids(first);
     let mut series = vec![];
     for (gi, (g, k)) in groups.iter().enumerate() {
+        let vary = group_vary_colors(g);
         for s in g.kids("ser") {
             let mut ser = read_series(s);
             if groups.len() > 1 {
-                // Every series of a combo chart keeps its own group's kind, the first group's included.
+                // Every series of a combo chart keeps its own group's kind, the first group's
+                // included, and its group's varyColors.
                 ser.kind = Some(*k);
+                ser.group_vary_colors = vary;
             }
             if gi > 0 {
                 ser.secondary = axis_ids(g) != first_axes;
@@ -544,13 +555,8 @@ pub fn read_chart(root: &El) -> Option<Chart> {
         print_settings: root.child("printSettings").map(read_print_settings),
         // `c:plotVisOnly` (§21.2.2.143, a CT_Boolean: no `val` is true) off shows hidden cells.
         show_hidden_data: chart.child("plotVisOnly").is_some_and(|e| !e.flag("val", true)),
-        vary_colors: {
-            // An absent varyColors is on (the CT_Boolean default; Excel draws it so). Only a
-            // value other than the kind's default is kept; stock and surface groups have none.
-            let v = first.child("varyColors").is_none_or(|v| v.flag("val", true));
-            let schema_has = !matches!(first.name.as_str(), "stockChart" | "surfaceChart" | "surface3DChart");
-            (schema_has && v != Chart::default_vary_colors(first_kind)).then_some(v)
-        },
+        // Only a value other than the kind's default is kept.
+        vary_colors: group_vary_colors(first).filter(|v| *v != Chart::default_vary_colors(first_kind)),
     })
 }
 
@@ -1256,9 +1262,12 @@ fn series_xml(s: &Series, idx: usize, g: G, wb: &Workbook, si: usize) -> String 
         }
     }
     // Point overrides follow the series' spPr/invertIfNegative/marker/explosion and come before
-    // dLbls and trendlines in every series type.
-    for p in s.points.iter().take(MAX_POINT_FORMATS) {
-        x.push_str(&dpt_xml(p, g, s.invert_if_negative, wb));
+    // dLbls and trendlines in every series type that has them. CT_SurfaceSer (§21.2.2.193) has
+    // no dPt: writing one there makes Excel repair the file and drop the chart.
+    if !matches!(g, G::Surface { .. }) {
+        for p in s.points.iter().take(MAX_POINT_FORMATS) {
+            x.push_str(&dpt_xml(p, g, s.invert_if_negative, wb));
+        }
     }
     // Trendlines sit between dLbls and the data in CT_LineSer, CT_BarSer, CT_AreaSer,
     // CT_ScatterSer and CT_BubbleSer; pie, radar and surface series have none.
@@ -1963,28 +1972,32 @@ pub fn write_chart(wb: &Workbook, si: usize, ch: &Chart, book_name: &str) -> Str
             Some(g) if all_round => *g,
             _ => G::Bar { bar: false, grouping: "clustered", three_d: false },
         };
-        // The chart's vary colors setting is the first group's (as read); the others keep their
-        // default, so a combo's single-series group doesn't start varying its colours.
+        // Each group writes the varyColors it was read with. Without one, the chart's setting
+        // goes to the first group written; the others keep their default, so a combo's
+        // single-series group doesn't start varying its colours.
         let mut vary = ch.vary_colors_on();
+        let own = |group: &[(usize, &Series)]| group.first().and_then(|(_, x)| x.group_vary_colors);
         if all_round {
             // Pie-like groups vary by default.
             let vary = ch.vary_colors.unwrap_or(true);
             for g in &rounds {
                 let group: Vec<(usize, &Series)> = all.iter().filter(|(i, x)| round(*i, x) == Some(*g)).copied().collect();
-                s.push_str(&group_xml(*g, &group, ch, (p1, p2), vary, wb, si));
+                s.push_str(&group_xml(*g, &group, ch, (p1, p2), own(&group).unwrap_or(vary), wb, si));
             }
         } else if !bars.is_empty() || (lines.is_empty() && sec.is_empty()) {
-            s.push_str(&group_xml(primary_g, &bars, ch, (p1, p2), std::mem::take(&mut vary), wb, si));
+            let v = std::mem::take(&mut vary);
+            s.push_str(&group_xml(primary_g, &bars, ch, (p1, p2), own(&bars).unwrap_or(v), wb, si));
         }
         if !lines.is_empty() {
-            s.push_str(&group_xml(G::Line { stacked: false, markers: false }, &lines, ch, (p1, p2), std::mem::take(&mut vary), wb, si));
+            let v = std::mem::take(&mut vary);
+            s.push_str(&group_xml(G::Line { stacked: false, markers: false }, &lines, ch, (p1, p2), own(&lines).unwrap_or(v), wb, si));
         }
         if !sec.is_empty() {
             let g = match sec.first().and_then(|(_, x)| x.kind).map(group_for) {
                 Some(b @ G::Bar { .. }) => b,
                 _ => G::Line { stacked: false, markers: false },
             };
-            s.push_str(&group_xml(g, &sec, ch, (3, 4), vary, wb, si));
+            s.push_str(&group_xml(g, &sec, ch, (3, 4), own(&sec).unwrap_or(vary), wb, si));
             secondary = Some(g);
         }
     } else {

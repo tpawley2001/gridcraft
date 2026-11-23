@@ -330,3 +330,44 @@ fn repeated_indices_do_not_use_up_the_point_cap() {
     let idx: Vec<u32> = c.series[0].points.iter().map(|p| p.index).collect();
     assert_eq!(idx, vec![0, 7]);
 }
+
+#[test]
+fn a_surface_chart_never_writes_point_formats() {
+    // CT_SurfaceSer has no dPt: Excel would repair the file and drop the chart.
+    let mut a = series('B');
+    a.points = vec![DataPoint { index: 1, fill: Some(RED), ..DataPoint::default() }];
+    let (back, parts) = round_trip(vec![chart(1, ChartKind::Surface, vec![a, series('C')])]);
+    assert!(parts[0].contains("<c:surface3DChart>"), "{}", parts[0]);
+    assert!(!parts[0].contains("<c:dPt>"), "{}", parts[0]);
+    assert_eq!(back.len(), 1, "the chart reopens");
+    assert_eq!(back[0].kind, ChartKind::Surface);
+    assert!(back[0].series.iter().all(|s| s.points.is_empty()));
+}
+
+#[test]
+fn a_combo_keeps_each_groups_vary_colors() {
+    // The first group is a line chart with vary colors on; the bar group has it off.
+    let xml = format!(
+        "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea>\
+         <c:lineChart><c:grouping val=\"standard\"/><c:varyColors val=\"1\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/>{VAL}</c:ser><c:axId val=\"1\"/><c:axId val=\"2\"/></c:lineChart>\
+         <c:barChart><c:barDir val=\"col\"/><c:grouping val=\"clustered\"/><c:varyColors val=\"0\"/><c:ser><c:idx val=\"1\"/><c:order val=\"1\"/>{VAL}</c:ser><c:axId val=\"1\"/><c:axId val=\"2\"/></c:barChart>\
+         <c:catAx><c:axId val=\"1\"/></c:catAx><c:valAx><c:axId val=\"2\"/></c:valAx></c:plotArea></c:chart></c:chartSpace>"
+    );
+    let mut c = read_chart(&parse(xml.as_bytes()).unwrap()).unwrap();
+    assert_eq!(c.kind, ChartKind::Combo);
+    c.id = 1;
+    c.anchor = Anchor { cell: CellRef::new(16, 4), width: 480.0, height: 300.0, ..Anchor::default() };
+    let group = |x: &str, name: &str| -> String {
+        let start = pos(x, &format!("<c:{name}>"));
+        let end = start + pos(&x[start..], &format!("</c:{name}>"));
+        x[start..end].to_string()
+    };
+    let (back, parts) = round_trip(vec![c]);
+    let (line, bar) = (group(&parts[0], "lineChart"), group(&parts[0], "barChart"));
+    assert!(line.contains("<c:varyColors val=\"1\"/>"), "{line}");
+    assert!(bar.contains("<c:varyColors val=\"0\"/>"), "{bar}");
+    // A second save writes the same flags.
+    let (_, again) = round_trip(back);
+    assert_eq!(group(&again[0], "lineChart"), line);
+    assert_eq!(group(&again[0], "barChart"), bar);
+}

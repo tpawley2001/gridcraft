@@ -256,6 +256,7 @@ fn added_chart_keeps_control_anchor() {
             points: Vec::new(),
             invert_if_negative: false,
             invert_color: None,
+            group_vary_colors: None,
             bar_shape: None,
             quartiles: Default::default(),
         }],
