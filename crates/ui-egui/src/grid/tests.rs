@@ -513,7 +513,7 @@ fn default_font_galley(ctx: &egui::Context, text: &str, size: f32, width: f32) -
 
 #[test]
 fn the_drawn_first_baseline_is_where_gdi_puts_it() {
-    use super::baseline::{first_baseline, gdi_baseline_y, gdi_text_y, win_per_em};
+    use super::baseline::{first_baseline, gdi_baseline_y, gdi_text_y, top_inset, win_per_em};
     let ctx = egui::Context::default();
     let font = egui::FontId::proportional(14.667);
     for (text, width) in [("Sales", 200.0), ("one two three four five six", 40.0)] {
@@ -527,7 +527,9 @@ fn the_drawn_first_baseline_is_where_gdi_puts_it() {
             for v in [VAlign::Bottom, VAlign::Center, VAlign::Top] {
                 let (y, _) = gdi_text_y(&ctx, &font, &galley, v, rect).expect("default face has win metrics");
                 let drawn = y + first_baseline(&galley).expect("text has a glyph on the baseline");
-                let want = gdi_baseline_y(v, 0.0, bottom, lines, pitch, win.ascent * font.size, win.descent * font.size);
+                let (asc, desc) = (win.ascent * font.size, win.descent * font.size);
+                let top = if v == VAlign::Top { top_inset(0.0, font.size, asc) } else { 0.0 };
+                let want = gdi_baseline_y(v, top, bottom, lines, pitch, asc, desc);
                 assert!((drawn - want).abs() < 1e-3, "{text:?} {v:?} in 0..{bottom}: drawn {drawn}, want {want}");
             }
         }

@@ -83,6 +83,13 @@ pub(super) fn first_baseline(galley: &Galley) -> Option<f32> {
     })
 }
 
+/// The top of the block top-aligned text starts from: Excel puts the first baseline about one em
+/// below the cell top (Calibri and Aptos Narrow, 11 and 20 pt), so a face whose win ascent is
+/// shorter than its em (Calibri: 0.952 em) starts that much lower, never higher than the cell top.
+pub(super) fn top_inset(top: f32, em_px: f32, ascent_px: f32) -> f32 {
+    top + (em_px - ascent_px).max(0.0)
+}
+
 /// The drawn pitch between the galley's lines (0 for one line).
 fn line_pitch(galley: &Galley) -> f32 {
     match (galley.rows.first(), galley.rows.last()) {
@@ -100,7 +107,8 @@ pub(super) fn gdi_text_y(ctx: &egui::Context, font: &FontId, galley: &Galley, va
     let ascent = first_baseline(galley)?;
     let (asc_px, desc_px) = (win.ascent * font.size, win.descent * font.size);
     let lines = galley.rows.len().max(1);
-    let baseline = gdi_baseline_y(valign, rect.top(), rect.bottom(), lines, line_pitch(galley), asc_px, desc_px);
+    let top = if valign == VAlign::Top { top_inset(rect.top(), font.size, asc_px) } else { rect.top() };
+    let baseline = gdi_baseline_y(valign, top, rect.bottom(), lines, line_pitch(galley), asc_px, desc_px);
     let row_top = galley.rows.first().map_or(0.0, |r| r.pos.y);
     Some((baseline - ascent, ascent - row_top + desc_px))
 }

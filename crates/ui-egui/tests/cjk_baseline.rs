@@ -45,6 +45,21 @@ fn primary_text_bounds(galley: &egui::Galley) -> (f32, f32) {
     first.zip(last).unwrap_or((0.0, galley.size().y))
 }
 
+/// The OS/2 win ascent and descent of `font`'s first face, in points at its size.
+fn win_metrics(ctx: &Context, font: &FontId) -> (f32, f32) {
+    use skrifa::raw::TableProvider;
+    ctx.fonts(|f| {
+        let defs = f.definitions();
+        let data =
+            defs.families.get(&font.family).and_then(|keys| keys.first()).and_then(|k| defs.font_data.get(k)).expect("the cell family has a face");
+        let face = skrifa::FontRef::from_index((*data.font).as_ref(), data.index).expect("the face parses");
+        let upem = f32::from(face.head().expect("head table").units_per_em());
+        let os2 = face.os2().expect("OS/2 table");
+        let k = data.tweak.scale * font.size / upem;
+        (f32::from(os2.us_win_ascent()) * k, f32::from(os2.us_win_descent()) * k)
+    })
+}
+
 /// Exercise fallback alignment across cell styles, title fonts, zoom, and automatic wrapping.
 #[test]
 fn cjk_and_latin_share_a_baseline_in_cells_and_window_titles() {
@@ -109,13 +124,20 @@ fn mixed_script_wrapping_keeps_fixed_row_clips_alignment_and_editor_height() {
             assert_shared_baselines(&shape.galley);
             assert_eq!(shape.galley.rows.len(), 2);
             assert!(clip.top() >= rect.top() && clip.bottom() <= rect.bottom(), "fixed-height cells clip their own text");
-            let (text_top, text_bottom) = primary_text_bounds(&shape.galley);
-            let expected_top = match col {
-                0 => rect.top() + 1.5 * geo.z,
-                1 => rect.center().y - (text_bottom - text_top) / 2.0 + 0.5 * geo.z,
-                _ => rect.bottom() - (text_bottom - text_top) - 0.5 * geo.z,
+            // Excel's (GDI) placement by the face's win ascent and descent: Top about one em
+            // below the top, Middle centres the lines' win box, Bottom puts the last line's win
+            // descent on the bottom gridline.
+            let drawn = &shape.galley.job.sections.first().expect("the text has a section").format.font_id;
+            let (win_ascent, win_descent) = win_metrics(&ctx, drawn);
+            let pitch = shape.galley.rows[1].pos.y - shape.galley.rows[0].pos.y;
+            let expected_baseline = match col {
+                0 => rect.top() + win_ascent.max(drawn.size),
+                1 => rect.center().y - (win_ascent + win_descent + pitch) / 2.0 + win_ascent,
+                _ => rect.bottom() - win_descent - pitch,
             };
-            assert!((shape.pos.y + text_top - expected_top).abs() < 1.0, "vertical alignment stays effective at {zoom}%");
+            let first = &shape.galley.rows[0];
+            let baseline = shape.pos.y + first.pos.y + first.glyphs.first().expect("the first line has glyphs").pos.y;
+            assert!((baseline - expected_baseline).abs() < 1.0, "vertical alignment stays effective at {zoom}%: {baseline} vs {expected_baseline}");
         }
         app.begin_edit(None, false);
         let out = frames(&ctx, &mut app);
