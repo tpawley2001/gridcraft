@@ -250,23 +250,73 @@ fn list_source(f: &str) -> String {
 
 /// List entries of a list validation (literal or from a range) for the cell `at`. A relative
 /// source is written for the rule's top-left cell and read from `at`, as in Excel (`=$B1:$B3` on
-/// A1:A9 lists B5:B7 at A5).
+/// A1:A9 lists B5:B7 at A5). Cells of a range, name or table source are listed as the grid shows
+/// them, with their number format (`Jan-26`, not `46023`), as Excel's dropdown does.
 pub fn list_items(wb: &Workbook, sheet: usize, at: CellRef, dv: &Validation) -> Vec<String> {
+    list_entries(wb, sheet, at, dv).into_iter().map(|e| e.label).collect()
+}
+
+/// One list choice: the text the dropdown shows and the source value behind it (`Empty` for a
+/// literal or word-list item, which is only its text).
+struct ListEntry {
+    label: String,
+    value: Value,
+}
+
+impl ListEntry {
+    fn literal(label: String) -> Self {
+        ListEntry { label, value: Value::Empty }
+    }
+}
+
+fn list_entries(wb: &Workbook, sheet: usize, at: CellRef, dv: &Validation) -> Vec<ListEntry> {
     let f = dv.f1.trim();
+    let literal = |f: &str| literal_items(f).into_iter().map(ListEntry::literal).collect();
     if f.starts_with('"') {
-        return literal_items(f);
+        return literal(f);
     }
     // Any other source is a formula whose range or array gives the items (`=INDIRECT(B1)`,
     // `=OFFSET($K$1,0,0,3,1)`, `=$L$1#`). One that doesn't parse, or a word list an old file
     // stored without quotes that doesn't evaluate, is still read as a comma list.
     let Ok(parsed) = gridcraft_formula::parse(f.trim_start_matches('=')) else {
-        return literal_items(f);
+        return literal(f);
     };
     let first = RangeRef::top_left(&dv.ranges).unwrap_or(at);
-    match gridcraft_calc::evaluate(wb, sheet, at, &formula_at(f, first, at)) {
-        Value::Array(a) => a.data.iter().filter(|v| !v.is_empty()).map(Value::display).collect(),
-        v if v.is_error() && f.contains(',') && !f.contains('!') && only_bare_words(&parsed) => literal_items(f),
-        v if !v.is_empty() && !v.is_error() => vec![v.display()],
+    let formula = formula_at(f, first, at);
+    // A reference source: the block it reads, so each value can take its cell's number format.
+    let block = match gridcraft_calc::evaluate_areas(wb, sheet, at, &formula).as_deref() {
+        Some([a]) => wb.sheet(a.sheet).map(|sh| (sh, a.range)),
+        _ => None,
+    };
+    let label = |i: usize, cols: usize, v: &Value| -> String {
+        let Some((sh, range)) = block else { return v.display() };
+        let (r, c) = if cols == 0 { (0, 0) } else { (i / cols, i % cols) };
+        let cell = u32::try_from(r)
+            .ok()
+            .zip(u32::try_from(c).ok())
+            .and_then(|(r, c)| range.start.offset(i64::from(r), i64::from(c)))
+            .filter(|c| range.contains(*c));
+        match cell {
+            Some(c) => crate::display::value_text_as(wb, v, wb.styles.get(sh.style_id(c)).num_fmt.as_str()),
+            None => v.display(),
+        }
+    };
+    match gridcraft_calc::evaluate(wb, sheet, at, &formula) {
+        Value::Array(a) => {
+            // The array is the block's values row by row only when it has the block's shape.
+            let shaped = block.is_some_and(|(_, r)| r.height() as usize == a.rows && r.width() as usize == a.cols);
+            a.data
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| !v.is_empty())
+                .map(|(i, v)| ListEntry { label: if shaped { label(i, a.cols, v) } else { v.display() }, value: v.clone() })
+                .collect()
+        }
+        v if v.is_error() && f.contains(',') && !f.contains('!') && only_bare_words(&parsed) => literal(f),
+        v if !v.is_empty() && !v.is_error() => {
+            let single = block.is_some_and(|(_, r)| r.is_single());
+            vec![ListEntry { label: if single { label(0, 1, &v) } else { v.display() }, value: v }]
+        }
         _ => vec![],
     }
 }
@@ -327,7 +377,14 @@ pub fn check_validation(wb: &Workbook, sheet: usize, at: CellRef, input: &str) -
             Value::Array(a) => a.data.iter().any(|x| list_accepts(original, sheet, at, dv, x)),
             x => list_accepts(original, sheet, at, dv, x),
         },
-        ValidationKind::List => list_items(original, sheet, at, dv).iter().any(|x| x.eq_ignore_ascii_case(input)),
+        // The dropdown's label (`Feb-26`), the source value as text (`46054`) or an entry that is the
+        // same value (`2/1/2026` for a date listed as `Feb-26`).
+        ValidationKind::List => list_entries(original, sheet, at, dv).iter().any(|e| {
+            e.label.eq_ignore_ascii_case(input)
+                || (!e.value.is_empty()
+                    && (e.value.display().eq_ignore_ascii_case(input)
+                        || (!v.is_empty() && !e.value.is_error() && gridcraft_core::compare(&e.value, &v) == std::cmp::Ordering::Equal)))
+        }),
         ValidationKind::Custom => eval(&dv.f1).to_bool().unwrap_or(false),
         ValidationKind::TextLength if is_formula && shown.is_error() => false,
         ValidationKind::TextLength => {
