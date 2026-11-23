@@ -344,6 +344,7 @@ fn rewrite_many(cx: &mut Ctx, target: &str, edits: &[Edit]) -> Result<()> {
     cx.changed.extend(forgotten);
     cx.moved_names.extend(moved);
     cx.changed_names.extend(changed);
+    crate::calc_column::adjust_masters(&mut cx.wb, target, edits);
     let wb = &mut cx.wb;
     for si in 0..wb.sheets.len() {
         let host = wb.sheets.get(si).map(|s| s.name.clone()).unwrap_or_default();
@@ -405,6 +406,7 @@ fn insert_lines(s: &mut Session, p: &Json, axis: Axis) -> Result<Json> {
     check_lines_protection(s, p, axis, at, count, true)?;
     let sheet = target_sheet(s, p)?;
     check_push_off_sheet(s, sheet, axis, at, count, limit)?;
+    let fill_tables = s.prefs.fill_table_formulas;
     let out = edit(s, |cx| {
         let name = cx.wb.sheet(sheet).map(|s| s.name.clone()).unwrap_or_default();
         cx.protection_checked = true;
@@ -426,6 +428,10 @@ fn insert_lines(s: &mut Session, p: &Json, axis: Axis) -> Result<Json> {
         let across = if axis == Axis::Rows { MAX_COLS } else { MAX_ROWS };
         let skipped = format_inserted(&mut cx.wb, sheet, axis, at, count, (0, across - 1), true);
         rewrite(cx, &name, &Edit::Insert { axis, at, count })?;
+        // Rows inserted inside a table take its calculated columns' formulas.
+        if axis == Axis::Rows && fill_tables {
+            crate::calc_column::fill_inserted_rows(cx, sheet, at, count);
+        }
         cx.structural = true;
         Ok(insert_result(skipped))
     })?;

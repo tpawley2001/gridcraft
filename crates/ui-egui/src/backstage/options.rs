@@ -1,7 +1,7 @@
 use super::{Key, Language, Modifiers, SheetApp, Ui, dim, i18n, json, section, vec2};
 
 /// Excel's File › Options page: General (display theme, interface language and Show formula bar),
-/// Editing (AutoComplete) and Save (the autosave checkbox toggling `app.ui.autosave`), plus Formulas
+/// Editing (AutoComplete, calculated columns in tables) and Save (the autosave checkbox toggling `app.ui.autosave`), plus Formulas
 /// (calculation mode, iterative calculation and Generate GetPivotData) and the display options for this workbook (sheet
 /// tabs and scroll bars) when a document is active. Theme, language, formula
 /// bar, AutoComplete and calculation changes run their commands through `run_or_alert`; calculation
@@ -28,6 +28,10 @@ pub(super) fn options(app: &mut SheetApp, ui: &mut Ui) {
     let mut autocomplete = app.ui.autocomplete;
     if ui.checkbox(&mut autocomplete, lang.tr("Enable AutoComplete for cell values")).changed() {
         app.run_or_alert("options.autoComplete", json!({"on": autocomplete}));
+    }
+    let mut fill_tables = app.session.prefs.fill_table_formulas;
+    if ui.checkbox(&mut fill_tables, lang.tr("Fill formulas in tables to create calculated columns")).changed() {
+        app.run_or_alert("options.fillTableFormulas", json!({"on": fill_tables}));
     }
     ui.add_space(18.0);
     section(ui, lang, "Options|Proofing");

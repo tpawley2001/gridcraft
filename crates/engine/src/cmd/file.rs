@@ -17,6 +17,18 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "file.exportHtml", "Save as Web Page", ["File", "Export"], None, "{path}", has_doc, |s, p| export(s, p, "html")),
         cmd!("file.properties", "Properties", ["File"], None, "{title?, subject?, author?, company?, keywords?, description?}", has_doc, properties),
         cmd!(
+            query "options.fillTableFormulas",
+            "Fill Formulas in Tables to Create Calculated Columns",
+            [],
+            None,
+            "{on?: bool} (toggles without it) → {on}: a formula entered in an empty table column fills the column",
+            always,
+            |s, p| {
+                s.prefs.fill_table_formulas = bool_param(p, "on").unwrap_or(!s.prefs.fill_table_formulas);
+                Ok(json!({"on": s.prefs.fill_table_formulas}))
+            }
+        ),
+        cmd!(
             query "file.options",
             "Options",
             ["File"],
