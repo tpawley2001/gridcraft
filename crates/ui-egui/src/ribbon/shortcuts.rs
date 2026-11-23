@@ -60,8 +60,21 @@ pub fn shortcut(app: &mut SheetApp, key: Key, m: Modifiers) {
                 None
             }
         },
-        // Insert works on one area at a time, so several areas still go through the dialog.
+        // With cells copied or cut in this app, Excel inserts them as the context menu's Insert
+        // Copied Cells / Insert Cut Cells does: whole lines at once, a copied block through the
+        // Insert Paste dialog.
         // The numpad's + arrives as Plus without Shift; Excel takes Ctrl with it as well.
+        Key::Plus | Key::Equals if (shift || key == Key::Plus) && crate::grid::menus::insert_copied_item(app).is_some() => {
+            match crate::grid::menus::insert_copied_item(app).map(|(_, id)| id) {
+                Some("ui:insertPaste") => {
+                    app.open_dialog("insertPaste", json!({}));
+                    None
+                }
+                Some(id) => Some((id, json!({}))),
+                None => None,
+            }
+        }
+        // Insert works on one area at a time, so several areas still go through the dialog.
         Key::Plus | Key::Equals if shift || key == Key::Plus => match whole_lines(app).filter(|_| single_area(app)) {
             Some(true) => Some(("home.insertRows", json!({}))),
             Some(false) => Some(("home.insertColumns", json!({}))),

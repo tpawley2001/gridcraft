@@ -147,6 +147,9 @@ pub struct Clipboard {
     /// A multi-area copy: the areas as selected (for the marquee). `wb` then holds them slid
     /// together into one block at `range`. Empty for a single-range copy.
     pub areas: Vec<RangeRef>,
+    /// The areas are the runs of rows a filter showed in one copied range, not separate areas
+    /// the person selected.
+    pub filter_runs: bool,
     /// Trust of the source document: pasting content from a file someone else made carries it.
     pub trust: Trust,
 }

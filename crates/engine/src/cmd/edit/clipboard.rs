@@ -25,9 +25,14 @@ fn copy_impl(s: &mut Session, p: &Json, cut: bool) -> Result<Json> {
         true => trimmed(range, used_in(sh, range)),
         false => range,
     };
+    let mut filter_runs = false;
     let (wb, range, areas) = if ranges.len() > 1 {
         let areas = trim_areas(sh, &ranges);
         let (wb, block) = slide_together(&d.wb, sheet, &areas).ok_or_else(multiple)?;
+        // Areas that touch make one block: Insert Copied Cells makes room for all of them.
+        if let Some(union) = touching_union(&ranges) {
+            selected = union;
+        }
         (std::sync::Arc::new(wb), block, areas)
     } else {
         let range = trim(ranges.first().copied().unwrap_or_default());
@@ -42,6 +47,7 @@ fn copy_impl(s: &mut Session, p: &Json, cut: bool) -> Result<Json> {
             [only] => (d.wb.clone(), *only, Vec::new()),
             _ => {
                 let (wb, block) = slide_together(&d.wb, sheet, &visible).ok_or_else(multiple)?;
+                filter_runs = true;
                 (std::sync::Arc::new(wb), block, visible)
             }
         };
@@ -56,7 +62,7 @@ fn copy_impl(s: &mut Session, p: &Json, cut: bool) -> Result<Json> {
     // The HTML rendering is for the host clipboard (UI); it can reach 4 MB, so agents and
     // scripts get it only when they ask for it.
     let html = if p.get("html").and_then(Json::as_bool) == Some(true) { crate::io::range_html(&wb, sheet, range, &text) } else { None };
-    let clip = Clipboard { wb, sheet, range, cut, doc_uid: d.uid, text: text.clone(), areas, selected, trust: d.trust };
+    let clip = Clipboard { wb, sheet, range, cut, doc_uid: d.uid, text: text.clone(), areas, filter_runs, selected, trust: d.trust };
     s.clipboard = Some(clip);
     let mut result = json!({"range": range.a1(), "text": text});
     if let Some(html) = html {
@@ -191,6 +197,26 @@ fn pack_validations(src: &gridcraft_model::Sheet, sorted: &[RangeRef], shifts: &
         }
     }
     packed_rules
+}
+
+/// The one range a multi-area selection covers when its areas touch side by side (same rows) or
+/// stacked (same columns) without gaps; `None` otherwise.
+pub(crate) fn touching_union(areas: &[RangeRef]) -> Option<RangeRef> {
+    let first = *areas.first()?;
+    let across = areas.iter().all(|a| a.start.row == first.start.row && a.end.row == first.end.row);
+    let down = areas.iter().all(|a| a.start.col == first.start.col && a.end.col == first.end.col);
+    let mut sorted = areas.to_vec();
+    let touching = if across {
+        sorted.sort_by_key(|a| a.start.col);
+        sorted.windows(2).all(|w| w[0].end.col.checked_add(1) == Some(w[1].start.col))
+    } else if down {
+        sorted.sort_by_key(|a| a.start.row);
+        sorted.windows(2).all(|w| w[0].end.row.checked_add(1) == Some(w[1].start.row))
+    } else {
+        false
+    };
+    let (start, end) = (sorted.first()?.start, sorted.last()?.end);
+    touching.then(|| RangeRef::new(start, end))
 }
 
 /// Excel copies a multi-area selection only when the areas line up: all cover the same rows (they
