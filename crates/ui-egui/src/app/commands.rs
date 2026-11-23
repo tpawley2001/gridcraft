@@ -532,6 +532,24 @@ impl SheetApp {
                     self.open_path(&path);
                 }
             }
+            // Get Data (From Text/CSV) imports the picked file into a new sheet of the open
+            // workbook, keeping the caller's import options (`delimiter`, `sheet`).
+            "getData" => {
+                if self.services.pick_text.is_none() {
+                    self.open_dialog("open", json!({}));
+                    return;
+                }
+                if !self.commit_edit(0, 0, false, false) {
+                    return;
+                }
+                if let Some(pick) = &self.services.pick_text
+                    && let Some(path) = pick()
+                {
+                    let mut p = params.as_object().cloned().unwrap_or_default();
+                    p.insert("path".into(), json!(path));
+                    self.run_or_alert("data.getData", Json::Object(p));
+                }
+            }
             "saveAs" => {
                 let suggested = self.session.active().map(|d| d.display_title()).unwrap_or_else(|| "Book1".into());
                 if let Some(pick) = &self.services.pick_save {

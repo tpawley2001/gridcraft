@@ -8713,3 +8713,13 @@ fn chart_select_data_rejects_show_hidden_for_chartex() {
     assert!(s.execute("chart.selectData", json!({"showHiddenData": true})).is_err());
     s.execute("chart.selectData", json!({"showHiddenData": false})).unwrap();
 }
+
+#[test]
+fn get_data_without_a_file_asks_for_one_with_the_import_options() {
+    let mut s = Session::new();
+    s.new_workbook();
+    s.execute("data.fromTextCsv", json!({"delimiter": ";", "sheet": "Sales"})).unwrap();
+    let requests = s.take_ui_requests();
+    let [crate::UiRequest::Dialog(name, p)] = requests.as_slice() else { panic!("expected one dialog request") };
+    assert_eq!((name.as_str(), &p["delimiter"], &p["sheet"]), ("getData", &json!(";"), &json!("Sales")));
+}
