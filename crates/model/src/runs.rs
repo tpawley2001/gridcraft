@@ -135,6 +135,14 @@ pub struct Run {
     pub font: RunFont,
 }
 
+/// The runs of `old` re-based onto `new` (a fill that changed the text): unchanged leading and
+/// trailing text keeps its runs, the changed middle takes the font of the run it replaces.
+/// `None` when `runs` don't cover `old` exactly. (Stub: to be implemented, see the task spec.)
+pub fn filled(runs: &[Run], old: &str, new: &str) -> Option<Vec<Run>> {
+    let _ = (runs, old, new);
+    None
+}
+
 /// The pieces of `text` the runs cover, in order, when they cover it exactly (every split on a
 /// character boundary, nothing left over, at least one run); `None` otherwise, and the cell draws
 /// and saves as flat text.
