@@ -189,6 +189,12 @@ pub(super) fn filter_by(s: &mut Session, p: &Json) -> Result<Json> {
     Ok(json!({"hiddenRows": hidden}))
 }
 
+/// Does a value-list entry match a cell's text? Case-insensitive for every script
+/// (not only ASCII) and accent-sensitive, like the custom `=` comparison.
+fn matches_filter_value(a: &str, b: &str) -> bool {
+    gridcraft_core::compare_text(a, b) == Ordering::Equal
+}
+
 /// Does a value pass a custom comparison (`>`, `=*abc*`, `<>x`…)?
 fn custom_ok(v: &Value, text: &str, op: &str, crit: &str) -> bool {
     let num = gridcraft_core::parse::parse_number_text(crit);
@@ -334,7 +340,7 @@ fn failing_rows(wb: &Workbook, sh: &Sheet, af: &AutoFilter) -> Vec<(u32, bool)> 
                     if filter_blank(&v) {
                         *blanks
                     } else {
-                        values.iter().any(|x| x.eq_ignore_ascii_case(&text) || x.eq_ignore_ascii_case(&v.display()))
+                        values.iter().any(|x| matches_filter_value(x, &text) || matches_filter_value(x, &v.display()))
                     }
                 }
                 FilterCriterion::Custom { a, b, and } => {
@@ -370,7 +376,7 @@ fn failing_rows(wb: &Workbook, sh: &Sheet, af: &AutoFilter) -> Vec<(u32, bool)> 
                     if filter_blank(&v) {
                         *blanks
                     } else {
-                        values.iter().any(|x| x.eq_ignore_ascii_case(&text) || x.eq_ignore_ascii_case(&v.display()))
+                        values.iter().any(|x| matches_filter_value(x, &text) || matches_filter_value(x, &v.display()))
                             || match v {
                                 Value::Number(n) => gridcraft_core::date::datetime_from_serial(wb.date_system, n)
                                     .is_some_and(|dt| groups.iter().any(|g| date_group_ok(g, &dt))),
@@ -432,7 +438,7 @@ pub fn filter_values(wb: &Workbook, sheet: usize, col: u32) -> Vec<(String, bool
                 if blank {
                     *blanks
                 } else {
-                    values.iter().any(|x| x.eq_ignore_ascii_case(&t))
+                    values.iter().any(|x| matches_filter_value(x, &t))
                 }
             }
             _ => true,
