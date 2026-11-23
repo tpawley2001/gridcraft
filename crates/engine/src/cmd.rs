@@ -540,6 +540,7 @@ pub(crate) fn commit<R>(d: &mut DocState, f: impl FnOnce(&mut Ctx) -> Result<R>)
         d.last_data_tables_recalculated = 0;
     }
     controls::sync_linked_values(&mut wb);
+    crate::display::refresh_text_links(&mut wb);
     if let Some(t0) = t0 {
         eprintln!("commit: + recalc {:?}", since(t0));
     }

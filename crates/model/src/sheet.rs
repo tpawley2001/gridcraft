@@ -1235,6 +1235,7 @@ mod tests {
                 flip_h: false,
                 flip_v: false,
                 math: EquationCache::default(),
+                text_link: None,
             }),
             ObjKind::Slicer => {
                 s.slicers.push(Slicer { id, table: String::new(), column: String::new(), caption: String::new(), anchor, selected: None, columns: 1 })

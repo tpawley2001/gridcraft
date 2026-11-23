@@ -14,7 +14,7 @@ use gridcraft_core::{CellRef, MAX_COLS, MAX_ROWS};
 use gridcraft_model::{
     Anchor, AnchorEnd, AnchorMode, CameraTool, Color, DiagramFrame, DrawingHyperlink, GeometryPath, Image, KeptDmlColor, LineDash, PathCommand,
     PathShade, PictureBorder, PictureLocks, Shape, ShapeFormat, ShapeGeometry, ShapeKind, ShapeTextAlign, ShapeTextAnchor, ShapeTextAutofit,
-    ShapeTextHorzOverflow, ShapeTextVert, ShapeTextVertOverflow, ShapeTextWrap, Sheet, Theme,
+    ShapeTextHorzOverflow, ShapeTextVert, ShapeTextVertOverflow, ShapeTextWrap, Sheet, Theme, Workbook,
 };
 
 use crate::IoError;
@@ -805,6 +805,7 @@ fn read_shape(obj: &El, anchor: Anchor, theme: &[u32; 12], scheme: &shape_style:
             flip_v: false,
             rotation: 0.0,
             math: Default::default(),
+            text_link: None,
         });
     }
     let fill = sp.child("solidFill").and_then(|f| dml_color_resolved(f, theme)).unwrap_or_default();
@@ -821,7 +822,8 @@ fn read_shape(obj: &El, anchor: Anchor, theme: &[u32; 12], scheme: &shape_style:
     format.style = obj.child("style").map(|st| shape_style::read(st, sp, ln, theme, scheme));
     // The body as the file gave it (several runs, bullets, list styles), kept for Save while the
     // text is unedited. A linked text box's text is the cell's, so its body is not kept.
-    let linked = obj.attr("textlink").is_some_and(|l| !l.is_empty());
+    let text_link = obj.attr("textlink").map(|l| l.trim()).map(|l| l.strip_prefix('=').unwrap_or(l).trim()).filter(|l| !l.is_empty());
+    let linked = text_link.is_some();
     format.kept_text = obj.child("txBody").filter(|_| !linked && !text.is_empty()).and_then(|tb| kept_text::kept(tb, &text, &format));
     let rotation = sp
         .child("xfrm")
@@ -849,6 +851,7 @@ fn read_shape(obj: &El, anchor: Anchor, theme: &[u32; 12], scheme: &shape_style:
         flip_v: false,
         rotation,
         math: Default::default(),
+        text_link: text_link.map(str::to_string),
     })
 }
 
@@ -898,7 +901,7 @@ fn read_text_format(body: Option<&El>) -> ShapeFormat {
         _ => ShapeTextAlign::Left,
     });
     f.rtl = ppr.is_some_and(|p| p.flag("rtl", false));
-    let rpr = body.kids("p").flat_map(|p| p.kids("r")).find_map(|r| r.child("rPr"));
+    let rpr = body.kids("p").flat_map(|p| p.children.iter().filter(|r| r.name == "r" || r.name == "fld")).find_map(|r| r.child("rPr"));
     if let Some(r) = rpr {
         // `sz` is in hundredths of a point (100..=400000 in the schema).
         f.font_size = r.attr_f64("sz").filter(|v| v.is_finite()).map(|v| (v / 100.0).clamp(1.0, 4000.0) as f32);
@@ -1010,8 +1013,15 @@ fn plain_paragraphs(text: &str, rpr: &str) -> String {
 }
 
 /// The text of a text body: the runs of each paragraph, paragraphs joined with newlines.
+/// A text body's paragraphs, one per line. Text fields (`a:fld`, such as the `TxLink` field of a
+/// shape linked to a cell) are text runs too.
 fn body_text(tb: &El) -> String {
-    tb.kids("p").map(|p| p.kids("r").filter_map(|r| r.child("t")).map(|t| t.text.as_str()).collect::<String>()).collect::<Vec<_>>().join("\n")
+    tb.kids("p")
+        .map(|p| {
+            p.children.iter().filter(|r| r.name == "r" || r.name == "fld").filter_map(|r| r.child("t")).map(|t| t.text.as_str()).collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// A rejected Office Math box still needs its visible run text. Do not reinterpret
@@ -1073,10 +1083,11 @@ fn holds_written_text(tb: &El, src: &str) -> bool {
 
 /// A shape's `xdr:txBody`: the kept body while the text is unedited, else one run per line in
 /// the shape's one format. A shape without text has none.
-fn write_text_body(s: &mut String, sh: &Shape, theme: &Theme) {
-    // A WordArt with no text still writes its body, which carries the WordArt marker.
+fn write_text_body(s: &mut String, sh: &Shape, theme: &Theme, link_field: Option<&str>) {
+    // A WordArt with no text still writes its body, which carries the WordArt marker; so does a
+    // shape linked to a cell, which Excel can't open without one.
     let word_art = sh.kind == ShapeKind::WordArt;
-    if sh.text.is_empty() && !word_art {
+    if sh.text.is_empty() && !word_art && link_field.is_none() {
         return;
     }
     let f = &sh.format;
@@ -1089,11 +1100,82 @@ fn write_text_body(s: &mut String, sh: &Shape, theme: &Theme) {
     };
     s.push_str("<xdr:txBody>");
     write_body_pr(s, f, anchor, word_art);
-    match f.kept_text_xml(&sh.text) {
-        Some(kept) => s.push_str(kept),
-        None => write_plain_text(s, &sh.text, f, theme),
+    match (link_field, f.kept_text_xml(&sh.text)) {
+        (Some(id), _) => write_link_text(s, &sh.text, id, f, theme),
+        (None, Some(kept)) => s.push_str(kept),
+        (None, None) => write_plain_text(s, &sh.text, f, theme),
     }
     s.push_str("</xdr:txBody>");
+}
+
+/// The text of a shape linked to a cell: the cell's displayed text in one `TxLink` text field
+/// (`a:fld`, ECMA-376 Part 1 §21.1.2.2.4) with id `id`, in the one format `f`.
+fn write_link_text(s: &mut String, text: &str, id: &str, f: &ShapeFormat, theme: &Theme) {
+    s.push_str("<a:lstStyle/>");
+    let algn = match f.align {
+        None => "",
+        Some(ShapeTextAlign::Left) => " algn=\"l\"",
+        Some(ShapeTextAlign::Center) => " algn=\"ctr\"",
+        Some(ShapeTextAlign::Right) => " algn=\"r\"",
+    };
+    let rtl = if f.rtl { " rtl=\"1\"" } else { "" };
+    let ppr = if algn.is_empty() && rtl.is_empty() { String::new() } else { format!("<a:pPr{algn}{rtl}/>") };
+    let (rpr_attrs, rpr_body) = run_props(f, theme);
+    let rpr = if rpr_body.is_empty() {
+        format!("<a:rPr lang=\"en-US\"{rpr_attrs}/>")
+    } else {
+        format!("<a:rPr lang=\"en-US\"{rpr_attrs}>{rpr_body}</a:rPr>")
+    };
+    let _ = write!(
+        s,
+        "<a:p>{ppr}<a:fld id=\"{}\" type=\"TxLink\">{rpr}<a:pPr/><a:t>{}</a:t></a:fld><a:endParaRPr lang=\"en-US\"{rpr_attrs}/></a:p>",
+        esc_attr(id),
+        esc(text)
+    );
+}
+
+/// The `textlink` a shape on sheet `host` is written with: its link when that names a cell of the
+/// workbook (Excel requires a cell or range reference there), else none.
+fn written_text_link<'a>(wb: &Workbook, host: usize, sh: &'a Shape) -> Option<&'a str> {
+    sh.text_link.as_deref().filter(|l| wb.text_link_cell(host, l).is_some())
+}
+
+/// Brings the text of shapes linked to a cell in the General (or text) format up to date with the
+/// cell's value, so a file whose stored text is stale saves the cell's text. The engine refreshes
+/// every linked shape, any number format applied, when it recalculates.
+pub(crate) fn refresh_general_text_links(wb: &mut Workbook) {
+    for si in 0..wb.sheets.len() {
+        let Some(sheet) = wb.sheet(si) else { continue };
+        let updates: Vec<(usize, String)> = sheet
+            .shapes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, sh)| {
+                let (ts, c) = wb.text_link_cell(si, sh.text_link.as_deref()?)?;
+                let target = wb.sheet(ts)?;
+                let code = wb.styles.get(target.style_id(c)).num_fmt.as_str();
+                let general = code.eq_ignore_ascii_case("general");
+                let text = match target.cell(c).map(|cell| &cell.value) {
+                    None | Some(gridcraft_core::Value::Empty) => String::new(),
+                    Some(gridcraft_core::Value::Text(t)) if general || code == "@" => t.to_string(),
+                    Some(v @ (gridcraft_core::Value::Number(_) | gridcraft_core::Value::Bool(_) | gridcraft_core::Value::Error(_))) if general => {
+                        v.display()
+                    }
+                    _ => return None,
+                };
+                (text != sh.text).then_some((i, text))
+            })
+            .collect();
+        if updates.is_empty() {
+            continue;
+        }
+        let Some(sheet) = wb.sheet_mut(si) else { continue };
+        for (i, text) in updates {
+            if let Some(sh) = sheet.shapes.get_mut(i) {
+                sh.text = text;
+            }
+        }
+    }
 }
 
 /// The `a:lstStyle` and paragraphs written for `text` in the one format `f`: one paragraph and
@@ -1376,7 +1458,14 @@ fn cnvpr_flags(o: &Obj<'_>) -> (&'static str, String) {
 /// The drawing part for a sheet's objects (relationship ids already assigned), with the kept
 /// anchors GridCraft doesn't model (`(position, XML)`, relationship ids rewritten) back at their
 /// positions. Object ids skip the ids the kept anchors use; adds click hyperlink relationships.
-pub fn write_drawing(sheet: &Sheet, theme: &Theme, objs: &[Obj<'_>], kept: &[(usize, String)], rels: &mut crate::write::Rels) -> String {
+pub fn write_drawing(
+    wb: &Workbook,
+    sheet: &Sheet,
+    theme: &Theme,
+    objs: &[Obj<'_>],
+    kept: &[(usize, String)],
+    rels: &mut crate::write::Rels,
+) -> String {
     let taken = kept_ids(kept);
     let mut next_id = 1usize;
     let mut written = 0usize;
@@ -1473,9 +1562,12 @@ pub fn write_drawing(sheet: &Sheet, theme: &Theme, objs: &[Obj<'_>], kept: &[(us
                     ShapeKind::TextBox | ShapeKind::WordArt | ShapeKind::Equation => ("rect", true),
                     ShapeKind::Icon | ShapeKind::Ink | ShapeKind::Freeform => ("rect", false),
                 };
+                let host = wb.sheet_index(&sheet.name).unwrap_or(0);
+                let text_link = written_text_link(wb, host, sh);
                 let _ = write!(
                     s,
-                    "<xdr:sp macro=\"\" textlink=\"\"><xdr:nvSpPr><xdr:cNvPr id=\"{id}\" name=\"{name}\"{descr}{hidden}>{link}</xdr:cNvPr><xdr:cNvSpPr{}/></xdr:nvSpPr><xdr:spPr>{}",
+                    "<xdr:sp macro=\"\" textlink=\"{}\"><xdr:nvSpPr><xdr:cNvPr id=\"{id}\" name=\"{name}\"{descr}{hidden}>{link}</xdr:cNvPr><xdr:cNvSpPr{}/></xdr:nvSpPr><xdr:spPr>{}",
+                    esc_attr(text_link.unwrap_or("")),
                     if tx { " txBox=\"1\"" } else { "" },
                     shape_xfrm(sh)
                 );
@@ -1516,7 +1608,9 @@ pub fn write_drawing(sheet: &Sheet, theme: &Theme, objs: &[Obj<'_>], kept: &[(us
                 if let Some(st) = &sh.format.style {
                     shape_style::write(&mut s, st);
                 }
-                write_text_body(&mut s, sh, theme);
+                // The field id only needs to be unique within the file: the sheet and object ids make it so.
+                let field = text_link.map(|_| format!("{{00000000-0000-4000-8004-{:04X}{:08X}}}", host & 0xFFFF, id & 0xFFFF_FFFF));
+                write_text_body(&mut s, sh, theme, field.as_deref());
                 s.push_str("</xdr:sp>");
             }
         }

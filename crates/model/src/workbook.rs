@@ -698,6 +698,28 @@ impl Workbook {
     pub fn sheet_index(&self, name: &str) -> Option<usize> {
         self.sheets.iter().position(|s| s.name.eq_ignore_ascii_case(name))
     }
+    /// The cell a shape's text link (`xdr:sp textlink`) names, for a shape on sheet `host`: a cell
+    /// or range reference, maybe on another sheet (`$A$1`, `Data!$B$2`, `'My sheet'!B2:C3`), of
+    /// which only the first cell counts. `None` for anything else (a name, a formula, `#REF!`, a
+    /// sheet that doesn't exist).
+    pub fn text_link_cell(&self, host: usize, link: &str) -> Option<(usize, CellRef)> {
+        let link = link.trim();
+        let link = link.strip_prefix('=').unwrap_or(link);
+        if link.is_empty() || link.contains("#REF!") {
+            return None;
+        }
+        let (sheet, body) = gridcraft_core::addr::split_sheet(link);
+        let si = match sheet {
+            Some(name) => self.sheet_index(&name)?,
+            None => host,
+        };
+        self.sheets.get(si)?;
+        let first = body.split(':').next().unwrap_or(body);
+        let cell = CellRef::parse(first)?;
+        // The rest must be a range the first cell starts (`A1:B2`), not other text.
+        RangeRef::parse(body)?;
+        Some((si, cell))
+    }
     /// The index of the sheet the workbook's window shows (the file's active tab).
     pub fn active_sheet(&self) -> usize {
         self.active_sheet.get()

@@ -183,6 +183,7 @@ pub(super) fn insert_shape(s: &mut Session, p: &Json) -> Result<Json> {
         flip_h: false,
         flip_v: false,
         math: Default::default(),
+        text_link: None,
         id,
         kind,
         geometry,
@@ -235,12 +236,15 @@ pub(super) fn shape_set_text(s: &mut Session, p: &Json) -> Result<Json> {
     if sh.is_protected() {
         return Err(EngineError::Other(PROTECTED.into()));
     }
-    if shape.text == text {
+    // Typing text into a box linked to a cell replaces the link with that text, even the text
+    // the box already shows.
+    if shape.text == text && shape.text_link.is_none() {
         return ok();
     }
     edit(s, |cx| {
         let shape = cx.sheet_mut(sheet)?.shapes.iter_mut().find(|shape| shape.id == id).ok_or_else(|| bad("shape.setText", "no such text box"))?;
         shape.text = text.into();
+        shape.text_link = None;
         Ok(Json::Null)
     })
 }

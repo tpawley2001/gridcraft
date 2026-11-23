@@ -90,6 +90,7 @@ fn stroke(s: &mut Session, p: &Json) -> Result<Json> {
         flip_h: false,
         flip_v: false,
         math: Default::default(),
+        text_link: None,
         id,
         kind: ShapeKind::Ink,
         geometry: None,
