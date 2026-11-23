@@ -1,8 +1,8 @@
 use super::active_row::paint_active_row;
 use super::baseline;
 use super::cell_paint::{
-    Look, MergedArea, cell_text_y, center_across_end, col32, display_text, galley_baseline_bounds, look, merged_edges, paint_border, paint_cf_icon,
-    painted_halign, rotated_text_pos, shrink_font, wrapped_cell_text_y,
+    Look, MergedArea, cell_text_y, center_across_end, col32, display_text, fold_wrap_width, galley_baseline_bounds, look, merged_edges, paint_border,
+    paint_cf_icon, painted_halign, rotated_text_pos, shrink_font, text_insets, wrapped_cell_text_y,
 };
 use super::geo::Geo;
 use super::tables::{filter_button_rect, paint_filter_button};
@@ -373,8 +373,7 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         HAlign::General => general_halign(&v, numeric, direction == egui::epaint::text::TextDirection::RightToLeft && !sh.right_to_left),
         h => painted_halign(h, geo.rtl),
     };
-    let indent = st.align.indent as f32 * 9.0 * z;
-    let pad = 2.5 * z;
+    let (pad, indent) = text_insets(st, z);
     let rotated = st.align.rotation != 0 && st.align.rotation != 255;
     // Rich text runs: the text draws one section per run, each in its own font and colour (a
     // number format's colour doesn't override them). Runs that don't cover the shown text draw flat.
@@ -382,7 +381,7 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
     let runs_job = |one_line: bool| runs.and_then(|r| super::cell_runs::job(&text, r, &st.font, lk.text_color, wb, z, one_line));
     // Rotated text wraps along its own direction (below), not across the column width.
     if !rotated && st.align.folds() {
-        let wrap_w = (rect.width() - 2.0 * pad - indent).max(4.0);
+        let wrap_w = fold_wrap_width(*rect, pad, indent);
         let rich = runs_job(false);
         let has_runs = rich.is_some();
         let mut job = rich.unwrap_or_else(|| egui::text::LayoutJob::simple(text.clone(), font.clone(), color, wrap_w));

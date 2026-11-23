@@ -335,6 +335,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-23 | minor | In-cell editor: the typed text sits where the cell draws it once entered (Top, Middle, Bottom, wrapped, justified, right-to-left), so Enter doesn't make it jump, as Excel (from storytold/gridcraft#1383 by DCM4711) |
 | 2026-11-22 | minor | Data › Outline › Ungroup › Clear Outline (`data.clearOutline`) removes the outline of the sheet (one cell selected) or of the range's rows and columns and shows the detail it hid, as Excel (from storytold/gridcraft#3235 by hectorviov); catalog recounted 288 / 302 |
 | 2026-11-22 | minor | G0529: wrapped text: a '-' that reaches past the line's edge hangs on that line like a trailing space, as Excel (Calibri 11, 49 px: "of Non-Individuals" 3 lines, not 4), so row re-fit and print match (no score change) |
 | 2026-11-22 | minor | Protect Sheet: Delete rows / Delete columns allow a line only when every cell in it is unlocked, empty cells judged by the format they draw with (own, else the row's, else the column's, else locked), so Select All -> unlock lets blank rows be deleted, as Excel; Move Columns asks the same of the moved columns (from storytold/gridcraft#1929 by zyzabruh; no score change) |
