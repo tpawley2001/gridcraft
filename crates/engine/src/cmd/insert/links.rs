@@ -47,8 +47,8 @@ pub(super) fn insert_link(s: &mut Session, p: &Json) -> Result<Json> {
     })
 }
 
-/// Follows a link: a reference selects it; anything else is refused ([`crate::links::classify`]).
-/// An `http`/`https`/`mailto` address is refused too unless the host set
+/// Follows a link: a reference selects it; anything else is refused ([`Session::classify_link`]).
+/// An `http`/`https`/`mailto` address or a document on this computer is refused too unless the host set
 /// [`crate::links::LinkPolicy::Allow`]: every caller of a command may be a script or an agent, so
 /// the user opens such links by clicking and confirming, and the UI then calls
 /// [`Session::open_confirmed_link`] (#2181). Opens no dialog.
@@ -64,7 +64,7 @@ pub(super) fn open_link(s: &mut Session, p: &Json) -> Result<Json> {
             h.target.clone()
         }
     };
-    match crate::links::classify(&target) {
+    match s.classify_link(&target) {
         crate::links::LinkKind::Internal(r) => crate::cmd::edit::go_to(s, &json!({"reference": r.trim_start_matches('#')})),
         crate::links::LinkKind::External(u) => {
             if s.link_policy != crate::links::LinkPolicy::Allow {
@@ -74,6 +74,13 @@ pub(super) fn open_link(s: &mut Session, p: &Json) -> Result<Json> {
             Ok(json!({"opened": u}))
         }
         crate::links::LinkKind::Refused(why) => Err(EngineError::Other(why)),
+        crate::links::LinkKind::LocalFile(path) => {
+            if s.link_policy != crate::links::LinkPolicy::Allow {
+                return Err(EngineError::Other(crate::links::NEEDS_CONFIRMATION.into()));
+            }
+            s.ui_requests.push(crate::UiRequest::OpenUrl(crate::links::file_url(&path)));
+            Ok(json!({"opened": path}))
+        }
     }
 }
 
