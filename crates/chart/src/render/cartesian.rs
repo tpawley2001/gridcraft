@@ -166,6 +166,27 @@ impl BarSink {
     }
 }
 
+/// One line series of a category chart: its line, the segments its points recolour, and its
+/// markers (all of them when `markers`, else only points that set a marker shape, when `room`).
+fn draw_line_series(ctx: &mut Ctx, data: &ChartData, s: &SeriesData, pts: &[Option<[f32; 2]>], (plot, markers, room): (Bx, bool, bool)) {
+    use gridcraft_model::MarkerSymbol;
+    draw_runs(ctx, pts, s.color, 2.25, s.smooth.then_some(plot));
+    // Point colours are drawn on straight segments only (a smoothed line keeps the series colour).
+    if !s.smooth {
+        draw_point_segments(ctx, data, s, pts, 2.25);
+    }
+    if markers {
+        draw_point_markers(ctx, data, s, pts, 3.5);
+    } else if room {
+        // A line without markers still shows a point that sets a marker shape.
+        for p in s.points.iter().filter(|p| !matches!(p.marker_symbol, MarkerSymbol::Auto | MarkerSymbol::None)) {
+            if let (Some(Some(at)), Some(m)) = (pts.get(p.index), points::mark(data, s, p.index, 3.5)) {
+                points::draw_mark(&mut ctx.out, *at, &m);
+            }
+        }
+    }
+}
+
 pub(super) fn series_spans(data: &ChartData, fams: &[Fam], sec: &[bool], ncat: usize) -> Vec<Vec<Option<(f64, f64)>>> {
     // Totals for 100% stacking, per axis and family (100% columns and 100% areas stack apart).
     let mut totals: Vec<((bool, Fam), Vec<f64>)> = Vec::new();
@@ -493,31 +514,8 @@ pub(super) fn cartesian(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx
                 }
                 _ => {
                     let pts: Vec<Option<[f32; 2]>> = row.iter().enumerate().map(|(j, sp)| sp.map(|(_, t)| [center(j), vpos(t, ax)])).collect();
-                    draw_runs(ctx, &pts, s.color, 2.25, s.smooth.then_some(plot));
-                    // Point colours are drawn on straight segments only (a smoothed line keeps
-                    // the series colour).
-                    if !s.smooth {
-                        draw_point_segments(ctx, data, s, &pts, 2.25);
-                    }
-                    let k = kinds.get(i).copied().unwrap_or(ChartKind::Line);
-                    if k == ChartKind::LineMarkers && cw >= 3.0 {
-                        draw_point_markers(ctx, data, s, &pts, 3.5);
-                    } else if cw >= 3.0
-                        && s.points
-                            .iter()
-                            .any(|p| p.marker_symbol != gridcraft_model::MarkerSymbol::Auto && p.marker_symbol != gridcraft_model::MarkerSymbol::None)
-                    {
-                        // A line without markers still shows a point that sets a marker shape.
-                        for p in s
-                            .points
-                            .iter()
-                            .filter(|p| !matches!(p.marker_symbol, gridcraft_model::MarkerSymbol::Auto | gridcraft_model::MarkerSymbol::None))
-                        {
-                            if let (Some(Some(at)), Some(m)) = (pts.get(p.index), points::mark(data, s, p.index, 3.5)) {
-                                points::draw_mark(&mut ctx.out, *at, &m);
-                            }
-                        }
-                    }
+                    let markers = kinds.get(i).copied().unwrap_or(ChartKind::Line) == ChartKind::LineMarkers && cw >= 3.0;
+                    draw_line_series(ctx, data, s, &pts, (plot, markers, cw >= 3.0));
                     if labels_on {
                         for (j, p) in pts.iter().enumerate() {
                             if let (Some(p), Some(v)) = (p, s.values.get(j).copied().flatten()) {
