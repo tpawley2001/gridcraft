@@ -42,6 +42,10 @@ fn width(pts: &[[f32; 2]]) -> f32 {
     pts.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max) - pts.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min)
 }
 
+fn height(pts: &[[f32; 2]]) -> f32 {
+    pts.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max) - pts.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min)
+}
+
 /// Horizontal spread of the outline's points within 1 px of its top.
 fn top_spread(pts: &[[f32; 2]]) -> f32 {
     let top = pts.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
@@ -69,9 +73,11 @@ fn a_series_box_overrides_the_group_cylinder() {
 fn a_series_cone_ends_in_a_point() {
     let p = shaped(Some("box"), &[Some("cone"), None, None]);
     let north = outlines(&p, NORTH);
-    let widest = north.iter().max_by(|a, b| width(a).total_cmp(&width(b))).expect("North drawn");
-    assert!(width(widest) > 4.0, "a visible solid");
-    assert!(top_spread(widest) < 1.0, "North's cone has its apex at the value end, spread {}", top_spread(widest));
+    // The tallest solid is North's largest positive value, whose value end is its top (every solid
+    // is equally wide, so the widest could be a negative one pointing down).
+    let tallest = north.iter().max_by(|a, b| height(a).total_cmp(&height(b))).expect("North drawn");
+    assert!(width(tallest) > 4.0, "a visible solid");
+    assert!(top_spread(tallest) < 1.0, "North's cone has its apex at the value end, spread {}", top_spread(tallest));
     assert!(all_quads(&outlines(&p, EAST)), "East stays a box");
 }
 

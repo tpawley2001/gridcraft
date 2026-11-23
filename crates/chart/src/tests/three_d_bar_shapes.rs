@@ -37,6 +37,10 @@ fn width(pts: &[[f32; 2]]) -> f32 {
     pts.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max) - pts.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min)
 }
 
+fn height(pts: &[[f32; 2]]) -> f32 {
+    pts.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max) - pts.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min)
+}
+
 #[test]
 fn box_shape_keeps_four_point_faces() {
     for shape in [None, Some("box"), Some("hexagon")] {
@@ -58,8 +62,10 @@ fn cone_and_pyramid_columns_end_in_a_point() {
     for shape in ["cone", "pyramid"] {
         let outlines = north_outlines(&shaped(Some(shape)));
         assert!(!outlines.is_empty(), "{shape}");
-        let widest = outlines.iter().max_by(|a, b| width(a).total_cmp(&width(b))).unwrap();
-        assert!(width(widest) > 4.0, "{shape}: a visible solid");
-        assert!(top_spread(widest) < 1.0, "{shape}: apex at the value end, spread {}", top_spread(widest));
+        // The tallest solid is the largest positive value, whose value end is its top (every solid
+        // is equally wide, so the widest could be a negative one pointing down).
+        let tallest = outlines.iter().max_by(|a, b| height(a).total_cmp(&height(b))).unwrap();
+        assert!(width(tallest) > 4.0, "{shape}: a visible solid");
+        assert!(top_spread(tallest) < 1.0, "{shape}: apex at the value end, spread {}", top_spread(tallest));
     }
 }

@@ -279,7 +279,10 @@ fn vary_colors_on_a_line_colours_segments_and_markers() {
 fn scatter_point_marker_fill() {
     let mut s = Series { categories: Some("{1,2,3,4}".into()), values: "{2,4,3,5}".into(), ..Series::default() };
     s.points = vec![DataPoint { index: 2, marker: Some(MarkerFormat { fill: Some(col(RED)), ..Default::default() }), ..Default::default() }];
-    let (_, p) = draw(&chart(ChartKind::Scatter, vec![s]));
+    let mut c = chart(ChartKind::Scatter, vec![s]);
+    // No legend, so its swatch markers (sized from the label text) are not counted as points.
+    c.legend = LegendPos::None;
+    let (_, p) = draw(&c);
     let fills: Vec<Rgba> =
         p.iter().filter_map(|x| if let Prim::Circle { fill: Some(f), r, .. } = x { (*r > 3.0).then_some(*f) } else { None }).collect();
     assert_eq!(fills.iter().filter(|f| **f == RED).count(), 1);

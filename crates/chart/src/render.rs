@@ -38,9 +38,14 @@ const STOCK: Rgba = [0x40, 0x40, 0x40, 0xFF];
 pub(crate) const UP: Rgba = [0x3E, 0x9B, 0x5F, 0xFF];
 pub(crate) const DOWN: Rgba = [0xD6, 0x4F, 0x45, 0xFF];
 
-const TITLE_SIZE: f32 = 14.0;
-const LABEL_SIZE: f32 = 9.0;
-const AXIS_TITLE_SIZE: f32 = 10.0;
+/// Chart pixels (100% zoom) per typographic point.
+const PX_PER_PT: f32 = 96.0 / 72.0;
+/// Excel's chart title size, 14 pt, in chart pixels.
+const TITLE_SIZE: f32 = 14.0 * PX_PER_PT;
+/// Excel's axis, legend, data-label and data-table text size, 9 pt, in chart pixels.
+const LABEL_SIZE: f32 = 9.0 * PX_PER_PT;
+/// Excel's axis title size, 10 pt, in chart pixels.
+const AXIS_TITLE_SIZE: f32 = 10.0 * PX_PER_PT;
 /// Most categories drawn by category-axis charts.
 const MAX_CATS: usize = 20_000;
 /// Lines with more points than this are decimated (min/max per pixel column).
