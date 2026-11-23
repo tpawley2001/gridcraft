@@ -290,7 +290,10 @@ pub(super) fn wrap_cell_lines(text: &str, m: &CellWrap, width: f32) -> Vec<Strin
                 brk = Some(i + 1);
                 continue;
             }
-            if i > start && span(start, i + 1) > width {
+            // A '-' that crosses the edge hangs on the line, like a trailing space (Excel); only
+            // the first character past the edge may hang.
+            let hangs = c == '-' && span(start, i) <= width;
+            if i > start && !hangs && span(start, i + 1) > width {
                 if let Some(b) = brk.filter(|&b| b > start) {
                     out.push(piece(start, b, true));
                     start = b;
