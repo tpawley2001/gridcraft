@@ -8712,6 +8712,7 @@ fn chart_select_data_rejects_show_hidden_for_chartex() {
     s.execute("insert.chart", json!({"type": "histogram", "range": "A1:A3", "at": "C1"})).unwrap();
     assert!(s.execute("chart.selectData", json!({"showHiddenData": true})).is_err());
     s.execute("chart.selectData", json!({"showHiddenData": false})).unwrap();
+}
 
 #[test]
 fn get_data_without_a_file_asks_for_one_with_the_import_options() {
