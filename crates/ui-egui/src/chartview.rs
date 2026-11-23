@@ -611,14 +611,23 @@ pub(crate) fn paint_objects(app: &SheetApp, p: &Painter, geo: &Geo, wb: &Arc<Wor
             continue;
         }
         let start = p.add(egui::Shape::Noop);
-        if let Some(pic) = crate::floating_pictures::texture(p.ctx(), doc, im, r) {
-            p.image(pic.texture.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-            crate::floating_pictures::paint_texts(p, r, &pic);
+        // A cropped picture: the whole of it placed so its kept part fills the frame, clipped to it.
+        let (wx, wy, ww, wh) = im.whole_picture_rect((r.min.x, r.min.y, r.width(), r.height()));
+        let whole = Rect::from_min_size(pos2(wx, wy), vec2(ww, wh));
+        let pic = crate::floating_pictures::texture(p.ctx(), doc, im, whole);
+        if let Some(pic) = &pic {
+            let framed = &p.with_clip_rect(r.intersect(p.clip_rect()));
+            framed.image(pic.texture.id(), whole, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            crate::floating_pictures::paint_texts(framed, whole, pic);
         } else {
             p.rect_filled(r, 0.0, Tokens::get(p.ctx()).sheet_track);
         }
         if let Some(stroke) = picture_border_stroke(wb, im, geo.z) {
             p.rect_stroke(r, 0.0, stroke, StrokeKind::Middle);
+        }
+        // Crop mode draws the cut-off parts dimmed around the frame and the crop marks.
+        if crate::picture_crop::cropping(app, sh).is_some_and(|c| c.id == im.id) {
+            crate::picture_crop::paint(p, r, im, pic.as_ref().map(|pic| pic.texture.id()));
         }
         done(start, r);
     }

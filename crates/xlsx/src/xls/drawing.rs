@@ -28,6 +28,10 @@ pub(super) const TERTIARY_FOPT: u16 = 0xF122;
 /// shape boolean properties, the fill and line colours, the fill and line style boolean
 /// properties and the line's arrowheads.
 const PROP_PIB: u16 = 0x0104;
+/// Blip properties ([MS-ODRAW] 2.3.23): cropFromTop, cropFromBottom, cropFromLeft and
+/// cropFromRight, each a signed 16.16 fixed-point fraction of the picture cut off that edge.
+const PROP_CROP_FROM_TOP: u16 = 0x0100;
+const PROP_CROP_FROM_RIGHT: u16 = 0x0103;
 const PROP_NAME: u16 = 0x0380;
 const PROP_DESCRIPTION: u16 = 0x0381;
 const PROP_GROUP_BOOLEANS: u16 = 0x03BF;
@@ -290,6 +294,8 @@ pub(super) struct ShapeProps {
     pub ole: bool,
     /// The geometry and WordArt properties (boxed: most shapes have none).
     pub art: Box<ArtProps>,
+    /// A picture's crop as fractions cut off (left, top, right, bottom), as `Image::crop`.
+    pub crop: [f32; 4],
 }
 
 /// A shape's geometry and geometry-text properties ([MS-ODRAW] 2.3.6, 2.3.22).
@@ -425,6 +431,14 @@ pub(super) fn fopt(count: u16, body: &[u8], props: &mut ShapeProps) {
         let data = if complex_ok { body.get(complex..complex.saturating_add(extra)).unwrap_or_default() } else { &[] };
         match id {
             PROP_PIB if !is_complex => props.pib = Some(op),
+            PROP_CROP_FROM_TOP..=PROP_CROP_FROM_RIGHT if !is_complex => {
+                // Top, bottom, left, right in the file; left, top, right, bottom in the model.
+                let slot = [1, 3, 0, 2].get(usize::from(id - PROP_CROP_FROM_TOP)).copied().unwrap_or(0);
+                let v = f64::from(i32::from_le_bytes(op.to_le_bytes())) / 65_536.0;
+                if let Some(c) = props.crop.get_mut(slot) {
+                    *c = v.clamp(-10.0, 1.0) as f32;
+                }
+            }
             PROP_NAME if is_complex => props.name = utf16(data),
             PROP_DESCRIPTION if is_complex => props.alt = utf16(data),
             PROP_GROUP_BOOLEANS if op & USE_HIDDEN != 0 => props.hidden = op & HIDDEN != 0,

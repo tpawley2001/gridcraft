@@ -155,6 +155,16 @@ pub enum Drag {
         /// step of an earlier drag.
         stepped: bool,
     },
+    /// A crop handle of a picture in crop mode (`picture_crop`), or the picture inside its frame.
+    Crop {
+        id: u32,
+        handle: u8,
+        start: Pos2,
+        frame: crate::picture_crop::Frame,
+        crop: [f32; 4],
+        /// This drag has made its undo step; later frames merge into it.
+        stepped: bool,
+    },
     /// Turning a shape about the centre of `rect` (its screen rect as the drag began).
     Rotate {
         obj: gridcraft_engine::model::ObjRef,

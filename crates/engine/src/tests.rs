@@ -5455,6 +5455,7 @@ fn add_image(s: &mut Session, cell: &str, mode: gridcraft_model::AnchorMode) -> 
     let wb = std::sync::Arc::make_mut(&mut d.wb);
     let id = wb.next_object_id();
     wb.sheet_mut(0).unwrap().images.push(gridcraft_model::Image {
+        crop: [0.0; 4],
         camera: None,
         locks: None,
         hidden: false,
@@ -8707,4 +8708,31 @@ fn get_data_without_a_file_asks_for_one_with_the_import_options() {
     let requests = s.take_ui_requests();
     let [crate::UiRequest::Dialog(name, p)] = requests.as_slice() else { panic!("expected one dialog request") };
     assert_eq!((name.as_str(), &p["delimiter"], &p["sheet"]), ("getData", &json!(";"), &json!("Sales")));
+}
+
+/// Picture Format › Crop: `picture.crop` sets the crop and the frame a crop handle left in one
+/// undo step, keeps something visible each way, and Reset shows the whole picture again at the
+/// scale its visible part had.
+#[test]
+fn picture_crop_sets_crop_and_frame_and_resets() {
+    let mut s = s();
+    let r = s.execute("insert.picture", json!({"base64": crate::io::base64_encode(&tiny_png()), "at": "C3", "width": 200, "height": 100})).unwrap();
+    let id = r.get("image").and_then(serde_json::Value::as_u64).unwrap();
+    let pic = |s: &Session| s.doc().unwrap().wb.active().unwrap().images.iter().find(|i| u64::from(i.id) == id).unwrap().clone();
+    let undo = s.doc().unwrap().undo.len();
+    s.execute("picture.crop", json!({"id": id, "right": 0.25, "width": 150, "at": "C3", "dx": 0, "dy": 0})).unwrap();
+    let im = pic(&s);
+    assert!(im.crop[2] > 0.0 && im.crop[0] == 0.0, "{:?}", im.crop);
+    assert!(im.anchor.width < 200.0);
+    assert_eq!(s.doc().unwrap().undo.len(), undo + 1, "one undo step");
+    // Left and right together never cut everything away.
+    s.execute("picture.crop", json!({"id": id, "left": 0.9})).unwrap();
+    let c = pic(&s).crop;
+    assert!(c[0] + c[2] < 1.0, "{c:?}");
+    s.execute("picture.crop", json!({"id": id, "left": 0.0, "right": 0.25})).unwrap();
+    s.execute("picture.crop", json!({"id": id, "reset": true})).unwrap();
+    let im = pic(&s);
+    assert!(!im.is_cropped());
+    assert!((im.anchor.width - 200.0).abs() < 0.01, "{}", im.anchor.width);
+    assert!(s.execute("picture.crop", json!({"id": 999_999, "left": 0.1})).is_err());
 }

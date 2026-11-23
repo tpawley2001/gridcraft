@@ -163,6 +163,28 @@ fn read_anchor(a: &El, sheet: &Sheet) -> Option<Anchor> {
     }
 }
 
+/// A picture's `a:srcRect` (ECMA-376 Part 1 §20.1.8.55) as the fractions cut off its left, top,
+/// right and bottom. The attributes are ST_Percentage in thousandths of a percent (100000 is the
+/// whole picture), negative for an outset; a missing or unreadable one is 0. Kept within -10..1.
+fn src_rect(e: Option<&El>) -> [f32; 4] {
+    let Some(e) = e else { return [0.0; 4] };
+    ["l", "t", "r", "b"].map(|k| {
+        e.attr(k).and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite()).map_or(0.0, |v| (v / 100_000.0).clamp(-10.0, 1.0) as f32)
+    })
+}
+
+/// `a:srcRect` for a crop, with only the sides that are cut (or outset); empty when none is.
+fn src_rect_xml(crop: &[f32; 4]) -> String {
+    let mut out = String::new();
+    for (k, c) in ["l", "t", "r", "b"].into_iter().zip(crop) {
+        let v = if c.is_finite() { (f64::from(*c) * 100_000.0).round() as i64 } else { 0 };
+        if v != 0 {
+            let _ = write!(out, " {k}=\"{v}\"");
+        }
+    }
+    if out.is_empty() { out } else { format!("<a:srcRect{out}/>") }
+}
+
 /// Colour of a DrawingML colour choice inside `e` (e.g. a `solidFill`).
 pub fn dml_color(e: &El) -> Option<Color> {
     if let Some(c) = e.child("srgbClr").and_then(|c| c.attr("val")) {
@@ -439,7 +461,11 @@ pub fn read_drawing(cx: &mut Ctx<'_>, part: &str, sheet: &mut Sheet) -> Result<(
                     let blip_ext = blip_ext::read(cx, part, &mut lookup, exts)?;
                     let id = cx.next_object_id();
                     sheet.drawing_identity.push(identity(ObjKind::Image, id, obj.path(&["nvPicPr", "cNvPr"]), z, false));
+                    // A tiled fill (`a:tile`) is drawn stretched like the rest, so its source
+                    // rectangle is not applied.
+                    let crop = if obj.path(&["blipFill", "tile"]).is_some() { [0.0; 4] } else { src_rect(obj.path(&["blipFill", "srcRect"])) };
                     sheet.images.push(Image {
+                        crop,
                         camera: obj.path(&["nvPicPr", "cNvPicPr", "extLst"]).and_then(|list| {
                             let camera = list
                                 .kids("ext")
@@ -1558,6 +1584,7 @@ pub fn write_drawing(
                     (true, Some(l)) => format!("r:link=\"{l}\""),
                     (true, None) => String::new(),
                 };
+                let src_rect = src_rect_xml(&img.crop);
                 let locks = write_picture_locks(&img.locks, img.camera.as_ref());
                 let link = write_hyperlink(img.hyperlink.as_ref(), rels);
                 let name = esc_attr(&img.name.clone().unwrap_or_else(|| format!("Picture {}", id - 1)));
@@ -1566,7 +1593,7 @@ pub fn write_drawing(
                 s.push_str(&open);
                 let _ = write!(
                     s,
-                    "<xdr:pic><xdr:nvPicPr><xdr:cNvPr id=\"{id}\" name=\"{name}\" descr=\"{}\"{hidden}>{link}</xdr:cNvPr>{locks}</xdr:nvPicPr><xdr:blipFill><a:blip {blip_ref}{blip_end}<a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr>{}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>{}</xdr:spPr></xdr:pic>",
+                    "<xdr:pic><xdr:nvPicPr><xdr:cNvPr id=\"{id}\" name=\"{name}\" descr=\"{}\"{hidden}>{link}</xdr:cNvPr>{locks}</xdr:nvPicPr><xdr:blipFill><a:blip {blip_ref}{blip_end}{src_rect}<a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr>{}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>{}</xdr:spPr></xdr:pic>",
                     esc_attr(&img.alt),
                     xfrm(&img.anchor, "a:xfrm"),
                     write_picture_border(img.border.as_ref(), theme)

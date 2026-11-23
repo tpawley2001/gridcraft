@@ -790,6 +790,7 @@ fn charts_and_images_are_drawn() {
     let wb = std::sync::Arc::make_mut(&mut d.wb);
     let id = wb.next_object_id();
     wb.sheet_mut(0).unwrap().images.push(Image {
+        crop: [0.0; 4],
         camera: None,
         locks: None,
         hidden: false,
@@ -2071,6 +2072,7 @@ fn picture_border_prints_as_a_stroke_on_its_bounds() {
     let wb = std::sync::Arc::make_mut(&mut d.wb);
     let id = wb.next_object_id();
     let mut pic = Image {
+        crop: [0.0; 4],
         camera: None,
         locks: None,
         hidden: false,
@@ -2277,6 +2279,7 @@ fn emf_pictures_print_their_vector_shapes() {
     let wb = std::sync::Arc::make_mut(&mut d.wb);
     let id = wb.next_object_id();
     wb.sheet_mut(0).unwrap().images.push(Image {
+        crop: [0.0; 4],
         camera: None,
         locks: None,
         hidden: false,
@@ -2348,6 +2351,7 @@ fn emf_picture_text_prints() {
     let wb = std::sync::Arc::make_mut(&mut d.wb);
     let id = wb.next_object_id();
     wb.sheet_mut(0).unwrap().images.push(Image {
+        crop: [0.0; 4],
         camera: None,
         locks: None,
         hidden: false,
@@ -2426,6 +2430,7 @@ fn wmf_pictures_print_through_the_metafile_renderer() {
     let wb = std::sync::Arc::make_mut(&mut d.wb);
     let id = wb.next_object_id();
     wb.sheet_mut(0).unwrap().images.push(Image {
+        crop: [0.0; 4],
         camera: None,
         locks: None,
         hidden: false,
@@ -2496,4 +2501,56 @@ fn wmf_object_preview_prints_its_text() {
     });
     let (pdf, _) = pdf_of(&mut s, json!({}));
     assert!(contains(&pdf, "(Preview) Tj"), "the object's WMF preview draws its text");
+}
+
+/// A cropped picture (`a:srcRect`) prints whole, scaled so its kept part fills the frame, clipped
+/// to the frame; an outset side shrinks it inside the frame and needs no clip.
+#[test]
+fn cropped_pictures_print_only_their_kept_part() {
+    /// The numbers of the picture's `cm` and of the clip rectangle just before it, if any.
+    fn placed(pdf: &[u8]) -> ([f32; 4], Option<[f32; 4]>) {
+        let text = String::from_utf8_lossy(pdf);
+        let at = text.find(" cm /Im").unwrap();
+        let nums = |s: &str| -> Vec<f32> { s.split_whitespace().filter_map(|t| t.parse().ok()).collect() };
+        let q = text[..at].rfind("q ").unwrap();
+        let m = nums(&text[q + 2..at]);
+        let image = [m[0], m[3], m[4], m[5]];
+        let before = &text[..q];
+        let clip = before.rfind(" re W n").filter(|&c| !before[c..].contains("Q\n")).map(|c| {
+            let start = before[..c].rfind('\n').map_or(0, |i| i + 1);
+            let r = nums(&before[start..c]);
+            [r[0], r[1], r[2], r[3]]
+        });
+        (image, clip)
+    }
+    let mut png = Vec::new();
+    let img = image::RgbaImage::from_raw(2, 2, vec![255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 0, 0, 0, 255]).unwrap();
+    image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let mut s = s();
+    s.execute("cell.set", json!({"cell": "A1", "input": "x"})).unwrap();
+    let r = s.execute("insert.picture", json!({"base64": crate::io::base64_encode(&png), "at": "C3", "width": 100, "height": 60})).unwrap();
+    let id = r["image"].as_u64().unwrap();
+    let (pdf, _) = pdf_of(&mut s, json!({}));
+    let (frame, _) = placed(&pdf);
+    let close = |a: f32, b: f32| (a - b).abs() < 0.05;
+
+    s.execute("picture.crop", json!({"id": id, "left": 0.25, "top": 0.1, "right": 0.25, "bottom": 0.3})).unwrap();
+    let (pdf, _) = pdf_of(&mut s, json!({}));
+    let (im, clip) = placed(&pdf);
+    let clip = clip.expect("a cropped picture is clipped to its frame");
+    assert!(close(clip[0], frame[2]) && close(clip[1], frame[3]) && close(clip[2], frame[0]) && close(clip[3], frame[1]), "{clip:?} {frame:?}");
+    // The kept half of the width and 60 % of the height fill the frame.
+    assert!(close(im[0], frame[0] * 2.0) && close(im[1], frame[1] / 0.6), "{im:?} {frame:?}");
+    // The cut-off left quarter and bottom 30 % hang outside the frame.
+    assert!(close(im[2], frame[2] - 0.25 * im[0]) && close(im[3], frame[3] - 0.3 * im[1]), "{im:?} {frame:?}");
+
+    // An outset (as a file may hold) leaves empty space in the frame instead.
+    let d = s.doc_mut().unwrap();
+    let wb = std::sync::Arc::make_mut(&mut d.wb);
+    wb.sheet_mut(0).unwrap().images[0].crop = [-0.5, 0.0, 0.0, 0.0];
+    let (pdf, _) = pdf_of(&mut s, json!({}));
+    let (im, clip) = placed(&pdf);
+    assert!(clip.is_none_or(|c| c[2] > frame[0] * 1.5), "no clip at the frame: {clip:?}");
+    assert!(close(im[0], frame[0] / 1.5) && close(im[1], frame[1]), "{im:?} {frame:?}");
+    assert!(close(im[2], frame[2] + frame[0] - im[0]), "the picture sits at the frame's right edge: {im:?} {frame:?}");
 }

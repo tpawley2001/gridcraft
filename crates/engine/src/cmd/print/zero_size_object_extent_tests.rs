@@ -56,6 +56,7 @@ fn with_picture(a: Anchor) -> Session {
         let wb = std::sync::Arc::make_mut(&mut d.wb);
         let id = wb.next_object_id();
         wb.sheet_mut(0).unwrap().images.push(Image {
+            crop: [0.0; 4],
             camera: None,
             locks: None,
             hidden: false,

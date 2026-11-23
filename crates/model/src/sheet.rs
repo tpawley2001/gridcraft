@@ -1277,6 +1277,7 @@ mod tests {
                 vary_colors: None,
             }),
             ObjKind::Image => s.images.push(Image {
+                crop: [0.0; 4],
                 camera: None,
                 locks: None,
                 hidden: false,
