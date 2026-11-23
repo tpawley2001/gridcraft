@@ -334,6 +334,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | G0529: wrapped text: a '-' that reaches past the line's edge hangs on that line like a trailing space, as Excel (Calibri 11, 49 px: "of Non-Individuals" 3 lines, not 4), so row re-fit and print match (no score change) |
 | 2026-11-22 | minor | G0505: sort: `textAsNumbers` (data.sort for all keys or per key, and the A-to-Z / Z-to-A commands) orders numeric-looking text by its value among the numbers, like the Sort Warning option; cells keep their text and custom-list keys still match text (no score change) |
 | 2026-11-22 | minor | Remove Duplicates and Sort: a legacy (Ctrl+Shift+Enter) array in one row of the range moves with its row and stays an array; one that spans rows or reaches past the range is refused with "You can't change part of an array.", as Excel (from storytold/gridcraft#1953 by Harrison-Booth; no score change) |
 | 2026-11-22 | minor | G0502: data validation: a list rule sourced from a formula (`=INDIRECT(B1)`, `=OFFSET($K$1,0,0,3,1)`, `=$L$1#`) lists and accepts the formula's values instead of its text; only a quoted source is a literal list. Clearing the top-left cell of a multi-area rule splits it into one rule per area so relative sources keep their cells (port of upstream #2844; no score change) |
