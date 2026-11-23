@@ -349,7 +349,9 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
     if cfl.as_ref().is_some_and(|l| l.hide_value) || v.is_empty() {
         return;
     }
-    // Align and clip header text inside the content area, away from the dropdown.
+    // Align and clip header text inside the content area, away from the dropdown. Wrapped text
+    // (below) is the exception: Excel lays it out across the whole column, under the dropdown.
+    let full_rect = *rect;
     let filter_space = sh.filter_button_space(c) * z;
     let text_rect = Rect::from_min_max(rect.min, pos2((rect.right() - filter_space).max(rect.left()), rect.bottom()));
     let rect = &text_rect;
@@ -385,6 +387,7 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
     let runs_job = |one_line: bool| runs.and_then(|r| super::cell_runs::job(&text, r, &st.font, lk.text_color, wb, z, one_line));
     // Rotated text wraps along its own direction (below), not across the column width.
     if !rotated && st.align.folds() {
+        let rect = &full_rect;
         let wrap_w = fold_wrap_width(*rect, pad, indent);
         let rich = runs_job(false);
         let has_runs = rich.is_some();
