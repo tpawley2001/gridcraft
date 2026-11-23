@@ -68,9 +68,9 @@ struct Home {
 }
 
 /// Whether the dialog has reference boxes: Goal Seek, Data Table, Solver, Data Analysis, Function
-/// Arguments, and any form with a [`Field::Ref`].
+/// Arguments, Select Data Source, and any form with a [`Field::Ref`].
 fn has_reference_boxes(d: &Dialog) -> bool {
-    matches!(d.name.as_str(), "goalSeek" | "dataTable" | "solver" | "analysisToolPak" | "functionArguments")
+    matches!(d.name.as_str(), "goalSeek" | "dataTable" | "solver" | "analysisToolPak" | "functionArguments" | "selectData")
         || d.fields.iter().any(|f| matches!(f, Field::Ref { .. }))
 }
 

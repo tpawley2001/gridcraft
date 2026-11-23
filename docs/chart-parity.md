@@ -63,7 +63,7 @@ Sources: `crates/model/src/features.rs` (`ChartKind`, `Chart`, `Series`), `crate
 | Recommended Charts | yes | dialog with recommendations from the data's shape (own heuristic) and an All Charts list, live previews (#215) |
 | Switch Row/Column, Select Data | yes | yes (Switch on charts read from files landed in #116) |
 | Recommended Charts | yes | partial (Insert ▸ Recommended) |
-| Switch Row/Column, Select Data | yes | yes (Switch on charts read from files landed in #116); Select Data dialog: data range, remove series, Horizontal (Category) Axis Labels (#287). "Show data in hidden rows and columns" (hidden cells are left out by default). No series add/edit or empty cell options |
+| Switch Row/Column, Select Data | yes | yes (Switch on charts read from files landed in #116); Select Data dialog: data range, remove series, Horizontal (Category) Axis Labels (#287), both reference boxes that take a range selected on the grid (#3236). "Show data in hidden rows and columns" (hidden cells are left out by default). No series add/edit or empty cell options |
 | Sparklines (line, column, win/loss, markers, axis) | yes | line, column, win/loss; High / Low / First / Last / Negative points and marker colours, horizontal axis, empty cells as gap / zero / span, Individual / Group / Custom axis limits, right-to-left and line weight drawn on screen and in print (date axis not yet) |
 | PivotCharts | yes | Insert ▸ PivotChart (`insert.pivotChart`): bound to a PivotTable's report, rebuilt on refresh and layout changes, `c:pivotSource` round trip; no field buttons, innermost category level only |
 | Animation on data change | yes (Windows) | no |
@@ -148,6 +148,7 @@ Observed in Excel 365 on synthetic charts built through COM (exported pictures s
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-23 | minor | G0565: Select Data: the chart data range and category labels boxes take a range selected on the grid, as Excel (from storytold/gridcraft#3236). No readiness score change. |
 | 2026-11-23 | minor | G0543: Per-point formatting (`c:dPt` fill, line, marker, explosion, point invert), Invert if Negative with the c14 inverted fill, vary colors by point: modelled, round-tripped and drawn as Excel draws them; Format Data Point through `chart.formatSelection` `point` |
 | 2026-11-22 | minor | Charts plot visible cells only, as Excel: rows hidden by hand or by a filter drop their points and category labels, and a series in hidden columns leaves the chart; Select Data > "Show data in hidden rows and columns" (`chart.selectData {showHiddenData}`, not for chartex kinds) turns it off and is kept on XLSX open and save as `c:plotVisOnly` (from storytold/gridcraft#2671). No readiness score change. |
 | 2026-11-22 | minor | G0532: axis reverse order (from storytold/gridcraft#1895): a category axis's `maxMin` orientation is read and written back (it was saved as `minMax`), and both reversed category and reversed value axes draw mirrored on 2-D cartesian charts, with fixed bounds; with automatic crossing the other axis moves to the reversed axis' start (value labels on the right, category labels on top), as Excel. 3-D charts unchanged. No readiness score change. |

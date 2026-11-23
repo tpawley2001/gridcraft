@@ -1,3 +1,4 @@
+use super::ref_edit::{RefLabel, SHEET_DELETED, end_pick, home_sheet_deleted, ref_edit};
 use super::show::ok_cancel;
 use super::{Color32, Dialog, Icon, Json, Sense, SheetApp, Stroke, StrokeKind, icons, json, vec2};
 
@@ -131,14 +132,12 @@ pub(super) fn recommended_charts(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut 
 /// Draws chart range, series keep/remove and category-range controls and runs `chart.selectData` when something changed.
 pub(super) fn select_data(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, confirm: &mut bool, open: &mut bool) {
     let text = |d: &Dialog, k: &str| d.values.get(k).and_then(Json::as_str).unwrap_or("").to_string();
-    let edit = |ui: &mut egui::Ui, d: &mut Dialog, key: &str, label: &str| {
+    // Both boxes are reference boxes: a selection on the grid fills the one being edited.
+    let edit = |app: &SheetApp, ui: &mut egui::Ui, d: &mut Dialog, key: &str, label: &str| {
         let label = ui.label(label);
-        let mut v = text(d, key);
-        if ui.add(egui::TextEdit::singleline(&mut v).desired_width(420.0)).labelled_by(label.id).changed() {
-            d.values.insert(key.into(), json!(v));
-        }
+        ref_edit(app, ui, d, key, RefLabel::By(label.id), 450.0);
     };
-    edit(ui, d, "range", "Chart data range:");
+    edit(app, ui, d, "range", "Chart data range:");
     ui.add_space(6.0);
     ui.strong("Legend Entries (Series)");
     let names: Vec<String> =
@@ -165,7 +164,7 @@ pub(super) fn select_data(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog,
     });
     d.values.insert("remove".into(), json!(remove));
     ui.add_space(6.0);
-    edit(ui, d, "categories", "Horizontal (Category) Axis Labels:");
+    edit(app, ui, d, "categories", "Horizontal (Category) Axis Labels:");
     // Hidden and Empty Cells (`null` for chartex kinds, which have no such option).
     if let Some(mut shown) = d.values.get("showHidden").and_then(Json::as_bool) {
         ui.add_space(6.0);
@@ -175,6 +174,17 @@ pub(super) fn select_data(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog,
         }
     }
     ok_cancel(ui, confirm, open);
+    if *confirm && home_sheet_deleted(app, d) {
+        // The chart was on that sheet, and references without a sheet name meant it.
+        app.message = Some((d.title.clone(), SHEET_DELETED.into()));
+        *confirm = false;
+    }
+    if *confirm && let Err(e) = end_pick(app, d) {
+        // The chart's sheet can't be shown again: the chart and the references would be looked up
+        // on the wrong sheet, so nothing is applied.
+        app.message = Some((d.title.clone(), crate::clean_error(&e)));
+        *confirm = false;
+    }
     if *confirm {
         *confirm = false;
         let mut params = serde_json::Map::new();
