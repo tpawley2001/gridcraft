@@ -25,6 +25,7 @@ mod chart_resize;
 mod chart_source_layering;
 mod clipboard;
 mod comments_pane;
+mod command_search_alt_q;
 mod commit_after_pointing;
 mod committed_text_fields;
 mod context_menu_stays_open;
