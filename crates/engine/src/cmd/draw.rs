@@ -128,6 +128,33 @@ pub fn ink_points(sh: &Shape) -> Vec<[f32; 2]> {
     parse_points(&sh.text)
 }
 
+fn format_points(pts: &[[f32; 2]]) -> String {
+    pts.iter().map(|q| format!("{:.1},{:.1}", q[0], q[1])).collect::<Vec<_>>().join(";")
+}
+
+/// Multiplies every point of an ink stroke by (`sx`, `sy`), so the stroke follows its frame.
+pub(crate) fn scale_ink(shape: &mut Shape, sx: f32, sy: f32) {
+    if shape.kind != ShapeKind::Ink || !sx.is_finite() || !sy.is_finite() {
+        return;
+    }
+    let pts: Vec<[f32; 2]> = parse_points(&shape.text).into_iter().map(|q| [q[0] * sx, q[1] * sy]).collect();
+    shape.text = format_points(&pts);
+}
+
+/// Scales an ink stroke whose frame went from `old` to `new` (width, height). An axis whose old
+/// size is the 1-point minimum scales from the points' own extent, so a stroke flattened to one
+/// point comes back at the size it is given.
+pub(crate) fn resize_ink(shape: &mut Shape, old: (f32, f32), new: (f32, f32)) {
+    let pts = parse_points(&shape.text);
+    let extent = |axis: usize| pts.iter().map(|q| q.get(axis).copied().unwrap_or(0.0)).fold(0.0f32, f32::max);
+    let ratio = |axis: usize, old: f32, new: f32| {
+        let base = if old <= 1.0 && extent(axis) > 0.0 { extent(axis) } else { old };
+        if base > 0.0 { new / base } else { 1.0 }
+    };
+    let (sx, sy) = (ratio(0, old.0, new.0), ratio(1, old.1, new.1));
+    scale_ink(shape, sx, sy);
+}
+
 fn ink_to_shape(s: &mut Session, p: &Json) -> Result<Json> {
     let si = s.doc()?.wb.active_sheet();
     let id = u32_param(p, "id");

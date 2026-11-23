@@ -289,7 +289,9 @@ pub(super) fn move_object(s: &mut Session, p: &Json) -> Result<Json> {
     }
     edit(s, |cx| {
         let sh = cx.sheet_mut(sheet)?;
+        let ink = o.kind == ObjKind::Shape && sh.shapes.iter().any(|x| x.id == o.id && x.kind == ShapeKind::Ink);
         let Some(a) = sh.object_anchor_mut(o) else { return Err(bad("object.move", "no such object")) };
+        let old_size = (a.width, a.height);
         let moved_cell = at.is_some_and(|cell| cell != a.cell);
         let horizontal = !moved_cell && (p.get("dx").is_some() || p.get("width").is_some());
         let vertical = !moved_cell && (p.get("dy").is_some() || p.get("height").is_some());
@@ -311,6 +313,11 @@ pub(super) fn move_object(s: &mut Session, p: &Json) -> Result<Json> {
         if let Some(v) = f64_param(p, "height") {
             a.height = v.clamp(0.0, size_cap(a.height)) as f32;
         }
+        if ink {
+            // A stroke keeps at least one point in each axis, so a later resize can bring it back.
+            a.width = a.width.max(1.0);
+            a.height = a.height.max(1.0);
+        }
         let snapshot = *a;
         if let Some(end) = snapshot.hidden_end {
             // A resize along an axis whose far marker is hidden moves that marker with it.
@@ -318,6 +325,14 @@ pub(super) fn move_object(s: &mut Session, p: &Json) -> Result<Json> {
             if let Some(a) = sh.object_anchor_mut(o) {
                 a.hidden_end = end;
             }
+        }
+        if ink
+            && (snapshot.width, snapshot.height) != old_size
+            && let Some(shape) = sh.shapes.iter_mut().find(|x| x.id == o.id)
+        {
+            // The stroke's points are relative to its frame: they scale with it (undo restores the
+            // whole sheet, so the original points come back exactly).
+            crate::cmd::draw::resize_ink(shape, old_size, (snapshot.width, snapshot.height));
         }
         if let Some(r) = rotation
             && let Some(shape) = cx.sheet_mut(sheet)?.shapes.iter_mut().find(|x| x.id == o.id)
