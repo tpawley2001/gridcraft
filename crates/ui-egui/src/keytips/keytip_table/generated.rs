@@ -266,7 +266,7 @@ pub const SEQUENCES: &[(&str, Entry)] = &[
     ("MXP", Entry::Finish(Action::Command("formulas.calculationOptions"))), // Excel: Partial Calculation; Calculation options: Partial
     ("AB", Entry::Finish(Action::Dialog("subtotal"))),          // Excel: Subtotal
     ("AC", Entry::Finish(Action::Command("data.clearFilter"))), // Excel: Clear Filter
-    ("AD", Entry::Finish(Action::Command("data.consolidate"))), // Excel: Consolidate
+    ("AD", Entry::Finish(Action::Dialog("consolidate"))),       // Excel: Consolidate
     ("AE", Entry::Finish(Action::Dialog("textToColumns"))),     // Excel: Text to Columns
     ("AF1", Entry::Continue), // Excel: Data from Picture Menu; group level: feature gap; reserved until the command lands
     ("AF1C", Entry::Finish(Action::Command("insert.picture"))), // Excel: Picture from Clipboard (source TBD)
@@ -401,15 +401,15 @@ pub const SEQUENCES: &[(&str, Entry)] = &[
     ("OHR", Entry::Finish(Action::Dialog("renameSheet"))), // Excel: Format > Sheet > Rename; Legacy Excel 2003 menu path (#941).
     ("OHH", Entry::Finish(Action::Command("sheet.hide"))), // Excel: Format > Sheet > Hide; Legacy Excel 2003 menu path (#941).
     ("OHU", Entry::Finish(Action::Command("sheet.unhide"))), // Excel: Format > Sheet > Unhide; Legacy Excel 2003 menu path (#941).
-    ("OE", Entry::Finish(Action::Command("home.formatCells"))), // Excel: Format > Cells; Legacy Excel 2003 menu path (#941).
-    ("OD", Entry::Finish(Action::Command("home.conditionalFormat"))), // Excel: Format > Conditional Formatting; Legacy Excel 2003 menu path (#941).
+    ("OE", Entry::Finish(Action::Dialog("formatCells"))),  // Excel: Format > Cells; Legacy Excel 2003 menu path (#941).
+    ("OD", Entry::Finish(Action::Dialog("manageRules"))),  // Excel: Format > Conditional Formatting; Legacy Excel 2003 menu path (#941).
     ("DFF", Entry::Finish(Action::Command("data.filter"))), // Excel: Data > Filter > AutoFilter; Legacy Excel 2003 menu path (#941).
     ("DS", Entry::Finish(Action::Dialog("sort"))),         // Excel: Data > Sort; Legacy Excel 2003 menu path (#941).
     ("DGG", Entry::Finish(Action::Command("data.group"))), // Excel: Data > Group and Outline > Group; Legacy Excel 2003 menu path (#941).
     ("DGU", Entry::Finish(Action::Command("data.ungroup"))), // Excel: Data > Group and Outline > Ungroup; Legacy Excel 2003 menu path (#941).
     ("DGS", Entry::Finish(Action::Command("data.showDetail"))), // Excel: Data > Group and Outline > Show Detail; Legacy Excel 2003 menu path (#941).
     ("DGH", Entry::Finish(Action::Command("data.hideDetail"))), // Excel: Data > Group and Outline > Hide Detail; Legacy Excel 2003 menu path (#941).
-    ("DL", Entry::Finish(Action::Command("data.validation"))), // Excel: Data > Validation; Legacy Excel 2003 menu path (#941).
+    ("DL", Entry::Finish(Action::Dialog("dataValidation"))), // Excel: Data > Validation; Legacy Excel 2003 menu path (#941).
     ("DT", Entry::Finish(Action::Dialog("dataTable"))),    // Excel: Data > Table (what-if data table); Legacy Excel 2003 menu path (#941).
     ("VN", Entry::Finish(Action::Command("view.normal"))), // Excel: View > Normal; Legacy Excel 2003 menu path (#941).
     ("VP", Entry::Finish(Action::Command("view.pageBreakPreview"))), // Excel: View > Page Break Preview; Legacy Excel 2003 menu path (#941).
@@ -419,5 +419,53 @@ pub const SEQUENCES: &[(&str, Entry)] = &[
     ("TUD", Entry::Finish(Action::Command("formulas.traceDependents"))), // Excel: Tools > Formula Auditing > Trace Dependents; Legacy Excel 2003 menu path (#941).
     ("TUT", Entry::Finish(Action::Command("formulas.tracePrecedents"))), // Excel: Tools > Formula Auditing > Trace Precedents; Legacy Excel 2003 menu path (#941).
     ("FU", Entry::Finish(Action::Dialog("pageSetup"))),                  // Excel: File > Page Setup; Legacy Excel 2003 menu path (#941).
-    ("Q", Entry::Finish(Action::Dialog("commandSearch"))),               // Excel: Search / Tell Me
+    ("DB", Entry::Finish(Action::Dialog("subtotal"))),                   // Excel: Data > Subtotals; Legacy Excel menu
+    ("DE", Entry::Finish(Action::Dialog("textToColumns"))),              // Excel: Data > Text to Columns; Legacy Excel menu
+    ("DFA", Entry::Finish(Action::Dialog("advancedFilter"))),            // Excel: Data > Filter > Advanced Filter; Legacy Excel menu
+    ("DFS", Entry::Finish(Action::Command("data.clearFilter"))),         // Excel: Data > Filter > Show All; Legacy Excel menu
+    ("DGE", Entry::Finish(Action::Dialog("outlineSettings"))),           // Excel: Data > Group and Outline > Settings; Legacy Excel menu
+    ("DIC", Entry::Finish(Action::Command("insert.table"))),             // Excel: Data > List > Create List; Legacy Excel menu
+    ("DIR", Entry::Finish(Action::Dialog("tableResize"))),               // Excel: Data > List > Resize List; Legacy Excel menu
+    ("DIT", Entry::Finish(Action::Command("table.totalRow"))),           // Excel: Data > List > Total Row; Legacy Excel menu
+    ("DIV", Entry::Finish(Action::Command("table.convertToRange"))),     // Excel: Data > List > Convert to Range; Legacy Excel menu
+    ("DN", Entry::Finish(Action::Dialog("consolidate"))),                // Excel: Data > Consolidate; Legacy Excel menu
+    ("DP", Entry::Finish(Action::Command("insert.pivotTable"))),         // Excel: Data > PivotTable and PivotChart Report; Legacy Excel menu
+    ("DR", Entry::Finish(Action::Command("pivot.refresh"))),             // Excel: Data > Refresh Data; Legacy Excel menu
+    ("EAF", Entry::Finish(Action::Command("edit.clearFormats"))),        // Excel: Edit > Clear > Formats; Legacy Excel menu
+    ("EC", Entry::Finish(Action::Command("edit.copy"))),                 // Excel: Edit > Copy; Legacy Excel menu
+    ("EE", Entry::Finish(Action::DialogWith("find", "{\"replace\":true}"))), // Excel: Edit > Replace; Legacy Excel menu
+    ("EID", Entry::Finish(Action::Command("edit.fillDown"))),            // Excel: Edit > Fill > Down; Legacy Excel menu
+    ("EIJ", Entry::Finish(Action::Command("home.justify"))),             // Excel: Edit > Fill > Justify; Legacy Excel menu
+    ("EIL", Entry::Finish(Action::Command("edit.fillLeft"))),            // Excel: Edit > Fill > Left; Legacy Excel menu
+    ("EIR", Entry::Finish(Action::Command("edit.fillRight"))),           // Excel: Edit > Fill > Right; Legacy Excel menu
+    ("EIS", Entry::Finish(Action::Dialog("series"))),                    // Excel: Edit > Fill > Series; Legacy Excel menu
+    ("EIU", Entry::Finish(Action::Command("edit.fillUp"))),              // Excel: Edit > Fill > Up; Legacy Excel menu
+    ("EP", Entry::Finish(Action::Command("edit.paste"))),                // Excel: Edit > Paste; Legacy Excel menu
+    ("ET", Entry::Finish(Action::Command("edit.cut"))),                  // Excel: Edit > Cut; Legacy Excel menu
+    ("EU", Entry::Finish(Action::Command("edit.undo"))),                 // Excel: Edit > Undo; Legacy Excel menu
+    ("FS", Entry::Finish(Action::Command("file.save"))),                 // Excel: File > Save; Legacy Excel menu
+    ("FV", Entry::Finish(Action::Command("file.print"))),                // Excel: File > Print Preview; Legacy Excel menu
+    ("IB", Entry::Finish(Action::CommandWith("pageLayout.breaks", "{\"insert\":true}"))), // Excel: Insert > Page Break; Legacy Excel menu
+    ("IH", Entry::Finish(Action::Command("insert.recommendedCharts"))),  // Excel: Insert > Chart; Legacy Excel menu
+    ("II", Entry::Finish(Action::Dialog("insertLink"))),                 // Excel: Insert > Hyperlink; Legacy Excel menu
+    ("IM", Entry::Finish(Action::DialogWith("comment", "{\"threaded\":false}"))), // Excel: Insert > Comment; Legacy Excel menu
+    ("INP", Entry::Finish(Action::Dialog("pasteName"))),                 // Excel: Insert > Name > Paste; Legacy Excel menu
+    ("IPF", Entry::Finish(Action::DialogWith("insertPicture", "{\"placement\":\"overCells\"}"))), // Excel: Insert > Picture > From File; Legacy Excel menu
+    ("OCS", Entry::Finish(Action::Dialog("defaultWidth"))), // Excel: Format > Column > Standard Width; Legacy Excel menu
+    ("TG", Entry::Finish(Action::Dialog("goalSeek"))),      // Excel: Tools > Goal Seek; Legacy Excel menu
+    ("TK", Entry::Finish(Action::Dialog("errorChecking"))), // Excel: Tools > Error Checking; Legacy Excel menu
+    ("TMM", Entry::Finish(Action::Dialog("macros"))),       // Excel: Tools > Macro > Macros; Legacy Excel menu
+    ("TMR", Entry::Finish(Action::Dialog("recordMacro"))),  // Excel: Tools > Macro > Record New Macro; Legacy Excel menu
+    ("TPA", Entry::Finish(Action::Dialog("allowEditRanges"))), // Excel: Tools > Protection > Allow Users to Edit Ranges; Legacy Excel menu
+    ("TPP", Entry::Finish(Action::Dialog("protectSheet"))), // Excel: Tools > Protection > Protect Sheet; Legacy Excel menu
+    ("TPW", Entry::Finish(Action::Dialog("protectWorkbook"))), // Excel: Tools > Protection > Protect Workbook; Legacy Excel menu
+    ("TS", Entry::Finish(Action::Dialog("spelling"))),      // Excel: Tools > Spelling; Legacy Excel menu
+    ("TUE", Entry::Finish(Action::Command("formulas.traceError"))), // Excel: Tools > Formula Auditing > Trace Error; Legacy Excel menu
+    ("TUF", Entry::Finish(Action::Dialog("evaluateFormula"))), // Excel: Tools > Formula Auditing > Evaluate Formula; Legacy Excel menu
+    ("TUW", Entry::Finish(Action::Command("formulas.watchWindow"))), // Excel: Tools > Formula Auditing > Show Watch Window; Legacy Excel menu
+    ("TV", Entry::Finish(Action::Dialog("solver"))),        // Excel: Tools > Solver; Legacy Excel menu
+    ("VC", Entry::Finish(Action::Command("review.showAllNotes"))), // Excel: View > Comments; Legacy Excel menu
+    ("VF", Entry::Finish(Action::Command("view.formulaBar"))), // Excel: View > Formula Bar; Legacy Excel menu
+    ("VH", Entry::Finish(Action::Dialog("headerFooter"))),  // Excel: View > Header and Footer; Legacy Excel menu
+    ("Q", Entry::Finish(Action::Dialog("commandSearch"))),  // Excel: Search / Tell Me
 ];

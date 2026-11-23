@@ -743,6 +743,11 @@ impl Dialog {
             "equation" => return crate::equation::open_editor(app, &params),
             "goalSeek" => Dialog::custom("goalSeek", "Goal Seek", json!({"set": active, "to": "0", "changing": ""})),
             "dataTable" => Dialog::custom("dataTable", "Data Table", json!({"range": sel, "rowInput": "", "columnInput": ""})),
+            "consolidate" => Dialog::custom(
+                "consolidate",
+                "Consolidate",
+                json!({"function": "sum", "reference": "", "sources": [], "topRow": false, "leftColumn": false}),
+            ),
             "forecastSheet" => Dialog::form(
                 "forecastSheet",
                 "Create Forecast Worksheet",
@@ -1242,6 +1247,30 @@ mod tests {
         let moved = note(&Dialog::open(&mut app, "moveSheet", json!({})).unwrap());
         assert_eq!(moved, it.tr("Sheets: {sheets}").replace("{sheets}", "Sheet1, Sheet2"));
         assert!(!moved.starts_with("Sheets"));
+    }
+
+    #[test]
+    fn consolidate_keeps_a_comma_inside_a_quoted_sheet_name() {
+        let mut session = gridcraft_engine::Session::default();
+        session.new_workbook();
+        let mut app = SheetApp::new(session, Default::default());
+        app.run("home.insertSheet", json!({"name": "a,b"})).unwrap();
+        app.run("sheet.activate", json!({"sheet": "a,b"})).unwrap();
+        app.run("range.setValues", json!({"range": "A1", "values": [[1, 2], [3, 4]]})).unwrap();
+        app.run("sheet.activate", json!({"sheet": "Sheet1"})).unwrap();
+        app.run("selection.set", json!({"cell": "D1"})).unwrap();
+        // Two areas typed into the Reference box: split at the comma between them, not the one in the name.
+        assert_eq!(analysis::consolidate_areas("'a,b'!A1:B2, 'a,b'!A1:B2"), vec!["'a,b'!A1:B2", "'a,b'!A1:B2"]);
+        let mut d = Dialog::custom("consolidate", "Consolidate", json!({"function": "sum", "reference": "", "sources": ["'a,b'!A1:B2"]}));
+        d.values.insert("reference".into(), json!("'a,b'!A1:B2"));
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| analysis::consolidate(&mut app, ui, &mut d, &mut true, &mut true));
+        out.textures_delta.clear();
+        assert_eq!(app.message, None);
+        let get = |app: &mut SheetApp, a1: &str| app.run("cell.get", json!({"cell": a1})).unwrap()["value"].as_f64();
+        // The same area listed and typed is consolidated once, into the active cell.
+        assert_eq!(get(&mut app, "D1"), Some(1.0));
+        assert_eq!(get(&mut app, "E2"), Some(4.0));
     }
 
     #[test]

@@ -465,11 +465,16 @@ impl SheetApp {
     /// Error Checking › Trace Error on the active cell: its arrows join the ones shown. A cell
     /// without an error, or one its error starts in without references, has none.
     pub fn trace_error(&mut self) {
-        let Some(active) = self.session.active().map(|d| d.selection.active) else { return };
-        if let Ok(r) = self.run("formulas.traceError", json!({})) {
-            let arrows = Trace::arrows_of(self, active, &r, 1);
-            self.add_trace_arrows(arrows);
-        }
+        let _ = self.try_trace_error();
+    }
+
+    /// [`Self::trace_error`], with the command's error for callers that show it.
+    pub(crate) fn try_trace_error(&mut self) -> Result<(), String> {
+        let Some(active) = self.session.active().map(|d| d.selection.active) else { return Ok(()) };
+        let r = self.run("formulas.traceError", json!({}))?;
+        let arrows = Trace::arrows_of(self, active, &r, 1);
+        self.add_trace_arrows(arrows);
+        Ok(())
     }
 
     /// Formulas › Remove Arrows: every tracer arrow.

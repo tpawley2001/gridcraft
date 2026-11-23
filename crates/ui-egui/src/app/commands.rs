@@ -162,6 +162,24 @@ impl SheetApp {
         if id == "insert.recommendedCharts" && params.get("type").is_none() {
             return self.open_dialog("recommendedCharts", json!({}));
         }
+        let bare = params.as_object().is_none_or(serde_json::Map::is_empty);
+        // Trace Error from a menu, key tip or command search draws its arrows, as the ribbon's
+        // item does; programmatic callers of `run` get the traced cells back.
+        if id == "formulas.traceError" && bare {
+            if let Err(e) = self.try_trace_error() {
+                self.alert(e);
+            }
+            return;
+        }
+        // Watch Window with nothing to add or remove shows the Watch Window, as the ribbon button does.
+        if id == "formulas.watchWindow" && bare {
+            self.grid.pane = Some("watch".into());
+            return;
+        }
+        // Consolidate with no sources asks for them, as Excel's menu item does.
+        if id == "data.consolidate" && params.get("sources").is_none_or(Json::is_null) {
+            return self.open_dialog("consolidate", json!({}));
+        }
         // Switch Windows with no window named (key tip, command search) opens the View tab's
         // list to choose from; programmatic callers of `run` get the list back.
         if id == "view.switchWindows" && ["window", "doc"].iter().all(|k| params.get(*k).is_none_or(Json::is_null)) {

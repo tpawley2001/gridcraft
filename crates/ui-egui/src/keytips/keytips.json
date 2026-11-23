@@ -1824,8 +1824,8 @@
   },
   {
    "seq": "AD",
-   "kind": "command",
-   "target": "data.consolidate",
+   "kind": "dialog",
+   "target": "consolidate",
    "excel": "Consolidate",
    "note": ""
   },
@@ -2781,15 +2781,15 @@
   },
   {
    "seq": "OE",
-   "kind": "command",
-   "target": "home.formatCells",
+   "kind": "dialog",
+   "target": "formatCells",
    "excel": "Format > Cells",
    "note": "Legacy Excel 2003 menu path (#941)."
   },
   {
    "seq": "OD",
-   "kind": "command",
-   "target": "home.conditionalFormat",
+   "kind": "dialog",
+   "target": "manageRules",
    "excel": "Format > Conditional Formatting",
    "note": "Legacy Excel 2003 menu path (#941)."
   },
@@ -2837,8 +2837,8 @@
   },
   {
    "seq": "DL",
-   "kind": "command",
-   "target": "data.validation",
+   "kind": "dialog",
+   "target": "dataValidation",
    "excel": "Data > Validation",
    "note": "Legacy Excel 2003 menu path (#941)."
   },
@@ -2904,6 +2904,354 @@
    "target": "pageSetup",
    "excel": "File > Page Setup",
    "note": "Legacy Excel 2003 menu path (#941)."
+  },
+  {
+   "seq": "DB",
+   "kind": "dialog",
+   "target": "subtotal",
+   "excel": "Data > Subtotals",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "DE",
+   "kind": "dialog",
+   "target": "textToColumns",
+   "excel": "Data > Text to Columns",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "DFA",
+   "kind": "dialog",
+   "target": "advancedFilter",
+   "excel": "Data > Filter > Advanced Filter",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "DFS",
+   "kind": "command",
+   "target": "data.clearFilter",
+   "excel": "Data > Filter > Show All",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "DGE",
+   "kind": "dialog",
+   "target": "outlineSettings",
+   "excel": "Data > Group and Outline > Settings",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "DIC",
+   "kind": "command",
+   "target": "insert.table",
+   "excel": "Data > List > Create List",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "DIR",
+   "kind": "dialog",
+   "target": "tableResize",
+   "excel": "Data > List > Resize List",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "DIT",
+   "kind": "command",
+   "target": "table.totalRow",
+   "excel": "Data > List > Total Row",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "DIV",
+   "kind": "command",
+   "target": "table.convertToRange",
+   "excel": "Data > List > Convert to Range",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "DN",
+   "kind": "dialog",
+   "target": "consolidate",
+   "excel": "Data > Consolidate",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "DP",
+   "kind": "command",
+   "target": "insert.pivotTable",
+   "excel": "Data > PivotTable and PivotChart Report",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "DR",
+   "kind": "command",
+   "target": "pivot.refresh",
+   "excel": "Data > Refresh Data",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "EAF",
+   "kind": "command",
+   "target": "edit.clearFormats",
+   "excel": "Edit > Clear > Formats",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "EC",
+   "kind": "command",
+   "target": "edit.copy",
+   "excel": "Edit > Copy",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "EE",
+   "kind": "dialog",
+   "target": "find",
+   "params": {
+    "replace": true
+   },
+   "excel": "Edit > Replace",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "EID",
+   "kind": "command",
+   "target": "edit.fillDown",
+   "excel": "Edit > Fill > Down",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "EIJ",
+   "kind": "command",
+   "target": "home.justify",
+   "excel": "Edit > Fill > Justify",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "EIL",
+   "kind": "command",
+   "target": "edit.fillLeft",
+   "excel": "Edit > Fill > Left",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "EIR",
+   "kind": "command",
+   "target": "edit.fillRight",
+   "excel": "Edit > Fill > Right",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "EIS",
+   "kind": "dialog",
+   "target": "series",
+   "excel": "Edit > Fill > Series",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "EIU",
+   "kind": "command",
+   "target": "edit.fillUp",
+   "excel": "Edit > Fill > Up",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "EP",
+   "kind": "command",
+   "target": "edit.paste",
+   "excel": "Edit > Paste",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "ET",
+   "kind": "command",
+   "target": "edit.cut",
+   "excel": "Edit > Cut",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "EU",
+   "kind": "command",
+   "target": "edit.undo",
+   "excel": "Edit > Undo",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "FS",
+   "kind": "command",
+   "target": "file.save",
+   "excel": "File > Save",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "FV",
+   "kind": "command",
+   "target": "file.print",
+   "excel": "File > Print Preview",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "IB",
+   "kind": "command",
+   "target": "pageLayout.breaks",
+   "params": {
+    "insert": true
+   },
+   "excel": "Insert > Page Break",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "IH",
+   "kind": "command",
+   "target": "insert.recommendedCharts",
+   "excel": "Insert > Chart",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "II",
+   "kind": "dialog",
+   "target": "insertLink",
+   "excel": "Insert > Hyperlink",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "IM",
+   "kind": "dialog",
+   "target": "comment",
+   "params": {
+    "threaded": false
+   },
+   "excel": "Insert > Comment",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "INP",
+   "kind": "dialog",
+   "target": "pasteName",
+   "excel": "Insert > Name > Paste",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "IPF",
+   "kind": "dialog",
+   "target": "insertPicture",
+   "params": {
+    "placement": "overCells"
+   },
+   "excel": "Insert > Picture > From File",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "OCS",
+   "kind": "dialog",
+   "target": "defaultWidth",
+   "excel": "Format > Column > Standard Width",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "TG",
+   "kind": "dialog",
+   "target": "goalSeek",
+   "excel": "Tools > Goal Seek",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "TK",
+   "kind": "dialog",
+   "target": "errorChecking",
+   "excel": "Tools > Error Checking",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "TMM",
+   "kind": "dialog",
+   "target": "macros",
+   "excel": "Tools > Macro > Macros",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "TMR",
+   "kind": "dialog",
+   "target": "recordMacro",
+   "excel": "Tools > Macro > Record New Macro",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "TPA",
+   "kind": "dialog",
+   "target": "allowEditRanges",
+   "excel": "Tools > Protection > Allow Users to Edit Ranges",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "TPP",
+   "kind": "dialog",
+   "target": "protectSheet",
+   "excel": "Tools > Protection > Protect Sheet",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "TPW",
+   "kind": "dialog",
+   "target": "protectWorkbook",
+   "excel": "Tools > Protection > Protect Workbook",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "TS",
+   "kind": "dialog",
+   "target": "spelling",
+   "excel": "Tools > Spelling",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "TUE",
+   "kind": "command",
+   "target": "formulas.traceError",
+   "excel": "Tools > Formula Auditing > Trace Error",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "TUF",
+   "kind": "dialog",
+   "target": "evaluateFormula",
+   "excel": "Tools > Formula Auditing > Evaluate Formula",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "TUW",
+   "kind": "command",
+   "target": "formulas.watchWindow",
+   "excel": "Tools > Formula Auditing > Show Watch Window",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "TV",
+   "kind": "dialog",
+   "target": "solver",
+   "excel": "Tools > Solver",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "VC",
+   "kind": "command",
+   "target": "review.showAllNotes",
+   "excel": "View > Comments",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "VF",
+   "kind": "command",
+   "target": "view.formulaBar",
+   "excel": "View > Formula Bar",
+   "note": "Legacy Excel menu"
+  },
+  {
+   "seq": "VH",
+   "kind": "dialog",
+   "target": "headerFooter",
+   "excel": "View > Header and Footer",
+   "note": "Legacy Excel menu"
   },
   {
    "seq": "Q",
