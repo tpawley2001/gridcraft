@@ -752,7 +752,9 @@ pub(super) fn stock(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) {
     let Some((lo, hi)) = value_range(data.series.iter().flat_map(|s| s.values.iter().flatten().copied())) else { return };
     let ys = nice_scale(lo, hi, false);
     let f = Fmt::new(data.series.first().map(|s| s.number_format.as_str()).unwrap_or("General"));
-    let plot = frame(ctx, area, CatAxis::Labels(&labels, &[], chart.scale.tick_label_skip), &ValAxis::new(ys, &f), None, false, chart.gridlines);
+    let cat_rev = chart.scale.cat_reverse;
+    let y_axis = ValAxis { reverse: chart.scale.y.reverse, cat_reverse: cat_rev, ..ValAxis::new(ys, &f) };
+    let plot = frame(ctx, area, CatAxis::Labels(&labels, &[], chart.scale.tick_label_skip), &y_axis, None, false, chart.gridlines);
     if !plot.ok() {
         return;
     }
@@ -767,9 +769,10 @@ pub(super) fn stock(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) {
     let get = |s: Option<&SeriesData>, j: usize| s.and_then(|s| s.values.get(j).copied().flatten());
     let cw = plot.w / ncat as f32;
     let tick = (cw * 0.25).max(1.0);
-    let vy = |v: f64| plot.bottom() - ys.frac(v) * plot.h;
+    let vy = |v: f64| plot.bottom() - y_axis.frac(v) * plot.h;
     for j in 0..ncat {
-        let c = plot.x + (j as f32 + 0.5) * cw;
+        let d = (j as f32 + 0.5) * cw;
+        let c = if cat_rev { plot.right() - d } else { plot.x + d };
         if let (Some(h), Some(l)) = (get(high, j), get(low, j)) {
             ctx.vline(c, vy(h), vy(l), STOCK, 1.25);
         }

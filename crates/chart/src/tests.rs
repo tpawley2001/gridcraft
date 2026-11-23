@@ -7,6 +7,7 @@ use crate::*;
 
 mod axis_options;
 mod axis_reverse;
+mod axis_reverse_kinds;
 mod budget;
 mod cat_label_skip;
 mod data_table;
