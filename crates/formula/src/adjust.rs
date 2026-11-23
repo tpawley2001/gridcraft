@@ -186,6 +186,63 @@ pub fn adjust(e: Expr, host: &str, target: &str, edit: &Edit) -> Expr {
     })
 }
 
+/// Adjusts a defined name's formula after `edit` on sheet `target`. A name stores the relative
+/// parts of its references as offsets from the cell that uses it, and inserting or deleting rows
+/// or columns never changes that offset, so on the edited axis only the absolute parts move (and
+/// become `#REF!` when their line is deleted). A span with two absolute ends adjusts as a span;
+/// with one absolute end, only that end moves. Other edits adjust as [`adjust`] does.
+pub fn adjust_name(e: Expr, target: &str, edit: &Edit) -> Expr {
+    const HOST: &str = "\u{0}";
+    e.map(&mut |x| match x {
+        Expr::Ref(r) if on_target(&r, HOST, target) => match adjust_name_ref(r, edit) {
+            Some(r) => Expr::Ref(r),
+            None => Expr::Error(CellError::Ref),
+        },
+        other => other,
+    })
+}
+
+/// [`adjust_ref`] for a reference in a defined name (see [`adjust_name`]).
+fn adjust_name_ref(r: Reference, edit: &Edit) -> Option<Reference> {
+    let (Edit::Insert { axis, at, count } | Edit::Delete { axis, at, count }) = edit else {
+        return adjust_ref(r, edit);
+    };
+    let insert = matches!(edit, Edit::Insert { .. });
+    let max = match axis {
+        Axis::Rows => MAX_ROWS,
+        Axis::Cols => MAX_COLS,
+    };
+    // One end on the edited axis: an absolute end follows the edit, a relative one stays.
+    let end = |v: u32, abs: bool| if abs { map_index(v, *at, *count, insert, max) } else { Some(v) };
+    // The ends' absolute flags on the edited axis, or `None` when the edit's axis does not apply.
+    let flags = match (&r.kind, axis) {
+        (RefKind::Cell(a), Axis::Rows) => (a.row_abs, a.row_abs),
+        (RefKind::Cell(a), Axis::Cols) => (a.col_abs, a.col_abs),
+        (RefKind::Range(a, b), Axis::Rows) => (a.row_abs, b.row_abs),
+        (RefKind::Range(a, b), Axis::Cols) => (a.col_abs, b.col_abs),
+        (RefKind::Rows(_, a0, _, a1), Axis::Rows) | (RefKind::Cols(_, a0, _, a1), Axis::Cols) => (*a0, *a1),
+        _ => return Some(r),
+    };
+    match flags {
+        (true, true) => adjust_ref(r, edit),
+        (false, false) => Some(r),
+        _ => {
+            let kind = match (&r.kind, axis) {
+                (RefKind::Range(a, b), Axis::Rows) => {
+                    RefKind::Range(Anchor { row: end(a.row, a.row_abs)?, ..*a }, Anchor { row: end(b.row, b.row_abs)?, ..*b })
+                }
+                (RefKind::Range(a, b), Axis::Cols) => {
+                    RefKind::Range(Anchor { col: end(a.col, a.col_abs)?, ..*a }, Anchor { col: end(b.col, b.col_abs)?, ..*b })
+                }
+                (RefKind::Rows(r0, a0, r1, a1), _) => RefKind::Rows(end(*r0, *a0)?, *a0, end(*r1, *a1)?, *a1),
+                (RefKind::Cols(c0, a0, c1, a1), _) => RefKind::Cols(end(*c0, *a0)?, *a0, end(*c1, *a1)?, *a1),
+                (k, _) => k.clone(),
+            };
+            Some(Reference { sheet: r.sheet, kind })
+        }
+    }
+}
+
 /// [`adjust`] for a borrowed formula: `None` when the edit leaves it exactly as it is, so a
 /// caller can skip unaffected formulas without copying, rebuilding or printing them.
 pub fn adjust_if_changed(e: &Expr, host: &str, target: &str, edit: &Edit) -> Option<Expr> {
