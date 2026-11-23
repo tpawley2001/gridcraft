@@ -1959,3 +1959,43 @@ fn unused_worksheet_caches_deduplicate_ids_and_parts() {
     assert_eq!(caches.iter().filter(|c| c.0 == "4").count(), 1);
     assert_ne!(caches[0].1, caches[1].1);
 }
+
+/// A link added after reading (a reference typed to another workbook) is written after the kept
+/// ones, so `[1]` stays the kept link and `[2]` is the new one; both read back with their paths.
+#[test]
+fn a_new_link_follows_the_kept_ones() {
+    let (mut wb, _) = read_xlsx(&rich_package()).unwrap();
+    assert_eq!(wb.external_books.iter().map(|b| b.path.as_str()).collect::<Vec<_>>(), ["C:/never/opened/Book2.xlsx"]);
+    let typed = wb.link_typed_text(r"'C:\links\[Source.xlsx]Sheet1'!A1+[Book2.xlsx]Sheet1!A1");
+    assert_eq!(typed, "[2]Sheet1!A1+[1]Sheet1!A1");
+    wb.sheet_mut(1).unwrap().set_cell(gridcraft_core::CellRef::new(0, 0), gridcraft_model::Cell::formula(gridcraft_model::Formula::new(&typed)));
+    let out = write_xlsx(&wb).unwrap();
+    let u = Unpacked::new(&out);
+    u.assert_valid();
+    let wbx = u.text("xl/workbook.xml");
+    let refs = &wbx[wbx.find("<externalReferences").unwrap()..wbx.find("</externalReferences>").unwrap()];
+    let ids: Vec<&str> = refs.split("r:id=\"").skip(1).map(|s| &s[..s.find('"').unwrap()]).collect();
+    assert_eq!(ids.len(), 2, "{wbx}");
+    assert_eq!(u.parts.get(&u.target("xl/workbook.xml", ids[0]).1).unwrap(), EXTERNAL_LINK.as_bytes());
+    let new = u.target("xl/workbook.xml", ids[1]).1;
+    let link = u.text(&new);
+    assert!(
+        link.contains(r#"<sheetNames><sheetName val="Sheet1"/></sheetNames><sheetDataSet><sheetData sheetId="0" refreshError="1"/></sheetDataSet>"#),
+        "{link}"
+    );
+    let path = u.rels(&new);
+    assert_eq!(
+        (path[0].0.as_str(), path[0].2.as_str(), path[0].3),
+        (attr_of(&link, "externalBook", "r:id").as_str(), r"file:///C:\links\Source.xlsx", true)
+    );
+    assert!(path[0].1.ends_with("/externalLinkPath"));
+    assert!(u.text(&sheet_part(&u, "Other")).contains("<f>[2]Sheet1!A1+[1]Sheet1!A1</f>"));
+
+    // Read back: both links, in order, with their paths; the new one has no values yet.
+    let (wb2, _) = read_xlsx(&out).unwrap();
+    assert_eq!(wb2.external_books.iter().map(|b| b.path.as_str()).collect::<Vec<_>>(), ["C:/never/opened/Book2.xlsx", r"C:\links\Source.xlsx"]);
+    assert!(wb2.external_books[1].sheets.iter().all(|s| s.refresh_error && s.cells.is_empty()));
+    // Written again, the new link is now kept as it was read.
+    let again = Unpacked::new(&write_xlsx(&wb2).unwrap());
+    assert_eq!(again.find(link.as_bytes()).len(), 1);
+}

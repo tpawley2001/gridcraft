@@ -341,6 +341,13 @@ pub struct DocProps {
 /// while the source is closed.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ExternalBook {
+    /// The linked workbook's path as the link holds it (`C:\links\Source.xlsx`, or a bare file name for a
+    /// relative link); empty when the file didn't say.
+    pub path: String,
+    /// Added here by a reference typed to another workbook, not read from the file: saving
+    /// writes its link part from this model, where links read from the file are kept as they
+    /// were.
+    pub added: bool,
     pub sheets: Vec<ExternalSheet>,
     /// The linked workbook's defined names (`[1]!Rates`, `[1]Sheet1!Rates`).
     pub names: Vec<ExternalName>,
@@ -374,6 +381,15 @@ pub struct ExternalName {
 }
 
 impl ExternalBook {
+    /// The linked file's name, without its folder.
+    pub fn file_name(&self) -> &str {
+        self.path.rsplit(['\\', '/']).next().unwrap_or(&self.path)
+    }
+    /// The linked file's folder with its trailing separator (`C:\links\`); empty for a bare
+    /// file name.
+    pub fn folder(&self) -> &str {
+        self.path.get(..self.path.len() - self.file_name().len()).unwrap_or("")
+    }
     pub fn sheet(&self, name: &str) -> Option<&ExternalSheet> {
         self.sheets.get(self.sheet_index(name)?)
     }

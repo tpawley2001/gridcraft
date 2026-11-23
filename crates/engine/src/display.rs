@@ -104,7 +104,8 @@ fn text_needs_quote_prefix(t: &str, sys: gridcraft_core::date::DateSystem) -> bo
     !matches!(gridcraft_core::parse::parse_input(t, sys).value, Value::Text(ref x) if x.as_ref() == t)
 }
 
-/// What the cell editor and the formula bar start from. Same as `Cell::input_text`, except that a
+/// What the cell editor and the formula bar start from. Same as `Cell::input_text`, except that
+/// references into linked workbooks name the linked file (`Workbook::shown_formula`) and a
 /// constant number in a date or time format is shown as a date (as the grid shows it), not as its
 /// serial. When the formatted text would not read back as the same date (for example
 /// `dddd, mmmm d`), an ISO `yyyy-mm-dd` (with `hh:mm:ss` for a time of day; just `hh:mm:ss`
@@ -112,6 +113,13 @@ fn text_needs_quote_prefix(t: &str, sys: gridcraft_core::date::DateSystem) -> bo
 pub fn edit_text(wb: &Workbook, sheet: &Sheet, c: CellRef) -> String {
     let raw = sheet.input_text(c);
     let Some(cell) = sheet.cell(c) else { return raw };
+    // References into linked workbooks name the linked file, as Excel shows them.
+    if let Some(f) = &cell.formula
+        && cell.py.is_none()
+        && !raw.is_empty()
+    {
+        return format!("={}", wb.shown_formula(&f.text));
+    }
     // A text cell marked with the quote prefix (typed with a leading `'`, or `xf quotePrefix` in a
     // file) shows the apostrophe, as Excel does; unmarked text that would not read back as itself
     // gets one too, so committing the editor unchanged keeps it text.
@@ -168,7 +176,7 @@ pub fn cell_text(wb: &Workbook, sheet: &Sheet, c: CellRef) -> String {
         && let Some(f) = sheet.cell(c).and_then(|x| x.formula.as_ref())
         && !formula_hidden(wb, sheet, c)
     {
-        return format!("={}", f.text);
+        return format!("={}", wb.shown_formula(&f.text));
     }
     shown_text(wb, sheet, c)
 }

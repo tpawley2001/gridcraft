@@ -39,8 +39,8 @@ pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gri
     if is_formula {
         let body = input.strip_prefix('=').unwrap_or(input);
         let expr = wb.name_call_case(parse_typed_formula(body)?);
-        check_linked_books(&expr, wb.external_books.len())?;
         check_arg_counts(&expr)?;
+        let expr = link_typed_books(wb, expr)?;
         let mut cell = Cell::formula(Formula::from_expr(expr));
         cell.style = style;
         // Formulas whose result is a date/time get a format from functions like TODAY().
@@ -205,6 +205,20 @@ pub(crate) fn check_linked_books(expr: &gridcraft_formula::Expr, links: usize) -
         return Err(EngineError::Other(format!("There's a problem with this formula: only a defined name can follow {book}!.")));
     }
     Ok(())
+}
+
+/// A typed formula's references to another workbook by file name or path made references
+/// through its link (files only hold `[1]`, the link's number), adding the link, or the sheet or
+/// name to it, when it has none; then checked as [`check_linked_books`]. Refused, the workbook's
+/// links are left as they were.
+pub(crate) fn link_typed_books(wb: &mut gridcraft_model::Workbook, expr: gridcraft_formula::Expr) -> Result<gridcraft_formula::Expr> {
+    let before = wb.external_books.clone();
+    let expr = wb.link_typed_books(expr);
+    if let Err(e) = check_linked_books(&expr, wb.external_books.len()) {
+        wb.external_books = before;
+        return Err(e);
+    }
+    Ok(expr)
 }
 
 /// Conditional formats and data validation can't refer to other workbooks: Excel refuses it in

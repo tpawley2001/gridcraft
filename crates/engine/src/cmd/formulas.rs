@@ -386,7 +386,6 @@ fn define_name(s: &mut Session, p: &Json) -> Result<Json> {
         }
     };
     let parsed = gridcraft_formula::parse_name(&refers).map_err(|_| EngineError::Other("There's a problem with this formula.".into()))?;
-    super::edit::check_linked_books(&parsed, d.wb.external_books.len())?;
     // A workbook prefix is stored as the parser reads it: `[0]Sheet1!$C$1` as `Sheet1!$C$1`, so
     // it follows the sheet when it's renamed.
     if refers.contains('[') {
@@ -422,10 +421,13 @@ fn define_name(s: &mut Session, p: &Json) -> Result<Json> {
                 rename_name_in_formulas(&mut cx.wb, old_name, *old_scope, &name);
             }
         }
+        // Another workbook by file name or path goes through its link (`[1]`), as in cells.
+        let linked = super::edit::link_typed_books(&mut cx.wb, parsed.clone())?;
+        let refers = if linked != parsed { gridcraft_formula::print(&linked) } else { refers };
         cx.wb.names.retain(|n| !(n.name.eq_ignore_ascii_case(&name) && n.scope == scope));
         cx.wb.names.push(DefinedName { name: name.clone(), scope, formula: refers.clone(), comment: comment.clone(), hidden: false });
         cx.structural = true;
-        Ok(json!({"name": name, "refersTo": format!("={refers}")}))
+        Ok(json!({"name": name, "refersTo": format!("={}", cx.wb.shown_formula(&refers))}))
     })
 }
 
@@ -527,7 +529,7 @@ fn name_manager(s: &mut Session, _: &Json) -> Result<Json> {
             // parse_name, not evaluate's parse: a name's top-level commas are unions.
             let v = gridcraft_formula::parse_name(&n.formula)
                 .map_or(Value::Error(CellError::Name), |e| gridcraft_calc::recalc::evaluate_formula_expr(&d.wb, sheet, CellRef::default(), &e));
-            json!({"name": n.name, "refersTo": format!("={}", n.formula), "scope": n.scope.and_then(|i| d.wb.sheet(i)).map(|s| s.name.clone()).unwrap_or_else(|| "Workbook".into()), "value": crate::cmd::inspect::value_json(&v), "comment": n.comment})
+            json!({"name": n.name, "refersTo": format!("={}", d.wb.shown_formula(&n.formula)), "scope": n.scope.and_then(|i| d.wb.sheet(i)).map(|s| s.name.clone()).unwrap_or_else(|| "Workbook".into()), "value": crate::cmd::inspect::value_json(&v), "comment": n.comment})
         })
         .collect();
     Ok(Json::Array(list))
