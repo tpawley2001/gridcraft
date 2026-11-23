@@ -83,6 +83,7 @@ mod justified_text;
 mod keyboard_shortcuts;
 mod keytips_generated;
 mod legacy_keytips;
+mod legacy_menu_routes;
 mod macro_editor;
 mod macros_ui;
 mod menu_hover;

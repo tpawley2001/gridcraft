@@ -191,7 +191,7 @@ pub(super) fn formulas(app: &mut SheetApp, ui: &mut Ui) {
                 app.open_dialog("errorChecking", json!({}));
             }
             if ui.button(lang.tr("Trace Error")).clicked() {
-                app.trace_error();
+                app.run_or_alert("formulas.traceError", json!({}));
             }
             let circular = circular_references(app);
             ui.add_enabled_ui(!circular.is_empty(), |ui| {
@@ -214,7 +214,7 @@ pub(super) fn formulas(app: &mut SheetApp, ui: &mut Ui) {
         }
     });
     if big_button(ui, Icon::Search, "Watch\nWindow", "Watch Window", false).clicked() {
-        app.grid.pane = Some("watch".into());
+        app.run_or_alert("formulas.watchWindow", json!({}));
     }
     sep(ui);
     let co = big_button(ui, Icon::Calc, "Calculation\nOptions", "Calculation Options", true);

@@ -833,3 +833,118 @@ pub(super) fn solver_results(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dial
         *open = false;
     }
 }
+
+/// The functions Data › Consolidate offers, as `data.consolidate` names them, with Excel's labels.
+const CONSOLIDATE_FUNCTIONS: &[(&str, &str)] = &[
+    ("sum", "Sum"),
+    ("count", "Count"),
+    ("average", "Average"),
+    ("max", "Max"),
+    ("min", "Min"),
+    ("product", "Product"),
+    ("countNums", "Count Numbers"),
+];
+
+/// The references of Consolidate's Reference box, one per area. A comma inside a quoted sheet
+/// name (`'a,b'!A1:B2`) belongs to the name, so the box is split as reference lists are.
+pub(super) fn consolidate_areas(reference: &str) -> Vec<String> {
+    gridcraft_engine::core::split_areas(reference).into_iter().map(str::trim).filter(|a| !a.is_empty()).map(str::to_string).collect()
+}
+
+/// Data › Consolidate. Add moves the Reference box into All references; Delete removes the
+/// highlighted one. OK runs `data.consolidate` into the active cell over every listed reference
+/// (the Reference box's own areas too, when not added yet) and closes only when it succeeds.
+pub(super) fn consolidate(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, confirm: &mut bool, open: &mut bool) {
+    let lang = crate::i18n::current(ui.ctx());
+    let mut sources: Vec<String> = d
+        .values
+        .get("sources")
+        .and_then(Json::as_array)
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    let mut function = d.values.get("function").and_then(Json::as_str).unwrap_or("sum").to_string();
+    let l = ui.label(lang.tr("Function:"));
+    let shown = CONSOLIDATE_FUNCTIONS.iter().find(|(id, _)| *id == function).map_or("Sum", |(_, label)| label);
+    let r = craft_ui::ComboBox::from_id_salt("consolidateFunction").selected_text(lang.tr(shown)).width(200.0).show_ui(ui, |ui| {
+        for (id, label) in CONSOLIDATE_FUNCTIONS {
+            ui.selectable_value(&mut function, (*id).to_string(), lang.tr(label));
+        }
+    });
+    r.response.labelled_by(l.id).widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, lang.tr("Function:")));
+    d.values.insert("function".into(), json!(function));
+    let l = ui.label(lang.tr("Reference:"));
+    ref_edit(app, ui, d, "reference", RefLabel::By(l.id), 300.0);
+    let reference = d.values.get("reference").and_then(Json::as_str).unwrap_or("").to_string();
+    let mut selected = d.values.get("selected").and_then(Json::as_u64).and_then(|i| usize::try_from(i).ok()).filter(|i| *i < sources.len());
+    ui.label(lang.tr("All references:"));
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_min_width(300.0);
+        egui::ScrollArea::vertical().id_salt("consolidateSources").max_height(100.0).show(ui, |ui| {
+            for (i, s) in sources.iter().enumerate() {
+                if ui.selectable_label(selected == Some(i), s).clicked() {
+                    selected = Some(i);
+                }
+            }
+        });
+    });
+    ui.horizontal(|ui| {
+        if ui.button(lang.tr("Add")).clicked() {
+            for area in consolidate_areas(&reference) {
+                if !sources.contains(&area) {
+                    sources.push(area);
+                }
+            }
+            d.values.insert("reference".into(), json!(""));
+        }
+        if ui.add_enabled(selected.is_some(), egui::Button::new(lang.tr("Delete"))).clicked()
+            && let Some(i) = selected.take()
+            && i < sources.len()
+        {
+            sources.remove(i);
+        }
+    });
+    ui.label(lang.tr("Use labels in"));
+    for (key, label) in [("topRow", "Top row"), ("leftColumn", "Left column")] {
+        let mut on = d.values.get(key).and_then(Json::as_bool).unwrap_or(false);
+        if ui.checkbox(&mut on, lang.tr(label)).changed() {
+            d.values.insert(key.into(), json!(on));
+        }
+    }
+    // The result is values: links to the source data are not made yet, so the option is shown off.
+    let mut links = false;
+    ui.add_enabled(false, egui::Checkbox::new(&mut links, lang.tr("Create links to source data")))
+        .on_disabled_hover_text(lang.tr("Not available yet: Consolidate places values, not links."));
+    d.values.insert("sources".into(), json!(sources));
+    d.values.insert("selected".into(), selected.map_or(Json::Null, |i| json!(i)));
+    ok_cancel(ui, confirm, open);
+    if !*confirm {
+        return;
+    }
+    let mut all = sources;
+    for area in consolidate_areas(d.values.get("reference").and_then(Json::as_str).unwrap_or("")) {
+        if !all.contains(&area) {
+            all.push(area);
+        }
+    }
+    if all.is_empty() {
+        app.message = Some((d.title.clone(), "Enter a reference to consolidate, then select Add.".into()));
+        *confirm = false;
+        return;
+    }
+    if home_sheet_deleted(app, d) {
+        app.message = Some((d.title.clone(), SHEET_DELETED.into()));
+        *confirm = false;
+        return;
+    }
+    if let Err(e) = end_pick(app, d) {
+        app.message = Some((d.title.clone(), crate::clean_error(&e)));
+        *confirm = false;
+        return;
+    }
+    let flag = |k: &str| d.values.get(k).and_then(Json::as_bool).unwrap_or(false);
+    let params = json!({"sources": all, "function": function, "topRow": flag("topRow"), "leftColumn": flag("leftColumn")});
+    if let Err(e) = app.run("data.consolidate", params) {
+        app.message = Some((d.title.clone(), crate::clean_error(&e)));
+        *confirm = false;
+    }
+}
