@@ -991,6 +991,31 @@ pub fn evaluate_area(wb: &Workbook, sheet: usize, at: CellRef, formula: &str) ->
     }
 }
 
+/// The blocks of cells a formula refers to (a range, a defined name, a table column, an
+/// `OFFSET`/`INDIRECT` result), each narrowed as [`evaluate`] reads it (a sheet-edge or very large
+/// block is trimmed to the used range); `None` when the result is not a reference. List
+/// validation uses it to show each source cell with its own number format.
+pub fn evaluate_areas(wb: &Workbook, sheet: usize, at: CellRef, formula: &str) -> Option<Vec<crate::eval::Area>> {
+    let body = formula.strip_prefix('=').unwrap_or(formula);
+    let expr = gridcraft_formula::parse(body).ok()?;
+    let exprs = HashMap::default();
+    let mut rng = 0x1234_5678_9ABC_DEF0u64;
+    let mut host = PassHost::new(wb, &exprs, &mut rng, now_serial(), None);
+    let mut ev = Evaluator::new(&mut host, sheet, at);
+    match ev.eval(&expr) {
+        crate::eval::Ev::R(areas) if !areas.is_empty() => Some(
+            areas
+                .into_iter()
+                .map(|a| {
+                    let range = if a.range.is_single() { a.range } else { ev.read_range(&a) };
+                    Area { range, ..a }
+                })
+                .collect(),
+        ),
+        _ => None,
+    }
+}
+
 /// Evaluates an expression (a part of a formula, an argument) in the context of a cell. Unlike
 /// [`evaluate_formula_expr`], a root `+`/`-` keeps its IEEE residue.
 pub fn evaluate_expr(wb: &Workbook, sheet: usize, at: CellRef, expr: &Expr) -> Value {
