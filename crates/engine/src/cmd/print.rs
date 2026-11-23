@@ -746,6 +746,8 @@ mod shape_outline_tests;
 #[cfg(test)]
 mod shape_shadow_tests;
 #[cfg(test)]
+mod show_margins_preview_tests;
+#[cfg(test)]
 mod small_spill_band_tests;
 #[cfg(test)]
 mod smartart_extent_tests;
