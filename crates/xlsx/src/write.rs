@@ -760,7 +760,8 @@ fn write_defined_names(wb: &Workbook, kept: &crate::passthrough::WorkbookKept, c
     let mut seen = std::collections::HashSet::new();
     let omitted = if kind.is_macro_enabled() { Default::default() } else { crate::xlm::omitted_names(wb) };
     for (i, n) in wb.names.iter().enumerate() {
-        if n.name.is_empty() || !seen.insert((n.name.to_ascii_lowercase(), n.scope)) {
+        // The built-in filter name is regenerated from each sheet's AutoFilter below.
+        if n.name.is_empty() || n.name.eq_ignore_ascii_case("_xlnm._FilterDatabase") || !seen.insert((n.name.to_ascii_lowercase(), n.scope)) {
             continue;
         }
         if let Some(sc) = n.scope
@@ -816,6 +817,19 @@ fn write_defined_names(wb: &Workbook, kept: &crate::passthrough::WorkbookKept, c
                 "<definedName name=\"_xlnm.Print_Titles\" localSheetId=\"{}\">{}</definedName>",
                 kept.file_index(i),
                 esc(&titles.join(","))
+            );
+        }
+        // Excel's hidden `_xlnm._FilterDatabase` for the sheet's AutoFilter (ECMA-376 Part 1
+        // §18.2.5), from the current filter range. Only when the sheet's `<autoFilter>` is written:
+        // a filter that is a table's own lives in the table part and gets no name.
+        if let Some(af) = &sheet.autofilter
+            && !sheet.tables.iter().any(|t| t.range.intersects(&af.range))
+        {
+            let _ = write!(
+                names,
+                "<definedName name=\"_xlnm._FilterDatabase\" localSheetId=\"{}\" hidden=\"1\">{}</definedName>",
+                kept.file_index(i),
+                esc(&format!("{q}!{}", abs_range(&af.range)))
             );
         }
     }
