@@ -360,7 +360,14 @@ pub fn drop_rebuildable_kept(wb: &mut Workbook) {
 }
 
 /// Resolves a pivot source to (sheet, range including the header row, worksheetSource XML).
+/// The range is the used part of a whole-column or whole-row source, so the cache stays bounded;
+/// the XML states the declared extent (`ref="A:B"`), so Refresh after reopening sees new rows.
 fn resolve_source(wb: &Workbook, text: &str, default_sheet: usize, depth: u32) -> Option<(usize, RangeRef, String)> {
+    resolve_declared(wb, text, default_sheet, depth).map(|(si, r, _, xml)| (si, r, xml))
+}
+
+/// [`resolve_source`] plus the declared range (equal to the bounded one unless whole columns or rows).
+fn resolve_declared(wb: &Workbook, text: &str, default_sheet: usize, depth: u32) -> Option<(usize, RangeRef, RangeRef, String)> {
     let t = text.trim().trim_start_matches('=').trim();
     if t.is_empty() || depth > 4 {
         return None;
@@ -380,7 +387,7 @@ fn resolve_source(wb: &Workbook, text: &str, default_sheet: usize, depth: u32) -
             && tb.name.starts_with(|c: char| c.is_alphabetic() || c == '_')
             && CellRef::parse(&tb.name).is_none();
         let xml = if valid { format!("<worksheetSource name=\"{}\"/>", esc_attr(&tb.name)) } else { range_source_xml(&sh.name, r) };
-        return Some((si, r, xml));
+        return Some((si, r, r, xml));
     }
     let (sheet, body) = gridcraft_core::split_sheet(t);
     if let Some(r) = RangeRef::parse(body) {
@@ -389,19 +396,19 @@ fn resolve_source(wb: &Workbook, text: &str, default_sheet: usize, depth: u32) -
             None => default_sheet,
         };
         let sh = wb.sheet(si)?;
-        let r = if r.is_full_cols() || r.is_full_rows() { r.intersection(&sh.used_range()?)? } else { r };
-        return Some((si, r, range_source_xml(&sh.name, r)));
+        let bounded = if r.is_full_cols() || r.is_full_rows() { r.intersection(&sh.used_range()?)? } else { r };
+        return Some((si, bounded, r, range_source_xml(&sh.name, r)));
     }
     if sheet.is_none()
         && let Some(n) = wb.name(t, default_sheet)
     {
-        let (si, r, _) = resolve_source(wb, &n.formula.clone(), default_sheet, depth + 1)?;
+        let (si, r, declared, _) = resolve_declared(wb, &n.formula.clone(), default_sheet, depth + 1)?;
         let xml = if n.scope.is_none() {
             format!("<worksheetSource name=\"{}\"/>", esc_attr(&n.name))
         } else {
-            wb.sheet(si).map(|s| range_source_xml(&s.name, r))?
+            wb.sheet(si).map(|s| range_source_xml(&s.name, declared))?
         };
-        return Some((si, r, xml));
+        return Some((si, r, declared, xml));
     }
     None
 }

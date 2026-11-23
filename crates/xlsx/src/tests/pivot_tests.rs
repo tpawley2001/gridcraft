@@ -1162,3 +1162,41 @@ fn pivots_read_with_something_left_out_are_not_refreshed_on_open() {
     );
     assert!(!open(&kv_table(items, page, plain), &external));
 }
+
+/// Whole-column and whole-row sources are written with their declared extent, while the cache
+/// holds only the used cells: the header is the first used row even when it sits below row 1.
+#[test]
+fn whole_axis_sources_keep_declared_extent() {
+    let mut wb = Workbook::new();
+    let data = wb.sheet_mut(0).unwrap();
+    data.name = "Data".into();
+    for (r, (k, v)) in [("Key", None), ("a", Some(1.0)), ("b", Some(2.0))].into_iter().enumerate() {
+        data.cells.set(CellRef::new(r as u32 + 2, 1), Cell::value(Value::text(k)));
+        data.cells.set(CellRef::new(r as u32 + 2, 2), Cell::value(v.map_or(Value::text("Val"), Value::number)));
+    }
+    wb.names.push(DefinedName { name: "LocalCols".into(), scope: Some(1), formula: "Data!$B:$C".into(), comment: String::new(), hidden: false });
+    let mut report = Sheet::new("Report");
+    for (i, source) in ["Data!$B:$C", "Data!$B$1:$C$1048576", "LocalCols", "Data!$3:$5", "Data!$B$3:$C$5"].iter().enumerate() {
+        report.pivots.push(PivotTable {
+            id: i as u32 + 1,
+            name: format!("PT{i}"),
+            source: (*source).into(),
+            anchor: CellRef::new(0, i as u32 * 4),
+            rows: vec![field("Key")],
+            values: vec![PivotValue { source_col: "Val".into(), func: PivotFunc::Sum, name: "Sum of Val".into(), ..PivotValue::default() }],
+            ..PivotTable::default()
+        });
+    }
+    wb.sheets.push(Arc::new(report));
+    let parts = unzip(&write_xlsx(&wb).unwrap());
+    let cache = |i: usize| String::from_utf8(parts.get(&format!("xl/pivotCache/pivotCacheDefinition{i}.xml")).unwrap().clone()).unwrap();
+    for (i, want) in [(1, "ref=\"B:C\""), (2, "ref=\"B:C\""), (3, "ref=\"B:C\""), (4, "ref=\"3:5\""), (5, "ref=\"B3:C5\"")] {
+        let c = cache(i);
+        assert!(c.contains(&format!("<worksheetSource {want} sheet=\"Data\"/>")), "{i}: {c}");
+        // The cache stays bounded to the used cells, with the header from the first used row.
+        assert!(c.contains("recordCount=\"2\"") && c.contains("<cacheField name=\"Key\""), "{i}: {c}");
+    }
+    let (back, _) = read_xlsx(&write_xlsx(&wb).unwrap()).unwrap();
+    let sources: Vec<_> = back.sheet(1).unwrap().pivots.iter().map(|p| p.source.clone()).collect();
+    assert_eq!(sources, ["Data!$B:$C", "Data!$B:$C", "Data!$B:$C", "Data!$3:$5", "Data!$B$3:$C$5"]);
+}
