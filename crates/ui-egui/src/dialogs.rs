@@ -559,16 +559,24 @@ impl Dialog {
                     json!({"text": existing}),
                 )
             }
-            // Asks before a web or e-mail link leaves the workbook. OK opens it through
-            // `Session::open_confirmed_link` (which refuses anything but http, https and mailto),
+            // Asks before a web or e-mail link or a document on this computer leaves the workbook.
+            // OK opens it through `Session::open_confirmed_link` (which refuses anything but
+            // http, https, mailto and local documents),
             // not a command: `link.open` refuses web addresses for programmatic callers, and a
             // dialog without a command can't be confirmed over the control channel (#2181).
             "openLink" => {
                 let url = params.get("url").and_then(Json::as_str).unwrap_or_default().to_string();
                 let mut d = Dialog::custom("openLink", "Open Hyperlink", json!({"url": url}));
-                d.fields = vec![Note(format!(
-                    "This workbook asks to open the address below. Links can lead to harmful sites or start other programs: open it only if you trust the workbook.\n\n{url}"
-                ))];
+                let file = matches!(gridcraft_engine::links::classify_in(&url, None), gridcraft_engine::links::LinkKind::LocalFile(_));
+                d.fields = vec![Note(if file {
+                    format!(
+                        "This workbook asks to open the file below in the program your computer uses for it. Files can be harmful: open it only if you trust the workbook and the file.\n\n{url}"
+                    )
+                } else {
+                    format!(
+                        "This workbook asks to open the address below. Links can lead to harmful sites or start other programs: open it only if you trust the workbook.\n\n{url}"
+                    )
+                })];
                 d.link = Some(url);
                 d
             }
@@ -579,7 +587,7 @@ impl Dialog {
                     "insert.link",
                     vec![
                         Text { key: "text", label: "Display:" },
-                        Text { key: "target", label: "Link to (web address, e-mail or Sheet!A1):" },
+                        Text { key: "target", label: "Link to (web address, e-mail, file or Sheet!A1):" },
                         Text { key: "tooltip", label: "ScreenTip:" },
                     ],
                     json!({"target": "https://"}),

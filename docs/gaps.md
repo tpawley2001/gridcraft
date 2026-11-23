@@ -312,6 +312,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-23 | minor | Hyperlinks to documents on this computer (PDF, pictures, text and office files; absolute, `file:` or relative to the workbook's folder) open after the Open Hyperlink prompt, as Excel; programs, other file types and network paths stay refused (from storytold/gridcraft#3093). |
 | 2026-11-22 | minor | G0538: §6: Excel's snap to zero: a near-cancelling add or subtract at a formula's root, as SUM's last addition and at a name's or LAMBDA's body root gives exactly 0 (from storytold/gridcraft#249). |
 | 2026-11-22 | minor | G0532: §4: reversed category and value axes are kept on save and drawn mirrored (from storytold/gridcraft#1895). |
 | 2026-11-22 | minor | G0507: §4: chart error bars (`c:errBars`) are read, written and drawn (from storytold/gridcraft#2623). |

@@ -221,10 +221,15 @@ fn services() -> Services {
 /// Opens a URL or file with the system's default application.
 fn open_with_system(target: &str) {
     // Last line of defence behind `link.open` and the click prompt: the system only ever gets
-    // http, https and mailto addresses.
-    let gridcraft_engine::links::LinkKind::External(target) = gridcraft_engine::links::classify(target) else {
-        log::warn!("refused to open {target:?}: only http, https and mailto links are opened");
-        return;
+    // http, https and mailto addresses and `file://` URLs of documents on this computer.
+    use gridcraft_engine::links::{LinkKind, classify_in, file_url};
+    let target = match classify_in(target, None) {
+        LinkKind::External(url) => url,
+        LinkKind::LocalFile(path) => file_url(&path),
+        _ => {
+            log::warn!("refused to open {target:?}: only http, https, mailto links and local documents are opened");
+            return;
+        }
     };
     // By absolute path where the platform has one (#2176): a bare `explorer` would be looked up
     // in the application's directory first.

@@ -1413,20 +1413,21 @@ fn between_lines(fixed: u32, moving: u32, dir: i8) -> (u32, u32) {
     (fixed.min(moving), fixed.max(moving).saturating_sub(1))
 }
 
-/// A click on a hyperlink. References select; web and e-mail addresses ask first (the dialog's
-/// OK calls `Session::open_confirmed_link`, since `link.open` refuses them for programmatic
-/// callers, #2181); every other kind is refused with a message. The decision is the engine's
-/// ([`gridcraft_engine::links::classify`]), the same one `link.open` applies.
+/// A click on a hyperlink. References select; web and e-mail addresses and documents on this
+/// computer ask first (the dialog's OK calls `Session::open_confirmed_link`, since `link.open`
+/// refuses them for programmatic callers, #2181); every other kind is refused with a message. The
+/// decision is the engine's ([`gridcraft_engine::Session::classify_link`]), the same one
+/// `link.open` applies.
 pub fn follow_link(app: &mut SheetApp, target: &str) {
-    use gridcraft_engine::links::{LinkKind, classify};
-    match classify(target) {
+    use gridcraft_engine::links::LinkKind;
+    match app.session.classify_link(target) {
         LinkKind::Internal(r) => {
             let _ = app.session.run("edit.goTo", json!({"reference": r.trim_start_matches('#')}));
             app.grid.ensure_visible = true;
         }
         LinkKind::External(url) => app.open_dialog("openLink", json!({"url": url})),
         LinkKind::Refused(why) => app.message = Some(("Hyperlink".into(), why)),
-        LinkKind::LocalFile(p) => app.message = Some(("Hyperlink".into(), format!("Cannot open {p}"))),
+        LinkKind::LocalFile(path) => app.open_dialog("openLink", json!({"url": path})),
     }
 }
 

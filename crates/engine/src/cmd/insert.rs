@@ -210,7 +210,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Link",
             ["Insert", "Links"],
             Some("Cmd+K"),
-            "{cell?, target: \"https://…\" | \"Book.xlsx\" | \"Sheet2!A1\" | \"mailto:…\", text?, tooltip?, remove?: bool}",
+            "{cell?, target: \"https://…\" | \"mailto:…\" | \"Sheet2!A1\" | a file: \"C:\\\\Docs\\\\a.pdf\" | \"/home/me/a.pdf\" | \"file:///C:/Docs/a.pdf\" | \"Receipts/a.pdf\" (relative to the workbook's folder) | \"Book.xlsx\", text?, tooltip?, remove?: bool}",
             has_doc,
             insert_link
         ),
@@ -219,7 +219,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Open Hyperlink",
             [],
             None,
-            "{url?: \"https://…\" | \"mailto:…\" | \"Sheet2!A1\", cell?} (default: the cell's link); a reference selects; a web or e-mail address is an error unless the host allows it: the user opens those by clicking the link and confirming; any scheme but http, https and mailto is always an error",
+            "{url?: \"https://…\" | \"mailto:…\" | \"Sheet2!A1\" | a document path, cell?} (default: the cell's link); a reference selects; a web or e-mail address or a document on this computer (PDF, pictures, text and office files; relative paths against the workbook's folder) is an error unless the host allows it: the user opens those by clicking the link and confirming; programs, other file types, network paths and any scheme but http, https and mailto are always an error",
             has_doc,
             open_link
         ),
