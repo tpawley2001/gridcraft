@@ -203,40 +203,82 @@ fn with_fill_space(f: Formatted) -> String {
     }
 }
 
-/// Tab-separated text of a range, as the system clipboard gets it.
-pub fn range_text(wb: &Workbook, sheet: usize, r: RangeRef) -> String {
-    let Some(sh) = wb.sheet(sheet) else { return String::new() };
-    let mut out = String::new();
-    let r = clipboard_range(r);
+/// The largest clipboard text a copy builds (256 MiB); a bigger selection is refused.
+pub const CLIPBOARD_TEXT_MAX_BYTES: usize = 256 * 1024 * 1024;
+
+fn too_big_to_copy() -> crate::EngineError {
+    crate::EngineError::Other("The selection is too big to copy. Select fewer cells (the copy would pass 256 MiB).".into())
+}
+
+/// Tab-separated text of a range, as the system clipboard gets it: the whole range, rows hidden
+/// skipped. Only text with a tab or line break is quoted (its quotes doubled). A text that would
+/// pass [`CLIPBOARD_TEXT_MAX_BYTES`] is an error, found while building it.
+pub fn range_text(wb: &Workbook, sheet: usize, r: RangeRef) -> crate::Result<String> {
+    range_text_capped(wb, sheet, r, CLIPBOARD_TEXT_MAX_BYTES)
+}
+
+fn range_text_capped(wb: &Workbook, sheet: usize, r: RangeRef, max: usize) -> crate::Result<String> {
+    let Some(sh) = wb.sheet(sheet) else { return Ok(String::new()) };
+    // Each row shown takes at least its tabs and line break; an empty cell adds nothing more.
+    let row_min = usize::try_from(r.width()).unwrap_or(usize::MAX);
+    let shown_rows = (r.start.row..=r.end.row).filter(|&row| !sh.is_row_hidden(row)).count();
+    let floor = shown_rows.checked_mul(row_min).filter(|&n| n <= max).ok_or_else(too_big_to_copy)?;
+    let mut out = String::with_capacity(floor);
+    let mut cols: Vec<u32> = Vec::new();
     for row in r.start.row..=r.end.row {
         if sh.is_row_hidden(row) {
             continue;
         }
-        let mut first = true;
-        for col in r.start.col..=r.end.col {
-            if !first {
-                out.push('\t');
-            }
-            first = false;
+        // Only stored and spilled cells can show text; every other cell copies as empty.
+        cols.clear();
+        cols.extend(sh.cells.row(row, r.start.col, r.end.col).map(|(c, _)| c));
+        let spilled = sh.spill.range(CellRef::new(row, r.start.col)..=CellRef::new(row, r.end.col)).map(|(c, _)| c.col);
+        let stored = cols.len();
+        cols.extend(spilled);
+        if cols.len() > stored {
+            cols.sort_unstable();
+            cols.dedup();
+        }
+        let mut at = r.start.col;
+        for &col in &cols {
+            push_tabs(&mut out, col - at);
+            at = col;
             let t = cell_text(wb, sh, CellRef::new(row, col));
             // Like Excel, only text with a tab or line break is quoted (its quotes doubled);
             // `say "hi"` is copied as it is (#2225).
             if t.contains(['\t', '\n', '\r']) {
                 out.push('"');
-                out.push_str(&t.replace('"', "\"\""));
+                for ch in t.chars() {
+                    if ch == '"' {
+                        out.push('"');
+                    }
+                    out.push(ch);
+                }
                 out.push('"');
             } else {
                 out.push_str(&t);
             }
+            if out.len().saturating_add((r.end.col - col) as usize).saturating_add(1) > max {
+                return Err(too_big_to_copy());
+            }
         }
+        push_tabs(&mut out, r.end.col - at);
         out.push('\n');
+        if out.len() > max {
+            return Err(too_big_to_copy());
+        }
     }
-    out
+    Ok(out)
 }
 
-/// The existing plain-text clipboard limit, shared with its HTML representation.
-pub(crate) fn clipboard_range(r: RangeRef) -> RangeRef {
-    if r.count() > 2_000_000 { RangeRef::new(r.start, r.start.offset_clamped(1999, 999)) } else { r }
+fn push_tabs(out: &mut String, n: u32) {
+    const TABS: &str = "\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t";
+    let mut left = n as usize;
+    while left > 0 {
+        let k = left.min(TABS.len());
+        out.push_str(TABS.get(..k).unwrap_or_default());
+        left -= k;
+    }
 }
 
 /// Status-bar statistics for a selection: average, count (non-empty), numerical count, min,
@@ -327,6 +369,48 @@ pub(crate) fn refresh_text_links(wb: &mut Workbook) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A whole empty sheet (17 G cells) would pass 256 MiB of tabs: the copy is refused at once
+    /// with a message, not built first.
+    #[test]
+    fn a_copy_past_256_mib_is_refused() {
+        let wb = Workbook::new();
+        let all = RangeRef::new(CellRef::new(0, 0), CellRef::new(1_048_575, 16_383));
+        let err = range_text(&wb, 0, all).expect_err("too big").to_string();
+        assert!(err.contains("too big to copy") && err.contains("256 MiB"), "{err}");
+    }
+
+    /// Copy and Cut of a selection past 256 MiB fail with the message and change nothing.
+    #[test]
+    fn copy_and_cut_past_256_mib_change_nothing() {
+        use serde_json::json;
+        let mut s = crate::Session::new();
+        s.new_workbook();
+        s.execute("cell.set", json!({"cell": "A1", "input": "kept"})).expect("set");
+        s.execute("cell.set", json!({"cell": "XFD1048576", "input": "end"})).expect("set");
+        for cmd in ["edit.copy", "edit.cut"] {
+            let err = s.execute(cmd, json!({"range": "A1:XFD1048576"})).expect_err("too big").to_string();
+            assert!(err.contains("too big to copy"), "{cmd}: {err}");
+            assert!(s.clipboard.is_none(), "{cmd} left no clipboard");
+        }
+        let wb = s.doc().expect("doc").wb.clone();
+        let Some(sh) = wb.sheet(0) else { panic!("sheet") };
+        assert_eq!(sh.value(CellRef::new(0, 0)), Value::text("kept"));
+    }
+
+    /// Cell text that takes the copy past the limit stops it there.
+    #[test]
+    fn cell_text_past_the_limit_stops_the_copy() {
+        let mut wb = Workbook::new();
+        let Some(sh) = wb.sheet_mut(0) else { panic!("sheet") };
+        sh.set_value(CellRef::new(0, 0), Value::text("x".repeat(60)));
+        sh.set_value(CellRef::new(1, 0), Value::text("y".repeat(60)));
+        let r = RangeRef::new(CellRef::new(0, 0), CellRef::new(1, 2));
+        let full = range_text_capped(&wb, 0, r, usize::MAX).expect("fits");
+        assert!(range_text_capped(&wb, 0, r, full.len()).is_ok());
+        assert!(range_text_capped(&wb, 0, r, full.len() - 1).is_err());
+        assert!(range_text_capped(&wb, 0, r, 70).is_err());
+    }
 
     /// A format code far past Excel's 255 characters shows its values as General, for every cell
     /// that shares it, without being hashed into the cache each time.
