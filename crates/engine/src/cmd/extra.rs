@@ -9,8 +9,8 @@ use gridcraft_model::{
 use serde_json::{Value as Json, json};
 
 use super::{
-    CommandSpec, EngineError, Result, Session, always, anchor_mode_name, bad, bool_param, cell_param, cell_param_on, cmd, edit, f64_param, has_doc,
-    ok, split_sheet, str_param, target_range, target_ranges, target_sheet, u32_param,
+    CommandSpec, EngineError, Result, Session, always, anchor_mode_name, bad, bool_param, can_format_cells, cell_param, cell_param_on, cmd, edit,
+    f64_param, has_doc, ok, split_sheet, str_param, target_range, target_ranges, target_sheet, u32_param,
 };
 
 mod cells;
@@ -331,13 +331,13 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             background
         ),
-        cmd!(
+        cmd!(format
             "home.drawBorder",
             "Draw Border",
             ["Home", "Font"],
             None,
             "{range, edge: top|bottom|left|right|grid, style?, color?}",
-            has_doc,
+            can_format_cells,
             draw_border
         ),
         cmd!(
