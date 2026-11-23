@@ -2791,6 +2791,7 @@ fn hidden_two_cell_anchor_survives_xlsx_round_trip() {
         text: String::new(),
         format: Default::default(),
         rotation: 0.0,
+        text_link: None,
     });
     let (back, _) = read_xlsx(&write_xlsx(&wb).unwrap()).unwrap();
     assert_eq!(back.sheets[0].shapes[0].anchor.hidden_end, wb.sheets[0].shapes[0].anchor.hidden_end);
