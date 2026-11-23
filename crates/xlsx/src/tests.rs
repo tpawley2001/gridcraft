@@ -24,6 +24,7 @@ mod chart_date_axis;
 mod chart_name_caches;
 mod chart_of_pie;
 mod chart_pie_explosion;
+mod chart_points_roundtrip;
 mod chart_print_settings;
 mod chart_ref_offsets;
 mod chart_sheet_print_tests;
