@@ -105,6 +105,7 @@ mod pivot_tests;
 mod pivot_unresolved_source_tests;
 mod quote_prefix_tests;
 mod rich_error_values_tests;
+mod rich_text_runs_tests;
 mod richdata_excel_package_tests;
 mod richdata_tests;
 mod richdata_types_part_tests;
