@@ -347,6 +347,9 @@ pub struct GridState {
     /// The selection outline on its way to a new selection.
     pub glide: crate::selection_glide::SelectionGlide,
     pub last_click: Option<(CellRef, f64)>,
+    /// The cell a primary press selected when the button went down; its release still follows a
+    /// link, toggles a checkbox or counts toward a double-click.
+    pub press_cell: Option<CellRef>,
     pub hover_cell: Option<CellRef>,
     pub last_autosave: f64,
     pub last_border: String,

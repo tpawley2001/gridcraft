@@ -223,6 +223,34 @@ pub(super) fn interact(app: &mut SheetApp, ui: &mut egui::Ui, resp: &egui::Respo
         return;
     }
 
+    // A press on a plain cell selects it as the button goes down (#900).
+    if handle_cell_press_down(app, &input) {
+        return;
+    }
+    if let Some(c) = app.grid.press_cell {
+        if primary_clicked || resp.drag_started_by(egui::PointerButton::Primary) {
+            app.grid.press_cell = None;
+            app.grid.last_click = Some((c, crate::now_ms()));
+            app.grid.drag = Drag::Select;
+            app.grid.drag_select = true;
+            if primary_clicked {
+                // The release: a link is followed, a checkbox toggled.
+                if let Some(p) = input.press_origin.map(|p| geo.mirror_pos(p)).or(pos) {
+                    click_acts(app, &input, c, p);
+                }
+            } else if let Some(p) = pos {
+                // A drag extends from the pressed cell; its first recognised frame already
+                // includes movement away from the press.
+                select_to_pointer(app, geo, sh, wb, p);
+            }
+            return;
+        }
+        if !input.any_pointer_down {
+            // Released past the click distance without becoming a drag: the press selected.
+            app.grid.press_cell = None;
+        }
+    }
+
     // Press: choose the interaction mode before pointer movement is applied.
     if resp.drag_started() || (primary_clicked && app.grid.drag == Drag::None) {
         handle_press(app, &input);
@@ -534,39 +562,13 @@ fn handle_press(app: &mut SheetApp, input: &InteractionInput<'_>) {
         return;
     }
     app.grid.last_click = Some((c, now));
-    if mods.shift {
-        note_selecting_press(app);
-        let _ = app.session.run("selection.set", json!({"range": RangeRef::new(sel.anchor, c).a1(), "active": sel.active.a1()}));
-        if let Some(d) = app.session.active_mut() {
-            d.selection.anchor = sel.anchor;
-        }
-    } else if mods.command {
-        // Ctrl+click (without Alt) on a hyperlink's text follows it instead of adding the cell to the selection.
-        if let Some(h) = sh.hyperlinks.get(&c).cloned()
-            && acts
-            && !mods.alt
-            && p.x < geo.cell_rect(sh, c).left() + geo.cell_rect(sh, c).width() * 0.8
-        {
-            follow_link(app, &h.target);
-        } else {
-            note_selecting_press(app);
-            select_ranges(app, RangeRef::cell(c), true, c);
-        }
+    app.grid.press_cell = None;
+    if let Some(target) = ctrl_link(geo, sh, mods, c, p).filter(|_| acts) {
+        follow_link(app, &target);
     } else {
-        note_selecting_press(app);
-        let _ = app.session.run("selection.set", json!({"cell": c.a1()}));
-        if acts && wb.styles.get(sh.style_id(c)).num_fmt.as_str() == "checkbox" {
-            let _ = app.run("cell.toggleCheckbox", json!({"cell": c.a1()}));
-        }
-        // A click on a hyperlink's text follows it (like Excel); elsewhere in the cell selects.
-        if let Some(h) = sh.hyperlinks.get(&c).cloned()
-            && acts
-            && !mods.any()
-        {
-            let r = geo.cell_rect(sh, c);
-            if p.x < r.left() + r.width() * 0.8 {
-                follow_link(app, &h.target);
-            }
+        select_pressed_cell(app, sel, mods, c);
+        if acts {
+            click_acts(app, input, c, p);
         }
     }
     app.grid.drag = Drag::Select;
@@ -579,6 +581,108 @@ fn handle_press(app: &mut SheetApp, input: &InteractionInput<'_>) {
     }
 }
 
+/// A primary press on a plain cell selects it on the frame the button goes down, as Excel does;
+/// a drag from it, once recognised, extends from that cell. True when the frame needs nothing
+/// more. Presses that act on release or drag (outline
+/// buttons, list and filter arrows, objects and their handles, freeze handles, the fill handle,
+/// the move border, a possible double-click, point mode, editing, drawing, touch) are left to
+/// `handle_press`.
+fn handle_cell_press_down(app: &mut SheetApp, input: &InteractionInput<'_>) -> bool {
+    let (geo, sh, mods, sel) = (input.geo, input.sheet, input.modifiers, &input.selection);
+    // A finger may be starting a pan, so a touch still selects on the tap.
+    if !input.context.input(|i| i.pointer.primary_pressed() && !i.any_touches())
+        || !input.response.is_pointer_button_down_on()
+        || clickable_over_grid(&input.context, input.response.id)
+        || app.editor.is_some()
+        || !app.session.draw_tool.is_empty()
+        || app.dialog.as_ref().is_some_and(|d| d.picks_references() || d.ref_box_picks())
+    {
+        return false;
+    }
+    let Some(p) = input.press_origin.map(|p| geo.mirror_pos(p)).or(input.position) else { return false };
+    if !geo.in_cells(p)
+        || input.on_handle(p)
+        || input.on_current_border(p)
+        || input.freeze_columns.contains(p)
+        || input.freeze_rows.contains(p)
+        || crate::outline::hit(geo, sh, p).is_some()
+        || is_filter_button(sh, geo, p)
+        || validation_arrow(sh, geo, sel.active).is_some_and(|r| r.contains(p))
+        || object_under(app, geo, sh, p).is_some()
+        || crate::chartview::selected_rotate(app, geo, sh, p).is_some()
+        || crate::chartview::chart_data_handle(app, geo, sh, p).is_some()
+    {
+        return false;
+    }
+    let c = geo.cell_at(sh, p);
+    // A second press on the same cell may be a double-click, which edits on release; a Ctrl or
+    // Cmd press on a link's text follows it on release instead of selecting.
+    let maybe_double = app.grid.last_click.is_some_and(|(last, at)| last == c && crate::now_ms() - at < DOUBLE_CLICK_MS && !mods.shift);
+    if maybe_double || ctrl_link(geo, sh, mods, c, p).is_some() {
+        return false;
+    }
+    app.selected_object = None;
+    select_pressed_cell(app, sel, mods, c);
+    app.grid.drag_select = true;
+    app.grid.press_cell = Some(c);
+    input.response.request_focus();
+    // A press released in the same frame is already a click: its release runs now too.
+    !input.primary_clicked
+}
+
+/// Whether a widget drawn over the grid (an Auto Fill or Paste Options button, a cell's warning
+/// button) takes the press's click: the grid may still get the press as a drag, but the cell
+/// under the button is not pressed.
+fn clickable_over_grid(ctx: &egui::Context, grid: egui::Id) -> bool {
+    let hovered: Vec<egui::Id> = ctx.interaction_snapshot(|s| s.hovered.iter().copied().filter(|id| *id != grid).collect());
+    hovered.into_iter().any(|id| ctx.read_response(id).is_some_and(|r| r.sense.senses_click()))
+}
+
+/// Selects the pressed cell `c`: Shift extends from the anchor, Ctrl/Cmd adds an area, otherwise
+/// the cell alone.
+fn select_pressed_cell(app: &mut SheetApp, sel: &gridcraft_engine::Selection, mods: egui::Modifiers, c: CellRef) {
+    note_selecting_press(app);
+    if mods.shift {
+        let _ = app.session.run("selection.set", json!({"range": RangeRef::new(sel.anchor, c).a1(), "active": sel.active.a1()}));
+        if let Some(d) = app.session.active_mut() {
+            d.selection.anchor = sel.anchor;
+        }
+    } else if mods.command {
+        select_ranges(app, RangeRef::cell(c), true, c);
+    } else {
+        let _ = app.session.run("selection.set", json!({"cell": c.a1()}));
+    }
+}
+
+/// The target of `c`'s hyperlink when `p` is on its text (the left four-fifths of the cell).
+fn link_at(geo: &Geo, sh: &Sheet, c: CellRef, p: Pos2) -> Option<String> {
+    let r = geo.cell_rect(sh, c);
+    sh.hyperlinks.get(&c).filter(|_| p.x < r.left() + r.width() * 0.8).map(|h| h.target.clone())
+}
+
+/// Ctrl+click (without Alt or Shift) on a hyperlink's text follows it instead of adding the cell
+/// to the selection.
+fn ctrl_link(geo: &Geo, sh: &Sheet, mods: egui::Modifiers, c: CellRef, p: Pos2) -> Option<String> {
+    (mods.command && !mods.shift && !mods.alt).then(|| link_at(geo, sh, c, p)).flatten()
+}
+
+/// What a plain click on `c` does on release besides selecting: toggle an in-cell checkbox and
+/// follow a hyperlink when the click is on its text (as Excel; elsewhere in the cell selects).
+fn click_acts(app: &mut SheetApp, input: &InteractionInput<'_>, c: CellRef, p: Pos2) {
+    let (geo, sh, wb, mods) = (input.geo, input.sheet, input.workbook, input.modifiers);
+    if mods.shift || mods.command {
+        return;
+    }
+    if wb.styles.get(sh.style_id(c)).num_fmt.as_str() == "checkbox" {
+        let _ = app.run("cell.toggleCheckbox", json!({"cell": c.a1()}));
+    }
+    if !mods.any()
+        && let Some(target) = link_at(geo, sh, c, p)
+    {
+        follow_link(app, &target);
+    }
+}
+
 /// Tells the open dialog that a press on the grid selects: the reference box being picked into
 /// takes the selection even when the press leaves it as it was (a click on the cell already
 /// selected), as a deliberate pick.
@@ -588,11 +692,14 @@ fn note_selecting_press(app: &mut SheetApp) {
     }
 }
 
+/// Two clicks on one cell closer together than this (ms) edit it.
+const DOUBLE_CLICK_MS: f64 = 450.0;
+
 fn handle_cell_double_click(app: &mut SheetApp, input: &InteractionInput<'_>, c: CellRef, now: f64) -> bool {
     let (sh, mods) = (input.sheet, input.modifiers);
     if let Some((last, at)) = app.grid.last_click
         && last == c
-        && now - at < 450.0
+        && now - at < DOUBLE_CLICK_MS
         && !mods.shift
     {
         app.grid.last_click = None;
