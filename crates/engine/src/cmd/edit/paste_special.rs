@@ -72,18 +72,37 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
     let multiple = sel.height() % h == 0 && sel.width() % w == 0;
     let down = sel.width() < w && sel.height() > h && sel.height() % h == 0;
     let across = sel.height() < h && sel.width() > w && sel.width() % w == 0;
-    // The cells the tiles cover: the selection itself, or for `down`/`across` the selection at the
-    // copy's width/height, which can be much larger than what was selected.
-    let area = if down {
-        u64::from(sel.height()) * u64::from(w)
-    } else if across {
-        u64::from(h) * u64::from(sel.width())
+    // Whole columns take one copy per group of columns, across (the cells below the copied data
+    // stay as the copy has them; it is never repeated down the sheet), and whole rows one copy per
+    // group of rows, down, as in Excel.
+    let (full_cols, full_rows) = (sel.is_full_cols(), sel.is_full_rows());
+    let tile = (multiple || down || across) && !sel.is_single() && at_cell.is_none() && !(full_cols && full_rows);
+    let (tiles_r, tiles_c) = if !tile {
+        (1, 1)
+    } else if full_cols {
+        (1, if sel.width() % w == 0 { (sel.width() / w).max(1) } else { 1 })
+    } else if full_rows {
+        (if sel.height() % h == 0 { (sel.height() / h).max(1) } else { 1 }, 1)
     } else {
-        sel.count()
+        ((sel.height() / h).max(1), (sel.width() / w).max(1))
     };
-    let tile =
-        (multiple || down || across) && !sel.is_single() && at_cell.is_none() && !sel.is_full_cols() && !sel.is_full_rows() && area <= 4_000_000;
-    let (tiles_r, tiles_c) = if tile { ((sel.height() / h).max(1), (sel.width() / w).max(1)) } else { (1, 1) };
+    let tiles = u64::from(tiles_r) * u64::from(tiles_c);
+    if tiles > 1 && !link {
+        // What a tiled paste writes is what the copy holds, once per tile: counted from the cells
+        // stored in it (sparsely, so a copied whole column costs what it holds), and at least one
+        // per tile, since every tile is visited.
+        let held = clip.wb.sheet(clip.sheet).map_or(0, |sh| {
+            let cells = sh.cells.iter_range(src).count() as u64;
+            let merged = sh.merges.iter().filter(|m| src.contains_range(m)).count() as u64;
+            cells.saturating_add(merged)
+        });
+        if held.max(1).saturating_mul(tiles) > MAX_TILED_CELLS {
+            return Err(EngineError::Other(
+                "This paste is too large: repeating the copy over the selection would write more than 10,000,000 cells. Select a smaller area."
+                    .into(),
+            ));
+        }
+    }
     // A single cell or row repeated down a filtered selection skips the rows the filter hides; a
     // taller block is pasted straight down, hidden rows included, as in Excel.
     let skip_rows = match s.doc()?.wb.sheet(dest_sheet) {
@@ -421,18 +440,24 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
                 }
             }
         }
-        // Merged areas inside the copied block travel with it.
+        // Merged areas inside the copied block travel with it, into every tile.
         if matches!(what, What::All | What::Formats) && !transpose {
-            let merges: Vec<RangeRef> = src_sheet.merges.iter().filter(|m| src.contains_range(m)).copied().collect();
-            for m in merges {
-                let dr = at.row as i64 - src.start.row as i64;
-                let dc = at.col as i64 - src.start.col as i64;
-                if let (Some(a), Some(b)) = (m.start.offset(dr, dc), m.end.offset(dr, dc)) {
-                    let nm = RangeRef::new(a, b);
-                    let sh = cx.sheet_mut(dest_sheet)?;
-                    sh.merges.retain(|x| !x.intersects(&nm));
-                    sh.merges.push(nm);
+            let mut new_merges = Vec::new();
+            for m in src_sheet.merges.iter().filter(|m| src.contains_range(m)) {
+                for tr in 0..tiles_r {
+                    for tc in 0..tiles_c {
+                        let dr = i64::from(at.row) + i64::from(tr * h) - i64::from(src.start.row);
+                        let dc = i64::from(at.col) + i64::from(tc * w) - i64::from(src.start.col);
+                        if let (Some(a), Some(b)) = (m.start.offset(dr, dc), m.end.offset(dr, dc)) {
+                            new_merges.push(RangeRef::new(a, b));
+                        }
+                    }
                 }
+            }
+            if !new_merges.is_empty() {
+                let sh = cx.sheet_mut(dest_sheet)?;
+                sh.merges.retain(|x| !x.intersects(&pasted) || !new_merges.iter().any(|nm| x.intersects(nm)));
+                sh.merges.extend(new_merges);
             }
         }
         if cut_move {
@@ -497,6 +522,9 @@ pub(crate) type RewriteChanges = (Vec<(usize, CellRef)>, Vec<String>, Vec<String
 /// Most cells one Paste Link writes (it writes a formula into every cell of the copied area,
 /// blank ones included).
 const MAX_PASTE_LINK_CELLS: u64 = 1_048_576;
+/// Most cells one tiled paste writes (the cells the copy holds times the number of tiles), the same
+/// order as the pivot table's source-cell limit.
+const MAX_TILED_CELLS: u64 = 10_000_000;
 /// Most validation ranges one paste adds (a rule covering part of a small block tiled over a huge
 /// selection makes one range per tile).
 const MAX_PASTE_VALIDATION_RANGES: usize = 100_000;

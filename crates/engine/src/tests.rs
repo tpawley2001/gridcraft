@@ -7466,21 +7466,27 @@ fn paste_into_a_narrower_selection_repeats_the_copy_down_its_rows() {
     }
 }
 
-/// #3934: repeating a wide copy down a narrow selection writes the copy's width on every row, so
-/// the 4,000,000-cell limit on a tiled paste counts that area, not the selection's. Past it the
-/// copy is pasted once, as a tiled paste over too large a selection already is.
+/// #3934: repeating a wide copy down a narrow selection writes the copy's width on every row. What
+/// bounds a tiled paste is the cells it writes (what the copy holds, once per tile), not the
+/// selection: a sparse copy is repeated down 300,000 rows; one holding 16 cells is refused over
+/// 1,000,000 rows rather than pasted once without a word.
 #[test]
-fn a_row_repeated_down_a_narrow_selection_is_bounded_by_the_area_it_fills() {
+fn a_row_repeated_down_a_narrow_selection_is_bounded_by_the_cells_it_writes() {
     let mut s = s();
     s.execute("range.setValues", json!({"range": "A1", "values": [[1]]})).unwrap();
     s.execute("range.setValues", json!({"range": "P1", "values": [[2]]})).unwrap();
     s.execute("edit.copy", json!({"range": "A1:P1"})).unwrap();
-    // 300,000 rows selected, 4,800,000 cells once the copy's 16 columns are repeated down them.
     s.execute("selection.set", json!({"range": "A3:A300002"})).unwrap();
     let r = s.execute("edit.paste", json!({})).unwrap();
-    assert_eq!(r["pasted"], json!("A3:P3"));
-    assert_eq!(v(&s, "P3"), Value::Number(2.0));
-    assert_eq!(v(&s, "A4"), Value::Empty);
+    assert_eq!(r["pasted"], json!("A3:P300002"));
+    assert_eq!(v(&s, "P300002"), Value::Number(2.0));
+    assert_eq!(v(&s, "A4"), Value::Number(1.0));
+    s.execute("range.setValues", json!({"range": "A1:P1", "values": [(1..=16).collect::<Vec<_>>()]})).unwrap();
+    s.execute("edit.copy", json!({"range": "A1:P1"})).unwrap();
+    s.execute("selection.set", json!({"range": "A3:A1000002"})).unwrap();
+    let before = s.doc().unwrap().wb.active().unwrap().value(CellRef::parse("B4").unwrap());
+    assert!(s.execute("edit.paste", json!({})).is_err());
+    assert_eq!(v(&s, "B4"), before, "a refused paste changes nothing");
 }
 
 /// Excel refuses a paste that would run off the sheet rather than pasting part of it: whole
