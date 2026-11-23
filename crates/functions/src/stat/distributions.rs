@@ -819,8 +819,16 @@ pub(super) fn hypgeom_dist(a: &[Arg], _: C) -> R<Value> {
     let kk = count(a, 2)?;
     let nn = count(a, 3)?;
     let cum = if a.len() > 4 { boolean(a, 4)? } else { false };
-    if n > nn || kk > nn || k > n.min(kk) || k < (n - nn + kk).max(0.0) {
+    if n > nn || kk > nn {
         return Err(CellError::Num);
+    }
+    // A count the draw can't produce has density 0; its cumulative is 0 below the support and
+    // 1 above it, as Excel.
+    if k < (n - nn + kk).max(0.0) {
+        return num_val(0.0);
+    }
+    if k > n.min(kk) {
+        return num_val(if cum { 1.0 } else { 0.0 });
     }
     let pmf = |i: f64| (ln_comb(kk, i) + ln_comb(nn - kk, n - i) - ln_comb(nn, n)).exp();
     if !cum {
