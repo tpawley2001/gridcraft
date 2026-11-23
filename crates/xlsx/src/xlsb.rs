@@ -1962,7 +1962,7 @@ fn col_info(sheet: &mut Sheet, payload: &[u8], styles: &[StyleId], budget: &mut 
         return Err(invalid("invalid column range"));
     }
     let mut info = LineInfo::default();
-    let px = col_width_to_px(f64::from(width) / 256.0);
+    let px = col_width_to_px(f64::from(width) / 256.0, gridcraft_model::DEFAULT_DIGIT_WIDTH);
     // fUserSet: a custom width equal to the default still pins the column.
     if flags & 0x0002 != 0 || px != sheet.default_col_width {
         info.size = Some(px);
@@ -1995,7 +1995,7 @@ fn sheet_format(sheet: &mut Sheet, payload: &[u8]) -> Result<(), IoError> {
         sheet.default_row_height = px;
     }
     if width != u32::MAX {
-        let px = col_width_to_px(f64::from(width) / 256.0);
+        let px = col_width_to_px(f64::from(width) / 256.0, gridcraft_model::DEFAULT_DIGIT_WIDTH);
         if px > 0.0 {
             sheet.default_col_width = px;
         }

@@ -1488,7 +1488,7 @@ fn worksheet<'g>(
 /// then drops the ColInfo sizes without fUserSet that equal it.
 fn resolve_default_col_width(st: &mut SheetState<'_>) {
     if let Some(w) = st.dxgcol.filter(|&w| w > 0) {
-        st.sheet.default_col_width = col_width_to_px(f64::from(w) / 256.0);
+        st.sheet.default_col_width = col_width_to_px(f64::from(w) / 256.0, gridcraft_model::DEFAULT_DIGIT_WIDTH);
     } else if let Some(n) = st.def_col_width {
         // The same width the .xlsx reader gives baseColWidth n.
         st.sheet.default_col_width = ((f64::from(n.min(255)) * 7.0 + 5.0) / 8.0).ceil() as f32 * 8.0;
@@ -1848,7 +1848,8 @@ fn sheet_record(rec: &Record<'_>, st: &mut SheetState<'_>, budget: &mut Budget, 
             }
             // The size is kept for now; one equal to the sheet's final default is dropped when the
             // substream ends unless fUserSet is on (see `resolve_default_col_width`).
-            let mut info = LineInfo { size: Some(col_width_to_px(f64::from(width) / 256.0)), ..LineInfo::default() };
+            let mut info =
+                LineInfo { size: Some(col_width_to_px(f64::from(width) / 256.0, gridcraft_model::DEFAULT_DIGIT_WIDTH)), ..LineInfo::default() };
             let user_set = flags & 0x0002 != 0;
             info.hidden = flags & 0x0001 != 0;
             info.outline = ((flags >> 8) & 7) as u8;
