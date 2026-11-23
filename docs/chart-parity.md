@@ -62,7 +62,7 @@ Sources: `crates/model/src/features.rs` (`ChartKind`, `Chart`, `Series`), `crate
 | Recommended Charts | yes | dialog with recommendations from the data's shape (own heuristic) and an All Charts list, live previews (#215) |
 | Switch Row/Column, Select Data | yes | yes (Switch on charts read from files landed in #116) |
 | Recommended Charts | yes | partial (Insert ▸ Recommended) |
-| Switch Row/Column, Select Data | yes | yes (Switch on charts read from files landed in #116); Select Data dialog: data range, remove series, Horizontal (Category) Axis Labels (#287). No series add/edit or hidden/empty cell options |
+| Switch Row/Column, Select Data | yes | yes (Switch on charts read from files landed in #116); Select Data dialog: data range, remove series, Horizontal (Category) Axis Labels (#287). "Show data in hidden rows and columns" (hidden cells are left out by default). No series add/edit or empty cell options |
 | Sparklines (line, column, win/loss, markers, axis) | yes | line, column, win/loss; High / Low / First / Last / Negative points and marker colours, horizontal axis, empty cells as gap / zero / span, Individual / Group / Custom axis limits, right-to-left and line weight drawn on screen and in print (date axis not yet) |
 | PivotCharts | yes | Insert ▸ PivotChart (`insert.pivotChart`): bound to a PivotTable's report, rebuilt on refresh and layout changes, `c:pivotSource` round trip; no field buttons, innermost category level only |
 | Animation on data change | yes (Windows) | no |
@@ -119,6 +119,7 @@ workbook's date system. Rounded corners are not drawn yet.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | Charts plot visible cells only, as Excel: rows hidden by hand or by a filter drop their points and category labels, and a series in hidden columns leaves the chart; Select Data > "Show data in hidden rows and columns" (`chart.selectData {showHiddenData}`, not for chartex kinds) turns it off and is kept on XLSX open and save as `c:plotVisOnly` (from storytold/gridcraft#2671). No readiness score change. |
 | 2026-11-22 | minor | G0507: error bars (`c:errBars`, from storytold/gridcraft#2623): fixed value, percentage, standard deviation, standard error and custom amounts, X and Y, sides, end caps and line format are kept on XLSX open and save in every series type that has them (bar/line: one Y set; area, scatter, bubble: one per direction), drawn on 2-D column, bar, line, area, scatter and bubble charts on screen and in print, and kept through PivotChart refresh; `chart.addElement` `errorBars` adds and removes them. No readiness score change. |
 | 2026-11-22 | minor | Series through defined names (names of names, `OFFSET` names) are saved with Excel's `numCache`/`strCache` and drawn with their cells' number formats; caches carry the source cell's `formatCode`, and number categories are written as `numRef` (#1689, #1690). No readiness score change. |
 | 2026-11-16 | minor | A selected chart outlines its series names (red), category labels (purple) and values (one blue block), and the values outline has corner handles: dragging one changes the block the series plot through the new `chart.setValuesRange` command, keeping each series' formatting (#4389, #4390). Engine and real-input UI tests cover growing, shrinking, adding series, undo and Esc. No readiness score change. |

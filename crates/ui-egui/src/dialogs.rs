@@ -1061,12 +1061,26 @@ impl Dialog {
                     let si = doc.wb.active_sheet();
                     let sh = doc.wb.sheet(si)?;
                     let ch = sh.charts.iter().find(|c| Some(u64::from(c.id)) == id)?;
-                    let data = gridcraft_chart::resolve(&doc.wb, si, ch);
+                    // Every series is listed (one in hidden columns too): removals are by index.
+                    let mut all = ch.clone();
+                    all.show_hidden_data = true;
+                    let data = gridcraft_chart::resolve(&doc.wb, si, &all);
                     let names: Vec<String> = data.series.iter().map(|x| x.name.clone()).collect();
                     let cats = ch.series.first().and_then(|x| x.categories.clone()).unwrap_or_default();
-                    Some((ch.source.clone().unwrap_or_default(), cats, names))
+                    // Hidden and Empty Cells: chartex kinds have no such option.
+                    let chartex = matches!(
+                        ch.kind,
+                        gridcraft_chart::ChartKind::Histogram
+                            | gridcraft_chart::ChartKind::Waterfall
+                            | gridcraft_chart::ChartKind::Funnel
+                            | gridcraft_chart::ChartKind::Treemap
+                            | gridcraft_chart::ChartKind::Sunburst
+                            | gridcraft_chart::ChartKind::BoxWhisker
+                    );
+                    let hidden = (!chartex).then_some(ch.show_hidden_data);
+                    Some((ch.source.clone().unwrap_or_default(), cats, names, hidden))
                 });
-                let Some((range, cats, names)) = found else {
+                let Some((range, cats, names, hidden)) = found else {
                     app.message = Some(("Select Data".into(), "Select a chart first.".into()));
                     return None;
                 };
@@ -1074,7 +1088,7 @@ impl Dialog {
                 Dialog::custom(
                     "selectData",
                     "Select Data Source",
-                    json!({"chart": id, "range": eq(&range), "range0": eq(&range), "categories": eq(&cats), "categories0": eq(&cats), "names": names, "remove": []}),
+                    json!({"chart": id, "range": eq(&range), "range0": eq(&range), "categories": eq(&cats), "categories0": eq(&cats), "names": names, "remove": [], "showHidden": hidden, "showHidden0": hidden}),
                 )
             }
             "journal" => Dialog::custom("journal", "Action Journal", json!({})),

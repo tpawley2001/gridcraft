@@ -166,6 +166,14 @@ pub(super) fn select_data(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog,
     d.values.insert("remove".into(), json!(remove));
     ui.add_space(6.0);
     edit(ui, d, "categories", "Horizontal (Category) Axis Labels:");
+    // Hidden and Empty Cells (`null` for chartex kinds, which have no such option).
+    if let Some(mut shown) = d.values.get("showHidden").and_then(Json::as_bool) {
+        ui.add_space(6.0);
+        let lang = app.ui.language;
+        if ui.checkbox(&mut shown, lang.tr("Show data in hidden rows and columns")).changed() {
+            d.values.insert("showHidden".into(), json!(shown));
+        }
+    }
     ok_cancel(ui, confirm, open);
     if *confirm {
         *confirm = false;
@@ -180,6 +188,10 @@ pub(super) fn select_data(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog,
         }
         if text(d, "categories") != text(d, "categories0") || (range_changed && !text(d, "categories").is_empty()) {
             params.insert("categories".into(), json!(text(d, "categories")));
+        }
+        let shown = d.values.get("showHidden").and_then(Json::as_bool);
+        if let Some(v) = shown.filter(|v| Some(*v) != d.values.get("showHidden0").and_then(Json::as_bool)) {
+            params.insert("showHiddenData".into(), json!(v));
         }
         if params.len() == 1 {
             *open = false;

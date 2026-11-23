@@ -345,10 +345,18 @@ pub(super) fn select_data(s: &mut Session, p: &Json) -> Result<Json> {
         .unwrap_or_default();
     remove.sort_unstable();
     remove.dedup();
-    if rebuilt.is_none() && categories.is_none() && remove.is_empty() {
-        return Err(bad("chart.selectData", "missing `range`, `categories` or `removeSeries`"));
+    // Hidden and Empty Cells › Show data in hidden rows and columns (`c:plotVisOnly` off).
+    let show_hidden = bool_param(p, "showHiddenData");
+    if rebuilt.is_none() && categories.is_none() && remove.is_empty() && show_hidden.is_none() {
+        return Err(bad("chart.selectData", "missing `range`, `categories`, `removeSeries` or `showHiddenData`"));
     }
     with_chart(s, p, move |c| {
+        if show_hidden == Some(true) && is_chartex_kind(c.kind) {
+            return Err(bad("chart.selectData", "`showHiddenData` is unsupported for this chart type"));
+        }
+        if let Some(v) = show_hidden {
+            c.show_hidden_data = v;
+        }
         if let Some((series, source, by_rows)) = rebuilt {
             c.series = series;
             crate::cmd::insert::scatter_x_from_first(c.kind, &mut c.series);
@@ -367,6 +375,12 @@ pub(super) fn select_data(s: &mut Session, p: &Json) -> Result<Json> {
         }
         Ok(())
     })
+}
+
+/// Kinds saved as a chartex part (histogram, waterfall, funnel, treemap, sunburst, box & whisker),
+/// which have no Hidden and Empty Cells options.
+fn is_chartex_kind(k: ChartKind) -> bool {
+    matches!(k, ChartKind::Histogram | ChartKind::Waterfall | ChartKind::Funnel | ChartKind::Treemap | ChartKind::Sunburst | ChartKind::BoxWhisker)
 }
 
 /// Points the chart's series at another block of cells on their sheet, keeping each series'

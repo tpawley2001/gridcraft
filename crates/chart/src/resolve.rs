@@ -146,27 +146,99 @@ fn clipped_reference(wb: &Workbook, sheet: usize, formula: &str, limit: usize) -
 }
 
 fn eval_list_in(wb: &Workbook, sheet: usize, formula: &str, limit: usize, depth: u32) -> Vec<Value> {
+    eval_masked(wb, sheet, formula, limit, depth, false).0
+}
+
+/// Whether cell (`row`, `col`) of sheet `sh` shows: neither its row (hidden by hand or by a
+/// filter) nor its column is hidden.
+fn cell_visible(wb: &Workbook, sh: usize, row: u32, col: u32) -> bool {
+    wb.sheet(sh).is_none_or(|s| !s.is_row_hidden(row) && !s.is_col_hidden(col))
+}
+
+/// [`eval_list_in`], and with `visible_only` which of the values sit in visible cells: one entry
+/// per value, `None` when the formula reads no cells (a literal array, a calculation). A union is
+/// evaluated whole, part by part, and its mask follows the values by position (a literal part
+/// counts as visible).
+fn eval_masked(wb: &Workbook, sheet: usize, formula: &str, limit: usize, depth: u32, visible_only: bool) -> (Vec<Value>, Option<Vec<bool>>) {
     let f = formula.trim();
     if f.is_empty() {
-        return vec![];
+        return (vec![], None);
     }
     if depth < 4
         && let Some(parts) = union_parts(f)
     {
-        let mut out = Vec::new();
+        let (mut out, mut mask, mut any) = (Vec::new(), Vec::new(), false);
         for p in parts {
             if out.len() >= limit {
                 break;
             }
             let rest = limit - out.len();
-            out.extend(eval_list_in(wb, sheet, p, rest, depth + 1).into_iter().take(rest));
+            let (mut vals, m) = eval_masked(wb, sheet, p, rest, depth + 1, visible_only);
+            vals.truncate(rest);
+            match m {
+                Some(mut m) => {
+                    any = true;
+                    m.resize(vals.len(), true);
+                    mask.extend(m);
+                }
+                None => mask.extend(std::iter::repeat_n(true, vals.len())),
+            }
+            out.extend(vals);
         }
-        return out;
+        return (out, any.then_some(mask));
     }
     let clipped = clipped_reference(wb, sheet, f, limit);
-    match evaluate(wb, sheet, CellRef::default(), clipped.as_deref().unwrap_or(f)) {
-        Value::Array(a) => a.iter().take(limit).cloned().collect(),
-        v => vec![v],
+    let read = clipped.as_deref().unwrap_or(f);
+    let (vals, cols): (Vec<Value>, usize) = match evaluate(wb, sheet, CellRef::default(), read) {
+        Value::Array(a) => (a.iter().take(limit).cloned().collect(), a.cols.max(1)),
+        v => (vec![v], 1),
+    };
+    let mask = visible_only.then(|| source_range(wb, sheet, read)).flatten().map(|(sh, r)| {
+        (0..vals.len())
+            .map(|i| {
+                let row = u32::try_from(i / cols).ok().and_then(|d| r.start.row.checked_add(d));
+                let col = u32::try_from(i % cols).ok().and_then(|d| r.start.col.checked_add(d));
+                row.zip(col).is_none_or(|(row, col)| cell_visible(wb, sh, row, col))
+            })
+            .collect()
+    });
+    (vals, mask)
+}
+
+/// The entries of `items` whose position `mask` marks visible (positions past the mask stay).
+fn keep_visible<T>(items: Vec<T>, mask: Option<&[bool]>) -> Vec<T> {
+    match mask {
+        Some(m) => items.into_iter().enumerate().filter(|(i, _)| m.get(*i).copied().unwrap_or(true)).map(|(_, v)| v).collect(),
+        None => items,
+    }
+}
+
+/// Whether every cell `formula` reads is in a hidden column (each part of a union too): a
+/// by-column series there leaves the chart, legend entry included.
+fn in_hidden_columns(wb: &Workbook, sheet: usize, formula: &str) -> bool {
+    let f = formula.trim();
+    let parts = union_parts(f).unwrap_or_else(|| vec![f]);
+    parts.iter().all(|p| {
+        source_range(wb, sheet, p)
+            .is_some_and(|(sh, r)| wb.sheet(sh).is_some_and(|s| !r.is_full_rows() && (r.start.col..=r.end.col).all(|c| s.is_col_hidden(c))))
+    })
+}
+
+/// Which categories of a category formula show, by category: for a multi-level range
+/// (`category_levels`), by row (or column) of the block, else cell by cell.
+fn category_mask(wb: &Workbook, sheet: usize, formula: &str, values: &str, limit: usize) -> Option<Vec<bool>> {
+    let cells = source_range(wb, sheet, formula);
+    let value_range = source_range(wb, sheet, values).map(|(_, r)| r);
+    match cells.and_then(|(sh, r)| category_levels(&r, value_range.as_ref()).map(|lv| (sh, r, lv))) {
+        Some((sh, r, lv)) => {
+            let s = wb.sheet(sh)?;
+            Some(if lv.by_columns {
+                (r.start.row..=r.end.row).take(limit).map(|row| !s.is_row_hidden(row)).collect()
+            } else {
+                (r.start.col..=r.end.col).take(limit).map(|col| !s.is_col_hidden(col)).collect()
+            })
+        }
+        None => eval_masked(wb, sheet, formula, limit, 0, true).1,
     }
 }
 
@@ -376,7 +448,7 @@ fn category_label(wb: &Workbook, src: Option<(&gridcraft_model::Sheet, RangeRef)
 /// the outer levels of a multi-level axis: a category range wider than a column of values (or
 /// taller than a row of values) groups its innermost labels, year beside month. Each outer level
 /// has one entry per category, non-empty where a group starts, as the cells are.
-fn category_table(wb: &Workbook, sheet: usize, formula: &str, values: &str, limit: usize) -> (Vec<String>, Vec<Vec<String>>) {
+fn category_table(wb: &Workbook, sheet: usize, formula: &str, values: &str, limit: usize, visible_only: bool) -> (Vec<String>, Vec<Vec<String>>) {
     let cells: Option<(usize, RangeRef)> = source_range(wb, sheet, formula);
     let value_range = source_range(wb, sheet, values).map(|(_, r)| r);
     // Bound the category dimension by `limit` and read only the cells the levels use (the
@@ -437,11 +509,26 @@ fn category_table(wb: &Workbook, sheet: usize, formula: &str, values: &str, limi
     let column = |c: usize| (0..h).map(|row| at(row, c)).collect::<Vec<String>>();
     let row = |rr: usize| (0..w).map(|c| at(rr, c)).collect::<Vec<String>>();
     let outer = levels.outer as usize;
-    if levels.by_columns {
-        (column(w - 1), (1..=outer).filter_map(|k| (w - 1).checked_sub(k)).map(column).collect())
-    } else {
-        (row(h - 1), (1..=outer).filter_map(|k| (h - 1).checked_sub(k)).map(row).collect())
+    // The label lines (columns of a by-column block, else rows) read, innermost last; with
+    // `visible_only`, hidden ones are skipped, so the innermost level is the last visible line.
+    let lines = if levels.by_columns { w } else { h };
+    let shown = |k: usize| {
+        let Some((s, r)) = src.filter(|_| visible_only) else { return true };
+        let Ok(k) = u32::try_from(k) else { return true };
+        if levels.by_columns {
+            r.start.col.checked_add(k).is_none_or(|c| !s.is_col_hidden(c))
+        } else {
+            r.start.row.checked_add(k).is_none_or(|row| !s.is_row_hidden(row))
+        }
+    };
+    let mut visible: Vec<usize> = (0..lines).filter(|&k| shown(k)).collect();
+    if visible.is_empty() {
+        visible = (0..lines).collect();
     }
+    let line = |k: usize| if levels.by_columns { column(k) } else { row(k) };
+    let mut picked = visible.iter().rev().take(outer + 1).map(|&k| line(k));
+    let inner = picked.next().unwrap_or_default();
+    (inner, picked.collect())
 }
 
 /// Whether `t` names a defined name seen from `sheet` (`Name`, or `Sheet1!Name` looked up on
@@ -501,30 +588,48 @@ pub fn resolve(wb: &Workbook, sheet: usize, chart: &Chart) -> ChartData {
     let limit = points_per_series(chart.series.len());
     let mut trend_left = MAX_TRENDLINES;
     let mut category_levels = Vec::new();
+    // Excel plots visible cells only unless "Show data in hidden rows and columns" is on.
+    let visible_only = !chart.show_hidden_data;
     for (i, s) in chart.series.iter().take(MAX_SERIES).enumerate() {
-        let values = nums(wb, sheet, &s.values, limit);
+        if visible_only && in_hidden_columns(wb, sheet, &s.values) {
+            continue;
+        }
+        let (values, value_mask) = eval_masked(wb, sheet, &s.values, limit, 0, visible_only);
+        // The points that show: the values' cells decide; literal values follow the categories'
+        // cells (or the bubble sizes'), so values, labels, X and sizes stay aligned.
+        let mask = if visible_only {
+            value_mask
+                .or_else(|| s.categories.as_deref().and_then(|f| category_mask(wb, sheet, f, &s.values, limit)))
+                .or_else(|| s.bubble_sizes.as_deref().and_then(|f| eval_masked(wb, sheet, f, limit, 0, true).1))
+        } else {
+            None
+        };
+        let mask = mask.as_deref();
+        let values = keep_visible(values.iter().map(to_num).collect(), mask);
         let name = s.name.as_deref().map(|n| series_name(wb, sheet, n)).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Series{}", i + 1));
         let color =
             s.color.as_ref().and_then(|c| c.resolve(&wb.theme)).map(|[r, g, b]| [r, g, b, 0xFF]).unwrap_or_else(|| series_color(&wb.theme, i));
         let kind = effective_kind(chart.kind, s.kind, i);
         let x = match (&s.categories, numeric_x || matches!(kind, ChartKind::Scatter | ChartKind::ScatterLines | ChartKind::Bubble)) {
             // X values with text in them (labels) are ignored: the points are numbered 1..n.
-            (Some(f), true) => {
-                Some(eval_list_in(wb, sheet, f, limit, 0)).filter(|xs| !xs.iter().any(Value::is_text)).map(|xs| xs.iter().map(to_num).collect())
-            }
+            (Some(f), true) => Some(eval_list_in(wb, sheet, f, limit, 0))
+                .filter(|xs| !xs.iter().any(Value::is_text))
+                .map(|xs| keep_visible(xs.iter().map(to_num).collect(), mask)),
             _ => None,
         };
         if categories.is_none()
             && let Some(f) = &s.categories
         {
-            let (mut c, outer) = category_table(wb, sheet, f, &s.values, limit);
+            let (c, outer) = category_table(wb, sheet, f, &s.values, limit, visible_only);
+            let mut c = keep_visible(c, mask);
+            let outer: Vec<Vec<String>> = outer.into_iter().map(|l| keep_visible(l, mask)).collect();
             c.truncate(limit);
             if !c.is_empty() {
                 categories = Some(c);
                 category_levels = outer;
             }
         }
-        let sizes = s.bubble_sizes.as_deref().map(|f| nums(wb, sheet, f, limit));
+        let sizes = s.bubble_sizes.as_deref().map(|f| keep_visible(nums(wb, sheet, f, limit), mask));
         let trendlines = s
             .trendlines
             .iter()
@@ -542,7 +647,11 @@ pub fn resolve(wb: &Workbook, sheet: usize, chart: &Chart) -> ChartData {
             .map(|e| {
                 let (plus, minus) = match &e.amount {
                     ErrorAmount::Custom { plus, minus } => {
-                        let eval = |f: &Option<String>| f.as_deref().map(|f| nums(wb, sheet, f, limit)).unwrap_or_default();
+                        // One custom amount per point follows the points that show.
+                        let eval = |f: &Option<String>| {
+                            let v = f.as_deref().map(|f| nums(wb, sheet, f, limit)).unwrap_or_default();
+                            if mask.is_some_and(|m| m.len() == v.len()) { keep_visible(v, mask) } else { v }
+                        };
                         (eval(plus), eval(minus))
                     }
                     _ => (Vec::new(), Vec::new()),
@@ -585,7 +694,7 @@ mod label_budget_tests {
     #[test]
     fn category_labels_share_one_byte_budget() {
         let wb = Workbook::new();
-        let (texts, _) = super::category_table(&wb, 0, r#"=IF(SEQUENCE(100000),REPT("x",32767))"#, "", super::MAX_POINTS);
+        let (texts, _) = super::category_table(&wb, 0, r#"=IF(SEQUENCE(100000),REPT("x",32767))"#, "", super::MAX_POINTS, true);
         assert_eq!(texts.len(), 100_000);
         assert_eq!(texts.first().map(String::len), Some(super::MAX_LABEL_CHARS));
         assert!(texts.iter().map(String::len).sum::<usize>() <= super::MAX_CATEGORY_BYTES);
@@ -608,7 +717,7 @@ mod label_budget_tests {
             }
         }
         // Five columns: column A is a fourth outer level and is discarded.
-        let (inner, outer) = super::category_table(&wb, 0, "=A1:E8000", "", super::MAX_POINTS);
+        let (inner, outer) = super::category_table(&wb, 0, "=A1:E8000", "", super::MAX_POINTS, true);
         assert_eq!(outer.len(), 3);
         assert_eq!(inner.last().map(String::len), Some(super::MAX_LABEL_CHARS));
         assert_eq!(outer.first().and_then(|l| l.last()).map(String::len), Some(super::MAX_LABEL_CHARS));
