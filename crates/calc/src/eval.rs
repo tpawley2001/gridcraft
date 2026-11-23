@@ -19,7 +19,7 @@ mod reference_fns;
 mod special;
 
 use array::map_unary;
-pub use array::{binary_values, zip2};
+pub use array::{binary_values, binary_values_at, zip2};
 pub use format::r1c1_to_a1;
 pub(crate) use special::used_range_of;
 pub use special::{
@@ -141,10 +141,10 @@ pub trait Host {
     fn visit_range(&mut self, _sheet: usize, _range: RangeRef, _f: &mut dyn FnMut(&Value) -> bool) -> bool {
         false
     }
-    /// `(sum, count)` of the numbers in a block that holds nothing but constants (no formula,
-    /// error or spilled value), added row-major from `0.0` exactly as `visit_range` would hand
+    /// The running sum (its total and last addition, for `SUM`'s snap to zero) and count of the
+    /// numbers in a block that holds nothing but constants (no formula, error or spilled value), added row-major from `0.0` exactly as `visit_range` would hand
     /// them over. `None`: the block isn't like that, or this host can't tell.
-    fn range_sum(&mut self, _sheet: usize, _range: RangeRef) -> Option<(f64, u64)> {
+    fn range_sum(&mut self, _sheet: usize, _range: RangeRef) -> Option<(gridcraft_core::arith::RunningSum, u64)> {
         None
     }
     /// While a formula is calculated on demand inside another one: `stack_position()` where the
@@ -181,6 +181,9 @@ pub struct Evaluator<'h> {
     /// Computed criteria being evaluated, outermost first: one that is reached again from inside
     /// itself counts as not met instead of repeating its work at every level.
     active_criteria: Vec<(usize, CellRef)>,
+    /// Set by `eval_root` just before it evaluates a root `+`/`-`: that operation (and only it)
+    /// snaps a near-cancellation to 0. `binary` takes it before evaluating its operands.
+    snap_root: bool,
 }
 
 struct FnCtx<'a, 'h> {
@@ -235,6 +238,7 @@ impl Ctx for FnCtx<'_, '_> {
             work: self.ev.work,
             exhausted: false,
             active_criteria: std::mem::take(&mut self.ev.active_criteria),
+            snap_root: false,
         };
         ev.active_criteria.push((area.sheet, at));
         let v = matches!(ev.value(&shifted).scalar().to_bool(), Ok(true));
@@ -279,6 +283,7 @@ impl<'h> Evaluator<'h> {
             work: EVAL_WORK,
             exhausted: false,
             active_criteria: Vec::new(),
+            snap_root: false,
         }
     }
 
@@ -309,6 +314,25 @@ impl<'h> Evaluator<'h> {
     pub fn value(&mut self, e: &Expr) -> Value {
         let ev = self.eval(e);
         self.deref(ev)
+    }
+
+    /// The value of a whole cell formula: as [`Self::value`], with Excel's snap to zero on a root
+    /// `+`/`-` (see [`Self::eval_root`]).
+    pub fn formula_value(&mut self, e: &Expr) -> Value {
+        let ev = self.eval_root(e);
+        self.deref(ev)
+    }
+
+    /// Evaluates the root of a formula, a defined name's body or a LAMBDA's body. When it is a
+    /// binary `+` or `-`, a result that cancels to less than 2^-49 of the left operand's binade is
+    /// exactly 0, as Excel gives (`=0.1+0.2-0.3` is 0); steps inside it keep the IEEE residue.
+    /// Goes through [`Self::eval`], so depth and work are counted as for any expression.
+    pub(crate) fn eval_root(&mut self, e: &Expr) -> Ev {
+        self.snap_root = matches!(e, Expr::Binary(BinOp::Add | BinOp::Sub, _, _));
+        let r = self.eval(e);
+        // Cleared again in case `eval` stopped (out of depth or work) before reaching `binary`.
+        self.snap_root = false;
+        r
     }
 
     fn resolve_sheet(&self, s: &SheetSel) -> Result<Vec<usize>, CellError> {
@@ -620,7 +644,7 @@ impl<'h> Evaluator<'h> {
                     let saved = self.sheet;
                     // Unqualified references in a name refer to the scope sheet.
                     self.sheet = scope;
-                    let r = self.eval(&expr);
+                    let r = self.eval_root(&expr);
                     self.sheet = saved;
                     r
                 }
@@ -786,6 +810,7 @@ impl<'h> Evaluator<'h> {
     }
 
     fn binary(&mut self, op: BinOp, a: &Expr, b: &Expr) -> Ev {
+        let snap = std::mem::take(&mut self.snap_root);
         match op {
             BinOp::Range => {
                 let (x, y) = (self.eval(a), self.eval(b));
@@ -863,7 +888,8 @@ impl<'h> Evaluator<'h> {
                 let mut acc = self.value(left);
                 while let Some((o, r)) = rest.pop() {
                     let y = self.value(r);
-                    acc = binary_values(o, &acc, &y, self.host.workbook().date_system);
+                    // The root operation is the last one folded.
+                    acc = binary_values_at(o, &acc, &y, self.host.workbook().date_system, snap && rest.is_empty());
                 }
                 Ev::V(acc)
             }

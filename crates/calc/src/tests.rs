@@ -3,6 +3,7 @@ use gridcraft_model::{Cell, Formula, Workbook};
 
 use crate::Calc;
 
+mod snap_to_zero;
 mod spill_overlap;
 mod unused_error_fallback;
 
