@@ -19,6 +19,7 @@ mod logging;
 mod native_menu;
 mod opener;
 mod print;
+mod window;
 
 use std::cell::RefCell;
 use std::rc::Rc;
