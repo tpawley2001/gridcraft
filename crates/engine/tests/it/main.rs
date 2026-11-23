@@ -138,6 +138,7 @@ mod emf_masked_bitmaps;
 mod emf_render;
 mod emf_text;
 mod hf_picture_print;
+mod linked_workbooks_typed;
 mod metafile_clip;
 mod metafile_clip_path;
 mod metafile_raster;

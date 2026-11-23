@@ -341,6 +341,9 @@ pub struct DocProps {
 /// while the source is closed.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ExternalBook {
+    /// The linked workbook's path as the link holds it (`C:\links\Source.xlsx`, or a bare file name for a
+    /// relative link); empty when the file didn't say.
+    pub path: String,
     pub sheets: Vec<ExternalSheet>,
     /// The linked workbook's defined names (`[1]!Rates`, `[1]Sheet1!Rates`).
     pub names: Vec<ExternalName>,
