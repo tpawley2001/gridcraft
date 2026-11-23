@@ -14,6 +14,7 @@ mod data_table;
 mod of_pie;
 mod pie_explosion;
 mod surface;
+mod text_size_points;
 mod three_d;
 mod three_d_bar_shapes;
 mod three_d_series_shapes;
