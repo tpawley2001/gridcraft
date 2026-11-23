@@ -8239,6 +8239,7 @@ fn xls_formulas_into_a_linked_workbook_recalculate_from_its_cached_cells() {
 }
 
 mod chart_data;
+mod clipboard_html_runs;
 mod controls;
 mod cube_links;
 mod equation;
