@@ -74,6 +74,7 @@ pub(super) fn open_link(s: &mut Session, p: &Json) -> Result<Json> {
             Ok(json!({"opened": u}))
         }
         crate::links::LinkKind::Refused(why) => Err(EngineError::Other(why)),
+        crate::links::LinkKind::LocalFile(p) => Err(EngineError::Other(format!("cannot open {p}"))),
     }
 }
 

@@ -43,6 +43,7 @@ impl Session {
                 Ok(json!({"opened": u}))
             }
             LinkKind::Refused(why) => Err(EngineError::Other(why)),
+            LinkKind::LocalFile(p) => Err(EngineError::Other(format!("cannot open {p}"))),
         }
     }
 }
@@ -56,6 +57,18 @@ pub enum LinkKind {
     External(String),
     /// Refused, with the reason to show.
     Refused(String),
+    /// A document on this computer, its path resolved (stub: never produced yet).
+    LocalFile(String),
+}
+
+/// Like [`classify`], resolving local documents against the workbook's path (stub: same as `classify`).
+pub fn classify_in(target: &str, _workbook_path: Option<&str>) -> LinkKind {
+    classify(target)
+}
+
+/// Whether `path` is an absolute, non-network path to a document type that may be opened (stub).
+pub fn is_local_document(_path: &str) -> bool {
+    false
 }
 
 const ALLOWED: [&str; 3] = ["http", "https", "mailto"];

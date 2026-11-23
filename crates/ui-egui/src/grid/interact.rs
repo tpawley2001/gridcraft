@@ -1426,6 +1426,7 @@ pub fn follow_link(app: &mut SheetApp, target: &str) {
         }
         LinkKind::External(url) => app.open_dialog("openLink", json!({"url": url})),
         LinkKind::Refused(why) => app.message = Some(("Hyperlink".into(), why)),
+        LinkKind::LocalFile(p) => app.message = Some(("Hyperlink".into(), format!("Cannot open {p}"))),
     }
 }
 
