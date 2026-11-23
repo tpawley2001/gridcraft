@@ -23,6 +23,7 @@ type PagesCache = ((u64, u64, usize), Vec<(RangeRef, u32)>);
 type DetailsCache = ((u64, u64, usize, usize), Option<std::collections::HashSet<(u32, u32)>>);
 
 mod active_row;
+mod baseline;
 pub use active_row::active_row_band;
 mod cell_paint;
 mod cell_runs;

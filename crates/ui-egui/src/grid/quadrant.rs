@@ -1,4 +1,5 @@
 use super::active_row::paint_active_row;
+use super::baseline;
 use super::cell_paint::{
     Look, MergedArea, cell_text_y, center_across_end, col32, display_text, galley_baseline_bounds, look, merged_edges, paint_border, paint_cf_icon,
     painted_halign, rotated_text_pos, shrink_font, wrapped_cell_text_y,
@@ -73,7 +74,9 @@ fn mirror_shape(shape: &mut egui::Shape, axis: f32) {
 ///
 /// Preserve the cell and viewport clip when every line fits. Otherwise,
 /// exclude overflowing lines while retaining the visible fitting lines.
-fn wrapped_text_clip(p: &Painter, rect: Rect, galley: &egui::Galley, y: f32, valign: VAlign) -> Rect {
+/// A line fits once its text, `line_bottom` below its row's top, does: the line gap egui leaves
+/// under it may run past the cell (the row's own bottom when `None`).
+pub(super) fn wrapped_text_clip(p: &Painter, rect: Rect, galley: &egui::Galley, y: f32, line_bottom: Option<f32>, valign: VAlign) -> Rect {
     let mut clip = rect.intersect(p.clip_rect());
     if valign != VAlign::Top {
         return clip;
@@ -83,11 +86,13 @@ fn wrapped_text_clip(p: &Painter, rect: Rect, galley: &egui::Galley, y: f32, val
         return clip;
     };
 
-    if y + last_row.rect().bottom() <= rect.bottom() + 0.01 {
+    let fits = |row: &egui::epaint::text::PlacedRow| y + line_bottom.map_or(row.rect().bottom(), |b| row.rect().top() + b) <= rect.bottom() + 0.01;
+
+    if fits(last_row) {
         return clip;
     }
 
-    let last_full_bottom = galley.rows.iter().map(|row| y + row.rect().bottom()).rfind(|bottom| *bottom <= rect.bottom() + 0.01);
+    let last_full_bottom = galley.rows.iter().rfind(|row| fits(row)).map(|row| y + row.rect().bottom());
 
     clip.max.y = last_full_bottom.map(|bottom| clip.bottom().min(bottom)).unwrap_or(clip.top()).max(clip.top());
 
@@ -387,9 +392,16 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         job.halign = folded_align(painted_halign(halign, geo.rtl));
         let galley = p.layout_job(job);
         let x = folded_x(halign, *rect, &galley, text_left + pad + indent, pad);
-        let (text_top, text_bottom) = galley_baseline_bounds(&galley);
-        let y = wrapped_cell_text_y(st.align.v, *rect, text_bottom - text_top, z) - text_top;
-        let text_clip = wrapped_text_clip(p, *rect, &galley, y, st.align.v);
+        // The first baseline where Excel puts it, by the font's win metrics (grid/baseline.rs).
+        let gdi = baseline::gdi_text_y(p.ctx(), &font, &galley, st.align.v, *rect);
+        let y = gdi.map_or_else(
+            || {
+                let (text_top, text_bottom) = galley_baseline_bounds(&galley);
+                wrapped_cell_text_y(st.align.v, *rect, text_bottom - text_top, z) - text_top
+            },
+            |(y, _)| y,
+        );
+        let text_clip = wrapped_text_clip(p, *rect, &galley, y, gdi.map(|(_, b)| b), st.align.v);
         let cp = p.with_clip_rect(text_clip);
         if !has_runs {
             paint_folded_decorations(&cp, &galley, pos2(x, y), color, &st.font);
@@ -504,7 +516,9 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
     let x = line_x(halign, (clip, *rect), w, text_left + pad + indent, pad + indent);
     let (text_top, text_bottom) = galley_baseline_bounds(&galley);
     let text_height = text_bottom - text_top;
-    let y = cell_text_y(st.align.v, *rect, text_height, z) - text_top;
+    // The baseline where Excel puts it, by the font's win metrics (grid/baseline.rs).
+    let y = baseline::gdi_text_y(p.ctx(), &font, &galley, st.align.v, *rect)
+        .map_or_else(|| cell_text_y(st.align.v, *rect, text_height, z) - text_top, |(y, _)| y);
     let cp = p.with_clip_rect(clip.intersect(p.clip_rect()));
     if rotated {
         let angle = -(st.align.rotation as f32).to_radians();

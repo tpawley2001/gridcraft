@@ -503,3 +503,59 @@ fn kept_sheet_geometry_and_cf_statistics_follow_every_change() {
     assert!(!Arc::ptr_eq(&kept(&app).0, &ri));
     check_cf(&mut app);
 }
+
+/// Lays `text` out in egui's default proportional font, wrapped at `width`.
+fn default_font_galley(ctx: &egui::Context, text: &str, size: f32, width: f32) -> std::sync::Arc<egui::Galley> {
+    let mut output = ctx.run_ui(Default::default(), |_| {});
+    output.textures_delta.clear();
+    ctx.fonts_mut(|fonts| fonts.layout(text.to_string(), egui::FontId::proportional(size), Color32::BLACK, width))
+}
+
+#[test]
+fn the_drawn_first_baseline_is_where_gdi_puts_it() {
+    use super::baseline::{first_baseline, gdi_baseline_y, gdi_text_y, top_inset, win_per_em};
+    let ctx = egui::Context::default();
+    let font = egui::FontId::proportional(14.667);
+    for (text, width) in [("Sales", 200.0), ("one two three four five six", 40.0)] {
+        let galley = default_font_galley(&ctx, text, font.size, width);
+        let win = ctx.fonts(|f| win_per_em(f.definitions(), &font.family)).expect("egui's default face has an OS/2 table");
+        let lines = galley.rows.len();
+        assert!(width > 100.0 || lines > 1, "{text:?} wraps at {width}");
+        let pitch = if lines > 1 { galley.rows[1].pos.y - galley.rows[0].pos.y } else { 0.0 };
+        for bottom in [20.0, 60.0] {
+            let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(80.0, bottom));
+            for v in [VAlign::Bottom, VAlign::Center, VAlign::Top] {
+                let (y, _) = gdi_text_y(&ctx, &font, &galley, v, rect).expect("default face has win metrics");
+                let drawn = y + first_baseline(&galley).expect("text has a glyph on the baseline");
+                let (asc, desc) = (win.ascent * font.size, win.descent * font.size);
+                let top = if v == VAlign::Top { top_inset(0.0, font.size, asc) } else { 0.0 };
+                let want = gdi_baseline_y(v, top, bottom, lines, pitch, asc, desc);
+                assert!((drawn - want).abs() < 1e-3, "{text:?} {v:?} in 0..{bottom}: drawn {drawn}, want {want}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_leading_blank_line_keeps_the_first_line_on_the_text_baseline() {
+    use super::baseline::first_baseline;
+    let ctx = egui::Context::default();
+    let plain = default_font_galley(&ctx, "Hello", 16.0, 200.0);
+    let blank_first = default_font_galley(&ctx, "\nHello", 16.0, 200.0);
+    let (Some(a), Some(b)) = (first_baseline(&plain), first_baseline(&blank_first)) else { panic!("both lines have text glyphs") };
+    assert!((a - b).abs() < 1e-3, "{a} {b}");
+}
+
+#[test]
+fn a_top_aligned_wrapped_line_fits_by_its_text_not_by_the_line_gap_under_it() {
+    use super::quadrant::wrapped_text_clip;
+    let ctx = egui::Context::default();
+    let galley = default_font_galley(&ctx, "x", 14.0, f32::INFINITY);
+    let h = galley.rows[0].rect().height();
+    let p = egui::Painter::new(ctx, egui::LayerId::background(), Rect::EVERYTHING);
+    // Placed 3 px below the top of a cell 1 px taller than egui's line: the line's box runs 2 px
+    // past the cell, its text ends 1 px inside it.
+    let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(50.0, h + 1.0));
+    assert_eq!(wrapped_text_clip(&p, rect, &galley, 3.0, None, VAlign::Top).height(), 0.0, "by its box it does not fit");
+    assert_eq!(wrapped_text_clip(&p, rect, &galley, 3.0, Some(h - 3.0), VAlign::Top), rect, "by its text it does");
+}
