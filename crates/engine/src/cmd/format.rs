@@ -1020,7 +1020,7 @@ pub use gridcraft_model::points_to_chars;
 
 mod cell_styles;
 mod chars;
-pub use chars::{CharChange, char_change};
+pub use chars::{CharChange, Covered, char_change};
 mod sizes;
 
 use cell_styles::cell_style;

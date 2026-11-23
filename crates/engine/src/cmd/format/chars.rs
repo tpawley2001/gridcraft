@@ -93,12 +93,16 @@ fn apply(s: &mut Session, t: Target, cmd: &str, f: impl Fn(&RunFont) -> RunFont)
 /// its new one.
 pub type CharChange = Box<dyn Fn(&RunFont) -> RunFont>;
 
+/// Answers Excel's all-covered rule: whether every character being formatted has the property
+/// the given test reads off its drawn font.
+pub type Covered<'a> = &'a dyn Fn(&dyn Fn(&Font) -> bool) -> bool;
+
 /// The run-font change Font command `id` with params `p` makes to characters, and the command's
 /// result (`{"on": …}` for a toggle). `base` is the cell's font; `covered` answers Excel's
 /// all-covered rule for a property over the characters being formatted (a toggle turns the
 /// property off only when every one of them has it). Shared by the `chars` form and the cell
 /// editor, which formats the characters selected while typing.
-pub fn char_change(id: &str, p: &Json, base: &Font, covered: &dyn Fn(&dyn Fn(&Font) -> bool) -> bool) -> Result<(CharChange, Json)> {
+pub fn char_change(id: &str, p: &Json, base: &Font, covered: Covered<'_>) -> Result<(CharChange, Json)> {
     let toggle = |has: &dyn Fn(&Font) -> bool, delta: fn(bool) -> RunFont| -> (CharChange, Json) {
         let on = bool_param(p, "on").unwrap_or_else(|| !covered(has));
         let d = delta(on);

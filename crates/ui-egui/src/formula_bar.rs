@@ -910,10 +910,10 @@ fn editor_other_shortcuts(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, e
             .find(|(k, _)| i.consume_key(egui::Modifiers::COMMAND, *k))
             .map(|(_, id)| id)
     });
-    if let Some(id) = font_key {
-        if let Err(e) = crate::editor::format_chars(ed, id, &json!({})) {
-            app.message = Some((crate::brand::APP_NAME.into(), e));
-        }
+    if let Some(id) = font_key
+        && let Err(e) = crate::editor::format_chars(ed, id, &json!({}))
+    {
+        app.message = Some((crate::brand::APP_NAME.into(), e));
     }
 }
 
