@@ -305,6 +305,8 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
   with error alerts, grouping/outline, subtotals.
 - PivotTables: Insert/Recommended PivotTables, field list pane, compact/outline/tabular layouts,
   values on rows or columns, date grouping, sort, filters, show-values-as, refresh, and XLSX round-trip.
+  Change Data Source repairs a report whose source broke (a cleared header, a deleted name): only
+  the replacement range is checked, and calculated fields are checked against its headers.
 - Page layout & print: Page Break Preview, print settings, PDF export and printing.
 - What-if: Goal Seek, scenarios, data tables. Spelling (system word list) and thesaurus.
 - Draw: pen, highlighter, eraser, ink strokes and Ink to Shape. Task panes: Comments (threaded
@@ -336,6 +338,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-23 | minor | PivotTables: Change Data Source repairs a report whose current source is invalid (cleared header, deleted name) instead of refusing; a blank replacement is refused (from storytold/gridcraft#1887 by addibbi) (no score change) |
 | 2026-11-23 | minor | Protect Sheet: on a sheet protected without Format cells, the cell-format commands (font, fill, borders, alignment, number formats, cell styles, Format Cells, Clear Formats, Format Painter, merges) are greyed for locked and unlocked cells alike; a run aimed at another, unprotected sheet still works, and merges refuse on a protected target sheet, as Excel (from storytold/gridcraft#3247 by hectorviov; no score change) |
 | 2026-11-23 | minor | In-cell editor: the typed text sits where the cell draws it once entered (Top, Middle, Bottom, wrapped, justified, right-to-left), so Enter doesn't make it jump, as Excel (from storytold/gridcraft#1383 by DCM4711) |
 | 2026-11-23 | minor | Paste repeats the copy over several selected whole columns (one copy per column group, not repeated down) or whole rows, and over selections of more than 4,000,000 cells; a tiled paste that would write more than 10,000,000 cells is refused with a message instead of pasted once (from storytold/gridcraft#3371 by gofercraft; no score change) |

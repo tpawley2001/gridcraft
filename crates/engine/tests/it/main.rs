@@ -83,6 +83,7 @@ mod paste_tile_whole_columns;
 mod pctrank_timevalue;
 mod percent_entry;
 mod pivot_generate_getpivotdata;
+mod pivot_source_repair;
 mod pivot_unknown_func;
 mod pivotchart_link;
 mod pricemat_yieldmat_excel;
