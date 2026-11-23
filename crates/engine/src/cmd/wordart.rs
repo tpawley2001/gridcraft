@@ -196,7 +196,7 @@ fn insert_word_art(s: &mut Session, p: &Json) -> Result<Json> {
         geometry: None,
         id,
         kind: ShapeKind::WordArt,
-        anchor: Anchor { cell: at, dx: 0.0, dy: 0.0, width: 0.0, height: 0.0, mode: anchor_mode_param(p).unwrap_or_default() },
+        anchor: Anchor { cell: at, dx: 0.0, dy: 0.0, width: 0.0, height: 0.0, mode: anchor_mode_param(p).unwrap_or_default(), hidden_end: None },
         fill: Color::Auto,
         line: Color::Auto,
         text: text.clone(),

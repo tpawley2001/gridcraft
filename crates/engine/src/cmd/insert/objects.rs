@@ -94,6 +94,7 @@ pub(super) fn insert_picture(s: &mut Session, p: &Json) -> Result<Json> {
             height: f64_param(p, "height").map(|v| v as f32).unwrap_or(h as f32 * scale),
             // Excel inserts pictures as "Move but don't size with cells" (`editAs="oneCell"`).
             mode: anchor_mode_param(p).unwrap_or(gridcraft_model::AnchorMode::MoveOnly),
+            hidden_end: None,
         },
         data: data.into(),
         mime,
@@ -192,6 +193,7 @@ pub(super) fn insert_shape(s: &mut Session, p: &Json) -> Result<Json> {
             width: f64_param(p, "width").unwrap_or(144.0) as f32,
             height: f64_param(p, "height").unwrap_or(if kind == ShapeKind::Line { 0.0 } else { 96.0 }) as f32,
             mode: anchor_mode_param(p).unwrap_or_default(),
+            hidden_end: None,
         },
         fill,
         line,
@@ -282,7 +284,14 @@ pub(super) fn move_object(s: &mut Session, p: &Json) -> Result<Json> {
         }
     }
     edit(s, |cx| {
-        let Some(a) = cx.sheet_mut(sheet)?.object_anchor_mut(o) else { return Err(bad("object.move", "no such object")) };
+        let sh = cx.sheet_mut(sheet)?;
+        let Some(a) = sh.object_anchor_mut(o) else { return Err(bad("object.move", "no such object")) };
+        let moved_cell = at.is_some_and(|cell| cell != a.cell);
+        let horizontal = !moved_cell && (p.get("dx").is_some() || p.get("width").is_some());
+        let vertical = !moved_cell && (p.get("dy").is_some() || p.get("height").is_some());
+        if moved_cell {
+            a.hidden_end = None;
+        }
         if let Some(at) = at {
             a.cell = at;
         }
@@ -297,6 +306,14 @@ pub(super) fn move_object(s: &mut Session, p: &Json) -> Result<Json> {
         }
         if let Some(v) = f64_param(p, "height") {
             a.height = v.clamp(0.0, size_cap(a.height)) as f32;
+        }
+        let snapshot = *a;
+        if let Some(end) = snapshot.hidden_end {
+            // A resize along an axis whose far marker is hidden moves that marker with it.
+            let end = crate::cmd::sheet::update_hidden_end(sh, &snapshot, end, horizontal, vertical);
+            if let Some(a) = sh.object_anchor_mut(o) {
+                a.hidden_end = end;
+            }
         }
         if let Some(r) = rotation
             && let Some(shape) = cx.sheet_mut(sheet)?.shapes.iter_mut().find(|x| x.id == o.id)
@@ -315,7 +332,10 @@ pub(super) fn set_anchor_mode(s: &mut Session, p: &Json) -> Result<Json> {
     let mode = anchor_mode_param(p).ok_or_else(|| bad("object.setAnchorMode", "mode must be moveAndSize, moveOnly or absolute"))?;
     edit(s, |cx| {
         let Some(a) = cx.sheet_mut(sheet)?.object_anchor_mut(o) else { return Err(bad("object.setAnchorMode", "no such object")) };
-        a.mode = mode;
+        if a.mode != mode {
+            a.mode = mode;
+            a.hidden_end = None;
+        }
         Ok(json!({"mode": anchor_mode_name(mode)}))
     })
 }

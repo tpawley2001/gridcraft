@@ -27,7 +27,7 @@ fn baseline() -> Vec<String> {
 }
 
 fn anchor(row: u32, col: u32, width: f32, height: f32) -> Anchor {
-    Anchor { cell: CellRef::new(row, col), dx: 0.0, dy: 0.0, width, height, mode: gridcraft_model::AnchorMode::MoveAndSize }
+    Anchor { cell: CellRef::new(row, col), dx: 0.0, dy: 0.0, width, height, mode: gridcraft_model::AnchorMode::MoveAndSize, hidden_end: None }
 }
 
 /// A1 = "x" plus one line chart whose anchor is `a`.

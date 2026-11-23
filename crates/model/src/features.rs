@@ -604,6 +604,17 @@ pub struct Anchor {
     /// How the object follows its anchor cell when rows/columns move (sort, insert, delete).
     #[serde(default)]
     pub mode: AnchorMode,
+    /// The far marker while its row or column is hidden, so unhiding can restore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden_end: Option<AnchorEnd>,
+}
+
+/// Far marker (bottom-right cell and offset into it) of an object whose end cell is hidden.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AnchorEnd {
+    pub cell: CellRef,
+    pub dx: f32,
+    pub dy: f32,
 }
 
 /// A drawing frame whose content GridCraft keeps as the file has it without modelling it (a
