@@ -50,9 +50,6 @@ fn workbook(categories: &str, values: &str) -> Workbook {
             smooth: false,
             trendlines: Vec::new(),
             explosion: 0,
-            points: Vec::new(),
-            invert_if_negative: false,
-            invert_color: None,
             bar_shape: None,
             quartiles: Default::default(),
             ..Default::default()
