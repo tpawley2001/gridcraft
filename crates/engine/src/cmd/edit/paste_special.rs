@@ -699,15 +699,22 @@ pub(crate) fn rewrite_all_formulas_many(
 }
 
 /// Runs `f` over every reference a floating object holds (a chart's series values, categories,
-/// name and bubble sizes, and the source block it was made from, and a form control's linked
-/// cell and list items). Every edit that moves
+/// name and bubble sizes, and the source block it was made from, a form control's linked
+/// cell and list items, and the cell a shape shows). Every edit that moves
 /// references calls it: inserting and deleting lines and cells and cut-moves (through
 /// [`rewrite_all_formulas`]), and renaming and deleting sheets. `f` maps a reference held by an
 /// object on the sheet named `host` to its new form; text that does not parse is kept. A source
 /// block that no longer exists is dropped.
 pub(crate) fn rewrite_cell_links(wb: &mut gridcraft_model::Workbook, f: impl Fn(&str, gridcraft_formula::Expr) -> gridcraft_formula::Expr) {
     for si in 0..wb.sheets.len() {
-        let Some(host) = wb.sheets.get(si).filter(|s| !s.charts.is_empty() || !s.controls.is_empty()).map(|s| s.name.clone()) else { continue };
+        let Some(host) = wb
+            .sheets
+            .get(si)
+            .filter(|s| !s.charts.is_empty() || !s.controls.is_empty() || s.shapes.iter().any(|sh| sh.text_link.is_some()))
+            .map(|s| s.name.clone())
+        else {
+            continue;
+        };
         let Some(sh) = wb.sheet_mut(si) else { continue };
         let fix = |text: &str| -> String {
             match gridcraft_formula::parse(text) {
@@ -727,6 +734,11 @@ pub(crate) fn rewrite_cell_links(wb: &mut gridcraft_model::Workbook, f: impl Fn(
         for c in sh.controls.iter_mut() {
             c.link = c.link.as_deref().map(fix);
             c.input_range = c.input_range.as_deref().map(fix);
+        }
+        // A shape's cell link moves like a formula's reference; one whose cell was deleted
+        // becomes `#REF!` and keeps the text it showed (it is not written to the file).
+        for shape in sh.shapes.iter_mut() {
+            shape.text_link = shape.text_link.as_deref().map(fix);
         }
     }
 }

@@ -1823,6 +1823,11 @@ pub struct Shape {
     /// Degrees clockwise about the anchor rect's centre, in `[0, 360)`.
     #[serde(default)]
     pub rotation: f32,
+    /// The cell the shape shows (`xdr:sp textlink`, typed as `=$A$1` in the formula bar): a cell
+    /// or range reference as the file wrote it, without a leading `=`; only the first cell counts.
+    /// `text` then holds that cell's displayed text, refreshed when the cell changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_link: Option<String>,
     /// An equation's layout, rebuilt from `text` and never saved.
     #[serde(skip)]
     pub math: EquationCache,
@@ -3128,6 +3133,7 @@ mod shape_style_drawn_tests {
             flip_v: false,
             rotation: 0.0,
             math: EquationCache::default(),
+            text_link: None,
         }
     }
 

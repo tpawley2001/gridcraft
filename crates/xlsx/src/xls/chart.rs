@@ -1089,6 +1089,7 @@ impl Embedded {
                 flip_v: props.flip_v,
                 rotation: 0.0,
                 math: Default::default(),
+                text_link: None,
             });
         }
         for (a, props, kind, text) in self.shapes {
@@ -1142,6 +1143,7 @@ impl Embedded {
                 flip_v: props.flip_v,
                 rotation: 0.0,
                 math: Default::default(),
+                text_link: None,
             });
         }
         for (a, shape) in self.freeforms {
@@ -1391,6 +1393,7 @@ fn biff5_polygon(data: &[u8], table: &[u32; 64]) -> Option<PendingPolygon> {
         flip_v: false,
         rotation: 0.0,
         math: Default::default(),
+        text_link: None,
     };
     Some(PendingPolygon { anchor, shape, closed: flags & POLY_CLOSED != 0, cpt })
 }

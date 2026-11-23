@@ -622,7 +622,7 @@ fn write_sheet_drawing(
         out.part(
             &format!("xl/drawings/drawing{dn}.xml"),
             Some(CT_DRAWING),
-            crate::drawing::write_drawing(sheet, &wb.theme, &objs, &anchors, &mut drels).into_bytes(),
+            crate::drawing::write_drawing(wb, sheet, &wb.theme, &objs, &anchors, &mut drels).into_bytes(),
         );
         if !drels.is_empty() {
             out.part(&format!("xl/drawings/_rels/drawing{dn}.xml.rels"), None, drels.xml().into_bytes());

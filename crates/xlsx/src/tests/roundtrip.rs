@@ -457,6 +457,7 @@ fn sample() -> Workbook {
         flip_h: false,
         flip_v: false,
         math: Default::default(),
+        text_link: None,
         id: 11,
         kind: ShapeKind::Ellipse,
         geometry: None,
@@ -478,6 +479,7 @@ fn sample() -> Workbook {
         flip_h: false,
         flip_v: false,
         math: Default::default(),
+        text_link: None,
         id: 12,
         kind: ShapeKind::Arrow,
         geometry: None,
@@ -499,6 +501,7 @@ fn sample() -> Workbook {
         flip_h: false,
         flip_v: false,
         math: Default::default(),
+        text_link: None,
         id: 13,
         kind: ShapeKind::TextBox,
         geometry: None,
@@ -2788,6 +2791,7 @@ fn hidden_two_cell_anchor_survives_xlsx_round_trip() {
         text: String::new(),
         format: Default::default(),
         rotation: 0.0,
+        text_link: None,
     });
     let (back, _) = read_xlsx(&write_xlsx(&wb).unwrap()).unwrap();
     assert_eq!(back.sheets[0].shapes[0].anchor.hidden_end, wb.sheets[0].shapes[0].anchor.hidden_end);

@@ -292,6 +292,38 @@ pub fn stats(sheet: &Sheet, ranges: &[RangeRef]) -> Stats {
     s
 }
 
+/// Brings the text of every shape linked to a cell (`Shape::text_link`) up to the linked cell's
+/// displayed text, number format applied, as Excel shows it in the shape. A link that names no
+/// cell (a missing sheet, `#REF!`) leaves the text the shape last showed. Runs after every edit's
+/// recalculation and when a document opens.
+pub(crate) fn refresh_text_links(wb: &mut Workbook) {
+    for si in 0..wb.sheets.len() {
+        let Some(sheet) = wb.sheet(si) else { continue };
+        if sheet.shapes.iter().all(|sh| sh.text_link.is_none()) {
+            continue;
+        }
+        let updates: Vec<(usize, String)> = sheet
+            .shapes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, sh)| {
+                let (ts, c) = wb.text_link_cell(si, sh.text_link.as_deref()?)?;
+                let text = value_text(wb, wb.sheet(ts)?, c);
+                (text != sh.text).then_some((i, text))
+            })
+            .collect();
+        if updates.is_empty() {
+            continue;
+        }
+        let Some(sheet) = wb.sheet_mut(si) else { continue };
+        for (i, text) in updates {
+            if let Some(sh) = sheet.shapes.get_mut(i) {
+                sh.text = text;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

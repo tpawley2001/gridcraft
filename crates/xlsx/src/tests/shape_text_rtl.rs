@@ -57,6 +57,7 @@ fn text_box(text: &str, format: ShapeFormat) -> Workbook {
         flip_v: false,
         rotation: 0.0,
         math: Default::default(),
+        text_link: None,
     });
     Workbook { sheets: vec![Arc::new(sheet)], ..Default::default() }
 }

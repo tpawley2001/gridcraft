@@ -30,6 +30,7 @@ fn equation(id: u32, cell: &str, latex: &str, ink: Color) -> Shape {
         flip_h: false,
         flip_v: false,
         math: Default::default(),
+        text_link: None,
         rotation: 0.0,
     }
 }
@@ -182,6 +183,7 @@ fn a_text_box_stays_a_text_box_and_hostile_sources_survive() {
         flip_h: false,
         flip_v: false,
         math: Default::default(),
+        text_link: None,
         rotation: 0.0,
     });
     wb.sheets[0] = Arc::new(sh);

@@ -74,6 +74,7 @@ fn exported_ink_has_a_visible_unfilled_path_and_correct_stroke() {
             flip_v: false,
             rotation: 0.0,
             math: Default::default(),
+            text_link: None,
         });
     }
     let wb = Workbook { sheets: vec![Arc::new(sheet)], ..Default::default() };

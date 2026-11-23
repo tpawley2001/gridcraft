@@ -30,6 +30,7 @@ fn shape(kind: ShapeKind, text: &str, alt: &str) -> Shape {
         flip_v: false,
         rotation: 0.0,
         math: Default::default(),
+        text_link: None,
     }
 }
 
