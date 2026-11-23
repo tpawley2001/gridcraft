@@ -307,6 +307,7 @@ scrollbar bugs 2–4 · pixel/feel pass against observed Excel 7–12.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-23 | minor | Borders take every one of Excel's 13 line styles by name (adds Medium Dash Dot Dot) and Format Cells › Border lists None and all 13; an unknown `home.borders` style or preset is refused with the valid names instead of drawing a thin line (from storytold/gridcraft#3218 by hectorviov) |
 | 2026-11-23 | minor | Desktop restores the main window's size, position and maximized state from prefs.json; the normal bounds survive maximize, minimize and interface scaling, and malformed values keep the defaults (from storytold/gridcraft#1730 by TheRenegadeDev) |
 | 2026-11-23 | minor | File › New › Blank workbook in separate native windows: the new workbook's window is drawn at once and takes keyboard focus, so typing goes into the new workbook and the old one is unchanged, from the root window or a child window (from storytold/gridcraft#3453 by REYBORN) |
 | 2026-11-23 | minor | G0565: Select Data Source: the chart data range and the Horizontal (Category) Axis Labels are reference boxes; a range selected on the grid fills the box (`Two!$A$1:$B$3` on another sheet), OK shows the chart's sheet again before applying, and is refused once that sheet is deleted (from storytold/gridcraft#3236) |
