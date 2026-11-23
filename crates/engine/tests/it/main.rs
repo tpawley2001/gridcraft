@@ -47,6 +47,7 @@ mod embedded_object_preview;
 mod error_precedence;
 mod extreme_selection_moves;
 mod fill_multi_area;
+mod filter_database_name;
 mod find_notes_comments;
 mod fit_to_stored_counts;
 mod flash_fill_substrings;
