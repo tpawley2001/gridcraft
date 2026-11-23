@@ -27,6 +27,7 @@ mod dif;
 mod drawing;
 mod external;
 mod external_link;
+mod extlist;
 mod feature_bags;
 mod fmla;
 mod mdx_metadata;
