@@ -98,6 +98,7 @@ mod recently_used;
 mod regression_one_cell_y_excel;
 mod regression_plots;
 mod row_autofit;
+mod row_autofit_rotated;
 mod shape_flip_rotation_print;
 mod shape_gallery;
 mod shape_gallery_excel_entries;
