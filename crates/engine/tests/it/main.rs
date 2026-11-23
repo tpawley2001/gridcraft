@@ -161,6 +161,7 @@ mod print_inherited_row_fill_guards;
 mod print_noncustom_sheet_default;
 mod print_small_sheet_default;
 mod print_unfitted_empty_area;
+mod sort_cross_sheet_references;
 mod sort_exact_numbers;
 mod unhide_sheets;
 mod whole_axis_pivot_sources;
