@@ -215,7 +215,7 @@ pub fn render_pdf(wb: &Workbook, layouts: &[SheetLayout], file: &str, path: &str
         // The cache also holds table edges, so every sheet gets one.
         let mut cf = crate::cf::CfCache::new();
         let k = lay.k();
-        let (aw, ah) = lay.avail();
+        let (aw, _) = lay.avail();
         let tab = (lay.sheet, lay.macro_sheet, lay.dialog_sheet);
         let continues = prev_sheet == Some(tab);
         prev_sheet = Some(tab);
@@ -239,14 +239,10 @@ pub fn render_pdf(wb: &Workbook, layouts: &[SheetLayout], file: &str, path: &str
             let cut = lay.col_cut(*ci);
             let split = cut.width > 0.0;
             let shift = cut.offset * k;
-            let band_w = |last: bool, cs: (u32, u32)| if last && split { cut.width } else { seg_size(sh, cs, false) };
-            let content_w = (lay.heading_w + csegs.iter().enumerate().map(|(i, s)| band_w(i + 1 == csegs.len(), *s)).sum::<f32>()) * k;
             // Rows print at their printed pitch ([`metrics::RowPitch`]), the heading row too.
             let pitch = metrics::RowPitch::new(wb, sh, lay.scale);
-            let heading_h = if lay.heading_h > 0.0 { pitch.dots_px(lay.heading_h) as f32 * metrics::DOT_PT } else { 0.0 };
-            let content_h = heading_h + rsegs.iter().map(|s| pitch.span_pt(*s)).sum::<f32>();
-            let ox = lay.margins[0] + if lay.settings.center_h { ((aw - content_w) / 2.0).max(0.0) } else { 0.0 };
-            let oy = lay.margins[2] + if lay.settings.center_v { ((ah - content_h) / 2.0).max(0.0) } else { 0.0 };
+            let place = place_block(lay, sh, &pitch, &rsegs, &csegs, cut);
+            let (ox, oy, heading_h) = (place.x, place.y, place.heading_h);
             let page_index = doc.page_count();
             let pg = doc.add_page(lay.page_w, lay.page_h);
             let mut y = oy + heading_h;
@@ -359,6 +355,42 @@ pub fn render_pdf(wb: &Workbook, layouts: &[SheetLayout], file: &str, path: &str
     Ok(RenderedPdf { bytes, pages, missing_arabic_font })
 }
 
+/// Where a page's printed block (headings, title rows and columns, the page's cells) sits on the
+/// paper, in points from its top-left. One helper for the PDF and the preview, so they agree.
+struct BlockPlace {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    heading_h: f32,
+}
+
+fn place_block(
+    lay: &SheetLayout,
+    sh: &Sheet,
+    pitch: &metrics::RowPitch,
+    rsegs: &[(u32, u32)],
+    csegs: &[(u32, u32)],
+    cut: layout::ColCut,
+) -> BlockPlace {
+    let k = lay.k();
+    let (aw, ah) = lay.avail();
+    let split = cut.width > 0.0;
+    let band_w = |last: bool, cs: (u32, u32)| if last && split { cut.width } else { seg_size(sh, cs, false) };
+    let w = (lay.heading_w + csegs.iter().enumerate().map(|(i, s)| band_w(i + 1 == csegs.len(), *s)).sum::<f32>()) * k;
+    let heading_h = if lay.heading_h > 0.0 { pitch.dots_px(lay.heading_h) as f32 * metrics::DOT_PT } else { 0.0 };
+    let h = heading_h + rsegs.iter().map(|s| pitch.span_pt(*s)).sum::<f32>();
+    let x = lay.margins[0] + if lay.settings.center_h { ((aw - w) / 2.0).max(0.0) } else { 0.0 };
+    let y = lay.margins[2] + if lay.settings.center_v { ((ah - h) / 2.0).max(0.0) } else { 0.0 };
+    BlockPlace { x, y, w, h, heading_h }
+}
+
+/// A sheet's print margins in inches as `pageLayout.pageSetup` stored them, for the preview.
+fn margins_json(pr: &PrintSettings) -> Json {
+    let m = |i: usize| pr.margins.get(i).copied().map_or(0.0, f64::from);
+    json!({"left": m(0), "right": m(1), "top": m(2), "bottom": m(3), "header": m(4), "footer": m(5)})
+}
+
 /// A chart sheet's page: the chart scaled to fill the printable area.
 fn draw_chart_sheet(pg: &mut Page, wb: &Workbook, lay: &SheetLayout, chart: &gridcraft_model::Chart) {
     let (aw, ah) = lay.avail();
@@ -431,11 +463,16 @@ fn print_preview(s: &mut Session, p: &Json) -> Result<Json> {
                     "orientation": orientation,
                     "width": lay.page_w,
                     "height": lay.page_h,
+                    "margins": margins_json(&lay.settings),
+                    "centerH": lay.settings.center_h,
+                    "centerV": lay.settings.center_v,
                 }));
             }
             continue;
         }
-        let name = lay.sheet_in(&d.wb).map(|s| s.name.clone()).unwrap_or_default();
+        let sheet = lay.sheet_in(&d.wb);
+        let name = sheet.map(|s| s.name.clone()).unwrap_or_default();
+        let pitch = sheet.map(|sh| metrics::RowPitch::new(&d.wb, sh, lay.scale));
         for (ri, ci) in &lay.pages {
             n += 1;
             if !keep(n) {
@@ -455,7 +492,15 @@ fn print_preview(s: &mut Session, p: &Json) -> Result<Json> {
                 "pageOrder": lay.settings.page_order.id(),
                 "width": lay.page_w,
                 "height": lay.page_h,
+                "margins": margins_json(&lay.settings),
+                "centerH": lay.settings.center_h,
+                "centerV": lay.settings.center_v,
             });
+            if let (Some(sh), Some(pitch)) = (sheet, pitch.as_ref()) {
+                let place = place_block(lay, sh, pitch, &segments(lay.title_rows, *rb), &segments(lay.title_cols, *cb), lay.col_cut(*ci));
+                let r2 = |v: f32| (f64::from(v) * 100.0).round() / 100.0;
+                entry["content"] = json!({"x": r2(place.x), "y": r2(place.y), "w": r2(place.w), "h": r2(place.h)});
+            }
             // A continuation page of the text in a column wider than the page: where it starts,
             // in points into the column at sheet scale.
             let off = lay.col_cut(*ci).offset;

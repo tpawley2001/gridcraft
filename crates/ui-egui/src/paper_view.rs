@@ -664,7 +664,7 @@ pub enum Edge {
 
 impl Edge {
     /// Index into `PrintSettings::margins` / `PageGrid::margins`.
-    fn index(self) -> usize {
+    pub(crate) fn index(self) -> usize {
         match self {
             Edge::Left => 0,
             Edge::Right => 1,
@@ -675,13 +675,13 @@ impl Edge {
         }
     }
     /// The `pageLayout.pageSetup` margin key.
-    fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         ["left", "right", "top", "bottom", "header", "footer"][self.index()]
     }
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         ["Left Margin", "Right Margin", "Top Margin", "Bottom Margin", "Header Margin", "Footer Margin"][self.index()]
     }
-    fn horizontal(self) -> bool {
+    pub(crate) fn horizontal(self) -> bool {
         matches!(self, Edge::Left | Edge::Right)
     }
 }

@@ -44,6 +44,8 @@ pub enum Shortcut {
     /// Ctrl+Shift+V (Cmd+Shift+V on a Mac): paste values into the destination's formatting, as
     /// Excel for Microsoft 365 does.
     PasteValues,
+    /// Ctrl+F2 (Cmd+F2 on macOS): File > Print, the print preview.
+    PrintPreview,
 }
 
 fn run(id: &'static str) -> Shortcut {
@@ -320,6 +322,7 @@ fn lookup_function_shortcuts(ctx: LookupContext) -> Option<Shortcut> {
         F1 if cmd && !s => run("view.collapseRibbon"),
         F2 if (cmd || ctrl) && s => Shortcut::Dialog("comment", json!({"threaded": true})),
         F2 if plain && s => Shortcut::Dialog("comment", json!({"threaded": false})),
+        F2 if cmd && !s => Shortcut::PrintPreview,
         F3 if cmd && s => run("formulas.createFromSelection"),
         F3 if cmd && mac => Shortcut::Dialog("defineName", json!({})),
         F3 if cmd => Shortcut::Dialog("nameManager", json!({})),
@@ -403,6 +406,7 @@ pub(crate) fn dispatch(app: &mut SheetApp, ctx: &egui::Context, key: Key, physic
             app.paste_values(None);
             app.grid.ensure_visible = true;
         }
+        Shortcut::PrintPreview => app.open_backstage(crate::backstage::Page::Print),
         Shortcut::ContextMenu => app.grid.context_menu = Some(geo.cell_rect(sh, active).center()),
         Shortcut::DropDown => {
             if sh.validations.iter().any(|d| d.in_cell_dropdown && d.ranges.iter().any(|r| r.contains(active))) {
