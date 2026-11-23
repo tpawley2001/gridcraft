@@ -416,6 +416,7 @@ mod codex_day_note_appearance;
 mod codex_day_print_options;
 mod codex_day_table_metadata;
 mod codex_day_text_body;
+mod drawing_identity_order_tests;
 mod frozen_view_top_left_tests;
 mod locale_builtin_numfmt_tests;
 mod sheet_ref_error_roundtrip;

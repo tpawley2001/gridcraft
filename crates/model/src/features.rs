@@ -2308,6 +2308,25 @@ impl ObjRef {
     }
 }
 
+/// How a picture, chart or shape sat in the drawing part it was read from: its `xdr:cNvPr id`
+/// (ECMA-376 Part 1 §20.5.2.8), its place in the part's document order (§20.5.2: later anchors
+/// draw on top) and, for a chart frame, its `cNvPr name`. Saving writes the objects back in that
+/// order with those ids; an object without an entry (inserted here) goes on top with a fresh id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DrawingIdentity {
+    /// The object this entry describes (a chart, a picture or a shape, equations included).
+    pub obj: ObjRef,
+    /// The `xdr:cNvPr id` as read; 0 when the file gave none (a fresh one is written).
+    #[serde(default)]
+    pub cnvpr_id: u32,
+    /// The stacking position: objects are written lowest first.
+    #[serde(default)]
+    pub z: u32,
+    /// A chart frame's `cNvPr name` as read (pictures and shapes keep theirs on the object).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
 /// Horizontal alignment of a shape's text (`a:pPr algn`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ShapeTextAlign {

@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::cell::{Cell, CellPicture};
 use crate::features::{
-    Anchor, AutoFilter, Chart, Comment, CondFormat, DiagramFrame, EmbeddedObject, FormControl, Hyperlink, Image, LineInfo, ObjKind, ObjRef,
-    PivotTable, PrintSettings, Shape, ShapeKind, SheetProtection, Slicer, Sparkline, Table, TableSort, Validation,
+    Anchor, AutoFilter, Chart, Comment, CondFormat, DiagramFrame, DrawingIdentity, EmbeddedObject, FormControl, Hyperlink, Image, LineInfo, ObjKind,
+    ObjRef, PivotTable, PrintSettings, Shape, ShapeKind, SheetProtection, Slicer, Sparkline, Table, TableSort, Validation,
 };
 use crate::store::CellStore;
 use crate::style::{Color, StyleId};
@@ -265,6 +265,10 @@ pub struct Sheet {
     pub charts: Vec<Chart>,
     pub images: Vec<Image>,
     pub shapes: Vec<Shape>,
+    /// The file identity and stacking order of the sheet's charts, pictures and shapes
+    /// ([`DrawingIdentity`]), one entry per object read from a drawing part.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drawing_identity: Vec<DrawingIdentity>,
     pub sparklines: Vec<Sparkline>,
     /// What-If data tables (`<f t="dataTable">`): the formula each table puts on its top-left
     /// result cell, written back on save.
@@ -340,6 +344,48 @@ pub fn points_to_chars(px: f64) -> f64 {
 }
 
 impl Sheet {
+    /// The file identity of a chart, picture or shape (`kind` Chart, Image or Shape; equations are
+    /// shapes here), when it was read from a drawing part.
+    pub fn drawing_identity_of(&self, obj: ObjRef) -> Option<&DrawingIdentity> {
+        let obj = ObjRef::new(if obj.kind == ObjKind::Equation { ObjKind::Shape } else { obj.kind }, obj.id);
+        self.drawing_identity.iter().find(|d| d.obj == obj)
+    }
+
+    /// The sheet's pictures, charts and shapes from bottom to top: the ones read from a file in
+    /// their stacking order, then the others (inserted here), pictures, charts, shapes.
+    pub fn drawing_stack(&self) -> Vec<ObjRef> {
+        let mut v: Vec<(Option<u32>, ObjRef)> = self
+            .images
+            .iter()
+            .map(|o| ObjRef::new(ObjKind::Image, o.id))
+            .chain(self.charts.iter().map(|o| ObjRef::new(ObjKind::Chart, o.id)))
+            .chain(self.shapes.iter().map(|o| ObjRef::new(ObjKind::Shape, o.id)))
+            .map(|r| (self.drawing_identity_of(r).map(|d| d.z), r))
+            .collect();
+        v.sort_by_key(|(z, _)| (z.is_none(), z.unwrap_or(0)));
+        v.into_iter().map(|(_, r)| r).collect()
+    }
+
+    /// Sets the stacking order of the objects in `order` (bottom to top): they take the stacking
+    /// positions they already hold, in this order, and those without one take places above all
+    /// of them, so gaps left for objects kept as read stay where they were.
+    pub fn set_drawing_stack(&mut self, order: &[ObjRef]) {
+        let mut slots: Vec<u32> = order.iter().filter_map(|r| self.drawing_identity_of(*r).map(|d| d.z)).collect();
+        slots.sort_unstable();
+        let mut next = slots.last().map_or(0, |z| z.saturating_add(1));
+        while slots.len() < order.len() {
+            slots.push(next);
+            next = next.saturating_add(1);
+        }
+        for (r, z) in order.iter().zip(slots) {
+            let obj = ObjRef::new(if r.kind == ObjKind::Equation { ObjKind::Shape } else { r.kind }, r.id);
+            match self.drawing_identity.iter_mut().find(|d| d.obj == obj) {
+                Some(d) => d.z = z,
+                None => self.drawing_identity.push(DrawingIdentity { obj, cnvpr_id: 0, z, name: None }),
+            }
+        }
+    }
+
     /// Switches the sheet to `mode`, each view keeping its own zoom as in Excel: the zoom of the
     /// view being left is stored in that view's field and the new view shows at its stored zoom,
     /// or at its default (Normal 100, Page Break Preview 60, Page Layout 100) when none is stored
@@ -424,6 +470,7 @@ impl Sheet {
             charts: vec![],
             images: vec![],
             shapes: vec![],
+            drawing_identity: vec![],
             sparklines: vec![],
             data_tables: vec![],
             slicers: vec![],
@@ -930,6 +977,24 @@ fn line_at(pos: f64, default: f64, custom: &BTreeMap<u32, LineInfo>, max: u32) -
 mod tests {
     use super::*;
     use crate::cell::Formula;
+
+    /// A new stacking order keeps the places objects held as read, so the gaps left for anchors
+    /// kept as read (here at 1 and 2) stay between the same neighbours, and an object without a
+    /// place goes above them.
+    #[test]
+    fn a_new_stacking_order_reuses_the_places_as_read() {
+        let mut sh = Sheet::new("S");
+        let r = |kind, id| ObjRef::new(kind, id);
+        sh.drawing_identity.push(DrawingIdentity { obj: r(ObjKind::Image, 1), cnvpr_id: 2, z: 0, name: None });
+        sh.drawing_identity.push(DrawingIdentity { obj: r(ObjKind::Shape, 2), cnvpr_id: 5, z: 3, name: None });
+        let order = [r(ObjKind::Chart, 3), r(ObjKind::Shape, 2), r(ObjKind::Image, 1)];
+        sh.set_drawing_stack(&order);
+        let z: Vec<u32> = order.iter().filter_map(|o| sh.drawing_identity_of(*o).map(|d| d.z)).collect();
+        assert_eq!(z.len(), 3);
+        assert!(z.windows(2).all(|w| w[0] < w[1]), "{z:?}");
+        assert!(z.iter().all(|z| !(1..=2).contains(z)), "{z:?}");
+        assert_eq!(sh.drawing_identity_of(r(ObjKind::Shape, 2)).map(|d| d.cnvpr_id), Some(5), "the read id stays");
+    }
 
     /// `LineIndex::visible` lists exactly the lines a line-by-line size check shows, for hidden
     /// runs at the start, in the middle and up to the end of the axis, custom sizes (zero and

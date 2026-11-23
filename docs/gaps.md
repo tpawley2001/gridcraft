@@ -312,6 +312,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-23 | minor | G0559: `.xlsx` drawing parts keep each picture, shape and chart frame in its stacking order with its `cNvPr id` and name on save; only a missing, zero or duplicate id gets the next free one. Bring Forward / Send Backward edit the saved order (from storytold/gridcraft#982). |
 | 2026-11-23 | minor | G0549: references to another workbook typed by file name or path (`=[Source.xlsx]Sheet1!A1`, `='C:\links\[Source.xlsx]Sheet1'!A1`, `=Source.xlsx!Rate`) go through a link (a new one is saved as its own `externalLink` part) and show the linked file in the formula bar and the Name Manager (from storytold/gridcraft#829 by Herr-Enklo). |
 | 2026-11-23 | minor | G0543: §4: chart point formats (`c:dPt`: solid fill, line, marker, explosion), Invert if Negative with its inverted fill, and each chart group's vary colors are read, written and drawn (from storytold/gridcraft#1952). |
 | 2026-11-23 | minor | Hyperlinks to documents on this computer (PDF, pictures, text and office files; absolute, `file:` or relative to the workbook's folder) open after the Open Hyperlink prompt, as Excel; programs, other file types and network paths stay refused (from storytold/gridcraft#3093). |

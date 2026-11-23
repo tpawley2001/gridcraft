@@ -1,4 +1,4 @@
-use gridcraft_model::ObjKind;
+use gridcraft_model::{ObjKind, ObjRef};
 
 use super::chart::format_series;
 use super::{
@@ -85,8 +85,45 @@ pub(super) fn arrange(s: &mut Session, p: &Json, forward: bool) -> Result<Json> 
             ObjKind::Control => sh.controls.iter().position(|c| c.id == id).map(|i| reorder(&mut sh.controls, i, forward, extreme)),
         };
         found.ok_or_else(|| bad("arrange", "no such object"))?;
+        restack(sh, kind, id, forward, extreme);
         Ok(Json::Null)
     })
+}
+
+/// Carries an arrange step into the stacking order saved with the drawing part
+/// (`Sheet::drawing_stack`), where pictures, charts and shapes interleave: Bring to Front and
+/// Send to Back move the object above or below all of them; one step forward or backward gives
+/// its kind's places in the stack to its kind in the new order.
+fn restack(sh: &mut Sheet, kind: ObjKind, id: u32, forward: bool, extreme: bool) {
+    let group = match kind {
+        ObjKind::Chart => ObjKind::Chart,
+        ObjKind::Image => ObjKind::Image,
+        ObjKind::Shape | ObjKind::Equation => ObjKind::Shape,
+        ObjKind::Slicer | ObjKind::Control => return,
+    };
+    let mut stack = sh.drawing_stack();
+    if extreme {
+        let target = ObjRef::new(group, id);
+        stack.retain(|r| *r != target);
+        if forward {
+            stack.push(target);
+        } else {
+            stack.insert(0, target);
+        }
+    } else {
+        let mut order: Vec<ObjRef> = match group {
+            ObjKind::Chart => sh.charts.iter().map(|c| ObjRef::new(group, c.id)).collect(),
+            ObjKind::Image => sh.images.iter().map(|c| ObjRef::new(group, c.id)).collect(),
+            _ => sh.shapes.iter().map(|c| ObjRef::new(group, c.id)).collect(),
+        };
+        order.reverse();
+        for slot in stack.iter_mut().filter(|r| r.kind == group) {
+            if let Some(r) = order.pop() {
+                *slot = r;
+            }
+        }
+    }
+    sh.set_drawing_stack(&stack);
 }
 
 pub(super) fn selection_pane(s: &mut Session, _: &Json) -> Result<Json> {
