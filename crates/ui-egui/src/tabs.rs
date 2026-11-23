@@ -28,9 +28,20 @@ fn edge_sheet(sheets: &[Arc<Sheet>], last: bool) -> Option<usize> {
     if last { visible.next_back() } else { visible.next() }
 }
 
-/// Switch to sheet `i` from the tab strip or the navigator. In point mode the formula being typed keeps going on the
-/// other sheet; otherwise the edit is committed first.
-fn activate_sheet(app: &mut SheetApp, i: usize) {
+/// Workbook index of the nearest visible sheet after (`forward`) or before the one shown, as `sheet.next` /
+/// `sheet.previous` step; `None` at the end of the strip (no wrap).
+pub(crate) fn step_visible(sheets: &[Arc<Sheet>], shown: usize, forward: bool) -> Option<usize> {
+    let visible = |&(_, s): &(usize, &Arc<Sheet>)| s.visibility == Visibility::Visible;
+    if forward {
+        sheets.iter().enumerate().skip(shown.saturating_add(1)).find(visible).map(|(i, _)| i)
+    } else {
+        sheets.iter().enumerate().take(shown).rev().find(visible).map(|(i, _)| i)
+    }
+}
+
+/// Switch to sheet `i` from the tab strip, the navigator or Ctrl+Page Down/Up while pointing. In point mode the formula
+/// being typed keeps going on the other sheet; otherwise the edit is committed first.
+pub(crate) fn activate_sheet(app: &mut SheetApp, i: usize) {
     if app.editor.as_ref().is_some_and(|e| e.can_point()) {
         let _ = app.session.run("sheet.activate", json!({"sheet": i}));
     } else {

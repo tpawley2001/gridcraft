@@ -42,6 +42,8 @@ pub struct EditState {
     pub point: Option<(usize, usize)>,
     /// Where point mode's keyboard cursor is.
     pub point_cell: Option<CellRef>,
+    /// The sheet `point_cell` is on (`None`: the edit's own); on any other sheet the arrows start from its selection.
+    pub point_sheet: Option<usize>,
     /// The fixed range anchor and its sheet while pointing with the mouse or keyboard.
     pub point_anchor: Option<(usize, CellRef)>,
     pub autocomplete: Vec<String>,
@@ -90,6 +92,7 @@ impl EditState {
             anchor: caret,
             point: None,
             point_cell: None,
+            point_sheet: None,
             point_anchor: None,
             autocomplete: vec![],
             ac_index: 0,
@@ -147,6 +150,7 @@ impl EditState {
         self.enter_mode = false;
         self.point = None;
         self.point_cell = None;
+        self.point_sheet = None;
         self.point_anchor = None;
         self.autocomplete.clear();
         self.completion = None;

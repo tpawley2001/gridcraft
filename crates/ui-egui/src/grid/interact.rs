@@ -504,6 +504,7 @@ fn handle_press(app: &mut SheetApp, input: &InteractionInput<'_>) {
         }
         ed.request_focus = true;
         ed.point_cell = Some(c);
+        ed.point_sheet = Some(wb.active_sheet());
         ed.point_anchor = Some((wb.active_sheet(), anchor));
         app.grid.drag = Drag::Select;
         app.grid.drag_select = true;
@@ -962,6 +963,7 @@ fn point_header(app: &mut SheetApp, wb: &Workbook, sh: &Sheet, range: RangeRef, 
     }
     ed.point_anchor = None;
     ed.point_cell = Some(range.start);
+    ed.point_sheet = Some(wb.active_sheet());
     ed.request_focus = true;
     // The drag keeps the end of the reference the press didn't land on.
     app.grid.drag = if range.is_full_cols() {
@@ -1007,6 +1009,7 @@ fn point_header_to(app: &mut SheetApp, geo: &Geo, sh: &Sheet, wb: &Workbook, dra
     let reference = header_reference(ed, wb, sh, range);
     ed.insert_ref(&reference);
     ed.point_cell = Some(pointer);
+    ed.point_sheet = Some(wb.active_sheet());
     ed.point_anchor = Some((wb.active_sheet(), opposite));
 }
 
@@ -1030,6 +1033,7 @@ fn select_to_pointer(app: &mut SheetApp, geo: &Geo, sh: &Sheet, wb: &Workbook, p
             let text = if ed.sheet != wb.active_sheet() { format!("{}!{text}", gridcraft_engine::formula::quote_sheet(&sh.name)) } else { text };
             ed.insert_ref(&text);
             ed.point_cell = Some(cell);
+            ed.point_sheet = Some(wb.active_sheet());
             ed.point_anchor = Some((wb.active_sheet(), start));
         }
     } else if let Some(d) = app.session.active() {
@@ -1430,7 +1434,12 @@ pub fn follow_link(app: &mut SheetApp, target: &str) {
 pub fn point_move(app: &mut SheetApp, ed: &mut EditState, dr: i64, dc: i64, extend: bool, jump: bool) {
     let Some(d) = app.session.active() else { return };
     let Some(sheet) = d.wb.active() else { return };
-    let from = ed.point_cell.unwrap_or(ed.cell);
+    // On a sheet shown since the last pointing (Ctrl+Page Down, a tab), the arrows start from its selected cell.
+    let from = match ed.point_cell {
+        Some(c) if ed.point_sheet.unwrap_or(ed.sheet) == d.wb.active_sheet() => c,
+        _ if ed.sheet == d.wb.active_sheet() => ed.cell,
+        _ => d.selection.active,
+    };
     let to = if jump { gridcraft_engine::selection::jump(sheet, from, dr.signum(), dc.signum()) } else { from.offset_clamped(dr, dc) };
     let anchor = if extend {
         // The anchor is the corner opposite the moving end: the written range is normalized, so
@@ -1453,6 +1462,7 @@ pub fn point_move(app: &mut SheetApp, ed: &mut EditState, dr: i64, dc: i64, exte
     let sheet = d.wb.active_sheet();
     ed.insert_ref(&text);
     ed.point_cell = Some(to);
+    ed.point_sheet = Some(sheet);
     ed.point_anchor = Some((sheet, anchor));
     app.grid.ensure_visible = true;
 }
