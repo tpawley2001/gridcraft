@@ -297,6 +297,7 @@ scrollbar bugs 2–4 · pixel/feel pass against observed Excel 7–12.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | Text to Columns keeps a field that isn't a valid formula (`=1+*`) as text instead of clearing its destination cell; fields past the last column are dropped, and a result that runs past the last row is refused with nothing written (#998) |
 | 2026-11-22 | minor | Copy of a huge block (over 16 million cells) keeps only the part that holds something; a paste of a used block that large is refused with an error instead of running the process out of memory (from storytold/gridcraft#2772 by Harrison-Booth) |
 | 2026-11-22 | minor | Inserted rows, columns and cells take the formats of the cells above or to the left (the line after, at row 1 or column A), with Excel's border edge rule; explicit default-format overrides survive insertion, undo and save/open; Insert Copied Cells carries inherited source formats; oversized inserts skip formatting and say so (`formattingSkipped`); subtotal rows bold only their label (port of #1100) |
 | 2026-11-22 | minor | Row height over Select All (or rows `1:1048576`) sets the sheet default row height, as Excel stores it (`sheetFormatPr defaultRowHeight customHeight="1"`), instead of listing every row (#2762). |
