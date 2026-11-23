@@ -156,4 +156,5 @@ mod print_noncustom_sheet_default;
 mod print_small_sheet_default;
 mod print_unfitted_empty_area;
 mod sort_exact_numbers;
+mod unhide_sheets;
 mod wmf_render;

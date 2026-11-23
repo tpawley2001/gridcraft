@@ -12,6 +12,7 @@ generated ribbon checklist is [`parity-checklist.md`](parity-checklist.md).
 
 | Number | Value | Kind |
 |---|---|---|
+| 2026-11-23 | minor | Unhide Sheet lists the Hidden sheets (never Very Hidden ones), several selected with Ctrl/Shift+click and unhidden in one undo step (`sheet.unhide {sheets}`), as Excel (list picker from storytold/gridcraft#2848 by Harrison-Booth; no score change) |
 | 2026-11-22 | minor | Custom lists saved with the application's options (`options.customLists`, add/replace/delete/import from cells, File › Options editor) continue in AutoFill and are offered in the Sort dialog's Order list; never written into the workbook (from storytold/gridcraft#2850) (no score change) |
 | Feature breadth (weighted by use) | **~75%** | estimated from the area table below; anchored on two measurements |
 | Ribbon and menu catalog | **288 / 302 (95.4%)** | measured: `cargo xtask parity` (`crates/engine/src/catalog.rs` ∩ registered command ids) |
@@ -314,7 +315,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 - UI (egui): Excel-style title bar with Quick Access Toolbar and AutoSave, the full ribbon with
   galleries (cell styles, table styles, colour palettes, conditional formatting menus),
   contextual Table/Chart Design tabs, formula bar with Name Box, virtualised grid (smooth
-  scrolling, zoom, frozen panes, text overflow), sheet tabs (rename, reorder, colour, hide),
+  scrolling, zoom, frozen panes, text overflow), sheet tabs (rename, reorder, colour, hide, unhide several at once),
   status bar with Sum/Count/Average and zoom, dialogs (Format Cells, Insert Function, Find and
   Replace, Sort, Name Manager, Data Validation, Paste Special…), command palette, dark mode.
 - Agents: every action is an engine command; JSON control channel in the desktop app (pointer,
