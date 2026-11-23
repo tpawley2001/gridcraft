@@ -258,8 +258,10 @@ pub(super) fn sort(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, confir
     }
     ui.add_space(4.0);
     let table_height = (ui.available_height() - 48.0).max(60.0);
+    // The custom lists saved with the application's options (File › Options), offered as orders.
+    let lists = app.session.prefs.custom_lists.clone();
     egui::ScrollArea::vertical().max_height(table_height).min_scrolled_height(table_height).auto_shrink([false, false]).show(ui, |ui| {
-        levels_table(ui, &mut levels, &mut selected, &choices, lang);
+        levels_table(ui, &mut levels, &mut selected, &choices, &lists, lang);
     });
     d.list_index = selected;
     d.values.insert("levels".into(), Json::Array(levels.clone()));
@@ -287,7 +289,8 @@ pub(super) fn sort(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, confir
 }
 
 /// The selectable level rows: "Sort by"/"Then by" with the column, sort-on and order pickers.
-fn levels_table(ui: &mut egui::Ui, levels: &mut [Json], selected: &mut usize, choices: &[Choice], lang: Language) {
+/// The order picker also offers each saved custom list in `lists`, sorting by that list's order.
+fn levels_table(ui: &mut egui::Ui, levels: &mut [Json], selected: &mut usize, choices: &[Choice], lists: &[Vec<String>], lang: Language) {
     let gap = ui.spacing().item_spacing.x;
     // The row label column grows with the translated words, so a longer one is never wrapped or cut.
     let font = egui::TextStyle::Body.resolve(ui.style());
@@ -366,19 +369,68 @@ fn levels_table(ui: &mut egui::Ui, levels: &mut [Json], selected: &mut usize, ch
             let numeric = choices.iter().find(|(l, _, _)| lv["column"].as_str() == Some(l.as_str())).is_some_and(|(_, _, n)| *n);
             let (asc_label, desc_label) = if numeric { ("Smallest to Largest", "Largest to Smallest") } else { ("A to Z", "Z to A") };
             let (asc_label, desc_label) = (lang.tr(asc_label), lang.tr(desc_label));
-            let mut desc = lv["order"].as_str() == Some("desc");
-            let order_label = if desc { desc_label } else { asc_label };
+            // The order: ascending, descending, or the position of a saved list in `lists`.
+            let current: Option<Vec<String>> =
+                lv.get("customList").and_then(Json::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect());
+            let mut order = match &current {
+                Some(items) => SortOrder::List(lists.iter().position(|l| l == items)),
+                None if lv["order"].as_str() == Some("desc") => SortOrder::Desc,
+                None => SortOrder::Asc,
+            };
+            let was = order;
+            let order_label = match (&order, &current) {
+                (SortOrder::Asc, _) => asc_label.to_string(),
+                (SortOrder::Desc, _) => desc_label.to_string(),
+                (SortOrder::List(_), Some(items)) => list_label(items),
+                (SortOrder::List(_), None) => String::new(),
+            };
             let r = craft_ui::ComboBox::from_id_salt(("order", i)).selected_text(order_label).width(w).show_ui(ui, |ui| {
-                ui.selectable_value(&mut desc, false, asc_label);
-                ui.selectable_value(&mut desc, true, desc_label);
+                ui.selectable_value(&mut order, SortOrder::Asc, asc_label);
+                ui.selectable_value(&mut order, SortOrder::Desc, desc_label);
+                for (k, items) in lists.iter().enumerate() {
+                    ui.selectable_value(&mut order, SortOrder::List(Some(k)), list_label(items));
+                }
             });
             r.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, lang.tr("Order")));
             if r.response.clicked() {
                 *selected = i;
             }
-            lv["order"] = json!(if desc { "desc" } else { "asc" });
+            if order != was
+                && let Some(o) = lv.as_object_mut()
+            {
+                match order {
+                    SortOrder::Asc | SortOrder::Desc => {
+                        o.remove("customList");
+                        o.insert("order".into(), json!(if order == SortOrder::Desc { "desc" } else { "asc" }));
+                    }
+                    SortOrder::List(k) => {
+                        if let Some(items) = k.and_then(|k| lists.get(k)) {
+                            o.insert("customList".into(), json!(items));
+                            o.insert("order".into(), json!("asc"));
+                        }
+                    }
+                }
+            }
         });
     }
+}
+
+/// A sort level's order in the Order picker.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SortOrder {
+    Asc,
+    Desc,
+    /// A custom list; the index of the saved list it is, if any.
+    List(Option<usize>),
+}
+
+/// A custom list as the Order picker shows it: its items joined with commas.
+fn list_label(items: &[String]) -> String {
+    let mut text = items.join(", ");
+    if text.chars().count() > 60 {
+        text = text.chars().take(59).collect::<String>() + "…";
+    }
+    text
 }
 
 /// A bordered icon-only button with a tooltip, greyed out when disabled.

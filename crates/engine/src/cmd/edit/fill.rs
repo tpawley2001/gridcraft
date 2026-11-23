@@ -53,7 +53,7 @@ pub(super) fn fill_dir(s: &mut Session, p: &Json, dr: i64, dc: i64) -> Result<Js
     }
     edit(s, |cx| {
         for (src, r, skip) in &jobs {
-            crate::fill::fill_except(cx, sheet, *src, *r, crate::fill::FillMode::Copy, skip)?;
+            crate::fill::fill_except(cx, sheet, *src, *r, crate::fill::FillMode::Copy, skip, &[])?;
         }
         Ok(Json::Null)
     })
@@ -84,8 +84,9 @@ pub(super) fn auto_fill(s: &mut Session, p: &Json) -> Result<Json> {
     if !crate::fill::holds_source_in_corner(src, target) {
         return Err(bad("edit.autoFill", "the target must contain the source in one of its corners"));
     }
+    let app_lists = s.prefs.custom_lists.clone();
     edit(s, |cx| {
-        crate::fill::fill(cx, sheet, src, target, mode)?;
+        crate::fill::fill_with_lists(cx, sheet, src, target, mode, &app_lists)?;
         *cx.sel = crate::Selection { active: src.start, anchor: src.start, ranges: vec![target.union(&src)] };
         Ok(Json::Null)
     })
