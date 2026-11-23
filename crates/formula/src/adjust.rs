@@ -16,6 +16,29 @@ pub fn shift_relative(e: Expr, dr: i64, dc: i64) -> Expr {
     })
 }
 
+/// Sort: like [`shift_relative`], but only references into sheet `sheet` move — unqualified ones
+/// and ones naming `sheet` itself (in any letter case). References to other sheets, linked
+/// workbooks and 3-D spans stay exactly as written, so a sorted record keeps reading the same
+/// cells there.
+pub fn shift_relative_within(e: Expr, sheet: &str, dr: i64, dc: i64) -> Expr {
+    e.map(&mut |x| match x {
+        Expr::Ref(r) if names_sheet(&r.sheet, sheet) => match shift_ref(r, dr, dc) {
+            Some(r) => Expr::Ref(r),
+            None => Expr::Error(CellError::Ref),
+        },
+        other => other,
+    })
+}
+
+/// Whether `sel` refers to `sheet`, the formula's own sheet.
+fn names_sheet(sel: &SheetSel, sheet: &str) -> bool {
+    match sel {
+        SheetSel::Current => true,
+        SheetSel::Named(n) => n.eq_ignore_ascii_case(sheet) || n.to_lowercase() == sheet.to_lowercase(),
+        SheetSel::Span(..) => false,
+    }
+}
+
 /// Paste Special › Transpose: the formula's cell moves from `src` to `dest` and every relative
 /// reference turns a quarter turn with it, so a reference's row offset from `src` becomes its
 /// column offset from `dest` and the other way round. A reference with any `$` is left as it
