@@ -882,6 +882,9 @@ fn check_lines_protection(s: &Session, p: &Json, axis: Axis, at: u32, count: u32
     Ok(())
 }
 
+/// Whether one line's empty cells are all unlocked, from its own format and its stored cells' crossing indices.
+type LineCheck<'a> = dyn Fn(Option<gridcraft_model::StyleId>, &std::collections::BTreeSet<u32>) -> bool + 'a;
+
 /// Whether every cell of lines `at..=end` is unlocked, as Excel requires to delete them on a
 /// protected sheet. A stored cell is judged by its own format; an empty cell by the format it
 /// draws with (`Sheet::style_id`): its row's, else its column's, else the locked default.
@@ -901,7 +904,7 @@ fn lines_fully_unlocked(sh: &Sheet, locked: &dyn Fn(gridcraft_model::StyleId) ->
     let row_style = |r: u32| sh.rows.get(&r).and_then(|x| x.style);
     let col_style = |c: u32| sh.cols.get(&c).and_then(|x| x.style);
     // Whether one line's empty cells are all unlocked, given its own format and stored cells.
-    let line_ok: Box<dyn Fn(Option<gridcraft_model::StyleId>, &BTreeSet<u32>) -> bool + '_> = match axis {
+    let line_ok: Box<LineCheck<'_>> = match axis {
         Axis::Rows => {
             // A row with no format of its own shows its columns' formats.
             let locked_cols: Vec<u32> = (0..MAX_COLS).filter(|&c| locked(col_style(c).unwrap_or_default())).collect();
@@ -912,7 +915,7 @@ fn lines_fully_unlocked(sh: &Sheet, locked: &dyn Fn(gridcraft_model::StyleId) ->
         }
         Axis::Cols => {
             // A row's own format outranks the column's for that row's empty cells.
-            let locked_rows: Vec<u32> = sh.rows.iter().filter(|(_, x)| x.style.is_some_and(|st| locked(st))).map(|(r, _)| *r).collect();
+            let locked_rows: Vec<u32> = sh.rows.iter().filter(|(_, x)| x.style.is_some_and(locked)).map(|(r, _)| *r).collect();
             let unstyled_rows = MAX_ROWS as u64 - sh.rows.values().filter(|x| x.style.is_some()).count() as u64;
             Box::new(move |own, cells| {
                 if !locked_rows.iter().all(|r| cells.contains(r)) {
