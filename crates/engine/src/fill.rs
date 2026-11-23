@@ -133,6 +133,7 @@ pub fn fill_except(
     let src_len = if vertical { src.height() } else { src.width() };
     let mut writes: Vec<(CellRef, Option<Cell>)> = Vec::new();
     let mut pictures = Vec::new();
+    let mut runs = Vec::new();
     for lane in lanes {
         let src_cells: Vec<(CellRef, Option<Cell>)> = (0..src_len)
             .map(|i| {
@@ -207,6 +208,17 @@ pub fn fill_except(
             if let Some(picture) = sh.cell_pictures.get(&sc) {
                 pictures.push((*t, picture.clone()));
             }
+            // Rich text runs follow text the fill copies, and are re-based when a series changed
+            // it. A formula, a number or Fill Without Formatting leaves flat text.
+            if mode != FillMode::ValuesOnly
+                && cell.formula.is_none()
+                && cell.py.is_none()
+                && let (Some(r), Some(old), Value::Text(new)) =
+                    (sh.cell_runs.get(&sc), scell.as_ref().and_then(|c| if let Value::Text(t) = &c.value { Some(t) } else { None }), &cell.value)
+                && let Some(r) = gridcraft_model::runs::filled(r, old, new)
+            {
+                runs.push((*t, r));
+            }
             writes.push((*t, if cell.is_blank() { None } else { Some(cell) }));
         }
     }
@@ -221,6 +233,7 @@ pub fn fill_except(
         }
     }
     sh.cell_pictures.extend(pictures);
+    sh.cell_runs.extend(runs);
     for (c, _) in writes {
         cx.touch(sheet, c);
     }

@@ -136,11 +136,58 @@ pub struct Run {
 }
 
 /// The runs of `old` re-based onto `new` (a fill that changed the text): unchanged leading and
-/// trailing text keeps its runs, the changed middle takes the font of the run it replaces.
-/// `None` when `runs` don't cover `old` exactly. (Stub: to be implemented, see the task spec.)
+/// trailing text keeps its runs, the changed middle takes the font of the first run it replaces
+/// (or, when it only inserts, of the run just before the insertion point). Adjacent runs with
+/// equal fonts merge. `None` when `runs` don't cover `old` exactly, or the result can't cover `new`.
 pub fn filled(runs: &[Run], old: &str, new: &str) -> Option<Vec<Run>> {
-    let _ = (runs, old, new);
-    None
+    split_runs(old, runs)?;
+    if old == new {
+        return Some(runs.to_vec());
+    }
+    let prefix: usize = old.chars().zip(new.chars()).take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum();
+    let room = old.len().min(new.len()) - prefix;
+    let suffix: usize = old
+        .chars()
+        .rev()
+        .zip(new.chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .scan(0usize, |acc, n| {
+            *acc += n;
+            (*acc <= room).then_some(n)
+        })
+        .sum();
+    let old_mid_end = old.len() - suffix;
+    // Byte spans of each run in `old`.
+    let mut spans = Vec::with_capacity(runs.len());
+    let mut at = 0usize;
+    for r in runs {
+        let end = at + r.len as usize;
+        spans.push((at, end, &r.font));
+        at = end;
+    }
+    let covering = |b: usize| spans.iter().find(|(s, e, _)| *s <= b && b < *e).map(|(_, _, f)| *f);
+    let mid_font = if old_mid_end > prefix { covering(prefix) } else { prefix.checked_sub(1).and_then(covering) }
+        .or_else(|| spans.iter().find(|(s, e, _)| s < e).map(|(_, _, f)| *f))
+        .or_else(|| runs.first().map(|r| &r.font))?;
+    let mut pieces: Vec<(usize, &RunFont)> = Vec::new();
+    for &(s, e, f) in &spans {
+        pieces.push((e.min(prefix).saturating_sub(s), f));
+    }
+    pieces.push((new.len() - prefix - suffix, mid_font));
+    for &(s, e, f) in &spans {
+        pieces.push((e.saturating_sub(s.max(old_mid_end)), f));
+    }
+    let mut out: Vec<Run> = Vec::new();
+    for (len, font) in pieces.into_iter().filter(|(len, _)| *len > 0) {
+        let len = u32::try_from(len).ok()?;
+        match out.last_mut() {
+            Some(last) if last.font == *font => last.len = last.len.checked_add(len)?,
+            _ => out.push(Run { len, font: font.clone() }),
+        }
+    }
+    split_runs(new, &out)?;
+    Some(out)
 }
 
 /// The pieces of `text` the runs cover, in order, when they cover it exactly (every split on a

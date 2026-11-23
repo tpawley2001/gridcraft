@@ -3,6 +3,12 @@ use super::{
     spans_changed, str_param, target_sheet,
 };
 
+/// New Sheet (the + button beside the tabs): a sheet right after the active one, as Insert Sheet
+/// does with no `before`. Only `name` is taken.
+pub(super) fn add_sheet(s: &mut Session, p: &Json) -> Result<Json> {
+    insert_sheet(s, &json!({"name": p.get("name").cloned().unwrap_or(Json::Null)}))
+}
+
 pub(super) fn insert_sheet(s: &mut Session, p: &Json) -> Result<Json> {
     if s.doc()?.wb.protected_structure {
         return Err(EngineError::Other("The workbook is protected and cannot be changed.".into()));

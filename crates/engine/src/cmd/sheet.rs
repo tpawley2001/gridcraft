@@ -18,7 +18,7 @@ mod tabs;
 
 use insert_format::{copy_inserted_formats, default_overrides, format_inserted, inherit_line_format, insert_result, restore_default_overrides};
 
-use tabs::{activate, delete_sheet, hide_sheet, insert_sheet, move_sheet, rename_sheet, step_sheet, tab_color, unhide_sheet};
+use tabs::{activate, add_sheet, delete_sheet, hide_sheet, insert_sheet, move_sheet, rename_sheet, step_sheet, tab_color, unhide_sheet};
 
 /// The refusal Insert/Delete Cells give when a shift would split merged cells; run again with
 /// `unmerge: true` to unmerge them and shift.
@@ -83,6 +83,15 @@ pub fn specs() -> Vec<CommandSpec> {
             delete_cells
         ),
         cmd!("home.insertSheet", "Insert Sheet", ["Home", "Cells", "Insert"], Some("Shift+F11"), "{name?, before?: index}", has_doc, insert_sheet),
+        cmd!(
+            "sheet.add",
+            "New Sheet",
+            [],
+            None,
+            "{name?}: adds a sheet after the active one and activates it (the + button beside the tabs)",
+            has_doc,
+            add_sheet
+        ),
         cmd!("home.deleteSheet", "Delete Sheet", ["Home", "Cells", "Delete"], None, "{sheet?}", has_doc, delete_sheet),
         cmd!("sheet.rename", "Rename Sheet", ["Home", "Cells", "Format"], None, "{sheet?, name}", has_doc, rename_sheet),
         cmd!("sheet.move", "Move or Copy Sheet…", ["Home", "Cells", "Format"], None, "{sheet?, to: index, copy?: bool}", has_doc, move_sheet),

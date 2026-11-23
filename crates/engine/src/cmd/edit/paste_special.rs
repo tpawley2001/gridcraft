@@ -37,8 +37,27 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
         return Err(EngineError::Other("This action won't work on multiple selections.".into()));
     }
     let dest_sheet = target_sheet(s, p)?;
-    let sel = s.doc()?.selection.current();
-    let at = cell_param_on(s, p, "at", dest_sheet)?.unwrap_or(sel.start);
+    // `at` is a cell (paste the copy once there) or a range, which stands in for the selection the
+    // copy is pasted over (tiled when it is a multiple of the copy's size).
+    let at_range = match p.get("at").and_then(Json::as_str) {
+        Some(t) if t.contains(':') => {
+            let (sh, body) = super::split_sheet(t);
+            let r = RangeRef::parse(body).ok_or_else(|| bad("edit.pasteSpecial", format!("invalid range `{t}` for `at`")))?;
+            if let Some(name) = sh
+                && s.doc()?.wb.sheet_index(&name) != Some(dest_sheet)
+            {
+                return Err(bad("edit.pasteSpecial", format!("`{t}` for `at` names a sheet other than the one this command works on")));
+            }
+            Some(r)
+        }
+        _ => None,
+    };
+    let at_cell = if at_range.is_some() { None } else { cell_param_on(s, p, "at", dest_sheet)? };
+    let sel = match at_range {
+        Some(r) => r,
+        None => s.doc()?.selection.current(),
+    };
+    let at = at_cell.unwrap_or(sel.start);
     // Whole columns or rows paste whole (the copy keeps only their used part as its text), so
     // what the destination columns hold further down is replaced too, as in Excel. The cells are
     // visited sparsely below, so this costs what the columns hold, not 1,048,576 rows.
@@ -62,12 +81,8 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
     } else {
         sel.count()
     };
-    let tile = (multiple || down || across)
-        && !sel.is_single()
-        && cell_param_on(s, p, "at", dest_sheet)?.is_none()
-        && !sel.is_full_cols()
-        && !sel.is_full_rows()
-        && area <= 4_000_000;
+    let tile =
+        (multiple || down || across) && !sel.is_single() && at_cell.is_none() && !sel.is_full_cols() && !sel.is_full_rows() && area <= 4_000_000;
     let (tiles_r, tiles_c) = if tile { ((sel.height() / h).max(1), (sel.width() / w).max(1)) } else { (1, 1) };
     // A single cell or row repeated down a filtered selection skips the rows the filter hides; a
     // taller block is pasted straight down, hidden rows included, as in Excel.
@@ -347,13 +362,17 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
                             }
                         }
                     }
-                    // Rich text runs: a cut moves them with the text; a paste that leaves the
-                    // destination's text alone keeps its runs. A copy pastes flat text.
+                    // Rich text runs: a cut moves them with the text and a copy repeats them on
+                    // every pasted cell; a paste that leaves the destination's text alone keeps
+                    // its runs. Values, formulas and operations paste flat text.
                     let runs = match what {
                         What::Formats | What::Comments | What::Validation | What::ColumnWidths => {
                             cx.wb.sheet(dest_sheet).and_then(|sh| sh.cell_runs.get(&dest)).cloned()
                         }
-                        What::All | What::AllExceptBorders if cut_move && op == "none" && new.formula.is_none() => moved_runs.get(&sc).cloned(),
+                        What::All | What::AllExceptBorders if op == "none" && new.formula.is_none() => {
+                            let r = if cut_move { moved_runs.get(&sc) } else { src_sheet.cell_runs.get(&sc) };
+                            r.filter(|r| matches!(&new.value, Value::Text(t) if gridcraft_model::runs::split_runs(t, r).is_some())).cloned()
+                        }
                         _ => None,
                     };
                     match what {
