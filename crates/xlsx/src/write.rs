@@ -760,8 +760,11 @@ fn write_defined_names(wb: &Workbook, kept: &crate::passthrough::WorkbookKept, c
     let mut seen = std::collections::HashSet::new();
     let omitted = if kind.is_macro_enabled() { Default::default() } else { crate::xlm::omitted_names(wb) };
     for (i, n) in wb.names.iter().enumerate() {
-        // The built-in filter name is regenerated from each sheet's AutoFilter below.
-        if n.name.is_empty() || n.name.eq_ignore_ascii_case("_xlnm._FilterDatabase") || !seen.insert((n.name.to_ascii_lowercase(), n.scope)) {
+        // The built-in filter name is regenerated below for each sheet whose AutoFilter is written;
+        // any other one (an in-place Advanced Filter's list range) is kept as read.
+        let regenerated =
+            n.name.eq_ignore_ascii_case("_xlnm._FilterDatabase") && n.scope.and_then(|sc| wb.sheets.get(sc)).is_some_and(|sh| has_filter_name(sh));
+        if n.name.is_empty() || regenerated || !seen.insert((n.name.to_ascii_lowercase(), n.scope)) {
             continue;
         }
         if let Some(sc) = n.scope
@@ -822,19 +825,28 @@ fn write_defined_names(wb: &Workbook, kept: &crate::passthrough::WorkbookKept, c
         // Excel's hidden `_xlnm._FilterDatabase` for the sheet's AutoFilter (ECMA-376 Part 1
         // §18.2.5), from the current filter range. Only when the sheet's `<autoFilter>` is written:
         // a filter that is a table's own lives in the table part and gets no name.
-        if let Some(af) = &sheet.autofilter
-            && !sheet.tables.iter().any(|t| t.range.intersects(&af.range))
-        {
+        if let Some(range) = sheet_filter_name_range(sheet) {
             let _ = write!(
                 names,
                 "<definedName name=\"_xlnm._FilterDatabase\" localSheetId=\"{}\" hidden=\"1\">{}</definedName>",
                 kept.file_index(i),
-                esc(&format!("{q}!{}", abs_range(&af.range)))
+                esc(&format!("{q}!{}", abs_range(range)))
             );
         }
     }
 
     names
+}
+
+/// The range a sheet's regenerated `_xlnm._FilterDatabase` name covers: its own AutoFilter's, when
+/// that filter is not a table's.
+fn sheet_filter_name_range(sheet: &gridcraft_model::Sheet) -> Option<&RangeRef> {
+    sheet.autofilter.as_ref().map(|af| &af.range).filter(|r| !sheet.tables.iter().any(|t| t.range.intersects(r)))
+}
+
+/// Whether save writes a `_xlnm._FilterDatabase` name for the sheet (so one read from a file is not kept).
+pub(crate) fn has_filter_name(sheet: &gridcraft_model::Sheet) -> bool {
+    sheet_filter_name_range(sheet).is_some()
 }
 
 /// Cell metadata declaring dynamic-array formulas (MS-XLSX `XLDAPR`).

@@ -616,7 +616,10 @@ pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(W
             };
             let text = d.text.trim();
             let lname = name.to_ascii_lowercase();
-            if lname == "_xlnm._filterdatabase" {
+            // Excel's hidden filter-range name. For a sheet's own AutoFilter it is rebuilt from the
+            // filter on save; any other (an in-place Advanced Filter's list range) is kept, hidden.
+            let filter_name = lname == "_xlnm._filterdatabase";
+            if filter_name && scope.and_then(|si| wb.sheets.get(si)).is_some_and(|sh| crate::write::has_filter_name(sh)) {
                 continue;
             }
             if lname.starts_with("_xlchart.") {
@@ -642,7 +645,7 @@ pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(W
                 scope,
                 formula: crate::fmla::from_file(text),
                 comment: d.attr("comment").unwrap_or("").to_string(),
-                hidden: d.flag("hidden", false),
+                hidden: filter_name || d.flag("hidden", false),
             });
         }
     }
