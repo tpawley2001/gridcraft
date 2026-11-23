@@ -29,7 +29,7 @@ pub use preserved::{
     MdxMetadata, Preserved, PreservedAnchor, PreservedPart, PreservedPivot, PreservedRel, PreservedSheet, PreservedVbaSignature, PreservedXml,
 };
 pub use python::{PyCode, PyOutput};
-pub use runs::{MAX_RUNS_PER_CELL, MAX_RUNS_PER_WORKBOOK, Run, RunColor, RunFont, split_runs};
+pub use runs::{MAX_RUNS_PER_CELL, MAX_RUNS_PER_WORKBOOK, Run, RunColor, RunFont, RunsError, all_covered, format_bytes, split_runs};
 pub use sheet::{
     DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, DataTable, LineIndex, MAX_SCRIPT_RUN_FONTS, ScriptRunFont, Sheet, SheetSplit, SheetUid, SheetViewMode,
     Visibility, points_to_chars,

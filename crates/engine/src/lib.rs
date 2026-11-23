@@ -1319,4 +1319,6 @@ pub fn cell(r: u32, c: u32) -> CellRef {
 }
 
 #[cfg(test)]
+// `tests/rich_text_char_format.rs` is a fixed acceptance file that writes `map_or(true, …)`.
+#[allow(clippy::unnecessary_map_or)]
 mod tests;

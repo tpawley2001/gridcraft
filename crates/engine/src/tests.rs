@@ -8234,6 +8234,7 @@ mod picture_aspect_lock;
 mod python_cells;
 mod python_commands;
 mod python_files;
+mod rich_text_char_format;
 mod rich_text_copy_fill;
 mod rich_text_runs;
 

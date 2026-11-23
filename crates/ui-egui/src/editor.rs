@@ -2,6 +2,7 @@
 //! autocomplete and argument hints.
 
 use gridcraft_engine::core::{CellRef, RangeRef};
+use gridcraft_engine::model::{Font, Run, RunFont};
 
 /// How many distinct reference colours a formula cycles through (`Tokens::ref_colors`).
 pub const REF_COLOR_COUNT: usize = 8;
@@ -72,6 +73,8 @@ pub struct EditState {
     /// Python mode: the text is a Python cell's code, edited in the formula bar's code editor and
     /// committed with Ctrl+Enter (Cmd+Enter on macOS) through `python.set`.
     pub python: bool,
+    /// Character formatting of the text being edited, committed with it.
+    pub rich: EditRuns,
 }
 
 /// A digest of the order of `wb`'s sheets by identity: it changes when a sheet is inserted,
@@ -112,6 +115,7 @@ impl EditState {
             completion: None,
             original,
             python: false,
+            rich: EditRuns::default(),
         }
     }
 
@@ -614,6 +618,159 @@ fn split_call_arguments(text: &str, from: usize, sep: char) -> (usize, Vec<Strin
         args.push(last);
     }
     (end.map_or(text.len(), |i| from + i + 1), args)
+}
+
+/// The character formatting of an edit's text (rich-text runs): the font commands format the
+/// selected characters, or the text typed next at the caret, and Enter commits the runs with the
+/// text through `cell.set`.
+#[derive(Clone, Debug, Default)]
+pub struct EditRuns {
+    /// The runs over `text`; `None` while all of it is in the cell's font.
+    pub runs: Option<Vec<Run>>,
+    /// The text `runs` describe: the edit's text is compared with it to carry the runs along
+    /// whatever changed the text (typing, a paste, the control channel).
+    pub text: String,
+    /// The cell's font, the runs' base.
+    pub base: Font,
+    /// A font chosen with no characters selected: the text typed next at the caret takes it.
+    pub typing: Option<RunFont>,
+    /// The formatting changed during the edit (an otherwise untouched draft is still committed).
+    pub changed: bool,
+}
+
+impl EditRuns {
+    /// The formatting of a cell's `text`, as an edit starts on it.
+    pub fn of(runs: Option<Vec<Run>>, text: String, base: Font) -> EditRuns {
+        EditRuns { runs, text, base, typing: None, changed: false }
+    }
+
+    /// Carries the runs over to `now`, the edit's text: unchanged leading and trailing text keeps
+    /// its font and inserted text takes the font of the character before it (or the font chosen
+    /// for typing at the caret).
+    pub fn sync(&mut self, now: &str) {
+        if self.text == now {
+            return;
+        }
+        let old = std::mem::replace(&mut self.text, now.to_string());
+        if self.runs.is_none() && self.typing.is_none() {
+            return;
+        }
+        let plain = || u32::try_from(old.len()).ok().map(|len| vec![Run { len, font: RunFont::default() }]);
+        let mut runs = self.runs.take().or_else(plain).and_then(|r| gridcraft_engine::model::runs::filled(&r, &old, now));
+        let inserted = inserted_bytes(&old, now);
+        if let Some(typing) = self.typing.take() {
+            if inserted.is_empty() {
+                self.typing = Some(typing);
+            } else if let Ok(out) = gridcraft_engine::model::format_bytes(runs.as_deref(), now, inserted, &self.base, |f| f.overlay(&typing)) {
+                runs = out;
+            }
+        }
+        self.runs = runs.filter(|r| !r.iter().all(|x| x.font.draws_as(&self.base)));
+    }
+
+    /// The runs for `committed`, the text the edit commits (an AutoComplete entry, a corrected
+    /// word, it can differ from the edit's text); `None` when it is all in the cell's font.
+    pub fn for_commit(&self, committed: &str) -> Option<Vec<Run>> {
+        let runs = self.runs.as_ref()?;
+        if committed == self.text { Some(runs.clone()) } else { gridcraft_engine::model::runs::filled(runs, &self.text, committed) }
+    }
+}
+
+/// The bytes of `new` that an edit of `old` inserted (between their common prefix and suffix).
+fn inserted_bytes(old: &str, new: &str) -> std::ops::Range<usize> {
+    let prefix: usize = old.chars().zip(new.chars()).take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum();
+    let room = old.len().min(new.len()) - prefix;
+    let mut suffix = 0usize;
+    for (a, b) in old.chars().rev().zip(new.chars().rev()) {
+        if a != b || suffix + a.len_utf8() > room {
+            break;
+        }
+        suffix += a.len_utf8();
+    }
+    prefix..new.len() - suffix
+}
+
+/// The Font commands that format the characters of an edit while it is open.
+pub const RUN_FONT_IDS: &[&str] = &[
+    "home.bold",
+    "home.italic",
+    "home.underline",
+    "home.doubleUnderline",
+    "home.strikethrough",
+    "home.superscript",
+    "home.subscript",
+    "home.fontName",
+    "home.fontSize",
+    "home.increaseFontSize",
+    "home.decreaseFontSize",
+    "home.fontColor",
+    "home.formatCells",
+];
+
+/// Whether Font command `id` with `params`, run while `ed` is open, formats the edit's characters
+/// rather than cells: the edit's own form (no `cell`, `range` or `chars`), and for Format Cells
+/// only a given `style` (without one it opens its dialog).
+pub fn formats_edit(ed: &EditState, id: &str, params: &serde_json::Value) -> bool {
+    !ed.python
+        && RUN_FONT_IDS.contains(&id)
+        && ["cell", "range", "chars", "sheet"].iter().all(|k| params.get(*k).is_none_or(serde_json::Value::is_null))
+        && (id != "home.formatCells" || params.get("style").is_some())
+}
+
+/// The edit's selection as bytes of its text (`None` when nothing is selected).
+pub fn sel_bytes(ed: &EditState) -> Option<std::ops::Range<usize>> {
+    let (from, to) = (ed.caret.min(ed.anchor), ed.caret.max(ed.anchor));
+    if from >= to {
+        return None;
+    }
+    let byte = |at: usize| ed.text.char_indices().nth(at).map_or(ed.text.len(), |(i, _)| i);
+    Some(byte(from)..byte(to))
+}
+
+/// Runs Font command `id` on the edit: the selected characters change (Excel's all-covered rule
+/// for toggles); with nothing selected, the text typed next at the caret takes the change.
+pub fn format_chars(ed: &mut EditState, id: &str, params: &serde_json::Value) -> Result<serde_json::Value, String> {
+    if ed.is_formula() {
+        return Err("Character formatting applies to text: a formula, number or date takes the cell's font.".into());
+    }
+    ed.rich.sync(&ed.text);
+    let base = ed.rich.base.clone();
+    let text = ed.text.clone();
+    let runs = ed.rich.runs.clone();
+    match sel_bytes(ed) {
+        Some(range) => {
+            let covered = |has: &dyn Fn(&Font) -> bool| gridcraft_engine::model::all_covered(runs.as_deref(), &text, range.clone(), &base, has);
+            let (change, out) = gridcraft_engine::cmd::format::char_change(id, params, &base, &covered).map_err(|e| e.to_string())?;
+            ed.rich.runs = gridcraft_engine::model::format_bytes(runs.as_deref(), &text, range, &base, change).map_err(|e| match e {
+                gridcraft_engine::model::RunsError::Cap => "The cell's text has too many differently formatted pieces.".to_string(),
+                gridcraft_engine::model::RunsError::Range => "The selection is not within the cell's text.".to_string(),
+            })?;
+            ed.rich.changed = true;
+            Ok(out)
+        }
+        None => {
+            // The font at the caret: the character before it (the first one at the start).
+            let caret = ed.text.char_indices().nth(ed.caret).map_or(ed.text.len(), |(i, _)| i);
+            let byte = caret.saturating_sub(1);
+            let mut here = RunFont::default();
+            let mut end = 0usize;
+            for r in runs.iter().flatten() {
+                end += r.len as usize;
+                if byte < end {
+                    here = r.font.clone();
+                    break;
+                }
+            }
+            if let Some(t) = &ed.rich.typing {
+                here = here.overlay(t);
+            }
+            let drawn = here.over(&base, &[]);
+            let covered = |has: &dyn Fn(&Font) -> bool| has(&drawn);
+            let (change, out) = gridcraft_engine::cmd::format::char_change(id, params, &base, &covered).map_err(|e| e.to_string())?;
+            ed.rich.typing = Some(change(&here));
+            Ok(out)
+        }
+    }
 }
 
 #[cfg(test)]

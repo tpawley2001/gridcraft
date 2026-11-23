@@ -4,11 +4,10 @@
 use egui::text::{LayoutJob, TextFormat};
 use gridcraft_engine::model::{Color, Font, Run, Underline, Workbook, split_runs};
 
-use super::cell_paint::col32;
 use super::{Color32, FontId, Stroke, theme};
 
 /// The workbook's indexed colour palette: its own when it has one, else the built-in one.
-pub(super) fn palette(wb: &Workbook) -> &[u32] {
+pub(crate) fn palette(wb: &Workbook) -> &[u32] {
     wb.indexed_colors.as_deref().unwrap_or(&gridcraft_engine::core::color::INDEXED)
 }
 
@@ -16,15 +15,28 @@ pub(super) fn palette(wb: &Workbook) -> &[u32] {
 /// (the cell then draws flat). A run that sets no colour takes `base_color`; one that sets the
 /// automatic colour is black. `one_line` drops line breaks (Wrap Text off draws one line).
 pub(super) fn job(text: &str, runs: &[Run], base: &Font, base_color: Color32, wb: &Workbook, z: f32, one_line: bool) -> Option<LayoutJob> {
+    job_in(text, runs, base, base_color, (palette(wb), &wb.theme), z, one_line)
+}
+
+/// [`job`] with the workbook's palette and theme given apart (the editor lays its text out
+/// without the workbook at hand).
+pub(crate) fn job_in(
+    text: &str,
+    runs: &[Run],
+    base: &Font,
+    base_color: Color32,
+    (palette, wb_theme): (&[u32], &gridcraft_engine::model::Theme),
+    z: f32,
+    one_line: bool,
+) -> Option<LayoutJob> {
     let parts = split_runs(text, runs)?;
-    let palette = palette(wb);
     let mut job = LayoutJob::default();
     for (piece, rf) in parts {
         let f = rf.over(base, palette);
         let color = match rf.color.as_ref().and_then(|c| c.resolve(palette)) {
             None => base_color,
             Some(Color::Auto) => Color32::BLACK,
-            Some(c) => col32(c, wb, Color32::BLACK),
+            Some(c) => c.resolve(wb_theme).map(theme::color32).unwrap_or(Color32::BLACK),
         };
         let font = FontId::new(f.size * 96.0 / 72.0 * z, theme::cell_family(&f.name, f.bold, f.italic));
         let mut format = TextFormat::simple(font, color);

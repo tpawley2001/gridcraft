@@ -297,6 +297,15 @@ pub(super) fn cell_set(s: &mut Session, p: &Json) -> Result<Json> {
     // Both spellings take a string, number or boolean, as typed (#697).
     let input = p.get("input").or_else(|| p.get("value")).map(json_to_input).ok_or_else(|| bad("cell.set", "missing `input` (or `value`)"))?;
     let array = bool_param(p, "array").unwrap_or(false);
+    // Rich-text runs committed with the text (`null` is no runs): they must cover the final text
+    // exactly, or the whole edit is refused.
+    let runs = match p.get("runs") {
+        None | Some(Json::Null) => None,
+        Some(v) => Some(serde_json::from_value::<Vec<gridcraft_model::Run>>(v.clone()).map_err(|e| bad("cell.set", format!("invalid `runs`: {e}")))?),
+    };
+    if runs.is_some() && array {
+        return Err(bad("cell.set", "an array formula has no `runs`"));
+    }
     let d = s.doc()?;
     if let Some(sh) = d.wb.sheet(sheet)
         && sh.is_protected()
@@ -349,6 +358,22 @@ pub(super) fn cell_set(s: &mut Session, p: &Json) -> Result<Json> {
             }
         }
         crate::cmd::data::grow_autofilter(sh, at);
+        if let Some(runs) = runs {
+            let text = match sh.cells.get(at) {
+                Some(c) if c.formula.is_none() => c.value.as_text().map(|t| t.to_string()),
+                _ => None,
+            };
+            // An entry that becomes a number, date or formula keeps no runs, as in Excel (which
+            // greys character formatting out for them).
+            if let Some(text) = text {
+                if gridcraft_model::split_runs(&text, &runs).is_none() {
+                    return Err(bad("cell.set", "`runs` must cover the text exactly, on character boundaries, in at most 8192 runs"));
+                }
+                if !runs.iter().all(|r| r.font.is_empty()) {
+                    sh.cell_runs.insert(at, runs);
+                }
+            }
+        }
         cx.touch(sheet, at);
         if let Some(fill) = fill {
             crate::calc_column::apply(cx, sheet, at, &fill)?;
