@@ -298,6 +298,7 @@ scrollbar bugs 2–4 · pixel/feel pass against observed Excel 7–12.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | Ctrl+Shift+= (or Ctrl with the numpad +) with cells copied or cut inserts them as Insert Copied Cells / Insert Cut Cells: whole rows or columns at once (a cut moves them as one undo step), a copied block through the Insert Paste dialog; a copy of several separate areas is refused before anything changes (from storytold/gridcraft#3452 by REYBORN) |
 | 2026-11-22 | minor | Text to Columns keeps a field that isn't a valid formula (`=1+*`) as text instead of clearing its destination cell; fields past the last column are dropped, and a result that runs past the last row is refused with nothing written (#998) |
 | 2026-11-22 | minor | Tables: a formula entered in an empty table column fills it as a calculated column, and editing a consistent calculated column updates every row, as in Excel; `options.fillTableFormulas` turns it off (from storytold/gridcraft#1748 by derechopiano) |
 | 2026-11-22 | minor | Copy of a huge block (over 16 million cells) keeps only the part that holds something; a paste of a used block that large is refused with an error instead of running the process out of memory (from storytold/gridcraft#2772 by Harrison-Booth) |

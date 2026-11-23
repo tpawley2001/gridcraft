@@ -30,7 +30,7 @@ mod editor;
 mod geo;
 mod interact;
 mod keyboard;
-mod menus;
+pub(crate) mod menus;
 pub(crate) mod paste_options;
 mod quadrant;
 mod selection;

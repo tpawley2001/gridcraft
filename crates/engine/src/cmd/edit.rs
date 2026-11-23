@@ -26,6 +26,7 @@ pub(crate) use cell::{
 };
 #[cfg(test)]
 pub(crate) use clipboard::parse_tsv;
+pub(crate) use clipboard::touching_union;
 use clipboard::{clear_clipboard, copy, cut, paste, range_move};
 use fill::{auto_fill, fill_dir, fill_series, flash_fill};
 #[cfg(test)]

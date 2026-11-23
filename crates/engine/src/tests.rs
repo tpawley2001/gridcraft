@@ -1344,6 +1344,24 @@ fn insert_copied_cells_inserts_rows_columns_and_blocks() {
     assert!(s.execute("home.insertCopiedCells", json!({"shift": "up"})).is_err());
 }
 
+/// A copy of columns selected as touching areas inserts all of them; separate areas are refused
+/// with nothing inserted.
+#[test]
+fn insert_copied_cells_takes_touching_areas_and_refuses_separate_ones() {
+    let mut s = s();
+    s.execute("range.setValues", json!({"range": "A1", "values": [["a", "b", "c"]]})).unwrap();
+    s.execute("edit.copy", json!({"range": "A:A,B:B"})).unwrap();
+    s.execute("home.insertCopiedCells", json!({"at": "C1"})).unwrap();
+    let row: Vec<Value> = ["A1", "B1", "C1", "D1", "E1"].iter().map(|a| v(&s, a)).collect();
+    assert_eq!(row, ["a", "b", "a", "b", "c"].map(Value::from).to_vec());
+    let undo = s.doc().unwrap().undo.len();
+    s.execute("edit.copy", json!({"range": "A:A,C:C"})).unwrap();
+    assert!(s.execute("home.insertCopiedCells", json!({"at": "B1"})).is_err());
+    assert_eq!(v(&s, "B1"), Value::from("b"));
+    assert_eq!(s.doc().unwrap().undo.len(), undo);
+    assert!(s.clipboard.is_some(), "the copy stays for a paste");
+}
+
 #[test]
 fn insert_cut_cells_moves_whole_rows() {
     let mut s = s();

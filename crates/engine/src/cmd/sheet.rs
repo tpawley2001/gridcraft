@@ -738,6 +738,10 @@ fn insert_copied_cells(s: &mut Session, p: &Json) -> Result<Json> {
     if shift != "down" && shift != "right" {
         return Err(bad("home.insertCopiedCells", format!("unknown `shift`: {shift} (down or right)")));
     }
+    // Several separate areas have no one shape to make room for; refuse before changing anything.
+    if clip.areas.len() > 1 && !clip.filter_runs && crate::cmd::edit::touching_union(&clip.areas).is_none() {
+        return Err(EngineError::Other("Insert Copied Cells works on one area; the copy holds several separate areas. Use Paste instead.".into()));
+    }
     let sel = clip.selected;
     let rows = sel.is_full_rows();
     let cols = sel.is_full_cols();
