@@ -377,6 +377,10 @@ pub struct GridState {
     pub hf_edit: Option<crate::paper_view::HfEdit>,
     /// A page margin being dragged on a ruler (Page Layout view); committed on release.
     pub ruler_drag: Option<crate::paper_view::RulerDrag>,
+    /// File > Print: Show Margins is on. Lasts for the session; not saved in the file.
+    pub print_show_margins: bool,
+    /// File > Print: the margin guide being dragged on the preview and its value (inches).
+    pub print_margin_drag: Option<(crate::paper_view::Edge, f32)>,
     /// Insert › Header & Footer: start editing the first page's header once Page Layout view is up.
     pub hf_start: bool,
     /// The grid geometry of the last frame (hit-testing for agents and tests).

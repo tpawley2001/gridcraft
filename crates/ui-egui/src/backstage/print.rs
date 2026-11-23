@@ -1,5 +1,8 @@
+use crate::paper_view::Edge;
+
 use super::{
-    Align2, Backstage, Icon, Json, Outcome, Rect, Sense, SheetApp, Stroke, StrokeKind, Tokens, Ui, dim, json, pos2, square_button, theme, vec2,
+    Align2, Backstage, Icon, Json, Key, Modifiers, Outcome, Rect, Sense, SheetApp, Stroke, StrokeKind, Tokens, Ui, dim, json, pos2, square_button,
+    theme, vec2,
 };
 
 /// Builds the print scope and fit-to-page parameters, caches `file.printPreview` per document revision/options, and draws page thumbnails with navigation plus the print settings and Print action.
@@ -78,6 +81,11 @@ pub(super) fn print(app: &mut SheetApp, ui: &mut Ui, bs: &mut Backstage, out: &m
             if let Some(d) = app.session.active() {
                 paint_page(p, rect, w, page, &d.wb, &t);
             }
+            if app.grid.print_show_margins {
+                margin_guides(app, ui, rect, (w, h), page, &t);
+            } else {
+                app.grid.print_margin_drag = None;
+            }
             let sheet = page.get("sheet").and_then(Json::as_str).unwrap_or("");
             let range = page.get("range").and_then(Json::as_str).unwrap_or("");
             ui.add_space(4.0);
@@ -95,9 +103,124 @@ pub(super) fn print(app: &mut SheetApp, ui: &mut Ui, bs: &mut Backstage, out: &m
                 if ui.add_enabled(bs.preview_page < last, egui::Button::new("▶")).on_hover_text(lang.tr("Next page")).clicked() {
                     bs.preview_page = (bs.preview_page + 1).min(last);
                 }
+                ui.add_space(16.0);
+                ui.toggle_value(&mut app.grid.print_show_margins, lang.tr("Show Margins"));
             });
         });
     });
+}
+
+/// The six Show Margins guides: (edge, margin index in the preview's `margins`).
+const GUIDES: [(Edge, &str); 6] =
+    [(Edge::Left, "left"), (Edge::Right, "right"), (Edge::Top, "top"), (Edge::Bottom, "bottom"), (Edge::Header, "header"), (Edge::Footer, "footer")];
+
+/// Side of a guide's square handle, in screen points.
+const HANDLE: f32 = 7.0;
+
+/// Margins (inches: left, right, top, bottom, header, footer) a preview page reports.
+fn page_margins(page: &Json) -> Option<[f32; 6]> {
+    let m = page.get("margins")?;
+    let mut out = [0.0; 6];
+    for (slot, (_, key)) in out.iter_mut().zip(GUIDES) {
+        *slot = m.get(key).and_then(Json::as_f64).filter(|v| v.is_finite()).map_or(0.0, |v| v.clamp(0.0, 100.0) as f32);
+    }
+    Some(out)
+}
+
+/// Screen position of a guide `inches` from its paper edge: x for left/right guides, y otherwise.
+fn guide_pos(rect: Rect, per_pt: f32, edge: Edge, inches: f32) -> f32 {
+    let d = inches * 72.0 * per_pt;
+    match edge {
+        Edge::Left => rect.left() + d,
+        Edge::Right => rect.right() - d,
+        Edge::Top | Edge::Header => rect.top() + d,
+        Edge::Bottom | Edge::Footer => rect.bottom() - d,
+    }
+}
+
+/// Show Margins: the page, header and footer margins as dashed guides with a square handle at the
+/// paper edge. Dragging a guide (or its handle) previews the margin; the release runs one
+/// `pageLayout.pageSetup` (one undo step). A focused handle moves 0.1 inch per arrow key.
+fn margin_guides(app: &mut SheetApp, ui: &mut Ui, rect: Rect, paper: (f32, f32), page: &Json, t: &Tokens) {
+    let Some(margins) = page_margins(page) else { return };
+    // Chart sheets have no worksheet index for `pageLayout.pageSetup`: their guides only show.
+    let sheet = page.get("sheet").and_then(Json::as_str).and_then(|n| app.session.active().and_then(|d| d.wb.sheet_index(n)));
+    let per_pt = rect.width() / paper.0.max(1.0);
+    let lang = app.ui.language;
+    let stroke = Stroke::new(1.0, t.text_dim);
+    let mut commit: Option<(Edge, f32)> = None;
+    for (edge, _) in GUIDES {
+        let Some(stored) = margins.get(edge.index()).copied() else { continue };
+        let dragging = app.grid.print_margin_drag.filter(|(e, _)| *e == edge);
+        let inches = dragging.map_or(stored, |(_, v)| v);
+        let at = guide_pos(rect, per_pt, edge, inches);
+        let (line, handle) = if edge.horizontal() {
+            ([pos2(at, rect.top()), pos2(at, rect.bottom())], Rect::from_center_size(pos2(at, rect.top() + HANDLE / 2.0), vec2(HANDLE, HANDLE)))
+        } else {
+            ([pos2(rect.left(), at), pos2(rect.right(), at)], Rect::from_center_size(pos2(rect.right() - HANDLE / 2.0, at), vec2(HANDLE, HANDLE)))
+        };
+        let grab = if edge.horizontal() {
+            Rect::from_min_max(pos2(at - 3.0, rect.top()), pos2(at + 3.0, rect.bottom()))
+        } else {
+            Rect::from_min_max(pos2(rect.left(), at - 3.0), pos2(rect.right(), at + 3.0))
+        }
+        .union(handle);
+        let sense = if sheet.is_some() { Sense::click_and_drag() } else { Sense::hover() };
+        let resp = ui.interact(grab, ui.scope_id().with(("print_margin_guide", edge.key())), sense);
+        let name = format!("{}: {inches:.2} in", lang.tr(edge.label()));
+        resp.widget_info(|| {
+            let mut info = egui::WidgetInfo::labeled(egui::Role::Slider, sheet.is_some(), &name);
+            info.value = Some(f64::from(inches));
+            info
+        });
+        let resp = resp.on_hover_text(&name);
+        let active = resp.hovered() || resp.dragged() || resp.has_focus();
+        if active {
+            ui.ctx().set_cursor_icon(if edge.horizontal() { egui::CursorIcon::ResizeHorizontal } else { egui::CursorIcon::ResizeVertical });
+        }
+        let p = ui.painter();
+        p.extend(egui::Shape::dashed_line(&line, if active { Stroke::new(1.5, t.accent) } else { stroke }, 4.0, 3.0));
+        p.rect_filled(handle, 0.0, if active { t.accent } else { t.text_dim });
+        if resp.has_focus() {
+            p.rect_stroke(handle.expand(2.0), 0.0, Stroke::new(1.0, t.accent), StrokeKind::Outside);
+        }
+        if sheet.is_none() {
+            continue;
+        }
+        if resp.dragged()
+            && let Some(pos) = resp.interact_pointer_pos()
+            && let Some(v) = crate::paper_view::margin_from_drag(
+                edge,
+                f64::from(if edge.horizontal() { (pos.x - rect.left()) / per_pt } else { (pos.y - rect.top()) / per_pt }),
+                paper,
+                margins,
+            )
+        {
+            app.grid.print_margin_drag = Some((edge, v));
+        }
+        if resp.drag_stopped() {
+            if let Some((_, v)) = app.grid.print_margin_drag.take().filter(|(e, _)| *e == edge) {
+                commit = Some((edge, v));
+            }
+        } else if resp.has_focus() {
+            // Arrow keys move the guide on screen: left/up towards the paper's left/top.
+            let (less, more) = if edge.horizontal() { (Key::ArrowLeft, Key::ArrowRight) } else { (Key::ArrowUp, Key::ArrowDown) };
+            let towards_start = ui.input_mut(|i| i.consume_key(Modifiers::NONE, less));
+            let towards_end = ui.input_mut(|i| i.consume_key(Modifiers::NONE, more));
+            if towards_start != towards_end {
+                let pt =
+                    guide_pos(Rect::from_min_size(pos2(0.0, 0.0), vec2(paper.0, paper.1)), 1.0, edge, stored) + if towards_end { 7.2 } else { -7.2 };
+                if let Some(v) = crate::paper_view::margin_from_drag(edge, f64::from(pt), paper, margins) {
+                    commit = Some((edge, v));
+                }
+            }
+        }
+    }
+    if let (Some((edge, v)), Some(si)) = (commit, sheet)
+        && margins.get(edge.index()).is_none_or(|old| (old - v).abs() > f32::EPSILON)
+    {
+        app.run_or_alert("pageLayout.pageSetup", json!({"sheet": si, "margins": {edge.key(): v}}));
+    }
 }
 
 /// Most rows and columns one preview page draws (a page holds far fewer at any readable scale).
