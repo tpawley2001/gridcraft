@@ -2,4 +2,5 @@
 
 mod adjust_oracle;
 mod number_literals_excel;
+mod shift_within;
 mod spanish_input;

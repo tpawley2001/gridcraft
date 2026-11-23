@@ -236,7 +236,12 @@ fn do_sort(s: &mut Session, sheet: usize, r: RangeRef, header: bool, keys: Vec<S
                     && let Some(f) = &c.formula
                     && let Some(e) = f.expr()
                 {
-                    let shifted = gridcraft_formula::adjust::shift_relative(e, dst.row as i64 - src.row as i64, dst.col as i64 - src.col as i64);
+                    let shifted = gridcraft_formula::adjust::shift_relative_within(
+                        e,
+                        &sh.name,
+                        dst.row as i64 - src.row as i64,
+                        dst.col as i64 - src.col as i64,
+                    );
                     // A legacy array (one line inside the body, see above) moves with its line.
                     let array = f.array.map(|a| shifted_range(a, dst.row as i64 - src.row as i64, dst.col as i64 - src.col as i64));
                     c.formula = Some(Arc::new(Formula { array, ..f.rewritten(shifted) }));
