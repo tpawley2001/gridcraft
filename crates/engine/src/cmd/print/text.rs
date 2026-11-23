@@ -171,15 +171,51 @@ const CALIBRI_11_PX: [u8; 95] = [
     8, 8, 5, 6, 5, 8, 7, 11, 7, 7, 6, 5, 7, 5, 7, // p..~
 ];
 
-/// [`CALIBRI_11_PX`] for bold Calibri 11. Letters and digits are measured (wider than regular in
-/// G, M, U, W and Y); punctuation and space were not measured and keep the regular widths.
+/// [`CALIBRI_11_PX`] for bold Calibri 11, measured the same way (wider than regular in `"`, `'`, `` ` ``,
+/// G, M, U, W and Y, among others); space and the hyphen were not measured and keep the regular widths.
 const CALIBRI_11_BOLD_PX: [u8; 95] = [
-    3, 5, 6, 7, 7, 11, 10, 3, 5, 5, 7, 7, 4, 5, 4, 6, // ' '../
+    3, 5, 7, 7, 7, 11, 11, 4, 5, 5, 7, 7, 4, 5, 4, 6, // ' '../
     7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 4, 4, 7, 7, 7, 7, // 0..?
     13, 9, 8, 8, 9, 7, 7, 10, 9, 4, 5, 8, 6, 13, 10, 10, // @..O
     8, 10, 8, 7, 7, 10, 9, 14, 8, 8, 7, 5, 6, 5, 7, 7, // P.._
-    4, 7, 8, 6, 8, 8, 5, 7, 8, 4, 4, 7, 4, 12, 8, 8, // `..o
+    5, 7, 8, 6, 8, 8, 5, 7, 8, 4, 4, 7, 4, 12, 8, 8, // `..o
     8, 8, 5, 6, 5, 8, 7, 11, 7, 7, 6, 5, 7, 5, 7, // p..~
+];
+
+/// Whole-pixel advances (at 100 %, 96 dpi) of italic Calibri 11 (a 15 px em) for printable ASCII
+/// (U+0020..=U+007E), measured from Excel's wrapped line counts; space and the hyphen were not
+/// measured (space as regular, the hyphen its linear width rounded).
+const CALIBRI_11_ITALIC_PX: [u8; 95] = [
+    3, 5, 6, 8, 8, 12, 10, 3, 5, 5, 8, 8, 4, 5, 4, 6, // ' '../
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 4, 4, 8, 8, 8, 8, // 0..?
+    13, 9, 8, 8, 9, 8, 8, 9, 9, 4, 5, 8, 6, 13, 10, 10, // @..O
+    8, 10, 8, 8, 8, 10, 9, 13, 8, 8, 8, 5, 6, 5, 8, 8, // P.._
+    4, 8, 8, 6, 8, 8, 5, 8, 8, 3, 4, 8, 3, 12, 8, 8, // `..o
+    8, 8, 5, 6, 5, 8, 8, 12, 8, 8, 6, 5, 8, 5, 8, // p..~
+];
+
+/// Whole-pixel advances (at 100 %, 96 dpi) of regular Calibri 10 (a 13 px em) for printable ASCII
+/// (U+0020..=U+007E), measured from Excel's wrapped line counts; space and the hyphen were not
+/// measured (their linear widths rounded).
+const CALIBRI_10_PX: [u8; 95] = [
+    3, 4, 5, 6, 7, 9, 9, 3, 4, 4, 6, 6, 3, 4, 3, 5, // ' '../
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 3, 3, 6, 6, 6, 6, // 0..?
+    12, 7, 7, 7, 8, 6, 6, 8, 8, 4, 4, 7, 5, 11, 8, 9, // @..O
+    7, 9, 7, 6, 6, 8, 7, 12, 7, 6, 6, 4, 5, 4, 6, 6, // P.._
+    4, 7, 7, 6, 7, 6, 4, 6, 7, 4, 4, 6, 4, 10, 7, 7, // `..o
+    7, 7, 5, 6, 4, 7, 6, 9, 6, 6, 5, 4, 6, 4, 6, // p..~
+];
+
+/// Whole-pixel advances (at 100 %, 96 dpi) of regular Calibri 12 (a 16 px em) for printable ASCII
+/// (U+0020..=U+007E), measured from Excel's wrapped line counts; space and the hyphen were not
+/// measured (their linear widths rounded).
+const CALIBRI_12_PX: [u8; 95] = [
+    4, 5, 6, 8, 8, 11, 11, 4, 5, 5, 8, 8, 4, 5, 4, 6, // ' '../
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 4, 4, 8, 8, 8, 7, // 0..?
+    14, 9, 9, 9, 10, 8, 7, 10, 10, 4, 5, 8, 7, 13, 10, 11, // @..O
+    8, 11, 9, 7, 8, 10, 9, 14, 8, 8, 8, 5, 6, 5, 8, 8, // P.._
+    5, 8, 8, 7, 8, 8, 5, 8, 8, 4, 4, 7, 4, 13, 8, 8, // `..o
+    8, 8, 5, 7, 5, 8, 7, 11, 7, 7, 6, 5, 7, 5, 8, // p..~
 ];
 
 /// Pixels (at 100 %) of a cell's width that wrapped text with the linear Calibri table does not use:
@@ -191,8 +227,8 @@ const MEASURED_WRAP_MARGIN_PX: f32 = 7.25;
 enum Metrics {
     /// Linear advances (1/2048 em) and the em in printed points.
     Linear(&'static [u16; 95], f32),
-    /// Whole-pixel advances at 100 % and printed points per pixel.
-    Pixel(&'static [u8; 95], f32),
+    /// Whole-pixel advances at 100 %, the table's em in pixels and printed points per pixel.
+    Pixel(&'static [u8; 95], f32, f32),
 }
 
 /// How a cell's folded text is measured for wrapping: the printed stand-in's advance widths, or a
@@ -210,11 +246,19 @@ impl CellWrap {
     /// The measure for text in style `st` printed at `scale`.
     pub(super) fn new(st: &Style, scale: f32) -> Self {
         let size = st.font.size.clamp(1.0, 409.0);
-        let calibri = st.font.name.trim().eq_ignore_ascii_case("calibri") && !st.font.italic;
+        let calibri = st.font.name.trim().eq_ignore_ascii_case("calibri");
         let em_px = (size * 4.0 / 3.0).round().max(1.0);
-        let table = match (calibri, st.font.bold) {
-            (true, bold) if em_px == 15.0 => Some(Metrics::Pixel(if bold { &CALIBRI_11_BOLD_PX } else { &CALIBRI_11_PX }, super::PX_TO_PT * scale)),
-            (true, false) => Some(Metrics::Linear(&CALIBRI_ASCII, em_px * 0.75 * scale)),
+        let pixel: Option<&'static [u8; 95]> = match (em_px as u32, st.font.bold, st.font.italic) {
+            (13, false, false) => Some(&CALIBRI_10_PX),
+            (15, false, false) => Some(&CALIBRI_11_PX),
+            (15, true, false) => Some(&CALIBRI_11_BOLD_PX),
+            (15, false, true) => Some(&CALIBRI_11_ITALIC_PX),
+            (16, false, false) => Some(&CALIBRI_12_PX),
+            _ => None,
+        };
+        let table = match (calibri, pixel) {
+            (true, Some(t)) => Some(Metrics::Pixel(t, em_px, super::PX_TO_PT * scale)),
+            (true, None) if !st.font.bold && !st.font.italic => Some(Metrics::Linear(&CALIBRI_ASCII, em_px * 0.75 * scale)),
             _ => None,
         };
         Self { font: font_for(st), size: size * scale, table }
@@ -228,10 +272,10 @@ impl CellWrap {
                 Some(&u) => f32::from(u) * em / 2048.0,
                 None => f32::from(self.font.char_width(c)) * em / 1000.0,
             },
-            Some(Metrics::Pixel(table, pt_per_px)) => match table.get(i) {
+            Some(Metrics::Pixel(table, em_px, pt_per_px)) => match table.get(i) {
                 Some(&u) => f32::from(u) * pt_per_px,
-                // Characters outside the table: the stand-in's widths at the 15 px em.
-                None => f32::from(self.font.char_width(c)) * 15.0 * pt_per_px / 1000.0,
+                // Characters outside the table: the stand-in's widths at the table's em.
+                None => f32::from(self.font.char_width(c)) * em_px * pt_per_px / 1000.0,
             },
             None => f32::from(self.font.char_width(c)) * self.size / 1000.0,
         }
