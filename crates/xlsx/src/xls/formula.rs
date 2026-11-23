@@ -1400,3 +1400,7 @@ mod tests {
 #[cfg(test)]
 #[path = "formula_command_tests.rs"]
 mod command_tests;
+
+#[cfg(test)]
+#[path = "formula_xlsb_ftab_tests.rs"]
+mod xlsb_ftab_tests;
