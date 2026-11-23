@@ -305,6 +305,8 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
   with error alerts, grouping/outline, subtotals.
 - PivotTables: Insert/Recommended PivotTables, field list pane, compact/outline/tabular layouts,
   values on rows or columns, date grouping, sort, filters, show-values-as, refresh, and XLSX round-trip.
+  Change Data Source repairs a report whose source broke (a cleared header, a deleted name): only
+  the replacement range is checked, and calculated fields are checked against its headers.
 - Page layout & print: Page Break Preview, print settings, PDF export and printing.
 - What-if: Goal Seek, scenarios, data tables. Spelling (system word list) and thesaurus.
 - Draw: pen, highlighter, eraser, ink strokes and Ink to Shape. Task panes: Comments (threaded
@@ -336,6 +338,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-23 | minor | PivotTables: Change Data Source repairs a report whose current source is invalid (cleared header, deleted name) instead of refusing; a blank replacement is refused (from storytold/gridcraft#1887 by addibbi) (no score change) |
 | 2026-11-23 | minor | In-cell editor: the typed text sits where the cell draws it once entered (Top, Middle, Bottom, wrapped, justified, right-to-left), so Enter doesn't make it jump, as Excel (from storytold/gridcraft#1383 by DCM4711) |
 | 2026-11-23 | trivial | G0543: Charts row: per-point formatting (solid point fills, lines, markers, explosion, Invert if Negative, vary colors) no longer listed as missing |
 | 2026-11-22 | minor | Data › Outline › Ungroup › Clear Outline (`data.clearOutline`) removes the outline of the sheet (one cell selected) or of the range's rows and columns and shows the detail it hid, as Excel (from storytold/gridcraft#3235 by hectorviov); catalog recounted 288 / 302 |

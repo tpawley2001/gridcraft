@@ -206,25 +206,42 @@ fn remove_from_area(cmd: &str, pt: &mut PivotTable, field: &str, area: &str) -> 
 
 // ---------------------------------------------------------------- shared update
 
-/// Applies `f` to the targeted pivot and re-renders it, as one undo step.
+/// Validates the targeted pivot's current source, applies `f`, and re-renders it as one undo step.
 pub(super) fn update(s: &mut Session, p: &Json, f: impl FnOnce(&mut PivotTable, &pv::Source, &Workbook) -> Result<Json>) -> Result<Json> {
-    let (si, pi) = find_pivot(s, p)?;
-    let replace = bool_param(p, "replace").unwrap_or(false);
-    update_at(s, si, pi, replace, f)
+    update_with_source(s, p, None, f)
 }
 
-/// [`update`] for the pivot at index `pi` of sheet `si`.
+/// Applies `f` and refreshes the targeted pivot as one atomic, undoable edit.
+///
+/// When `source` is supplied, that replacement is validated before `f` runs instead of the old
+/// source, so Change Data Source can repair a pivot whose current source is invalid. Source,
+/// protection and occupied-cell errors leave the workbook and history unchanged.
+pub(super) fn update_with_source(
+    s: &mut Session,
+    p: &Json,
+    source: Option<&str>,
+    f: impl FnOnce(&mut PivotTable, &pv::Source, &Workbook) -> Result<Json>,
+) -> Result<Json> {
+    let (si, pi) = find_pivot(s, p)?;
+    let replace = bool_param(p, "replace").unwrap_or(false);
+    update_at(s, si, pi, replace, source, f)
+}
+
+/// [`update_with_source`] for the pivot at index `pi` of sheet `si`.
 fn update_at(
     s: &mut Session,
     si: usize,
     pi: usize,
     replace: bool,
+    source: Option<&str>,
     f: impl FnOnce(&mut PivotTable, &pv::Source, &Workbook) -> Result<Json>,
 ) -> Result<Json> {
     edit(s, |cx| {
-        let pt = cx.wb.sheet(si).and_then(|sh| sh.pivots.get(pi)).cloned().ok_or_else(|| other("There's no such PivotTable."))?;
-        let src = pv::read_source(&cx.wb, &pt.source, si).map_err(other)?;
-        let mut new = pt.clone();
+        let mut new = cx.wb.sheet(si).and_then(|sh| sh.pivots.get(pi)).cloned().ok_or_else(|| other("There's no such PivotTable."))?;
+        if let Some(source) = source {
+            new.source = source.to_string();
+        }
+        let src = pv::read_source(&cx.wb, &new.source, si).map_err(other)?;
         let mut out = f(&mut new, &src, &cx.wb)?;
         if let Some(slot) = cx.sheet_mut(si)?.pivots.get_mut(pi) {
             *slot = new;
@@ -598,7 +615,7 @@ pub(crate) fn rename_header(s: &mut Session, sheet: usize, at: CellRef, input: &
     };
     let (pi, role) = role;
     let text = input.to_string();
-    let out = update_at(s, sheet, pi, false, |pt, src, _| {
+    let out = update_at(s, sheet, pi, false, None, |pt, src, _| {
         match role {
             pv::HeaderRole::Value(name) => {
                 let i = pt.values.iter().position(|v| v.name == name).ok_or_else(|| other("There's no such value field."))?;
