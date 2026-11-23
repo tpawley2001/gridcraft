@@ -155,6 +155,9 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
             source.comments.retain(|c, _| !src.contains(*c));
             source.hyperlinks.retain(|c, _| !src.contains(*c));
             source.merges.retain(|m| !src.contains_range(m));
+            // Data validation moves too: the destination gets the rules from the snapshot,
+            // and the emptied source is left with none.
+            super::super::data::remove_validation_cells(&mut source.validations, &[src]);
             for (c, _) in &taken {
                 cx.touch(clip.sheet, *c);
             }
