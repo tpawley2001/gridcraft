@@ -257,7 +257,8 @@ or one undo step, is not taken for it: OK is refused and Cancel leaves the selec
 is; an undo that brings the sheet back makes it the dialog's again. The collapse button is
 reachable from the keyboard and named for screen readers. Goal Seek, Solver
 (objective, variable cells, both sides of a new constraint and the Model Range of Load/Save) and
-Data Analysis (input, variable, X and Y, bin and output ranges) use reference boxes; the other
+Data Analysis (input, variable, X and Y, bin and output ranges) and Select Data Source (chart data
+range, Horizontal (Category) Axis Labels) use reference boxes; the other
 dialogs that take ranges (Forecast Sheet, Allow Edit Ranges, Define Name, Sparklines, Advanced
 Filter) still take typed references.
 
@@ -304,6 +305,7 @@ scrollbar bugs 2–4 · pixel/feel pass against observed Excel 7–12.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-23 | minor | G0565: Select Data Source: the chart data range and the Horizontal (Category) Axis Labels are reference boxes; a range selected on the grid fills the box (`Two!$A$1:$B$3` on another sheet), OK shows the chart's sheet again before applying, and is refused once that sheet is deleted (from storytold/gridcraft#3236) |
 | 2026-11-23 | minor | PivotTable Fields pane: fields drag between Filters, Columns, Rows and Values, reorder with an insertion line, drag out to remove and cancel with Esc; duplicate Values summaries keep their identity (from storytold/gridcraft#698 by derechopiano) |
 | 2026-11-23 | minor | Alt+Q and key tip Q open the command search box (Excel's Search) with an empty box; the typed q does not start a cell edit. `ui.search {query}` returns the box's matches without opening it |
 | 2026-11-23 | minor | Vertical (stacked) text (`textRotation` 255) draws on the grid as a column of upright characters at the wrapped-line pitch, centred under General alignment, placed by the vertical alignment (Bottom by default) and clipped to its cell, and prints the same way (it used to draw as horizontal text and print from the top). Format Cells > Alignment has a Vertical text checkbox, so opening the dialog and pressing OK keeps it (from storytold/gridcraft#1987) |
