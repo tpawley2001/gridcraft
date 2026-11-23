@@ -92,7 +92,8 @@ fn txlink_text(sp: &str) -> Option<String> {
     let rest = &sp[f..];
     let end = rest.find("</a:fld>")?;
     let t = rest[..end].find("<a:t>")? + "<a:t>".len();
-    Some(rest[t..end].to_string())
+    let t_end = t + rest[t..end].find("</a:t>")?;
+    Some(rest[t..t_end].to_string())
 }
 
 #[test]
