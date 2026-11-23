@@ -1019,14 +1019,48 @@ impl MergeSweep {
 
 /// [`auto_row_height`] with the sheet's merges taken from `sweep`.
 pub(crate) fn fit_row_height(wb: &mut Workbook, si: usize, row: u32, sweep: &mut MergeSweep) {
-    fit_row_height_with(wb, si, row, sweep, false);
+    fit_row(wb, si, row, sweep, false, true);
 }
 
 /// [`fit_row_height`] for a row of a workbook being opened: with `print_lines`, folded text counts
 /// the lines it prints to (`print::text::folded_line_count`, which matches Excel's own counts on
 /// open), falling back to the grid's estimate for rotated text. Interactive AutoFit keeps the
 /// estimate, since the grid draws with its own widths.
+///
+/// Rotated text grows the row only in interactive fits: an open keeps its earlier heights for
+/// rotated cells, since Excel's open-time fit of them is unmeasured.
 pub(crate) fn fit_row_height_with(wb: &mut Workbook, si: usize, row: u32, sweep: &mut MergeSweep, print_lines: bool) {
+    fit_row(wb, si, row, sweep, print_lines, false);
+}
+
+/// Rotation in degrees counterclockwise (-90..=90) of an OOXML `textRotation` (ECMA-376 Part 1,
+/// 18.8.1): 91..=180 are clockwise 1..=90; negative values are already clockwise. 255 (stacked
+/// text) is handled by the caller.
+fn rotation_degrees(r: i16) -> f32 {
+    match r {
+        91..=180 => -(f32::from(r) - 90.0),
+        _ => f32::from(r).clamp(-90.0, 90.0),
+    }
+}
+
+/// The height of a row line holding turned text: the text's one-line width projected on the
+/// vertical axis plus the line height. Stacked text (255) takes a line per character.
+fn rotated_text_height(text: &str, rotation: i16, wrap: bool, line: f32, size: f32, bold: bool) -> f32 {
+    let flat: String = text.chars().filter(|c| *c != '\n' && *c != '\r').collect();
+    if rotation == 255 {
+        return line * (flat.chars().count().max(1) as f32);
+    }
+    let a = rotation_degrees(rotation);
+    // Wrapped text turned a right angle wraps along the row's height: one line is enough.
+    if wrap && a.abs() == 90.0 {
+        return line;
+    }
+    let width = crate::cmd::format::approx_text_width(&flat, size, bold);
+    let rad = a.to_radians();
+    (width * rad.sin().abs() + line * rad.cos().abs() + 5.0).ceil()
+}
+
+fn fit_row(wb: &mut Workbook, si: usize, row: u32, sweep: &mut MergeSweep, print_lines: bool, rotated: bool) {
     // Out of budget: the row keeps the height it has.
     if sweep.left() == 0 {
         return;
@@ -1039,7 +1073,7 @@ pub(crate) fn fit_row_height_with(wb: &mut Workbook, si: usize, row: u32, sweep:
     // Fast path: rows of default-size, unwrapped content keep the default height.
     let plain = sh.cells.row(row, 0, gridcraft_core::MAX_COLS - 1).all(|(_, cell)| {
         let st = wb.styles.get(cell.style);
-        st.font.size <= gridcraft_model::DEFAULT_FONT_SIZE && !st.align.folds()
+        st.font.size <= gridcraft_model::DEFAULT_FONT_SIZE && !st.align.folds() && (!rotated || st.align.rotation == 0)
     });
     if plain {
         if sh.rows.get(&row).is_some_and(|i| i.size.is_some())
@@ -1090,6 +1124,13 @@ pub(crate) fn fit_row_height_with(wb: &mut Workbook, si: usize, row: u32, sweep:
         let line =
             font_px.unwrap_or_else(|| (size * 1.8).round().max(gridcraft_model::DEFAULT_ROW_HEIGHT * size / gridcraft_model::DEFAULT_FONT_SIZE));
         let mut lines = 1.0f32;
+        if rotated && st.align.rotation != 0 && (!cell.value.is_empty() || cell.formula.is_some()) {
+            let mut text = crate::display::cell_text(wb, sh, CellRef::new(row, c));
+            crate::display::truncate_displayed(&mut text);
+            let h = rotated_text_height(&text, st.align.rotation, st.align.wrap, line, size, st.font.bold);
+            need = need.max(h.min(546.0));
+            continue;
+        }
         if !cell.value.is_empty() || cell.formula.is_some() {
             // Only a cell whose text folds (wrapped, justified or distributed) is laid out over
             // several lines: each explicit line break starts one, and each line folds at the

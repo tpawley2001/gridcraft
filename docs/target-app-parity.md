@@ -165,7 +165,7 @@ edge cases are left out, along with everything excluded from the mainstream numb
 | Typing data, simple formulas, AutoSum (SUM, AVERAGE, arithmetic) | 20 | 88 | Solid |
 | Basic formatting: fonts, bold, fills, borders, currency/percent/date formats | 15 | 85 | |
 | Copy, paste, fill handle, undo/redo | 15 | 78 | No open bugs listed |
-| Rows and columns: insert, delete, widths, AutoFit | 10 | 82 | AutoFit fixed (#42, #88); rows auto-fit oversized fonts on open and row formatting (#833) |
+| Rows and columns: insert, delete, widths, AutoFit | 10 | 82 | AutoFit fixed (#42, #88); rows auto-fit oversized fonts on open and row formatting (#833); row AutoFit and Orientation grow a row for rotated text (#3492) |
 | Sort and filter | 10 | 82 | |
 | Save, Save As, reopen XLSX | 10 | 85 | |
 | A basic chart | 8 | 55 | Created easily; moved and resized from eight handles (#190) |
@@ -350,6 +350,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 | 2026-11-23 | minor | Copy and Cut put the whole selection on the system clipboard however many cells it has (it was cut to 2,000 rows x 1,000 columns past 2,000,000 cells, without a message); only a text over 256 MiB is refused with a message (from storytold/gridcraft#3159 by gofercraft; no score change) |
 | 2026-11-22 | minor | AutoFilter value lists match cells case-insensitively for accented and other non-ASCII text ("árbol" ticked keeps "ÁRBOL"; accents still matter), and the dropdown ticks both, agreeing with the custom `=` filter, as Excel (from storytold/gridcraft#3341 by AnhNgoo; no score change) |
 | 2026-11-22 | minor | G0510: conditional formatting: a colour-scale or data-bar stop of kind number, percent or percentile whose value is a formula keeps its kind through open and save (2006 and x14 `cfvo`) instead of becoming a formula stop, and draws as that kind; a Percentile stop's formula counts only as a single cell reference, as Excel does (from storytold/gridcraft#1885) (no score change) |
+| 2026-11-23 | minor | Row AutoFit (and Home > Orientation, in the same undo step) makes a row tall enough for rotated or stacked text instead of clipping it, as Excel; rows with a set height and open-time row heights are unchanged (from storytold/gridcraft#3492 by Aaryan17290; no score change) |
 | 2026-11-22 | minor | G0505: sort: `textAsNumbers` (data.sort for all keys or per key, and the A-to-Z / Z-to-A commands) orders numeric-looking text by its value among the numbers, like the Sort Warning option; cells keep their text and custom-list keys still match text (no score change) |
 | 2026-11-22 | minor | Remove Duplicates and Sort: a legacy (Ctrl+Shift+Enter) array in one row of the range moves with its row and stays an array; one that spans rows or reaches past the range is refused with "You can't change part of an array.", as Excel (from storytold/gridcraft#1953 by Harrison-Booth; no score change) |
 | 2026-11-22 | minor | G0502: data validation: a list rule sourced from a formula (`=INDIRECT(B1)`, `=OFFSET($K$1,0,0,3,1)`, `=$L$1#`) lists and accepts the formula's values instead of its text; only a quoted source is a literal list. Clearing the top-left cell of a multi-area rule splits it into one rule per area so relative sources keep their cells (port of upstream #2844; no score change) |
