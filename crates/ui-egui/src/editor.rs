@@ -170,12 +170,13 @@ impl EditState {
         self.sync_caret = true;
     }
 
-    /// Whether the text is a formula (never in Python mode: there it is code).
+    /// Whether the text is a formula (never in Python mode: there it is code). A lone `+` or `-`
+    /// counts, as in Excel, so a click or an arrow next inserts a reference; `-5` does not.
     pub fn is_formula(&self) -> bool {
         !self.python
             && (self.text.starts_with('=')
-                || (self.text.starts_with('+') && self.text.len() > 1)
-                || (self.text.starts_with('-') && self.text.len() > 1 && !self.text[1..].starts_with(|c: char| c.is_ascii_digit())))
+                || self.text.starts_with('+')
+                || self.text.strip_prefix('-').is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit())))
     }
 
     fn byte_caret(&self) -> usize {

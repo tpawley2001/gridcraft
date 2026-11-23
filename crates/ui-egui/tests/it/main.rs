@@ -107,6 +107,7 @@ mod pivot_field_dragging;
 mod pivot_pane;
 mod pivot_show_details;
 mod pivot_show_details_menu;
+mod plus_starts_pointing;
 mod popup_dismissal;
 mod print_show_margins;
 mod protect_password;
