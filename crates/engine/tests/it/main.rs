@@ -76,6 +76,7 @@ mod number_text_sigma_excel;
 mod ods_matrix_formulas;
 mod offset_overflow;
 mod outline_apply_styles;
+mod outline_noop_undo;
 mod pctrank_timevalue;
 mod percent_entry;
 mod pivot_generate_getpivotdata;
