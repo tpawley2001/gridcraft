@@ -340,6 +340,21 @@ pub enum BorderStyle {
 }
 
 impl BorderStyle {
+    /// SpreadsheetML names (ECMA-376 Part 1 §18.18.3): `none` and Excel's 13 line styles.
+    /// STUB (P06-174): fill in the real table.
+    pub const NAMES: [(BorderStyle, &'static str); 14] = [(BorderStyle::None, "none"); 14];
+
+    /// The SpreadsheetML name. STUB (P06-174).
+    pub fn name(self) -> &'static str {
+        todo!("P06-174")
+    }
+
+    /// The style a SpreadsheetML name stands for (case-sensitive). STUB (P06-174).
+    pub fn from_name(name: &str) -> Option<BorderStyle> {
+        let _ = name;
+        todo!("P06-174")
+    }
+
     pub fn width(&self) -> f32 {
         match self {
             BorderStyle::None => 0.0,
