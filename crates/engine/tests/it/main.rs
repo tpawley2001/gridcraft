@@ -155,6 +155,7 @@ mod metafile_clip_path;
 mod metafile_raster;
 mod metafile_raster_clip;
 mod object_placement;
+mod paste_special_operations_join;
 mod print_dialog_sheets;
 mod print_empty_workbook_area;
 mod print_inherited_row_fill;
