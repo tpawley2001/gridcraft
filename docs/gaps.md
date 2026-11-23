@@ -82,8 +82,8 @@ No alpha blockers: every core workflow passes the [alpha gate](roadmap.md#alpha-
   written, drawn) landed.
 - **Plunder Ledger fork (2026-10-31):** value-axis scaling (Format Axis bounds, major/minor
   units, log base, reverse order) is now modelled (`Chart::scale`), read, written back in schema
-  order, and bounds + major unit are drawn (bars clip at the bounds). Reverse order and log scale
-  are kept but not yet drawn.
+  order, and bounds + major unit are drawn (bars clip at the bounds). Reverse order (value and
+  category axes) is drawn mirrored on 2-D charts; log scale is kept but not yet drawn.
 - **Impact:** charts are in most business workbooks.
 - **Estimate:** 25–35 h for beta (40–60 h full). [chart-parity.md](chart-parity.md)
 
@@ -310,6 +310,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | G0532: §4: reversed category and value axes are kept on save and drawn mirrored (from storytold/gridcraft#1895). |
 | 2026-11-22 | minor | G0507: §4: chart error bars (`c:errBars`) are read, written and drawn (from storytold/gridcraft#2623). |
 | 2026-11-21 | minor | G0485: the `.xlsx` open re-fit of an automatic row also counts wrapped text in a hidden column, laid out at the column's stored width as Excel does (hidden G, width 19, 92 characters: 5 lines, 75 pt); interactive AutoFit and `.xls` still skip hidden columns. |
 | 2026-11-21 | minor | G0484: opening an `.xlsx` file re-fits an automatic row (stored `ht`, no `customHeight`) that holds wrapped (justified, distributed) text with a value to the lines the text prints to, at the font's default row each (Calibri 11 at width 7, stored 300 pt: 9 lines, 135 pt), as Excel does on open; `customHeight` rows and `.xls` sheets keep their heights. |

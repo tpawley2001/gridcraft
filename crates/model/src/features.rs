@@ -1419,6 +1419,9 @@ pub struct ChartScale {
     /// Category axis "Interval between marks" (`c:tickMarkSkip`); `None` = automatic.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tick_mark_skip: Option<u32>,
+    /// Category axis "Categories in reverse order" (`c:catAx`/`c:dateAx` `c:orientation val="maxMin"`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cat_reverse: bool,
 }
 
 impl ChartScale {
@@ -1429,6 +1432,7 @@ impl ChartScale {
             && self.date_axis.is_none()
             && self.tick_label_skip.is_none()
             && self.tick_mark_skip.is_none()
+            && !self.cat_reverse
     }
 }
 

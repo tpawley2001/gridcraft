@@ -50,12 +50,14 @@ pub(super) fn draw(ctx: &mut Ctx, chart: &Chart, data: &ChartData, plot: Bx, lay
     let rows = layout.headers + data.series.len();
     let bottom = top + layout.row_height * rows as f32;
     let cw = plot.w / layout.columns as f32;
+    // Columns line up under their categories, right to left when the categories are reversed.
+    let at = |d: f32| if chart.scale.cat_reverse { plot.right() - d } else { plot.x + d };
     // Outermost category level first, then the individual categories.
     for (i, level) in data.category_levels.iter().rev().enumerate() {
         for (first, end) in level_groups(level, layout.columns) {
             let text = level.get(first).map(String::as_str).unwrap_or("");
             let text = ctx.fit(text, LABEL_SIZE, (end - first) as f32 * cw - 4.0);
-            let x = plot.x + (first + end) as f32 * cw / 2.0;
+            let x = at((first + end) as f32 * cw / 2.0);
             ctx.text(x, top + (i as f32 + 0.5) * layout.row_height, &text, LABEL_SIZE, TEXT, (HAlign::Center, VAlign::Middle));
         }
     }
@@ -64,7 +66,7 @@ pub(super) fn draw(ctx: &mut Ctx, chart: &Chart, data: &ChartData, plot: Bx, lay
     for j in 0..layout.columns {
         let text = if j < n { cat_label(data, j) } else { String::new() };
         let text = ctx.fit(&text, LABEL_SIZE, cw - 4.0);
-        ctx.text(plot.x + (j as f32 + 0.5) * cw, header_y, &text, LABEL_SIZE, TEXT, (HAlign::Center, VAlign::Middle));
+        ctx.text(at((j as f32 + 0.5) * cw), header_y, &text, LABEL_SIZE, TEXT, (HAlign::Center, VAlign::Middle));
     }
     for (i, series) in data.series.iter().enumerate() {
         let y = top + (layout.headers as f32 + i as f32 + 0.5) * layout.row_height;
@@ -83,7 +85,7 @@ pub(super) fn draw(ctx: &mut Ctx, chart: &Chart, data: &ChartData, plot: Bx, lay
         for j in 0..layout.columns {
             let value = series.values.get(j).copied().flatten().map(|v| fmt.format(v, None)).unwrap_or_default();
             let text = ctx.fit(&value, LABEL_SIZE, cw - 4.0);
-            ctx.text(plot.x + (j as f32 + 0.5) * cw, y, &text, LABEL_SIZE, TEXT, (HAlign::Center, VAlign::Middle));
+            ctx.text(at((j as f32 + 0.5) * cw), y, &text, LABEL_SIZE, TEXT, (HAlign::Center, VAlign::Middle));
         }
     }
     if settings.horizontal_border {

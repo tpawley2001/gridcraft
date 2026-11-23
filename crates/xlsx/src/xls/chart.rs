@@ -72,6 +72,7 @@ const AREA: u16 = 0x101A;
 const SCATTER: u16 = 0x101B;
 const AXIS: u16 = 0x101D;
 const VALUE_RANGE: u16 = 0x101F;
+const CAT_SER_RANGE: u16 = 0x1020;
 const AXIS_LINE: u16 = 0x1021;
 const TEXT: u16 = 0x1025;
 const OBJECT_LINK: u16 = 0x1027;
@@ -1771,6 +1772,15 @@ impl Parser {
                 self.value_range(&mut c)?;
                 None
             }
+            // CatSerRange of the primary category axis: crossPoint, catLabel, catMark, then flags
+            // with fReversed at bit 2 ([MS-XLS] 2.4.39).
+            CAT_SER_RANGE => {
+                if self.top() == Some(Block::Axis(0)) && self.axis_parent() == 0 {
+                    c.skip(6)?;
+                    self.scale.cat_reverse = c.u16()? & 0b100 != 0;
+                }
+                None
+            }
             CHART_FORMAT => {
                 c.skip(18)?;
                 let icrt = c.u16()?;
@@ -2047,6 +2057,8 @@ impl Parser {
         let (width, height) = self.frame.filter(|(w, h)| *w > 0.0 && *h > 0.0).unwrap_or((480.0, 288.0));
         if !matches!(kind, ChartKind::Scatter | ChartKind::ScatterLines | ChartKind::Bubble) {
             self.scale.x = AxisScale::default();
+        } else {
+            self.scale.cat_reverse = false;
         }
         Ok(Chart {
             rounded_corners: false,

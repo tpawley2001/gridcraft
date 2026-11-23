@@ -100,11 +100,30 @@ pub(super) struct ValAxis<'a> {
     pub(super) cross: AxisCrosses,
     /// Where this axis crosses the category axis (a category number) or the X axis (an X value).
     pub(super) at: AxisCrosses,
+    /// Values in reverse order: the maximum at the start of the axis (`orientation maxMin`).
+    pub(super) reverse: bool,
+    /// The perpendicular category (or X) axis runs in reverse order.
+    pub(super) cat_reverse: bool,
 }
 
 impl<'a> ValAxis<'a> {
     pub(super) fn new(scale: Scale, fmt: &'a Fmt) -> Self {
-        ValAxis { scale, fmt, units: None, cross: AxisCrosses::AutoZero, at: AxisCrosses::AutoZero }
+        ValAxis { scale, fmt, units: None, cross: AxisCrosses::AutoZero, at: AxisCrosses::AutoZero, reverse: false, cat_reverse: false }
+    }
+    /// Position of `v` from the start of the axis (0) to its end (1): [`Scale::frac`], mirrored
+    /// when the values run in reverse order.
+    pub(super) fn frac(&self, v: f64) -> f32 {
+        mirror(self.scale.frac(v), self.reverse)
+    }
+    /// The category axis crosses this one at its far end: at the maximum, or at the minimum
+    /// (or zero) of reversed values, so its labels go on the far side of the plot.
+    fn cat_far(&self) -> bool {
+        (self.cross == AxisCrosses::Max) != self.reverse
+    }
+    /// This axis sits at the far end of the category (or X) axis: crossing at the last category
+    /// (maximum), or at the first one (minimum) of a reversed category axis.
+    fn val_far(&self) -> bool {
+        (self.at == AxisCrosses::Max) != self.cat_reverse
     }
     fn factor(&self) -> f64 {
         self.units.map_or(1.0, |u| u.unit.factor())
@@ -117,6 +136,11 @@ impl<'a> ValAxis<'a> {
     fn unit_label(&self) -> Option<String> {
         self.units.filter(|u| u.show_label).map(|u| display_unit_label(u.unit))
     }
+}
+
+/// A fraction along an axis, from the other end when `reverse` is set.
+pub(super) fn mirror(f: f32, reverse: bool) -> f32 {
+    if reverse { 1.0 - f } else { f }
 }
 
 /// The value at which the perpendicular axis crosses an axis with scale `s`; `None` is automatic
@@ -203,9 +227,9 @@ fn frame_vertical(ctx: &mut Ctx, area: Bx, cat: CatAxis, y: &ValAxis, y2: Option
     let ylabels = y.labels();
     let unit_w = if y.unit_label().is_some() { lh } else { 0.0 };
     // An axis crossing its perpendicular one at the far end has its labels on the far side.
-    let cat_far = y.cross == AxisCrosses::Max;
-    let val_far = y.at == AxisCrosses::Max;
-    let mut left = (max_label_w(ctx, &ylabels) + 6.0 + unit_w).min(area.w * 0.4).max(stub_w(&cat));
+    let cat_far = y.cat_far();
+    let val_far = y.val_far();
+    let mut left = (max_label_w(ctx, &ylabels) + 6.0 + unit_w).min(area.w * 0.4);
     let y2labels = y2.map(ValAxis::labels);
     let mut right = match (&y2labels, &cat) {
         (Some(l), _) => (max_label_w(ctx, l) + 6.0).min(area.w * 0.3),
@@ -215,6 +239,8 @@ fn frame_vertical(ctx: &mut Ctx, area: Bx, cat: CatAxis, y: &ValAxis, y2: Option
     if val_far && y2.is_none() {
         std::mem::swap(&mut left, &mut right);
     }
+    // A data table's stub stands left of the plot.
+    left = left.max(stub_w(&cat));
     let levels = match &cat {
         CatAxis::Labels(_, o, _) => o.len() as f32,
         CatAxis::Numeric(..) | CatAxis::Table(..) => 0.0,
@@ -225,35 +251,36 @@ fn frame_vertical(ctx: &mut Ctx, area: Bx, cat: CatAxis, y: &ValAxis, y2: Option
     if !plot.ok() {
         return plot;
     }
-    let vx = at_frac(&cat, y.at).map(|f| plot.x + f * plot.w);
-    vertical_value_labels(ctx, plot, y, &ylabels, vx, grid);
+    let vx = at_frac(&cat, y.at).map(|f| plot.x + mirror(f, y.cat_reverse) * plot.w);
+    vertical_value_labels(ctx, plot, y, &ylabels, vx, grid, val_far);
     if let (Some(a), Some(l)) = (y2, &y2labels) {
         for (v, t) in l {
-            let yy = plot.bottom() - a.scale.frac(*v) * plot.h;
+            let yy = plot.bottom() - a.frac(*v) * plot.h;
             ctx.text(plot.right() + 4.0, yy, t, ls, TEXT, (HAlign::Left, VAlign::Middle));
         }
     }
     let (cv, moved) = cat_axis_value(y);
-    let y0 = plot.bottom() - y.scale.frac(cv) * plot.h;
+    let y0 = plot.bottom() - y.frac(cv) * plot.h;
     ctx.hline(plot.x, plot.right(), y0, AXIS, 0.75);
     // Category labels stay beside the category axis line when it is moved (below it, above it
-    // at the far end); an automatic axis keeps them under the plot.
-    let base = if moved { y0 } else { plot.bottom() };
-    vertical_cat_labels(ctx, cat, plot, base, cat_far, vx);
+    // at the far end); an automatic axis keeps them under the plot (over it at the far end).
+    let base = match (moved, cat_far) {
+        (true, _) => y0,
+        (false, true) => plot.y,
+        (false, false) => plot.bottom(),
+    };
+    vertical_cat_labels(ctx, cat, plot, (base, cat_far), vx, y.cat_reverse);
     plot
 }
 
 /// Gridlines and value labels beside the value axis line `vx` (left of it, right when it is at the
-/// far end; the plot's left edge when automatic), and the display units label beyond them.
-fn vertical_value_labels(ctx: &mut Ctx, plot: Bx, y: &ValAxis, ylabels: &[(f64, String)], vx: Option<f32>, grid: bool) {
+/// far end; the plot's left or right edge when automatic), and the display units label beyond them.
+fn vertical_value_labels(ctx: &mut Ctx, plot: Bx, y: &ValAxis, ylabels: &[(f64, String)], vx: Option<f32>, grid: bool, far: bool) {
     let ls = LABEL_SIZE;
-    let (lx, lalign) = match vx {
-        Some(x) if y.at == AxisCrosses::Max => (x + 4.0, HAlign::Left),
-        Some(x) => (x - 4.0, HAlign::Right),
-        None => (plot.x - 4.0, HAlign::Right),
-    };
+    let x = vx.unwrap_or(if far { plot.right() } else { plot.x });
+    let (lx, lalign) = if far { (x + 4.0, HAlign::Left) } else { (x - 4.0, HAlign::Right) };
     for (v, t) in ylabels {
-        let yy = plot.bottom() - y.scale.frac(*v) * plot.h;
+        let yy = plot.bottom() - y.frac(*v) * plot.h;
         if grid {
             ctx.hline(plot.x, plot.right(), yy, GRID, 0.75);
         }
@@ -279,11 +306,14 @@ fn vertical_value_labels(ctx: &mut Ctx, plot: Bx, y: &ValAxis, ylabels: &[(f64, 
 }
 
 /// Category labels (and outer levels) beside the category axis line at `base`: below it, above it
-/// when the axis is at the far end. A numeric (scatter) X axis also draws the Y axis line.
-fn vertical_cat_labels(ctx: &mut Ctx, cat: CatAxis, plot: Bx, base: f32, far: bool, vx: Option<f32>) {
+/// when the axis is at the far end; right to left when `reverse`. A numeric (scatter) X axis also
+/// draws the Y axis line.
+fn vertical_cat_labels(ctx: &mut Ctx, cat: CatAxis, plot: Bx, (base, far): (f32, bool), vx: Option<f32>, reverse: bool) {
     let ls = LABEL_SIZE;
     let lh = ls * 1.4;
     let (dir, cvalign) = if far { (-1.0, VAlign::Bottom) } else { (1.0, VAlign::Top) };
+    // `d` pixels from the start of the category axis.
+    let at = |d: f32| if reverse { plot.right() - d } else { plot.x + d };
     match cat {
         CatAxis::Table(..) => {}
         CatAxis::Labels(l, outer, skip) => {
@@ -298,7 +328,7 @@ fn vertical_cat_labels(ctx: &mut Ctx, cat: CatAxis, plot: Bx, base: f32, far: bo
             };
             for (j, t) in l.iter().enumerate().step_by(k) {
                 let t = ctx.fit(t, ls, cw * k as f32 - 2.0);
-                ctx.text(plot.x + (j as f32 + 0.5) * cw, base + dir * 3.0, &t, ls, TEXT, (HAlign::Center, cvalign));
+                ctx.text(at((j as f32 + 0.5) * cw), base + dir * 3.0, &t, ls, TEXT, (HAlign::Center, cvalign));
             }
             // Outer levels, one row each beyond the labels: a group's name centred under its
             // categories, and a separator at each group boundary down through the rows.
@@ -306,16 +336,16 @@ fn vertical_cat_labels(ctx: &mut Ctx, cat: CatAxis, plot: Bx, base: f32, far: bo
                 let row = base + dir * (3.0 + lh * (i as f32 + 1.0));
                 let end = row + dir * (lh - 2.0);
                 for (first, last) in level_groups(level, n) {
-                    let (x0, x1) = (plot.x + first as f32 * cw, plot.x + last as f32 * cw);
+                    let (x0, x1) = (at(first as f32 * cw), at(last as f32 * cw));
                     if let Some(t) = level.get(first).filter(|t| !t.is_empty()) {
-                        let t = ctx.fit(t, ls, x1 - x0 - 2.0);
+                        let t = ctx.fit(t, ls, (x1 - x0).abs() - 2.0);
                         ctx.text((x0 + x1) / 2.0, row, &t, ls, TEXT, (HAlign::Center, cvalign));
                     }
                     if first > 0 {
                         ctx.vline(x0, base, end, AXIS, 0.75);
                     }
                 }
-                ctx.vline(plot.right(), base, end, AXIS, 0.75);
+                ctx.vline(at(plot.w), base, end, AXIS, 0.75);
             }
         }
         CatAxis::Numeric(s, f) => {
@@ -325,13 +355,13 @@ fn vertical_cat_labels(ctx: &mut Ctx, cat: CatAxis, plot: Bx, base: f32, far: bo
             let slot = plot.w / ticks.len().max(1) as f32;
             let k = (((lw + 6.0) / slot.max(1e-3)).ceil() as usize).max(1);
             for (v, t) in ticks.iter().zip(&labels).step_by(k) {
-                let xx = plot.x + s.frac(*v) * plot.w;
+                let xx = plot.x + mirror(s.frac(*v), reverse) * plot.w;
                 ctx.text(xx, base + dir * 3.0, t, ls, TEXT, (HAlign::Center, cvalign));
             }
             if let Some(x) = vx {
                 ctx.vline(x, plot.y, plot.bottom(), AXIS, 0.75);
             } else if s.min <= 0.0 && s.max >= 0.0 {
-                let xx = plot.x + s.frac(0.0) * plot.w;
+                let xx = plot.x + mirror(s.frac(0.0), reverse) * plot.w;
                 ctx.vline(xx, plot.y, plot.bottom(), AXIS, 0.75);
             }
         }
@@ -344,8 +374,8 @@ fn frame_horizontal(ctx: &mut Ctx, area: Bx, cat: CatAxis, y: &ValAxis, grid: bo
     let lh = ls * 1.4;
     let ylabels = y.labels();
     let unit_w = if y.unit_label().is_some() { lh } else { 0.0 };
-    let cat_far = y.cross == AxisCrosses::Max;
-    let val_far = y.at == AxisCrosses::Max;
+    let cat_far = y.cat_far();
+    let val_far = y.val_far();
     let stub = stub_w(&cat);
     let (labels, outer, skip): (Vec<String>, &[Vec<String>], Option<u32>) = match cat {
         CatAxis::Labels(l, o, s) => (l.to_vec(), o, s),
@@ -370,12 +400,18 @@ fn frame_horizontal(ctx: &mut Ctx, area: Bx, cat: CatAxis, y: &ValAxis, grid: bo
     }
     let n = labels.len().max(1);
     let ch = plot.h / n as f32;
-    horizontal_value_labels(ctx, plot, y, &ylabels, cross_slot(y.at, n).map(|k| plot.bottom() - k * ch), grid);
+    // `k` category slots from the start of the axis: up from the bottom, down from the top when reversed.
+    let at = |k: f32| if y.cat_reverse { plot.y + k * ch } else { plot.bottom() - k * ch };
+    horizontal_value_labels(ctx, plot, y, &ylabels, cross_slot(y.at, n).map(at), grid, val_far);
     let (cv, moved) = cat_axis_value(y);
-    let x0 = plot.x + y.scale.frac(cv) * plot.w;
+    let x0 = plot.x + y.frac(cv) * plot.w;
     ctx.vline(x0, plot.y, plot.bottom(), AXIS, 0.75);
     // Category labels beside the moved category axis (left of it, right at the far end).
-    let base = if moved { x0 } else { plot.x };
+    let base = match (moved, cat_far) {
+        (true, _) => x0,
+        (false, true) => plot.right(),
+        (false, false) => plot.x,
+    };
     let (dir, calign) = if cat_far { (1.0, HAlign::Left) } else { (-1.0, HAlign::Right) };
     let k = match skip {
         Some(s) => label_step(s, n),
@@ -383,7 +419,7 @@ fn frame_horizontal(ctx: &mut Ctx, area: Bx, cat: CatAxis, y: &ValAxis, grid: bo
     };
     for (j, t) in labels.iter().enumerate().step_by(k) {
         let t = ctx.fit(t, ls, lw - 6.0);
-        ctx.text(base + dir * 4.0, plot.bottom() - (j as f32 + 0.5) * ch, &t, ls, TEXT, (calign, VAlign::Middle));
+        ctx.text(base + dir * 4.0, at(j as f32 + 0.5), &t, ls, TEXT, (calign, VAlign::Middle));
     }
     // Outer levels: a group's name centred beside its categories, separators at the
     // boundaries running to the axis.
@@ -391,7 +427,7 @@ fn frame_horizontal(ctx: &mut Ctx, area: Bx, cat: CatAxis, y: &ValAxis, grid: bo
     for (level, w) in outer.iter().zip(&level_w) {
         let x0 = x1 + dir * w;
         for (first, last) in level_groups(level, n) {
-            let (y0, y1) = (plot.bottom() - last as f32 * ch, plot.bottom() - first as f32 * ch);
+            let (y0, y1) = (at(last as f32), at(first as f32));
             if let Some(t) = level.get(first).filter(|t| !t.is_empty()) {
                 let t = ctx.fit(t, ls, w - 4.0);
                 ctx.text((x0 + x1) / 2.0, (y0 + y1) / 2.0, &t, ls, TEXT, (HAlign::Center, VAlign::Middle));
@@ -400,7 +436,7 @@ fn frame_horizontal(ctx: &mut Ctx, area: Bx, cat: CatAxis, y: &ValAxis, grid: bo
                 ctx.hline(x0.min(base), x0.max(base), y1, AXIS, 0.75);
             }
         }
-        ctx.hline(x0.min(base), x0.max(base), plot.y, AXIS, 0.75);
+        ctx.hline(x0.min(base), x0.max(base), at(n as f32), AXIS, 0.75);
         x1 = x0;
     }
     plot
@@ -408,17 +444,14 @@ fn frame_horizontal(ctx: &mut Ctx, area: Bx, cat: CatAxis, y: &ValAxis, grid: bo
 
 /// Gridlines and value labels of a bar chart: under the plot, or beside the value axis line `vy`
 /// (below it, above it at the far end), with the display units label beyond them on the right.
-fn horizontal_value_labels(ctx: &mut Ctx, plot: Bx, y: &ValAxis, ylabels: &[(f64, String)], vy: Option<f32>, grid: bool) {
+fn horizontal_value_labels(ctx: &mut Ctx, plot: Bx, y: &ValAxis, ylabels: &[(f64, String)], vy: Option<f32>, grid: bool, far: bool) {
     let ls = LABEL_SIZE;
-    let (ly, lvalign) = match vy {
-        Some(yy) if y.at == AxisCrosses::Max => (yy - 3.0, VAlign::Bottom),
-        Some(yy) => (yy + 3.0, VAlign::Top),
-        None => (plot.bottom() + 3.0, VAlign::Top),
-    };
+    let yy = vy.unwrap_or(if far { plot.y } else { plot.bottom() });
+    let (ly, lvalign) = if far { (yy - 3.0, VAlign::Bottom) } else { (yy + 3.0, VAlign::Top) };
     let slot = plot.w / ylabels.len().max(1) as f32;
     let k = (((max_label_w(ctx, ylabels) + 6.0) / slot.max(1e-3)).ceil() as usize).max(1);
     for (i, (v, t)) in ylabels.iter().enumerate() {
-        let xx = plot.x + y.scale.frac(*v) * plot.w;
+        let xx = plot.x + y.frac(*v) * plot.w;
         if grid {
             ctx.vline(xx, plot.y, plot.bottom(), GRID, 0.75);
         }
