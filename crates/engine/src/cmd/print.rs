@@ -797,6 +797,8 @@ mod small_spill_band_tests;
 #[cfg(test)]
 mod smartart_extent_tests;
 #[cfg(test)]
+mod stacked_text_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod thick_flag_fit_tests;

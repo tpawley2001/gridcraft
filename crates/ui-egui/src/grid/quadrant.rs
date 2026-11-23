@@ -308,7 +308,7 @@ fn paint_checkbox(p: &egui::Painter, rect: Rect, z: f32, on: bool) {
 }
 
 fn text_overflows_cell(numeric: bool, value: &Value, rotation: i16, width: f32, rect_width: f32, pad: f32) -> bool {
-    !numeric && !matches!(value, Value::Number(_)) && rotation.abs() != 90 && width > rect_width - 2.0 * pad
+    !numeric && !matches!(value, Value::Number(_)) && rotation.abs() != 90 && rotation != 255 && width > rect_width - 2.0 * pad
 }
 
 fn should_expand_text(filter_space: f32, overflows: bool, across_end: u32, col: u32, in_merge: bool) -> bool {
@@ -368,6 +368,10 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         return;
     }
     let color = ncolor.unwrap_or(lk.text_color);
+    if st.align.rotation == 255 {
+        super::stacked_text::paint_stacked_text(p, *rect, &text, (&font, color), &st.align, z, geo.rtl);
+        return;
+    }
     let direction = crate::text_direction::cell_direction(st.align.reading_order, &text);
     let halign = match st.align.h {
         HAlign::General => general_halign(&v, numeric, direction == egui::epaint::text::TextDirection::RightToLeft && !sh.right_to_left),

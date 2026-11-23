@@ -111,9 +111,12 @@ pub(super) fn format_cells(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog
             let mut indent = st.align.indent as f32;
             ui.add(egui::Slider::new(&mut indent, 0.0..=15.0).text(lang.tr("Indent")));
             st.align.indent = indent as u8;
-            let mut rot = if st.align.rotation == 255 { 0.0 } else { st.align.rotation as f32 };
-            ui.add(egui::Slider::new(&mut rot, -90.0..=90.0).text(lang.tr("Orientation (degrees)")));
-            st.align.rotation = rot as i16;
+            let (mut vertical, mut rot) = orientation_parts(st.align.rotation);
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut vertical, lang.tr("Vertical text"));
+                ui.add_enabled(!vertical, egui::Slider::new(&mut rot, -90.0..=90.0).text(lang.tr("Orientation (degrees)")));
+            });
+            st.align.rotation = rotation_from(vertical, rot, st.align.rotation);
             ui.checkbox(&mut st.align.wrap, lang.tr("Wrap text"));
             ui.checkbox(&mut st.align.shrink, lang.tr("Shrink to fit"));
         }
@@ -234,5 +237,42 @@ pub(super) fn format_cells(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog
     if !open {
         app.dialog = None;
         *confirm = true; // closes
+    }
+}
+
+/// The Orientation controls for a stored `textRotation`: (vertical text, slider degrees).
+/// 255 is vertical (stacked) text; the slider then shows 0°.
+fn orientation_parts(rotation: i16) -> (bool, f32) {
+    if rotation == 255 { (true, 0.0) } else { (false, f32::from(rotation)) }
+}
+
+/// The `textRotation` the Orientation controls write back. An untouched slider keeps the
+/// stored value.
+fn rotation_from(vertical: bool, degrees: f32, stored: i16) -> i16 {
+    if vertical {
+        255
+    } else if stored != 255 && f32::from(stored) == degrees {
+        stored
+    } else {
+        degrees.round().clamp(-90.0, 90.0) as i16
+    }
+}
+
+#[cfg(test)]
+mod orientation_tests {
+    use super::{orientation_parts, rotation_from};
+
+    #[test]
+    fn vertical_text_survives_the_dialog_round_trip() {
+        let (vertical, deg) = orientation_parts(255);
+        assert!(vertical);
+        assert_eq!(rotation_from(vertical, deg, 255), 255);
+        // Unchecking turns it into ordinary text at the slider's angle.
+        assert_eq!(rotation_from(false, deg, 255), 0);
+        // Angled text keeps its angle; checking the box makes it vertical.
+        let (vertical, deg) = orientation_parts(45);
+        assert!(!vertical);
+        assert_eq!(rotation_from(vertical, deg, 45), 45);
+        assert_eq!(rotation_from(true, deg, 45), 255);
     }
 }
