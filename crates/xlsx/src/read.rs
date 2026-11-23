@@ -42,6 +42,10 @@ pub struct Ctx<'a> {
     pub mdx: crate::mdx_metadata::MdxIn,
     /// x14 conditional-format ids of the current sheet's data bars, with the index of the rule in `cond_formats`.
     pub cf_ext_ids: Vec<(String, usize)>,
+    /// Kept extensions of the current sheet's `<extLst>` (URI, rebuilt XML), until attached.
+    pub sheet_exts: Vec<(String, String)>,
+    /// URIs of the current sheet's extensions that were dropped.
+    pub sheet_exts_dropped: Vec<String>,
     /// Cells of the worksheet being read whose formulas lack dynamic-array metadata (legacy
     /// formulas, evaluated with implicit intersection), collected per sheet.
     pub legacy_formulas: Vec<gridcraft_core::CellRef>,
@@ -86,6 +90,8 @@ impl<'a> Ctx<'a> {
             cell_pictures: vec![],
             mdx: Default::default(),
             cf_ext_ids: vec![],
+            sheet_exts: vec![],
+            sheet_exts_dropped: vec![],
             legacy_formulas: vec![],
             shared_formula_bytes: 0,
             known_function: None,
@@ -563,6 +569,7 @@ pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(W
             Err(e) => cx.warn(format!("PivotTables on sheet \"{name}\" could not be read: {e}")),
         }
         sheet.preserved = kept.sheet(&mut cx, &rel.target, &name, &external_pivots, &read_controls);
+        sheet.preserved = crate::extlist::keep_sheet(&mut cx, &name, sheet.preserved.take(), kept.keeps());
         if !kept_pivots.is_empty() {
             let pivots = gridcraft_model::Preserved { pivots: kept_pivots, ..Default::default() };
             crate::passthrough::merge_preserved(&mut sheet.preserved, Some(std::sync::Arc::new(pivots)));

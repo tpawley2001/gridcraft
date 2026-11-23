@@ -240,6 +240,8 @@ pub fn read_sheet(cx: &mut Ctx<'_>, part: &str, name: &str) -> Result<(Sheet, cr
     let mut cf_kept_cells = 0u64;
     let mut column_assignments_left = MAX_COLUMN_ASSIGNMENTS;
     cx.cf_ext_ids.clear();
+    cx.sheet_exts.clear();
+    cx.sheet_exts_dropped.clear();
     for e in &root.children {
         match e.name.as_str() {
             "sheetPr" => {
@@ -1059,6 +1061,7 @@ fn read_ext(cx: &mut Ctx<'_>, e: &El, sheet: &mut Sheet, cf_kept_cells: &mut u64
     // Sparkline groups of several sparklines are numbered from 1 per sheet; 0 is a group of one.
     let mut group_id = sheet.sparklines.iter().map(|sp| sp.group.id).max().unwrap_or(0);
     for ext in e.kids("ext") {
+        crate::extlist::read_sheet_ext(cx, ext);
         for c in &ext.children {
             match c.name.as_str() {
                 "dataValidations" => {
