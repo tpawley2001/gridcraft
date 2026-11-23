@@ -494,10 +494,22 @@ pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: 
         return python_editor(app, ui, id, width, max_height);
     }
     let Some(mut ed) = app.editor.take() else { return EditorInfo::default() };
-    let mine = ed.from_formula_bar == (id == egui::Id::unique("gridcraft.formula_bar"));
+    // While pointing on another sheet of the same workbook the edited cell isn't drawn, so the formula bar takes the
+    // edit's keys (arrows, Ctrl+Page Up, Enter) until that sheet is shown again.
+    let cell_hidden = app.view_key().is_some_and(|(doc, sheet)| doc == ed.doc && sheet != ed.sheet);
+    let mine = if id == egui::Id::unique("gridcraft.formula_bar") { ed.from_formula_bar || cell_hidden } else { !ed.from_formula_bar };
     // Keys the editor handles itself (before the TextEdit sees them), only where it has focus.
     let focused = ui.ctx().memory(|m| m.focused());
     let has_focus = focused == Some(id) || (mine && (ed.request_focus || focused.is_none()));
+    if let Some(forward) = point_sheet_key(app, ui, &ed, mine, has_focus)
+        && let Some(i) = app.session.active().and_then(|d| crate::tabs::step_visible(&d.wb.sheets, d.wb.active_sheet(), forward))
+    {
+        // The same switch as a click on the sheet's tab, which needs the edit in place to see it is pointing.
+        app.editor = Some(ed);
+        crate::tabs::activate_sheet(app, i);
+        let Some(back) = app.editor.take() else { return EditorInfo::default() };
+        ed = back;
+    }
     let EditorKeyOutcome { action, arrow, cancel, to_python } = editor_shortcuts(app, ui, id, &mut ed, mine, has_focus);
     // The text widget.
     let refs = formula_refs(&ed.text);
@@ -610,6 +622,7 @@ pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: 
         ed.point_anchor = None;
         // Typing ends the pointing: the next arrow starts again from the edited cell, as in Excel.
         ed.point_cell = None;
+        ed.point_sheet = None;
         let names: Vec<String> = function_names()
             .iter()
             .map(|name| {
@@ -648,6 +661,26 @@ pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: 
 }
 
 type EditorAction = (i64, i64, bool, bool);
+
+/// Ctrl+Page Down / Ctrl+Page Up while a formula waits for a reference: takes the key from the text field and returns
+/// whether it steps forward (`None` when not pointing; the key is still taken at either end of the strip). Ctrl on every platform, as
+/// Excel for Mac too; Cmd is accepted as well, like the sheet keys on the grid.
+fn point_sheet_key(app: &SheetApp, ui: &mut egui::Ui, ed: &crate::editor::EditState, mine: bool, has_focus: bool) -> Option<bool> {
+    if !has_focus || !mine || app.message.is_some() || app.dialog.is_some() || !ed.can_point() {
+        return None;
+    }
+    let is_switch = |e: &egui::Event| match e {
+        egui::Event::Key { key: key @ (Key::PageDown | Key::PageUp), modifiers: m, .. } if (m.ctrl || m.command) && !m.shift && !m.alt => {
+            Some(*key == Key::PageDown)
+        }
+        _ => None,
+    };
+    ui.input_mut(|i| {
+        let pressed = i.events.iter().find_map(|e| is_switch(e).filter(|_| matches!(e, egui::Event::Key { pressed: true, .. })));
+        i.events.retain(|e| is_switch(e).is_none());
+        pressed
+    })
+}
 
 struct EditorKeyOutcome {
     action: Option<EditorAction>,
