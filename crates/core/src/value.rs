@@ -434,12 +434,15 @@ fn secondary_weights(s: &str) -> impl Iterator<Item = u16> + '_ {
 }
 
 /// Sorting order used by Sort (ascending): numbers, text, booleans, errors, then blanks last.
+/// Unlike [`compare`] (`=`, criteria), numbers order by their exact value, not at 15 significant
+/// digits: Excel sorts 0.3 before `=0.1+0.2`. 0 and -0 stay equal.
 pub fn sort_compare(a: &Value, b: &Value) -> Ordering {
     match (a, b) {
         (Value::Empty, Value::Empty) => Ordering::Equal,
         (Value::Empty, _) => Ordering::Greater,
         (_, Value::Empty) => Ordering::Less,
         (Value::Error(_), Value::Error(_)) => Ordering::Equal,
+        (Value::Number(x), Value::Number(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
         _ => compare(a, b),
     }
 }
@@ -652,6 +655,16 @@ mod tests {
         assert_eq!(compare(&Value::from("z"), &Value::Bool(false)), Ordering::Less);
         assert_eq!(compare(&Value::Empty, &Value::Number(0.0)), Ordering::Equal);
         assert_eq!(sort_compare(&Value::Empty, &Value::Number(1.0)), Ordering::Greater);
+    }
+
+    #[test]
+    fn sort_orders_numbers_exactly_while_equality_uses_15_digits() {
+        let (exact, noisy) = (Value::Number(0.3), Value::Number(0.1 + 0.2));
+        assert_eq!(sort_compare(&exact, &noisy), Ordering::Less);
+        assert_eq!(sort_compare(&noisy, &exact), Ordering::Greater);
+        assert_eq!(compare(&exact, &noisy), Ordering::Equal);
+        assert_eq!(sort_compare(&Value::Number(100.0), &Value::Number(100.0 + 1e-14)), Ordering::Less);
+        assert_eq!(sort_compare(&Value::Number(0.0), &Value::Number(-0.0)), Ordering::Equal);
     }
 
     #[test]
