@@ -40,6 +40,7 @@ fn amounts() -> Vec<ErrorAmount> {
 
 fn chart(id: u32, kind: ChartKind, error_bars: Vec<ErrorBars>) -> Chart {
     Chart {
+        vary_colors: None,
         id,
         kind,
         anchor: Anchor { cell: CellRef::new(id * 16, 3), width: 480.0, height: 300.0, ..Anchor::default() },

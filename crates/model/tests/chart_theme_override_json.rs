@@ -14,6 +14,7 @@ fn chart() -> Chart {
         lang: None,
         print_settings: None,
         show_hidden_data: false,
+        vary_colors: None,
         of_pie: None,
         alt: String::new(),
         theme_override: None,

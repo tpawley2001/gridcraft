@@ -63,8 +63,10 @@ fn chart(id: u32, kind: ChartKind, trendlines: Vec<Trendline>) -> Chart {
             smooth: false,
             trendlines,
             explosion: 0,
-            point_explosions: Vec::new(),
             bar_shape: None,
+            points: Vec::new(),
+            invert_if_negative: false,
+            invert_color: None,
         }],
         legend: LegendPos::Bottom,
         data_labels: false,
@@ -80,6 +82,7 @@ fn chart(id: u32, kind: ChartKind, trendlines: Vec<Trendline>) -> Chart {
         pivot: None,
         scale: Default::default(),
         view_3d: None,
+        vary_colors: None,
     }
 }
 

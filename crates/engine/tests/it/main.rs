@@ -14,6 +14,7 @@ mod cell_style_link;
 mod cf_formula_validate;
 mod chart_area_stacked100;
 mod chart_axis_options_render;
+mod chart_points;
 mod chart_radar_axis_scale;
 mod chart_radar_filled;
 mod chart_radar_markers;

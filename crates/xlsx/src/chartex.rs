@@ -162,6 +162,7 @@ pub fn read_chartex(root: &El) -> Option<Chart> {
         pivot: None,
         scale: Default::default(),
         view_3d: None,
+        vary_colors: None,
     })
 }
 

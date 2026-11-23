@@ -387,7 +387,9 @@ mod carry_error_bars_tests {
             smooth: false,
             trendlines: Vec::new(),
             explosion: 0,
-            point_explosions: Vec::new(),
+            points: Vec::new(),
+            invert_if_negative: false,
+            invert_color: None,
             bar_shape: None,
             error_bars: vec![Default::default(); bars],
         }

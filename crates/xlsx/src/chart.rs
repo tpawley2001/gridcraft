@@ -6,8 +6,9 @@ use std::fmt::Write as _;
 use gridcraft_core::{DateSystem, RangeRef, Value, category_levels};
 use gridcraft_formula::{Expr, SheetSel};
 use gridcraft_model::{
-    AxisCrosses, AxisScale, Chart, Chart3d, ChartKind, ChartScale, Color, DateAxis, DefinedName, DisplayUnit, DisplayUnits, ErrorAmount,
-    ErrorBarDirection, ErrorBarSides, ErrorBars, LegendPos, LineDash, OfPie, OfPieSplit, Series, TimeUnit, Trendline, TrendlineKind, Workbook,
+    AxisCrosses, AxisScale, Chart, Chart3d, ChartKind, ChartScale, Color, DataPoint, DateAxis, DefinedName, DisplayUnit, DisplayUnits, ErrorAmount,
+    ErrorBarDirection, ErrorBarSides, ErrorBars, LegendPos, LineDash, MarkerFormat, MarkerSymbol, OfPie, OfPieSplit, Series, TimeUnit, Trendline,
+    TrendlineKind, Workbook,
 };
 
 use crate::drawing::{dml_color, srgb};
@@ -174,6 +175,7 @@ fn read_series(s: &El) -> Series {
         .child("tx")
         .and_then(|tx| tx.path(&["strRef", "f"]).map(|f| chart_ref_from_file(&f.text)).or_else(|| tx.child("v").map(|v| v.text.clone())));
     let sp = s.child("spPr");
+    let invert = bool_val(s, "invertIfNegative");
     let color = sp
         .and_then(|p| p.child("solidFill"))
         .and_then(dml_color)
@@ -192,17 +194,98 @@ fn read_series(s: &El) -> Series {
         smooth: bool_val(s, "smooth"),
         trendlines: s.kids("trendline").filter_map(read_trendline).collect(),
         explosion: explosion_val(s).unwrap_or(0),
-        point_explosions: s
-            .kids("dPt")
-            .filter_map(|d| Some((d.child_val("idx")?.trim().parse::<u32>().ok()?, explosion_val(d)?)))
-            .take(MAX_POINT_EXPLOSIONS)
-            .collect(),
         bar_shape: s.child_val("shape").filter(|v| SHAPES.contains(v)).map(str::to_string),
+        points: read_points(s, invert, series_point_count(s)),
+        invert_if_negative: invert,
+        invert_color: s
+            .child("extLst")
+            .into_iter()
+            .flat_map(|l| l.kids("ext"))
+            .find(|e| e.attr("uri").is_some_and(|u| u.eq_ignore_ascii_case(INVERT_EXT)))
+            .and_then(|e| e.path(&["invertSolidFillFmt", "spPr", "solidFill"]))
+            .and_then(dml_color),
     }
 }
 
-/// Exploded slices kept per series; a hostile file cannot make the list grow without bound.
-const MAX_POINT_EXPLOSIONS: usize = 4096;
+/// The c14 extension holding the fill of inverted negative bars (`c14:invertSolidFillFmt`).
+const INVERT_EXT: &str = "{6F2FDCE9-48DA-4B69-8628-5D25D57E5C99}";
+/// Cap on point overrides kept per series (Excel writes one `c:dPt` per formatted point).
+pub(crate) const MAX_POINT_FORMATS: usize = 4096;
+
+const SYMBOLS: [(MarkerSymbol, &str); 11] = [
+    (MarkerSymbol::Auto, "auto"),
+    (MarkerSymbol::None, "none"),
+    (MarkerSymbol::Circle, "circle"),
+    (MarkerSymbol::Square, "square"),
+    (MarkerSymbol::Diamond, "diamond"),
+    (MarkerSymbol::Triangle, "triangle"),
+    (MarkerSymbol::X, "x"),
+    (MarkerSymbol::Star, "star"),
+    (MarkerSymbol::Dot, "dot"),
+    (MarkerSymbol::Dash, "dash"),
+    (MarkerSymbol::Plus, "plus"),
+];
+
+/// Fill and line colours of an `spPr` (solid fills only).
+fn sp_colors(sp: Option<&El>) -> (Option<Color>, Option<Color>) {
+    (sp.and_then(|p| p.child("solidFill")).and_then(dml_color), sp.and_then(|p| p.path(&["ln", "solidFill"])).and_then(dml_color))
+}
+
+/// `<c:marker>` (ECMA-376 Part 1, 21.2.2.106); `None` when it sets nothing.
+fn read_marker(m: &El) -> Option<MarkerFormat> {
+    let symbol = m.child_val("symbol").and_then(|v| SYMBOLS.iter().find(|(_, n)| *n == v)).map(|(s, _)| *s).unwrap_or_default();
+    let size = m.child("size").and_then(|c| c.attr_u32("val")).map(|v| v.clamp(2, 72) as u8);
+    let (fill, line) = sp_colors(m.child("spPr"));
+    let f = MarkerFormat { symbol, size, fill, line };
+    (f != MarkerFormat::default()).then_some(f)
+}
+
+/// The point count of the series' cached data (`c:ptCount`), when the file has one.
+fn series_point_count(s: &El) -> Option<u32> {
+    ["val", "yVal", "cat", "xVal"].into_iter().find_map(|tag| {
+        let data = s.child(tag)?;
+        ["numRef", "strRef", "numLit", "strLit", "multiLvlStrRef"].into_iter().find_map(|kind| {
+            let source = data.child(kind)?;
+            let cache = source.child("numCache").or_else(|| source.child("strCache")).or_else(|| source.child("multiLvlStrCache")).unwrap_or(source);
+            cache.child("ptCount")?.attr_u32("val")
+        })
+    })
+}
+
+/// The series' `<c:dPt>` overrides, sorted by index, one per index, capped. Points that set
+/// nothing GridCraft models (Excel echoes the series' invertIfNegative into every bar point)
+/// are dropped.
+fn read_points(s: &El, series_invert: bool, point_count: Option<u32>) -> Vec<DataPoint> {
+    // The cap counts distinct point indices, so repeated `dPt` entries for one index can't use it up.
+    // The first entry for an index wins.
+    let mut seen = std::collections::HashSet::new();
+    let mut out: Vec<DataPoint> = Vec::new();
+    for d in s.kids("dPt") {
+        let Some(index) = d.child("idx").and_then(|i| i.attr_u32("val")) else { continue };
+        if point_count.is_some_and(|n| index >= n) {
+            continue;
+        }
+        let (fill, line) = sp_colors(d.child("spPr"));
+        let p = DataPoint {
+            index,
+            fill,
+            line,
+            marker: d.child("marker").and_then(read_marker),
+            explosion: explosion_val(d),
+            invert_if_negative: d.child("invertIfNegative").map(|c| c.flag("val", true)).filter(|v| *v != series_invert),
+        };
+        if p == (DataPoint { index, ..Default::default() }) || seen.contains(&index) {
+            continue;
+        }
+        if seen.len() >= MAX_POINT_FORMATS {
+            break;
+        }
+        seen.insert(index);
+        out.push(p);
+    }
+    out.sort_by_key(|p| p.index);
+    out
+}
 
 /// `c:explosion` (ECMA-376 Part 1, 21.2.2.61): percent of the radius, clamped to the UI maximum.
 fn explosion_val(e: &El) -> Option<u32> {
@@ -461,6 +544,13 @@ pub fn read_chart(root: &El) -> Option<Chart> {
         print_settings: root.child("printSettings").map(read_print_settings),
         // `c:plotVisOnly` (§21.2.2.143, a CT_Boolean: no `val` is true) off shows hidden cells.
         show_hidden_data: chart.child("plotVisOnly").is_some_and(|e| !e.flag("val", true)),
+        vary_colors: {
+            // An absent varyColors is on (the CT_Boolean default; Excel draws it so). Only a
+            // value other than the kind's default is kept; stock and surface groups have none.
+            let v = first.child("varyColors").is_none_or(|v| v.flag("val", true));
+            let schema_has = !matches!(first.name.as_str(), "stockChart" | "surfaceChart" | "surface3DChart");
+            (schema_has && v != Chart::default_vary_colors(first_kind)).then_some(v)
+        },
     })
 }
 
@@ -1150,30 +1240,25 @@ fn series_xml(s: &Series, idx: usize, g: G, wb: &Workbook, si: usize) -> String 
         _ => {}
     }
     match g {
-        G::Bar { .. } => x.push_str("<c:invertIfNegative val=\"0\"/>"),
+        G::Bar { .. } | G::Bubble => {
+            let _ = write!(x, "<c:invertIfNegative val=\"{}\"/>", s.invert_if_negative as u8);
+        }
         G::Line { markers: false, .. } | G::Radar { filled: false, markers: false } | G::Scatter { lines: true } | G::Stock => {
             x.push_str("<c:marker><c:symbol val=\"none\"/></c:marker>")
         }
-        G::Bubble => x.push_str("<c:invertIfNegative val=\"0\"/>"),
         _ => {}
     }
-    // CT_PieSer: explosion, then one dPt (idx, explosion) per pulled-out slice, before dLbls/cat.
+    // CT_PieSer: the series explosion comes before its dPt.
     if matches!(g, G::Pie | G::Doughnut) {
         let e = s.explosion.min(Series::MAX_EXPLOSION);
         if e > 0 {
             let _ = write!(x, "<c:explosion val=\"{e}\"/>");
         }
-        let mut points: Vec<(u32, u32)> = Vec::new();
-        for &(i, pe) in &s.point_explosions {
-            match points.iter_mut().find(|(j, _)| *j == i) {
-                Some(p) => p.1 = pe,
-                None => points.push((i, pe)),
-            }
-        }
-        points.sort_by_key(|(i, _)| *i);
-        for (i, pe) in points {
-            let _ = write!(x, "<c:dPt><c:idx val=\"{i}\"/><c:explosion val=\"{}\"/></c:dPt>", pe.min(Series::MAX_EXPLOSION));
-        }
+    }
+    // Point overrides follow the series' spPr/invertIfNegative/marker/explosion and come before
+    // dLbls and trendlines in every series type.
+    for p in s.points.iter().take(MAX_POINT_FORMATS) {
+        x.push_str(&dpt_xml(p, g, s.invert_if_negative, wb));
     }
     // Trendlines sit between dLbls and the data in CT_LineSer, CT_BarSer, CT_AreaSer,
     // CT_ScatterSer and CT_BubbleSer; pie, radar and surface series have none.
@@ -1212,7 +1297,83 @@ fn series_xml(s: &Series, idx: usize, g: G, wb: &Workbook, si: usize) -> String 
     {
         let _ = write!(x, "<c:shape val=\"{shape}\"/>");
     }
+    // Excel keeps the fill of inverted bars in a c14 extension, and only reads it when the
+    // series has a fill of its own (white otherwise).
+    if matches!(g, G::Bar { .. })
+        && s.invert_if_negative
+        && let Some(c) = s.color.as_ref().and_then(|_| srgb(&s.invert_color.unwrap_or(Color::Rgb(0xFF_FF_FF)), &wb.theme))
+    {
+        let _ = write!(
+            x,
+            "<c:extLst><c:ext uri=\"{INVERT_EXT}\" xmlns:c14=\"http://schemas.microsoft.com/office/drawing/2007/8/2/chart\"><c14:invertSolidFillFmt><c14:spPr><a:solidFill>{c}</a:solidFill></c14:spPr></c14:invertSolidFillFmt></c:ext></c:extLst>"
+        );
+    }
     x.push_str("</c:ser>");
+    x
+}
+
+/// `<c:marker>` with children in schema order: symbol, size, spPr.
+fn marker_xml(m: &MarkerFormat, wb: &Workbook) -> String {
+    let mut x = String::from("<c:marker>");
+    if let Some((_, n)) = SYMBOLS.iter().find(|(k, _)| *k == m.symbol).filter(|(k, _)| *k != MarkerSymbol::Auto) {
+        let _ = write!(x, "<c:symbol val=\"{n}\"/>");
+    }
+    if let Some(sz) = m.size {
+        let _ = write!(x, "<c:size val=\"{}\"/>", sz.clamp(2, 72));
+    }
+    let fill = m.fill.as_ref().and_then(|c| srgb(c, &wb.theme));
+    let line = m.line.as_ref().and_then(|c| srgb(c, &wb.theme));
+    if fill.is_some() || line.is_some() {
+        x.push_str("<c:spPr>");
+        if let Some(c) = fill {
+            let _ = write!(x, "<a:solidFill>{c}</a:solidFill>");
+        }
+        if let Some(c) = line {
+            let _ = write!(x, "<a:ln w=\"9525\"><a:solidFill>{c}</a:solidFill></a:ln>");
+        }
+        x.push_str("</c:spPr>");
+    }
+    x.push_str("</c:marker>");
+    x
+}
+
+/// `<c:dPt>` with children in schema order: idx, invertIfNegative, marker, bubble3D,
+/// explosion, spPr. Each series type gets only the children it allows.
+fn dpt_xml(p: &DataPoint, g: G, series_invert: bool, wb: &Workbook) -> String {
+    let mut x = format!("<c:dPt><c:idx val=\"{}\"/>", p.index);
+    let line_like = matches!(g, G::Line { .. } | G::Scatter { .. } | G::Radar { .. } | G::Stock);
+    if matches!(g, G::Bar { .. } | G::Bubble) {
+        let _ = write!(x, "<c:invertIfNegative val=\"{}\"/>", p.invert_if_negative.unwrap_or(series_invert) as u8);
+    }
+    if line_like && let Some(m) = &p.marker {
+        x.push_str(&marker_xml(m, wb));
+    }
+    x.push_str("<c:bubble3D val=\"0\"/>");
+    if matches!(g, G::Pie | G::Doughnut | G::OfPie { .. })
+        && let Some(e) = p.explosion
+    {
+        let _ = write!(x, "<c:explosion val=\"{}\"/>", e.min(Series::MAX_EXPLOSION));
+    }
+    // A line point's fill draws nothing in Excel but is kept, so a series written into another
+    // group (combo charts) keeps it.
+    let fill = p.fill.as_ref().and_then(|c| srgb(c, &wb.theme));
+    let line = p.line.as_ref().and_then(|c| srgb(c, &wb.theme));
+    if fill.is_some() || line.is_some() {
+        x.push_str("<c:spPr>");
+        if let Some(c) = fill {
+            let _ = write!(x, "<a:solidFill>{c}</a:solidFill>");
+        }
+        if let Some(c) = line {
+            // A line series' segment keeps the width GridCraft writes for the series.
+            if line_like {
+                let _ = write!(x, "<a:ln w=\"28575\" cap=\"rnd\"><a:solidFill>{c}</a:solidFill><a:round/></a:ln>");
+            } else {
+                let _ = write!(x, "<a:ln><a:solidFill>{c}</a:solidFill></a:ln>");
+            }
+        }
+        x.push_str("</c:spPr>");
+    }
+    x.push_str("</c:dPt>");
     x
 }
 
@@ -1375,36 +1536,46 @@ fn dlbls(show: bool) -> String {
     )
 }
 
-fn group_xml(g: G, series: &[(usize, &Series)], ch: &Chart, axes: (u32, u32), wb: &Workbook, si: usize) -> String {
+/// One chart group; `vary` is its varyColors.
+fn group_xml(g: G, series: &[(usize, &Series)], ch: &Chart, axes: (u32, u32), vary: bool, wb: &Workbook, si: usize) -> String {
     let sers: String = series.iter().map(|(i, s)| series_xml(s, *i, g, wb, si)).collect();
     let dl = dlbls(ch.data_labels);
+    let vary = vary as u8;
     let ax = format!("<c:axId val=\"{}\"/><c:axId val=\"{}\"/>", axes.0, axes.1);
     match g {
         G::Bar { bar, grouping, .. } => {
             let overlap = if grouping == "clustered" { String::new() } else { "<c:overlap val=\"100\"/>".into() };
             format!(
-                "<c:barChart><c:barDir val=\"{}\"/><c:grouping val=\"{grouping}\"/><c:varyColors val=\"0\"/>{sers}{dl}<c:gapWidth val=\"150\"/>{overlap}{ax}</c:barChart>",
+                "<c:barChart><c:barDir val=\"{}\"/><c:grouping val=\"{grouping}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}<c:gapWidth val=\"150\"/>{overlap}{ax}</c:barChart>",
                 if bar { "bar" } else { "col" }
             )
         }
         G::Line { stacked, .. } => format!(
-            "<c:lineChart><c:grouping val=\"{}\"/><c:varyColors val=\"0\"/>{sers}{dl}<c:marker val=\"1\"/>{ax}</c:lineChart>",
+            "<c:lineChart><c:grouping val=\"{}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}<c:marker val=\"1\"/>{ax}</c:lineChart>",
             if stacked { "stacked" } else { "standard" }
         ),
-        G::Pie => format!("<c:pieChart><c:varyColors val=\"1\"/>{sers}{dl}<c:firstSliceAng val=\"{}\"/></c:pieChart>", ch.first_slice_angle % 360),
-        G::OfPie { bar } => of_pie_xml(bar, &sers, &dl, &ch.of_pie.clone().unwrap_or_default()),
-        G::Doughnut => format!(
-            "<c:doughnutChart><c:varyColors val=\"1\"/>{sers}{dl}<c:firstSliceAng val=\"{}\"/><c:holeSize val=\"{}\"/></c:doughnutChart>",
-            ch.first_slice_angle % 360,
-            ch.hole_size.clamp(10, 90)
-        ),
-        G::Area { grouping } => format!("<c:areaChart><c:grouping val=\"{grouping}\"/><c:varyColors val=\"0\"/>{sers}{dl}{ax}</c:areaChart>"),
-        G::Scatter { .. } => format!("<c:scatterChart><c:scatterStyle val=\"lineMarker\"/><c:varyColors val=\"0\"/>{sers}{dl}{ax}</c:scatterChart>"),
+        G::Pie => {
+            format!("<c:pieChart><c:varyColors val=\"{vary}\"/>{sers}{dl}<c:firstSliceAng val=\"{}\"/></c:pieChart>", ch.first_slice_angle % 360)
+        }
+        G::OfPie { bar } => of_pie_xml(bar, vary, &sers, &dl, &ch.of_pie.clone().unwrap_or_default()),
+        G::Doughnut => {
+            format!(
+                "<c:doughnutChart><c:varyColors val=\"{vary}\"/>{sers}{dl}<c:firstSliceAng val=\"{}\"/><c:holeSize val=\"{}\"/></c:doughnutChart>",
+                ch.first_slice_angle % 360,
+                ch.hole_size.clamp(10, 90)
+            )
+        }
+        G::Area { grouping } => format!("<c:areaChart><c:grouping val=\"{grouping}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}{ax}</c:areaChart>"),
+        G::Scatter { .. } => {
+            format!("<c:scatterChart><c:scatterStyle val=\"lineMarker\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}{ax}</c:scatterChart>")
+        }
         G::Bubble => {
-            format!("<c:bubbleChart><c:varyColors val=\"0\"/>{sers}{dl}<c:bubbleScale val=\"100\"/><c:showNegBubbles val=\"0\"/>{ax}</c:bubbleChart>")
+            format!(
+                "<c:bubbleChart><c:varyColors val=\"{vary}\"/>{sers}{dl}<c:bubbleScale val=\"100\"/><c:showNegBubbles val=\"0\"/>{ax}</c:bubbleChart>"
+            )
         }
         G::Radar { filled, .. } => format!(
-            "<c:radarChart><c:radarStyle val=\"{}\"/><c:varyColors val=\"0\"/>{sers}{dl}{ax}</c:radarChart>",
+            "<c:radarChart><c:radarStyle val=\"{}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}{ax}</c:radarChart>",
             if filled { "filled" } else { "marker" }
         ),
         G::Stock => format!("<c:stockChart>{sers}{dl}<c:hiLowLines/>{ax}</c:stockChart>"),
@@ -1436,9 +1607,9 @@ fn ser_axis_xml() -> String {
 /// `c:ofPieChart` in CT_OfPieChart order: ofPieType, varyColors, ser*, dLbls, gapWidth,
 /// splitType, splitPos, custSplit, secondPieSize, serLines. The split is written only when it
 /// isn't automatic.
-fn of_pie_xml(bar: bool, sers: &str, dl: &str, o: &OfPie) -> String {
+fn of_pie_xml(bar: bool, vary: u8, sers: &str, dl: &str, o: &OfPie) -> String {
     let mut x = format!(
-        "<c:ofPieChart><c:ofPieType val=\"{}\"/><c:varyColors val=\"1\"/>{sers}{dl}<c:gapWidth val=\"{}\"/>",
+        "<c:ofPieChart><c:ofPieType val=\"{}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}<c:gapWidth val=\"{}\"/>",
         if bar { "bar" } else { "pie" },
         o.gap_width.min(500)
     );
@@ -1481,7 +1652,8 @@ fn in_depth(g: G, v: &Chart3d) -> bool {
 /// A 3-D group (`c:bar3DChart`, `c:line3DChart`, `c:area3DChart`, `c:pie3DChart`) with its children
 /// in schema order; `None` for groups that have no 3-D form here. A third axis id of `0` means
 /// "no series axis"; the series axis is id 3.
-fn group_3d_xml(g: G, v: &Chart3d, series: &[(usize, &Series)], ch: &Chart, wb: &Workbook, si: usize) -> Option<String> {
+fn group_3d_xml(g: G, v: &Chart3d, series: &[(usize, &Series)], ch: &Chart, vary: bool, wb: &Workbook, si: usize) -> Option<String> {
+    let vary = vary as u8;
     let g = match g {
         G::Bar { bar, grouping, .. } => G::Bar { bar, grouping, three_d: true },
         other => other,
@@ -1495,19 +1667,19 @@ fn group_3d_xml(g: G, v: &Chart3d, series: &[(usize, &Series)], ch: &Chart, wb: 
         G::Bar { bar, grouping, .. } => {
             let shape = v.shape.as_deref().filter(|s| SHAPES.contains(s)).map(|s| format!("<c:shape val=\"{s}\"/>")).unwrap_or_default();
             format!(
-                "<c:bar3DChart><c:barDir val=\"{}\"/><c:grouping val=\"{}\"/><c:varyColors val=\"0\"/>{sers}{dl}<c:gapWidth val=\"150\"/>{gap_depth}{shape}{ax}</c:bar3DChart>",
+                "<c:bar3DChart><c:barDir val=\"{}\"/><c:grouping val=\"{}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}<c:gapWidth val=\"150\"/>{gap_depth}{shape}{ax}</c:bar3DChart>",
                 if bar { "bar" } else { "col" },
                 if depth { "standard" } else { grouping }
             )
         }
         G::Line { stacked, .. } => format!(
-            "<c:line3DChart><c:grouping val=\"{}\"/><c:varyColors val=\"0\"/>{sers}{dl}{gap_depth}{ax}</c:line3DChart>",
+            "<c:line3DChart><c:grouping val=\"{}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}{gap_depth}{ax}</c:line3DChart>",
             if stacked { "stacked" } else { "standard" }
         ),
         G::Area { grouping } => {
-            format!("<c:area3DChart><c:grouping val=\"{grouping}\"/><c:varyColors val=\"0\"/>{sers}{dl}{gap_depth}{ax}</c:area3DChart>")
+            format!("<c:area3DChart><c:grouping val=\"{grouping}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}{gap_depth}{ax}</c:area3DChart>")
         }
-        G::Pie => format!("<c:pie3DChart><c:varyColors val=\"1\"/>{sers}{dl}</c:pie3DChart>"),
+        G::Pie => format!("<c:pie3DChart><c:varyColors val=\"{vary}\"/>{sers}{dl}</c:pie3DChart>"),
         _ => return None,
     })
 }
@@ -1791,23 +1963,28 @@ pub fn write_chart(wb: &Workbook, si: usize, ch: &Chart, book_name: &str) -> Str
             Some(g) if all_round => *g,
             _ => G::Bar { bar: false, grouping: "clustered", three_d: false },
         };
+        // The chart's vary colors setting is the first group's (as read); the others keep their
+        // default, so a combo's single-series group doesn't start varying its colours.
+        let mut vary = ch.vary_colors_on();
         if all_round {
+            // Pie-like groups vary by default.
+            let vary = ch.vary_colors.unwrap_or(true);
             for g in &rounds {
                 let group: Vec<(usize, &Series)> = all.iter().filter(|(i, x)| round(*i, x) == Some(*g)).copied().collect();
-                s.push_str(&group_xml(*g, &group, ch, (p1, p2), wb, si));
+                s.push_str(&group_xml(*g, &group, ch, (p1, p2), vary, wb, si));
             }
         } else if !bars.is_empty() || (lines.is_empty() && sec.is_empty()) {
-            s.push_str(&group_xml(primary_g, &bars, ch, (p1, p2), wb, si));
+            s.push_str(&group_xml(primary_g, &bars, ch, (p1, p2), std::mem::take(&mut vary), wb, si));
         }
         if !lines.is_empty() {
-            s.push_str(&group_xml(G::Line { stacked: false, markers: false }, &lines, ch, (p1, p2), wb, si));
+            s.push_str(&group_xml(G::Line { stacked: false, markers: false }, &lines, ch, (p1, p2), std::mem::take(&mut vary), wb, si));
         }
         if !sec.is_empty() {
             let g = match sec.first().and_then(|(_, x)| x.kind).map(group_for) {
                 Some(b @ G::Bar { .. }) => b,
                 _ => G::Line { stacked: false, markers: false },
             };
-            s.push_str(&group_xml(g, &sec, ch, (3, 4), wb, si));
+            s.push_str(&group_xml(g, &sec, ch, (3, 4), vary, wb, si));
             secondary = Some(g);
         }
     } else {
@@ -1816,9 +1993,9 @@ pub fn write_chart(wb: &Workbook, si: usize, ch: &Chart, book_name: &str) -> Str
             G::Stock if !(3..=4).contains(&ch.series.len()) => G::Line { stacked: false, markers: false },
             g => g,
         };
-        match three_d.and_then(|v| group_3d_xml(primary_g, v, &all, ch, wb, si)) {
+        match three_d.and_then(|v| group_3d_xml(primary_g, v, &all, ch, ch.vary_colors_on(), wb, si)) {
             Some(x) => s.push_str(&x),
-            None => s.push_str(&group_xml(primary_g, &all, ch, (p1, p2), wb, si)),
+            None => s.push_str(&group_xml(primary_g, &all, ch, (p1, p2), ch.vary_colors_on(), wb, si)),
         }
     }
     match primary_g {

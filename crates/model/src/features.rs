@@ -758,10 +758,6 @@ pub struct Series {
     /// (`c:explosion`, 0 = closed, at most [`Series::MAX_EXPLOSION`]).
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub explosion: u32,
-    /// Pie and doughnut: `(point index, percent)` for slices pulled out on their own
-    /// (`c:dPt`/`c:explosion`); replaces [`Series::explosion`] for that slice.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub point_explosions: Vec<(u32, u32)>,
     /// 3-D column/bar: this series' own bar shape (`c:ser/c:shape`): box, cylinder, cone,
     /// coneToMax, pyramid or pyramidToMax; `None` uses the group's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -769,6 +765,65 @@ pub struct Series {
     /// Error bars: at most one set per direction (Y only on column, bar, line and area series).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub error_bars: Vec<ErrorBars>,
+    /// Format Data Point overrides (`c:dPt`), sorted by point index. Indexes are positions in
+    /// the series data, as in Excel: they don't move when rows are inserted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<DataPoint>,
+    /// Invert if Negative (`c:invertIfNegative`): negative bars are drawn in `invert_color`, or
+    /// white when the series has no fill of its own. Bar and bubble series only.
+    #[serde(default)]
+    pub invert_if_negative: bool,
+    /// The fill for inverted negative bars (the c14 `invertSolidFillFmt` extension); `None`
+    /// is white. Excel uses it only when the series has an explicit fill (`color`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invert_color: Option<Color>,
+}
+
+/// One point's own formatting (Format Data Point, `c:dPt`). `None` fields follow the series.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DataPoint {
+    /// Position of the point in the series data (0-based).
+    pub index: u32,
+    /// Fill: bars, slices, areas, bubbles.
+    pub fill: Option<Color>,
+    /// Line colour: the border of a bar or slice; for line and scatter series, the segment that
+    /// ends at this point.
+    pub line: Option<Color>,
+    /// Marker (line, scatter and radar series).
+    pub marker: Option<MarkerFormat>,
+    /// Pie and doughnut: how far the slice is pulled out, in percent of the radius.
+    pub explosion: Option<u32>,
+    /// Overrides the series' Invert if Negative for this point.
+    pub invert_if_negative: Option<bool>,
+}
+
+/// Marker shape (`c:symbol`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MarkerSymbol {
+    #[default]
+    Auto,
+    None,
+    Circle,
+    Square,
+    Diamond,
+    Triangle,
+    X,
+    Star,
+    Dot,
+    Dash,
+    Plus,
+}
+
+/// A marker's look (`c:marker`). `None` fields follow the series.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MarkerFormat {
+    pub symbol: MarkerSymbol,
+    /// Size in points (2..=72).
+    pub size: Option<u8>,
+    pub fill: Option<Color>,
+    pub line: Option<Color>,
 }
 
 fn is_zero_u32(v: &u32) -> bool {
@@ -782,17 +837,12 @@ impl Series {
     /// Explosion percent of slice `point`: its own value if it has one, else the series value.
     /// Clamped to [`Series::MAX_EXPLOSION`].
     pub fn explosion_of(&self, point: usize) -> u32 {
-        self.point_explosions
-            .iter()
-            .rev()
-            .find(|(i, _)| usize::try_from(*i).is_ok_and(|i| i == point))
-            .map_or(self.explosion, |(_, e)| *e)
-            .min(Self::MAX_EXPLOSION)
+        u32::try_from(point).ok().and_then(|i| self.point(i)).and_then(|p| p.explosion).unwrap_or(self.explosion).min(Self::MAX_EXPLOSION)
     }
 
     /// Largest explosion of any slice (clamped), for sizing the pie.
     pub fn max_explosion(&self) -> u32 {
-        self.point_explosions.iter().map(|(_, e)| *e).chain([self.explosion]).max().unwrap_or(0).min(Self::MAX_EXPLOSION)
+        self.points.iter().filter_map(|p| p.explosion).chain([self.explosion]).max().unwrap_or(0).min(Self::MAX_EXPLOSION)
     }
 }
 
@@ -1223,6 +1273,11 @@ pub struct Chart {
     /// rows hidden by hand or by a filter, and hidden columns, leave the chart.
     #[serde(default)]
     pub show_hidden_data: bool,
+    /// Vary colors by point (`c:varyColors`); `None` is the default for the kind (on for pie,
+    /// doughnut and of-pie charts, off otherwise). Excel draws it only for pie-like charts and for
+    /// charts with a single bar, line, scatter, bubble or radar series.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vary_colors: Option<bool>,
 }
 
 /// A chart's print settings (`c:printSettings`, §21.2.2.149), kept as the file had them.
@@ -1499,6 +1554,35 @@ pub struct DrawingHyperlink {
     pub target: String,
     #[serde(default)]
     pub tooltip: Option<String>,
+}
+
+impl Chart {
+    /// Whether points are coloured one by one: the explicit setting, else on for pie-like kinds.
+    pub fn vary_colors_on(&self) -> bool {
+        self.vary_colors.unwrap_or(Self::default_vary_colors(self.kind))
+    }
+
+    /// The varyColors a chart of `kind` gets when the file or the user sets none: on for pie,
+    /// doughnut and of-pie charts, off otherwise.
+    pub fn default_vary_colors(kind: ChartKind) -> bool {
+        matches!(kind, ChartKind::Pie | ChartKind::Doughnut | ChartKind::PieOfPie | ChartKind::BarOfPie)
+    }
+}
+
+impl Series {
+    /// The point override at `index`, if any.
+    pub fn point(&self, index: u32) -> Option<&DataPoint> {
+        self.points.binary_search_by_key(&index, |p| p.index).ok().and_then(|i| self.points.get(i))
+    }
+
+    /// The point override at `index`, created (in index order) when missing.
+    pub fn point_mut(&mut self, index: u32) -> Option<&mut DataPoint> {
+        let i = self.points.partition_point(|p| p.index < index);
+        if self.points.get(i).is_none_or(|p| p.index != index) {
+            self.points.insert(i, DataPoint { index, ..Default::default() });
+        }
+        self.points.get_mut(i)
+    }
 }
 
 impl Chart {
@@ -2985,6 +3069,7 @@ mod tests {
             pivot: None,
             scale: Default::default(),
             view_3d: None,
+            vary_colors: None,
         };
         let mut json = serde_json::to_value(&chart).expect("serialize chart");
         json.as_object_mut().expect("chart object").remove("hole_size");

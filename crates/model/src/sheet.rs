@@ -1209,6 +1209,7 @@ mod tests {
                 alt_title: String::new(),
                 scale: Default::default(),
                 view_3d: None,
+                vary_colors: None,
             }),
             ObjKind::Image => s.images.push(Image {
                 camera: None,

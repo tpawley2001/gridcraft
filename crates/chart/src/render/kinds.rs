@@ -6,6 +6,7 @@ use super::{
     AXIS, Chart, ChartData, Ctx, DOWN, Fmt, GRID, HAlign, LABEL_SIZE, MAX_CATS, MAX_LABELS, MAX_MARKERS, MAX_SERIES, MAX_WEDGES, Prim,
     QuartileMethod, Rgba, STOCK, SeriesData, TAU, TEXT, UP, VAlign, WHITE, clean, nice_scale, radar_scale, with_fixed,
 };
+use crate::points;
 use gridcraft_model::Series;
 
 // ---------------------------------------------------------------- histogram
@@ -198,8 +199,9 @@ fn wedge(ctx: &mut Ctx, ring: &Ring, a0: f32, sweep: f32, fill: Rgba) {
     // its unwrapped start: otherwise the half after TAU is drawn from 0 over its neighbours.
     let a0 = a0.rem_euclid(TAU);
     let a1 = a0 + sweep;
-    if a1 <= TAU {
-        ctx.out.push(Prim::Wedge { cx, cy, r_outer: outer, r_inner: inner, a0, a1, fill, stroke });
+    // Fractions can round a full circle a few ulps past TAU; don't turn that into an extra sliver.
+    if a1 <= TAU + 1e-5 {
+        ctx.out.push(Prim::Wedge { cx, cy, r_outer: outer, r_inner: inner, a0, a1: a1.min(TAU), fill, stroke });
         return;
     }
     // The halves are filled without a stroke: each would outline its own radial edge at 12
@@ -259,10 +261,11 @@ pub(super) fn pie(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx, inne
     for (j, v) in vals.iter().enumerate() {
         let sweep = (*v / total) as f32 * TAU;
         if sweep > 1e-4 {
-            let fill = point_color(data, j);
+            let fill = point_color(chart, data, j);
+            let stroke = points::point(s, j).and_then(|p| p.line).map(|c| (c, 1.5)).unwrap_or((WHITE, 1.5));
             let mid = a + sweep / 2.0;
             let (sx, sy) = explode(cx, cy, r, mid, model.map_or(0, |m| m.explosion_of(j)));
-            let ring = Ring { cx: sx, cy: sy, outer: r, inner: ri, stroke: Some((WHITE, 1.5)) };
+            let ring = Ring { cx: sx, cy: sy, outer: r, inner: ri, stroke: Some(stroke) };
             wedge(ctx, &ring, a, sweep, fill);
             if (chart.data_labels || names) && vals.len() <= MAX_LABELS {
                 let t = if names { cat_label(data, j) } else { f.format(s.values.get(j).copied().flatten().unwrap_or(0.0), None) };
@@ -344,7 +347,7 @@ pub(super) fn of_pie(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx, b
         }
         let sweep = (*v / total) as f32 * TAU;
         if sweep > 1e-4 {
-            let fill = point_color(data, j);
+            let fill = point_color(chart, data, j);
             wedge(ctx, &ring, a, sweep, fill);
             let mid = a + sweep / 2.0;
             labels.push((cx + r * 0.65 * mid.sin(), cy - r * 0.65 * mid.cos(), value(j), sweep * r * 0.65, fill));
@@ -352,7 +355,7 @@ pub(super) fn of_pie(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx, b
         a += sweep;
     }
     if combined > 1e-4 {
-        let fill = point_color(data, vals.len());
+        let fill = point_color(chart, data, vals.len());
         wedge(ctx, &ring, c0, combined, fill);
         labels.push((cx + r * 0.65, cy, rest, combined * r * 0.65, fill));
     }
@@ -365,7 +368,7 @@ pub(super) fn of_pie(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx, b
             for (j, v) in &second {
                 let h = (*v / rest) as f32 * bh;
                 if h > 0.0 {
-                    let fill = point_color(data, *j);
+                    let fill = point_color(chart, data, *j);
                     ctx.rect(x2, y, bw, h, fill, Some((WHITE, 1.5)));
                     labels.push((x2 + bw / 2.0, y + h / 2.0, value(*j), h.max(bw), fill));
                 }
@@ -381,7 +384,7 @@ pub(super) fn of_pie(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx, b
             for (j, v) in &second {
                 let sweep = (*v / rest) as f32 * TAU;
                 if sweep > 1e-4 {
-                    let fill = point_color(data, *j);
+                    let fill = point_color(chart, data, *j);
                     wedge(ctx, &ring2, a2, sweep, fill);
                     let mid = a2 + sweep / 2.0;
                     labels.push((c2 + r2 * 0.65 * mid.sin(), cy - r2 * 0.65 * mid.cos(), value(*j), sweep * r2 * 0.65, fill));
@@ -470,7 +473,7 @@ pub(super) fn doughnut(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx)
         for (j, v) in slices {
             let sweep = (v / total) as f32 * TAU;
             if sweep > 1e-4 {
-                let fill = point_color(data, j);
+                let fill = point_color(chart, data, j);
                 let mid = a + sweep / 2.0;
                 let e = if outermost { model.map_or(0, |m| m.explosion_of(j)) } else { 0 };
                 let (sx, sy) = explode(cx, cy, r, mid, e);
@@ -574,7 +577,7 @@ pub(super) fn treemap(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) 
     items.sort_by(|a, b| b.1.total_cmp(&a.1));
     let f = Fmt::new(&s.number_format);
     for (j, v, b) in squarify(&items, area) {
-        let fill = point_color(data, j);
+        let fill = point_color(chart, data, j);
         ctx.rect(b.x, b.y, b.w, b.h, fill, Some((WHITE, 1.5)));
         if b.w > 24.0 && b.h > LABEL_SIZE * 1.6 {
             let name = ctx.fit(&cat_label(data, j), LABEL_SIZE, b.w - 8.0);

@@ -2,6 +2,7 @@
 //! shrinks so the farthest slice still fits where the closed pie did.
 
 use super::*;
+use gridcraft_model::DataPoint;
 
 /// `(cx, cy, r_outer, a0, a1)` of every wedge, in drawing order.
 fn wedges(c: &Chart, d: &ChartData) -> Vec<(f32, f32, f32, f32, f32)> {
@@ -20,12 +21,14 @@ fn pie_chart(kind: ChartKind, explosion: u32, points: Vec<(u32, u32)>) -> (Chart
     c.legend = LegendPos::None;
     c.data_labels = false;
     c.first_slice_angle = 0;
-    c.series = vec![Series { explosion, point_explosions: points, ..Series::default() }];
+    let points = points.into_iter().map(|(index, e)| DataPoint { index, explosion: Some(e), ..DataPoint::default() }).collect();
+    c.series = vec![Series { explosion, points, ..Series::default() }];
     let d = ChartData {
         category_levels: vec![],
         palette: vec![],
         categories: ["A", "B", "C", "D"].iter().map(|s| s.to_string()).collect(),
         series: vec![series("Only", &[1.0, 2.0, 3.0, 4.0], [20, 96, 130, 255], kind)],
+        ..ChartData::default()
     };
     (c, d)
 }

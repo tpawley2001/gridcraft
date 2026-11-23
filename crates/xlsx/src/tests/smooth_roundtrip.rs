@@ -22,8 +22,10 @@ fn smooth_line_setting_round_trips() {
         smooth: false,
         trendlines: Vec::new(),
         explosion: 0,
-        point_explosions: Vec::new(),
         bar_shape: None,
+        points: Vec::new(),
+        invert_if_negative: false,
+        invert_color: None,
     };
     s.charts.push(Chart {
         rounded_corners: false,
@@ -56,6 +58,7 @@ fn smooth_line_setting_round_trips() {
         pivot: None,
         scale: Default::default(),
         view_3d: None,
+        vary_colors: None,
     });
     let mut smooth_series = base_series.clone();
     smooth_series.smooth = true;
@@ -90,6 +93,7 @@ fn smooth_line_setting_round_trips() {
         pivot: None,
         scale: Default::default(),
         view_3d: None,
+        vary_colors: None,
     });
     wb.sheets = vec![Arc::new(s)];
     let bytes = write_xlsx(&wb).unwrap();

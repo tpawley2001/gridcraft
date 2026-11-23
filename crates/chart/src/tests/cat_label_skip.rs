@@ -21,7 +21,14 @@ fn plain(kind: ChartKind, skip: Option<u32>) -> Chart {
 fn five(kind: ChartKind) -> ChartData {
     let mut s = series("S", &[2.0, 4.0, 6.0, 8.0, 10.0], BLUE, kind);
     s.number_format = "General".into();
-    ChartData { category_levels: vec![], palette: vec![], categories: (1..=5).map(|i| format!("Cat{i}")).collect(), series: vec![s] }
+    ChartData {
+        vary_colors: false,
+        legend_by_point: false,
+        category_levels: vec![],
+        palette: vec![],
+        categories: (1..=5).map(|i| format!("Cat{i}")).collect(),
+        series: vec![s],
+    }
 }
 
 /// The category labels drawn, in drawing order.

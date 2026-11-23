@@ -19,6 +19,8 @@ fn of_pie_chart(kind: ChartKind, of_pie: Option<OfPie>) -> Chart {
 
 fn data(values: &[f64]) -> ChartData {
     ChartData {
+        vary_colors: true,
+        legend_by_point: false,
         category_levels: vec![],
         palette: PALETTE.to_vec(),
         categories: (1..=values.len()).map(|i| format!("P{i}")).collect(),

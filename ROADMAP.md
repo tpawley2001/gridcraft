@@ -134,6 +134,7 @@ Ranked; estimates in Opus 5.5 agent-hours. Detail and the full beta-gate list in
 
 | Date | What landed |
 |---|---|
+| 2026-11-23 | Chart point formats: a point's fill, line colour, marker and pie explosion (`c:dPt`), Invert if Negative with its inverted fill (c14 extension), and vary colors by point (`c:varyColors`, kept as read) are read, written in schema order and drawn as Excel draws them (white outlined negative bars, palette colours for a single series, one legend entry per point); Format Data Point is `chart.formatSelection` with `point` (from storytold/gridcraft#1952 by Harrison-Booth) |
 | 2026-11-22 | Conditional formatting: a colour-scale or data-bar stop whose value is a formula keeps its kind (number, percent or percentile) through open and save instead of turning into a formula stop, and draws as that kind; a Percentile stop's formula is read only as a single cell reference, as Excel does (from storytold/gridcraft#1885) |
 | 2026-11-16 | A selected chart outlines its data as Excel does (series names red, category labels purple, values one blue block), and dragging a corner of the values outline changes the cells the chart plots: series keep their formatting, a wider block adds series, aligned names and labels follow, one undo step, Esc cancels; `chart.setValuesRange` does the same for scripts, the CLI and MCP (#4389, #4390) |
 | 2026-11-16 | G0476: EMF and WMF text runs draw at their saved angle on screen. |
@@ -338,6 +339,7 @@ Ranked; estimates in Opus 5.5 agent-hours. Detail and the full beta-gate list in
 | 2026-10-16 | minor | Progress log: interface fonts held once instead of twice |
 | 2026-10-14 | trivial | Progress log: pivot cache import warnings (#1039) |
 | 2026-10-15 | trivial | Progress log: XLSX PivotTables on a data connection or the Data Model kept on save |
+| 2026-11-23 | minor | Progress log: chart per-point formatting |
 | 2026-10-14 | minor | Progress log: Set precision as displayed applied in calculation (#1343) |
 | 2026-10-14 | minor | Progress log: `.xls` import reads cell formatting |
 | 2026-10-14 | trivial | Progress log: XLSX PivotTables on another workbook kept on save |

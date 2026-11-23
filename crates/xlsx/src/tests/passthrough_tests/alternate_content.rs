@@ -225,6 +225,7 @@ fn added_chart_keeps_control_anchor() {
     let (mut wb, _) = read_xlsx(&package(2, false)).unwrap();
     let sheet = Arc::make_mut(&mut wb.sheets[0]);
     sheet.charts.push(Chart {
+        vary_colors: None,
         rounded_corners: false,
         lang: None,
         print_settings: None,
@@ -252,7 +253,9 @@ fn added_chart_keeps_control_anchor() {
             smooth: false,
             trendlines: Vec::new(),
             explosion: 0,
-            point_explosions: Vec::new(),
+            points: Vec::new(),
+            invert_if_negative: false,
+            invert_color: None,
             bar_shape: None,
             quartiles: Default::default(),
         }],

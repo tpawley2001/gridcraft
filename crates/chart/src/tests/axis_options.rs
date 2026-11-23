@@ -20,7 +20,14 @@ fn plain(kind: ChartKind) -> Chart {
 fn one_series(kind: ChartKind, values: &[f64]) -> ChartData {
     let mut s = series("S", values, BLUE, kind);
     s.number_format = "General".into();
-    ChartData { category_levels: vec![], palette: vec![], categories: (1..=values.len()).map(|i| format!("C{i}")).collect(), series: vec![s] }
+    ChartData {
+        vary_colors: false,
+        legend_by_point: false,
+        category_levels: vec![],
+        palette: vec![],
+        categories: (1..=values.len()).map(|i| format!("C{i}")).collect(),
+        series: vec![s],
+    }
 }
 
 fn text_at<'a>(prims: &'a [Prim], t: &str) -> (f32, f32, &'a HAlign) {

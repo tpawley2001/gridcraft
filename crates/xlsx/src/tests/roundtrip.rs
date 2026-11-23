@@ -555,8 +555,10 @@ fn sample() -> Workbook {
             smooth: false,
             trendlines: Vec::new(),
             explosion: 0,
-            point_explosions: Vec::new(),
             bar_shape: None,
+            points: Vec::new(),
+            invert_if_negative: false,
+            invert_color: None,
         }],
         legend: LegendPos::Bottom,
         data_labels: true,
@@ -572,6 +574,7 @@ fn sample() -> Workbook {
         pivot: None,
         scale: Default::default(),
         view_3d: None,
+        vary_colors: None,
     };
     for kind in [
         ChartKind::ColumnClustered,

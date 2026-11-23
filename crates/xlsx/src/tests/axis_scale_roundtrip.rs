@@ -10,6 +10,7 @@ use crate::{read_xlsx, write_xlsx};
 
 fn chart(id: u32, kind: ChartKind, scale: ChartScale) -> Chart {
     Chart {
+        vary_colors: None,
         rounded_corners: false,
         lang: None,
         print_settings: None,
@@ -38,7 +39,9 @@ fn chart(id: u32, kind: ChartKind, scale: ChartScale) -> Chart {
             smooth: false,
             trendlines: Vec::new(),
             explosion: 0,
-            point_explosions: Vec::new(),
+            points: Vec::new(),
+            invert_if_negative: false,
+            invert_color: None,
             bar_shape: None,
         }],
         legend: LegendPos::Bottom,
