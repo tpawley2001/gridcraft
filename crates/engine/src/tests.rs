@@ -8226,6 +8226,7 @@ mod equation;
 mod filter_date_tests;
 mod form_check_option;
 mod form_list;
+mod ink_resize;
 mod json_golden;
 mod macros;
 mod objects;
