@@ -358,6 +358,22 @@ impl PassHost<'_> {
         !anchors.is_empty()
     }
 
+    /// In a range read that began at [`MAX_NESTED`] levels deep before the evaluations were
+    /// suspended (`batch`): the range's formula `k`, still to calculate, is calculated with the
+    /// suspended one, so a wide read restarts the evaluations once rather than once per formula.
+    fn batch_pending(&mut self, batch: bool, k: Key) {
+        if batch
+            && self.suspend.is_some()
+            && self.exprs.contains_key(&k)
+            && self.pending.contains(&k)
+            && !self.results.contains_key(&k)
+            && !self.in_progress.contains(&k)
+            && !self.waiting.contains(&k)
+        {
+            self.also.push(k);
+        }
+    }
+
     fn compute(&mut self, k: Key) -> Value {
         if let Some(v) = self.results.get(&k) {
             let v = v.clone();
@@ -373,11 +389,10 @@ impl PassHost<'_> {
             return self.wb.sheet(k.0).map(|s| s.value(k.1)).unwrap_or_default();
         };
         if self.suspend.is_some() {
-            // Unwinding to `calculate`: the value is thrown away. A formula read at the limit is
-            // calculated with the suspended one, so the evaluations are not restarted for each.
-            if self.depth >= MAX_NESTED && !self.in_progress.contains(&k) && !self.waiting.contains(&k) {
-                self.also.push(k);
-            }
+            // Unwinding to `calculate`: the value is thrown away. It is not a dependency of what
+            // is unwinding: the temporary error can make an `IFERROR` read a fallback it won't use
+            // once resumed. A range read that began before the suspension batches its formulas
+            // instead (see `Self::batch_pending`).
             return Value::Error(CellError::Calc);
         }
         if self.in_progress.contains(&k) || self.waiting.contains(&k) {
@@ -733,6 +748,7 @@ impl Host for PassHost<'_> {
         self.wb.sheet(sheet).map(|s| s.value(c)).unwrap_or_default()
     }
     fn range_values(&mut self, sheet: usize, range: RangeRef) -> Vec<Value> {
+        let batch = self.suspend.is_none() && self.depth >= MAX_NESTED;
         let (h, w) = (range.height() as usize, range.width() as usize);
         let mut out = vec![Value::Empty; h * w];
         let wb = self.wb;
@@ -765,6 +781,7 @@ impl Host for PassHost<'_> {
             self.spill_visits += _seen;
         }
         for (i, c) in formulas {
+            self.batch_pending(batch, (sheet, c));
             let v = self.cell_value(sheet, c);
             if let Some(slot) = out.get_mut(i) {
                 *slot = v;
@@ -815,6 +832,7 @@ impl Host for PassHost<'_> {
         out
     }
     fn visit_range(&mut self, sheet: usize, range: RangeRef, f: &mut dyn FnMut(&Value) -> bool) -> bool {
+        let batch = self.suspend.is_none() && self.depth >= MAX_NESTED;
         let wb = self.wb;
         let Some(sh) = wb.sheet(sheet) else { return false };
         // Formula and Python cells first, in row-major order like `range_values`: reading one
@@ -822,6 +840,7 @@ impl Host for PassHost<'_> {
         // the walk below gets the same value again without this method holding any.
         for (c, cell) in sh.cells.iter_range(range) {
             if cell.formula.is_some() || cell.py.is_some() {
+                self.batch_pending(batch, (sheet, c));
                 let _ = self.cell_value(sheet, c);
             }
         }

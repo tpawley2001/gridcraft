@@ -1446,6 +1446,13 @@ pub(crate) mod tests {
     /// evaluations in progress once, not once per formula read.
     #[test]
     fn wide_read_at_the_nesting_limit_suspends_once() {
+        // SUM streams the range (`visit_range`); SUMPRODUCT materializes it (`range_values`).
+        for func in ["SUM", "SUMPRODUCT"] {
+            wide_read_at_the_nesting_limit(func);
+        }
+    }
+
+    fn wide_read_at_the_nesting_limit(func: &str) {
         const WIDTH: u32 = 3000;
         let mut wb = Workbook::new();
         let mut exprs = HashMap::default();
@@ -1458,7 +1465,7 @@ pub(crate) mod tests {
         for r in 1..64 {
             put(&mut wb, format!("A{r}"), format!("=A{}+1", r + 1));
         }
-        put(&mut wb, "A64".to_string(), format!("=SUM(B1:B{WIDTH})"));
+        put(&mut wb, "A64".to_string(), format!("={func}(B1:B{WIDTH})"));
         for r in 1..=WIDTH {
             put(&mut wb, format!("B{r}"), format!("={r}*2"));
         }
@@ -1468,7 +1475,7 @@ pub(crate) mod tests {
         let total = (WIDTH * (WIDTH + 1)) as f64;
         assert_eq!(host.results.get(&(0, CellRef::parse("A1").unwrap())), Some(&Value::Number(total + 63.0)));
         assert!(host.cycles.is_empty());
-        assert!(host.suspensions <= 3, "{} suspensions", host.suspensions);
+        assert!(host.suspensions <= 3, "{func}: {} suspensions", host.suspensions);
     }
 
     /// For tests of `PassHost::visit_range`, which can't be reached from outside this module: the
