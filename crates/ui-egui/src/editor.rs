@@ -372,13 +372,18 @@ impl EditState {
     }
 }
 
+/// A reference found in formula text: byte span, range, sheet name, colour index, and whether it
+/// is a spill reference (`A1#`, whose span includes the `#`).
+pub type FormulaRef = (usize, usize, RangeRef, Option<String>, usize, bool);
+
 /// References in formula text with their byte spans and colour index (same reference text ⇒
-/// same colour), for colouring the editor and outlining ranges on the grid.
-pub fn formula_refs(text: &str) -> Vec<(usize, usize, RangeRef, Option<String>, usize)> {
+/// same colour; `A1#` shares the colour of `A1`), for colouring the editor and outlining ranges
+/// on the grid.
+pub fn formula_refs(text: &str) -> Vec<FormulaRef> {
     let body = text.strip_prefix('=').or_else(|| text.strip_prefix('+')).unwrap_or(text);
     let offset = text.len() - body.len();
     let Ok(toks) = gridcraft_engine::formula::lexer::tokenize(body) else { return vec![] };
-    let mut out: Vec<(usize, usize, RangeRef, Option<String>, usize)> = Vec::new();
+    let mut out: Vec<FormulaRef> = Vec::new();
     let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut i = 0;
     while i < toks.len() {
@@ -413,12 +418,33 @@ pub fn formula_refs(text: &str) -> Vec<(usize, usize, RangeRef, Option<String>, 
             let key = body.get(start..end).unwrap_or("").replace('$', "").to_ascii_uppercase();
             let next = seen.len();
             let idx = *seen.entry(key).or_insert(next);
-            out.push((start + offset, end + offset, range, sheet, idx % REF_COLOR_COUNT));
+            // `A1#`: the spill operator straight after a single cell belongs to the reference.
+            let spill_end = match toks.get(i) {
+                Some(t) if range.is_single() && t.start == end && matches!(t.tok, Tok::Op("#")) => Some(t.end),
+                _ => None,
+            };
+            if spill_end.is_some() {
+                i += 1;
+            }
+            out.push((start + offset, spill_end.unwrap_or(end) + offset, range, sheet, idx % REF_COLOR_COUNT, spill_end.is_some()));
             continue;
         }
         i += 1;
     }
     out
+}
+
+/// The live rectangle a formula reference denotes on `sheet`: `A1#` (spill) is the anchor's
+/// current spill range, or just the anchor when it has no successful spill.
+pub fn resolved_formula_range(sheet: &gridcraft_engine::model::Sheet, range: RangeRef, spill: bool) -> RangeRef {
+    if spill && range.is_single() { sheet.spill_ranges.get(&range.start).copied().unwrap_or(range) } else { range }
+}
+
+/// The spill range to outline when `active` is the only selected cell: the spill `active`
+/// anchors or lies inside.
+pub fn selected_spill_range(sheet: &gridcraft_engine::model::Sheet, active: CellRef) -> Option<RangeRef> {
+    let anchor = sheet.spill_anchor(active).unwrap_or(active);
+    sheet.spill_ranges.get(&anchor).copied()
 }
 
 /// Whether a reference of the formula being edited belongs on the sheet shown: a reference with a
