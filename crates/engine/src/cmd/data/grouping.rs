@@ -38,11 +38,19 @@ pub(super) fn group(s: &mut Session, p: &Json, on: bool) -> Result<Json> {
     }
     let (rows, a, b) = outline_lines(s, p)?;
     refuse_unless_outline_allowed(s, si, rows)?;
+    let b = b.min(a.saturating_add(1_048_575));
+    if !on {
+        // Nothing grouped in the lines: no change and no undo step, as Excel.
+        let sh = s.doc()?.wb.sheet(si).ok_or(EngineError::NoDocument)?;
+        let map = if rows { &sh.rows } else { &sh.cols };
+        if !map.range(a..=b).any(|(_, e)| e.outline > 0) {
+            return Ok(Json::Null);
+        }
+    }
     edit(s, |cx| {
         let sh = cx.sheet_mut(si)?;
         let before = outline::summary_before(sh, rows);
         let map = if rows { &mut sh.rows } else { &mut sh.cols };
-        let b = b.min(a.saturating_add(1_048_575));
         for i in a..=b {
             let e = map.entry(i).or_default();
             e.outline = if on { (e.outline + 1).min(outline::MAX_LEVEL) } else { e.outline.saturating_sub(1) };
@@ -50,13 +58,18 @@ pub(super) fn group(s: &mut Session, p: &Json, on: bool) -> Result<Json> {
                 e.hidden = false;
             }
         }
-        // A summary line whose group is gone has nothing left to collapse.
-        let summary = if before { a.checked_sub(1) } else { b.checked_add(1) };
-        if !on
-            && !outline::groups_with(map, before).iter().any(|g| if before { g.start == a } else { g.end == b })
-            && let Some(e) = summary.and_then(|i| map.get_mut(&i))
-        {
-            e.collapsed = false;
+        // A line that is no longer the summary of a group has nothing left to collapse: a stale mark
+        // would make the next group there start collapsed.
+        if !on {
+            let summaries: std::collections::BTreeSet<u32> =
+                outline::groups_with(map, before).iter().filter(|g| g.has_summary()).map(|g| g.summary()).collect();
+            let lo = a.saturating_sub(1);
+            let hi = b.saturating_add(1);
+            for (i, e) in map.range_mut(lo..=hi) {
+                if e.collapsed && !summaries.contains(i) {
+                    e.collapsed = false;
+                }
+            }
         }
         cx.structural = true; // ungrouping reveals hidden rows: SUBTOTAL(10x) depends on it
         Ok(Json::Null)
@@ -70,12 +83,11 @@ pub(super) fn detail(s: &mut Session, p: &Json, hide: bool) -> Result<Json> {
     let (rows, a, b) = outline_lines(s, p)?;
     refuse_unless_outline_allowed(s, s.doc()?.wb.active_sheet(), rows)?;
     let want = p.get("level").and_then(Json::as_u64).map(|l| l.min(outline::MAX_LEVEL as u64) as u8);
-    edit(s, |cx| {
-        let si = cx.sheet_index();
-        let sh = cx.sheet_mut(si)?;
+    let (all, chosen) = {
+        let d = s.doc()?;
+        let sh = d.wb.sheet(d.wb.active_sheet()).ok_or(EngineError::NoDocument)?;
         let before = outline::summary_before(sh, rows);
-        let map = if rows { &mut sh.rows } else { &mut sh.cols };
-        let all = outline::groups_with(map, before);
+        let all = outline::groups_with(if rows { &sh.rows } else { &sh.cols }, before);
         let level_ok = |g: &outline::OutlineGroup| want.is_none_or(|l| g.level == l);
         let pick = |hit: &dyn Fn(&outline::OutlineGroup) -> bool| -> Vec<outline::OutlineGroup> {
             let hits: Vec<_> = all.iter().filter(|g| level_ok(g) && hit(g)).copied().collect();
@@ -86,6 +98,16 @@ pub(super) fn detail(s: &mut Session, p: &Json, hide: bool) -> Result<Json> {
         if chosen.is_empty() {
             chosen = pick(&|g| g.has_summary() && g.summary() >= a && g.summary() <= b);
         }
+        (all, chosen)
+    };
+    // No group at the selection: no change and no undo step, as Excel.
+    if chosen.is_empty() {
+        return Ok(Json::Null);
+    }
+    edit(s, |cx| {
+        let si = cx.sheet_index();
+        let sh = cx.sheet_mut(si)?;
+        let map = if rows { &mut sh.rows } else { &mut sh.cols };
         for g in chosen {
             // Inner groups collapsed on their own (their summary marked), before this one changes.
             let inner: Vec<outline::OutlineGroup> = all
