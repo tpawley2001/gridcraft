@@ -628,7 +628,7 @@ pub(super) fn pie_3d(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx, v
     order.sort_by(|x, y| (x.0 + x.1 / 2.0).cos().total_cmp(&(y.0 + y.1 / 2.0).cos()).reverse());
     let mut labels = Vec::new();
     for (a0, sweep, j) in order {
-        let fill = point_color(data, j);
+        let fill = point_color(chart, data, j);
         let mid = a0 + sweep / 2.0;
         let e = pulled(j);
         let (ox, oy) = (e * r * mid.sin(), -e * r * tilt * mid.cos());

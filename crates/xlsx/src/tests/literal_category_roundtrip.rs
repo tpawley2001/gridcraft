@@ -33,8 +33,11 @@ fn literal_category_with_separators_survives_save() {
             smooth: false,
             trendlines: Vec::new(),
             explosion: 0,
-            point_explosions: Vec::new(),
             bar_shape: None,
+            points: Vec::new(),
+            invert_if_negative: false,
+            invert_color: None,
+            group_vary_colors: None,
         })
         .collect();
     s.charts.push(Chart {
@@ -68,6 +71,7 @@ fn literal_category_with_separators_survives_save() {
         pivot: None,
         scale: Default::default(),
         view_3d: None,
+        vary_colors: None,
     });
     wb.sheets = vec![Arc::new(s)];
     let bytes = write_xlsx(&wb).unwrap();

@@ -1816,7 +1816,10 @@ fn chart_series(name: &str, values: String, categories: Option<String>, cumulati
         quartiles: Default::default(),
         trendlines: Vec::new(),
         explosion: 0,
-        point_explosions: Vec::new(),
+        points: Vec::new(),
+        invert_if_negative: false,
+        invert_color: None,
+        group_vary_colors: None,
         bar_shape: None,
     }
 }
@@ -1972,6 +1975,7 @@ fn report_charts(s: &Session, p: &Json, tool: &str, sheet_name: &str, rect: Rang
             lang: None,
             print_settings: None,
             show_hidden_data: false,
+            vary_colors: None,
             of_pie: None,
             alt: String::new(),
             id,

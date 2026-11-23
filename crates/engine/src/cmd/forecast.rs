@@ -472,8 +472,11 @@ fn forecast_sheet(s: &mut Session, p: &Json) -> Result<Json> {
                 smooth: false,
                 trendlines: Vec::new(),
                 explosion: 0,
-                point_explosions: Vec::new(),
                 bar_shape: None,
+                points: Vec::new(),
+                invert_if_negative: false,
+                invert_color: None,
+                group_vary_colors: None,
             })
             .collect();
         sheet.charts.push(Chart {
@@ -515,6 +518,7 @@ fn forecast_sheet(s: &mut Session, p: &Json) -> Result<Json> {
             pivot: None,
             scale: Default::default(),
             view_3d: None,
+            vary_colors: None,
         });
         cx.wb.sheets.insert(at, Arc::new(sheet));
         for nm in cx.wb.names.iter_mut() {

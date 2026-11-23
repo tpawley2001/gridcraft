@@ -571,6 +571,7 @@ fn chartex_parts_as_excel_expects_them() {
         pivot: None,
         scale: Default::default(),
         view_3d: None,
+        vary_colors: None,
     });
     wb.sheets = vec![std::sync::Arc::new(sheet)];
     let bytes = crate::write_xlsx(&wb).unwrap();
@@ -643,6 +644,7 @@ fn doughnut_writes_every_series_as_a_ring_with_hole_and_angle() {
         pivot: None,
         scale: Default::default(),
         view_3d: None,
+        vary_colors: None,
     });
     wb.sheets = vec![std::sync::Arc::new(sheet)];
     let bytes = crate::write_xlsx(&wb).unwrap();

@@ -36,6 +36,7 @@ fn shape(kind: ShapeKind, text: &str, alt: &str) -> Shape {
 
 fn waterfall(alt: &str) -> Chart {
     Chart {
+        vary_colors: None,
         rounded_corners: false,
         lang: None,
         print_settings: None,

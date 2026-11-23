@@ -6,6 +6,8 @@ use super::*;
 fn grid() -> ChartData {
     let mk = |name: &str, v: &[f64]| SeriesData { number_format: "General".into(), ..series(name, v, [0, 0, 0, 255], ChartKind::Contour) };
     ChartData {
+        vary_colors: false,
+        legend_by_point: false,
         category_levels: vec![],
         palette: vec![[10, 20, 30, 255], [40, 50, 60, 255], [70, 80, 90, 255], [100, 110, 120, 255], [130, 140, 150, 255]],
         categories: vec!["a".into(), "b".into(), "c".into()],

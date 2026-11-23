@@ -109,6 +109,7 @@ fn chart(kind: ChartKind) -> Chart {
         view_3d: None,
         print_settings: None,
         show_hidden_data: false,
+        vary_colors: None,
         rounded_corners: false,
         lang: None,
         of_pie: None,
@@ -127,7 +128,14 @@ fn series(values: &[f64], color: Rgba, kind: ChartKind, eb: Vec<ErrorBarData>) -
 
 fn data(series: Vec<SeriesData>) -> ChartData {
     let n = series.iter().map(|s| s.values.len()).max().unwrap_or(0);
-    ChartData { palette: vec![], category_levels: vec![], categories: (1..=n).map(|i| format!("c{i}")).collect(), series }
+    ChartData {
+        vary_colors: false,
+        legend_by_point: false,
+        palette: vec![],
+        category_levels: vec![],
+        categories: (1..=n).map(|i| format!("c{i}")).collect(),
+        series,
+    }
 }
 
 fn lines(prims: &[Prim], color: Rgba) -> Vec<[[f32; 2]; 2]> {

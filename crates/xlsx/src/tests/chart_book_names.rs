@@ -48,9 +48,9 @@ fn series(name: &str, values: &str) -> Series {
         smooth: false,
         trendlines: Vec::new(),
         explosion: 0,
-        point_explosions: Vec::new(),
         bar_shape: None,
         quartiles: Default::default(),
+        ..Default::default()
     }
 }
 
@@ -93,6 +93,7 @@ fn chart_names_are_written_qualified() {
         data_table: None,
         gridlines: true,
         style: 2,
+        vary_colors: None,
         hole_size: 75,
         first_slice_angle: 0,
         x_title: None,
@@ -196,6 +197,7 @@ fn chart_names_keep_spaces_around_a_quoted_sheet_name() {
         alt_title: String::new(),
         scale: Default::default(),
         view_3d: None,
+        vary_colors: None,
     });
     wb.sheets = vec![Arc::new(s), Arc::new(Sheet::new(" Sales "))];
     wb.names = vec![

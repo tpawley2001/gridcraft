@@ -83,8 +83,11 @@ pub fn chart_series(sheet: &str, origin: CellRef, out: &Output) -> Vec<Series> {
                 smooth: false,
                 trendlines: Vec::new(),
                 explosion: 0,
-                point_explosions: Vec::new(),
                 bar_shape: None,
+                points: Vec::new(),
+                invert_if_negative: false,
+                invert_color: None,
+                group_vary_colors: None,
             })
         })
         .collect()

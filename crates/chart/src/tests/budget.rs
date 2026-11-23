@@ -13,6 +13,8 @@ use crate::*;
 
 fn data_of(series: usize, points: usize) -> ChartData {
     ChartData {
+        vary_colors: false,
+        legend_by_point: false,
         palette: vec![],
         categories: (0..points).map(|i| i.to_string()).collect(),
         category_levels: vec![],

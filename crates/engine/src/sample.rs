@@ -113,8 +113,11 @@ fn sales(s: &mut Session) -> bool {
                 smooth: false,
                 trendlines: Vec::new(),
                 explosion: 0,
-                point_explosions: Vec::new(),
                 bar_shape: None,
+                points: Vec::new(),
+                invert_if_negative: false,
+                invert_color: None,
+                group_vary_colors: None,
             }];
         }
     }

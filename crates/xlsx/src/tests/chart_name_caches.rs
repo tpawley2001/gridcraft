@@ -29,6 +29,7 @@ fn chart_xml(cats: &str, vals: &str, names: Vec<DefinedName>) -> String {
         s.set_value(CellRef::new(r + 5, 0), Value::from(["a", "b", "c"][i]));
     }
     s.charts.push(Chart {
+        vary_colors: None,
         rounded_corners: false,
         lang: None,
         print_settings: None,

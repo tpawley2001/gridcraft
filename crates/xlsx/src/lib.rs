@@ -65,6 +65,11 @@ mod xml;
 // Test helpers may return plain tuple layouts (e.g. the rich-value structure/value pairs in
 // `richdata_excel_package_tests.rs`); readability there beats a type alias. Some tests also
 // clone `Copy` values such as drawing anchors (`xls_obj_continue_container_tests.rs`).
+/// Format Data Point, Invert if Negative and vary colors round trips (kept beside `tests`, whose
+/// module list is pinned).
+#[cfg(test)]
+#[path = "tests/points.rs"]
+mod chart_point_tests;
 #[cfg(test)]
 #[allow(clippy::type_complexity, clippy::clone_on_copy)]
 mod tests;

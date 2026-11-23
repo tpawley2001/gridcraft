@@ -1,6 +1,6 @@
 use super::frame::{Bx, CatAxis, ValAxis, cross_value, frame, mirror, on, value_range};
 use super::legend::{cat_label, plot_kind};
-use super::lines::{decimate_area, draw_markers, draw_runs};
+use super::lines::{decimate_area, draw_point_markers, draw_point_segments, draw_runs};
 use super::trend::{draw_trend_labels, draw_trendlines, max_backward, max_forward, max_forward_slots, supports_trendline};
 use super::{
     Chart, ChartData, ChartKind, Ctx, ErrSeg, ErrorBarData, ErrorBarDirection, Fmt, HAlign, LABEL_SIZE, MAX_CATS, MAX_ERR_BARS, MAX_LABELS,
@@ -11,6 +11,7 @@ use crate::errbars::supports_error_bars;
 
 /// Per series: the Y error bars drawn on it and their segments (`None` when it has none).
 type ErrSegs<'a> = Vec<Option<(&'a ErrorBarData, Vec<ErrSeg>)>>;
+use crate::points;
 
 // ---------------------------------------------------------------- cartesian (column/bar/line/area/combo)
 
@@ -133,16 +134,18 @@ impl BarSink {
             (idx / self.nslots, 1.0 / self.nslots)
         })
     }
-    /// Draws the bar at category center `c` spanning `lo..lo + len` on the value axis, or, when
-    /// `merge` is set, adds it to the current run.
-    fn bar(&mut self, ctx: &mut Ctx, merge: bool, c: f32, lo: f32, len: f32) {
+    /// Draws the bar at category center `c` spanning `lo..lo + len` on the value axis in `look`
+    /// (fill, outline), or, when `merge` is set and the bar has the series' plain look, adds it
+    /// to the current run.
+    fn bar(&mut self, ctx: &mut Ctx, merge: bool, c: f32, (lo, len): (f32, f32), look: (Rgba, Option<(Rgba, f32)>)) {
         let pos = self.pos(c);
         let band = self.band();
-        if !merge {
+        let (fill, stroke) = look;
+        if !merge || fill != self.color || stroke.is_some() {
             if self.horizontal {
-                ctx.rect(lo, pos, len, self.bw, self.color, None);
+                ctx.rect(lo, pos, len, self.bw, fill, stroke);
             } else {
-                ctx.rect(pos, lo, self.bw, len, self.color, None);
+                ctx.rect(pos, lo, self.bw, len, fill, stroke);
             }
             return;
         }
@@ -159,6 +162,27 @@ impl BarSink {
         let band = self.band();
         if let Some(m) = self.run {
             m.draw(ctx, self.bw, self.horizontal, self.color, band);
+        }
+    }
+}
+
+/// One line series of a category chart: its line, the segments its points recolour, and its
+/// markers (all of them when `markers`, else only points that set a marker shape, when `room`).
+fn draw_line_series(ctx: &mut Ctx, data: &ChartData, s: &SeriesData, pts: &[Option<[f32; 2]>], (plot, markers, room): (Bx, bool, bool)) {
+    use gridcraft_model::MarkerSymbol;
+    draw_runs(ctx, pts, s.color, 2.25, s.smooth.then_some(plot));
+    // Point colours are drawn on straight segments only (a smoothed line keeps the series colour).
+    if !s.smooth {
+        draw_point_segments(ctx, data, s, pts, 2.25);
+    }
+    if markers {
+        draw_point_markers(ctx, data, s, pts, 3.5);
+    } else if room {
+        // A line without markers still shows a point that sets a marker shape.
+        for p in s.points.iter().filter(|p| !matches!(p.marker_symbol, MarkerSymbol::Auto | MarkerSymbol::None)) {
+            if let (Some(Some(at)), Some(m)) = (pts.get(p.index), points::mark(data, s, p.index, 3.5)) {
+                points::draw_mark(&mut ctx.out, *at, &m);
+            }
         }
     }
 }
@@ -459,7 +483,8 @@ pub(super) fn cartesian(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx
                         let c = center(j);
                         let lo = pb.min(pt);
                         let len = (pb - pt).abs();
-                        sink.bar(ctx, cull, c, lo, len);
+                        let (fill, stroke) = points::fill(data, s, j, s.values.get(j).copied().flatten());
+                        sink.bar(ctx, cull, c, (lo, len), (fill, stroke));
                         // The bar's end lies toward the axis end (right, or up) unless one of
                         // a negative value and reversed values flips it.
                         let toward_end = (t >= b) != ax.1;
@@ -470,14 +495,14 @@ pub(super) fn cartesian(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx
                             let along = c + slot_mid(flip, nslots, bw, k);
                             if horizontal {
                                 if stacked {
-                                    ctx.text(mid, along, &t, LABEL_SIZE, on(s.color), (HAlign::Center, VAlign::Middle));
+                                    ctx.text(mid, along, &t, LABEL_SIZE, on(fill), (HAlign::Center, VAlign::Middle));
                                 } else if toward_end {
                                     ctx.text(pt + 3.0, along, &t, LABEL_SIZE, TEXT, (HAlign::Left, VAlign::Middle));
                                 } else {
                                     ctx.text(pt - 3.0, along, &t, LABEL_SIZE, TEXT, (HAlign::Right, VAlign::Middle));
                                 }
                             } else if stacked {
-                                ctx.text(along, mid, &t, LABEL_SIZE, on(s.color), (HAlign::Center, VAlign::Middle));
+                                ctx.text(along, mid, &t, LABEL_SIZE, on(fill), (HAlign::Center, VAlign::Middle));
                             } else if toward_end {
                                 ctx.text(along, pt - 2.0, &t, LABEL_SIZE, TEXT, (HAlign::Center, VAlign::Bottom));
                             } else {
@@ -489,11 +514,8 @@ pub(super) fn cartesian(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx
                 }
                 _ => {
                     let pts: Vec<Option<[f32; 2]>> = row.iter().enumerate().map(|(j, sp)| sp.map(|(_, t)| [center(j), vpos(t, ax)])).collect();
-                    draw_runs(ctx, &pts, s.color, 2.25, s.smooth.then_some(plot));
-                    let k = kinds.get(i).copied().unwrap_or(ChartKind::Line);
-                    if k == ChartKind::LineMarkers && cw >= 3.0 {
-                        draw_markers(ctx, pts.iter().flatten().copied(), 3.5, s.color);
-                    }
+                    let markers = kinds.get(i).copied().unwrap_or(ChartKind::Line) == ChartKind::LineMarkers && cw >= 3.0;
+                    draw_line_series(ctx, data, s, &pts, (plot, markers, cw >= 3.0));
                     if labels_on {
                         for (j, p) in pts.iter().enumerate() {
                             if let (Some(p), Some(v)) = (p, s.values.get(j).copied().flatten()) {
@@ -708,22 +730,26 @@ pub(super) fn scatter(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) 
         if bubble {
             let sizes = s.sizes.as_deref().unwrap_or(&[]);
             let smax = sizes.iter().flatten().fold(0.0f64, |a, b| a.max(*b));
-            let mut bubbles: Vec<([f32; 2], f64)> =
-                px.iter().enumerate().filter_map(|(j, p)| Some(((*p)?, bubble_size(s, j)?))).take(MAX_MARKERS).collect();
-            bubbles.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let mut bubbles: Vec<(usize, [f32; 2], f64)> =
+                px.iter().enumerate().filter_map(|(j, p)| Some((j, (*p)?, bubble_size(s, j)?))).take(MAX_MARKERS).collect();
+            bubbles.sort_by(|a, b| b.2.total_cmp(&a.2));
             let smax = if sizes.is_empty() { 1.0 } else { smax };
-            let fill = [s.color[0], s.color[1], s.color[2], 0xC0];
-            for (p, sz) in bubbles {
+            for (j, p, sz) in bubbles {
                 let r = ((sz / smax).sqrt() as f32 * rmax).max(1.0);
-                ctx.out.push(Prim::Circle { cx: p[0], cy: p[1], r, fill: Some(fill), stroke: Some((WHITE, 0.75)) });
+                let (c, stroke) = points::fill(data, s, j, None);
+                let fill = [c[0], c[1], c[2], 0xC0];
+                ctx.out.push(Prim::Circle { cx: p[0], cy: p[1], r, fill: Some(fill), stroke: Some(stroke.unwrap_or((WHITE, 0.75))) });
             }
         } else {
             let lines = chart.kind == ChartKind::ScatterLines || s.kind == ChartKind::ScatterLines;
             if lines {
                 draw_runs(ctx, &px, s.color, 2.0, s.smooth.then_some(plot));
+                if !s.smooth {
+                    draw_point_segments(ctx, data, s, &px, 2.0);
+                }
             }
             if !lines || px.len() <= 500 {
-                draw_markers(ctx, px.iter().flatten().copied(), 3.5, s.color);
+                draw_point_markers(ctx, data, s, &px, 3.5);
             }
         }
         if chart.data_labels && pts.len() <= MAX_LABELS {
