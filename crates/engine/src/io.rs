@@ -884,23 +884,21 @@ pub(crate) fn range_html(wb: &Workbook, sheet: usize, r: RangeRef, plain_text: &
             let dir = CellDir::of(sh, c, &text);
             let css = html_cell_css(wb, sh, c, dir);
             write!(out, "<td style=\"border:1px solid #d4d4d4;padding:2px 4px;white-space:pre-wrap;{css}\"{}{span}>", dir.attr()).ok()?;
-            let mut chars = text.chars().peekable();
-            while let Some(ch) = chars.next() {
-                match ch {
-                    '&' => out.write_str("&amp;"),
-                    '<' => out.write_str("&lt;"),
-                    '>' => out.write_str("&gt;"),
-                    '"' => out.write_str("&quot;"),
-                    '\r' => {
-                        if chars.peek() == Some(&'\n') {
-                            chars.next();
+            match sh.cell_runs.get(&c).and_then(|runs| gridcraft_model::split_runs(&text, runs)) {
+                Some(pieces) => {
+                    let palette = wb.indexed_colors.as_deref().unwrap_or(&gridcraft_core::color::INDEXED);
+                    for (piece, font) in pieces {
+                        let run_css = run_span_css(font, palette, &wb.theme);
+                        if run_css.is_empty() {
+                            write_html_text(&mut out, piece)?;
+                        } else {
+                            write!(out, "<span style=\"{run_css}\">").ok()?;
+                            write_html_text(&mut out, piece)?;
+                            out.write_str("</span>").ok()?;
                         }
-                        out.write_str("<br>")
                     }
-                    '\n' => out.write_str("<br>"),
-                    _ => out.write_char(ch),
                 }
-                .ok()?;
+                None => write_html_text(&mut out, &text)?,
             }
             out.write_str("</td>").ok()?;
         }
@@ -908,6 +906,78 @@ pub(crate) fn range_html(wb: &Workbook, sheet: usize, r: RangeRef, plain_text: &
     }
     out.write_str("</table>").ok()?;
     Some(out.0)
+}
+
+/// `text` escaped for a table cell, line breaks as `<br>`; `None` once the budget is spent.
+fn write_html_text(out: &mut ClipboardHtml, text: &str) -> Option<()> {
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '&' => out.write_str("&amp;"),
+            '<' => out.write_str("&lt;"),
+            '>' => out.write_str("&gt;"),
+            '"' => out.write_str("&quot;"),
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.write_str("<br>")
+            }
+            '\n' => out.write_str("<br>"),
+            _ => out.write_char(ch),
+        }
+        .ok()?;
+    }
+    Some(())
+}
+
+/// The properties a rich text run states (ECMA-376 Part 1, 18.4.7 `rPr`) as inline CSS, each
+/// `name:value;`; empty when the run states none of them. Colours are written as the cell CSS
+/// writes them; `theme` resolves a theme colour.
+fn run_span_css(f: &gridcraft_model::RunFont, palette: &[u32], theme: &gridcraft_model::Theme) -> String {
+    use gridcraft_model::{Color, Underline, VertAlign};
+    let mut css = String::new();
+    match f.color.as_ref().and_then(|c| c.resolve(palette)) {
+        Some(Color::Auto) => css.push_str("color:#000000;"),
+        Some(c) => {
+            if let Some(h) = c.hex(theme) {
+                let _ = write!(css, "color:{h};");
+            }
+        }
+        None => {}
+    }
+    if let Some(b) = f.bold {
+        css.push_str(if b { "font-weight:bold;" } else { "font-weight:normal;" });
+    }
+    if let Some(i) = f.italic {
+        css.push_str(if i { "font-style:italic;" } else { "font-style:normal;" });
+    }
+    if f.underline.is_some() || f.strike.is_some() {
+        let underline = f.underline.is_some_and(|u| u != Underline::None);
+        let strike = f.strike == Some(true);
+        css.push_str(match (underline, strike) {
+            (true, true) => "text-decoration:underline line-through;",
+            (true, false) => "text-decoration:underline;",
+            (false, true) => "text-decoration:line-through;",
+            (false, false) => "text-decoration:none;",
+        });
+        if matches!(f.underline, Some(Underline::Double | Underline::DoubleAccounting)) {
+            css.push_str("text-decoration-style:double;");
+        }
+    }
+    if let Some(sz) = f.size.filter(|v| v.is_finite() && *v > 0.0) {
+        let _ = write!(css, "font-size:{sz}pt;");
+    }
+    if let Some(name) = &f.name {
+        let name: String = name.chars().filter(|c| !matches!(c, '\'' | '"' | '<' | '>' | '&')).collect();
+        let _ = write!(css, "font-family:'{name}';");
+    }
+    match f.vert_align {
+        Some(VertAlign::Superscript) => css.push_str("vertical-align:super;"),
+        Some(VertAlign::Subscript) => css.push_str("vertical-align:sub;"),
+        _ => {}
+    }
+    css
 }
 
 /// Enforce the budget while escaping, before HTML expansion can allocate a large string.
