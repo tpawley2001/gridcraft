@@ -740,6 +740,42 @@ fn stacked_v_align(v: VAlign) -> VAlign {
     }
 }
 
+/// How a cell's text is set: its font, size and colour, padding and indent, line pitch and
+/// measured (ascent, descent).
+struct StackedMetrics {
+    font: Font,
+    size: f32,
+    pad: f32,
+    indent: f32,
+    line_h: f32,
+    extents: Option<(f32, f32)>,
+    color: [u8; 3],
+    direction: TextDirection,
+}
+
+/// Vertical stacked text: one upright grapheme per line at the wrapped-line pitch, the block
+/// placed by the vertical alignment and each glyph centred unless Left / Right.
+fn draw_stacked(pg: &mut Page, b: &Block, st: &Style, lines: &[TextLine], (x, y, w, h): (f32, f32, f32, f32), m: &StackedMetrics) {
+    let StackedMetrics { font, size, pad, indent, line_h, extents, color, direction } = *m;
+    let stacked: String = lines.iter().map(|line| line.text.as_str()).collect();
+    let chars = crate::display::stacked_graphemes(&stacked, 500);
+    let n = chars.len().max(1) as f32;
+    let top = first_baseline(stacked_v_align(st.align.v), extents, (y, h), pad, size, n, line_h);
+    for (i, ch) in chars.into_iter().enumerate() {
+        let yy = top + i as f32 * line_h;
+        if yy - size > y + h || yy < y - line_h {
+            continue;
+        }
+        let cw = gridcraft_pdf::text_width(font, size, ch);
+        let cx = match st.align.h {
+            HAlign::Left => x + pad + indent,
+            HAlign::Right => x + w - pad - cw - indent,
+            _ => x + (w - cw) / 2.0,
+        };
+        pg.text_with_direction(Point::new(b.text_x(cx, cw), yy), size, font, color, ch, direction);
+    }
+}
+
 pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) {
     let TextPlacement { cell: c, look: l, rect, merged, merges, limits } = placement;
     let (x, y, w, h) = rect;
@@ -883,25 +919,8 @@ pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) 
         return;
     }
     if rot == 255 {
-        // Vertical stacked text: one upright grapheme per line at the wrapped-line pitch, the
-        // block placed by the vertical alignment and each glyph centred unless Left / Right.
-        let stacked: String = lines.iter().map(|line| line.text.as_str()).collect();
-        let chars = crate::display::stacked_graphemes(&stacked, 500);
-        let n = chars.len().max(1) as f32;
-        let top = self::first_baseline(stacked_v_align(st.align.v), extents, (y, h), pad, size, n, line_h);
-        for (i, ch) in chars.into_iter().enumerate() {
-            let yy = top + i as f32 * line_h;
-            if yy - size > y + h || yy < y - line_h {
-                continue;
-            }
-            let cw = gridcraft_pdf::text_width(font, size, ch);
-            let cx = match st.align.h {
-                HAlign::Left => x + pad + indent,
-                HAlign::Right => x + w - pad - cw - indent,
-                _ => x + (w - cw) / 2.0,
-            };
-            pg.text_with_direction(Point::new(b.text_x(cx, cw), yy), size, font, color, ch, direction);
-        }
+        let metrics = StackedMetrics { font, size, pad, indent, line_h, extents, color, direction };
+        draw_stacked(pg, b, st, &lines, rect, &metrics);
         pg.restore();
         return;
     }
