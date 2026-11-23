@@ -297,6 +297,8 @@ fn lookup_alt_shortcuts(ctx: LookupContext) -> Option<Shortcut> {
     Some(match k {
         // Alt / Option alone.
         Equals if alt && !s && !mac => run("formulas.autoSum"),
+        // Alt+Q: the command search box (Excel's Search). The "q" the key types is dropped.
+        Q if alt && !s && !mac => Shortcut::Dialog("commandSearch", json!({})),
         ArrowDown if alt && !s => Shortcut::DropDown,
         PageDown if alt => Shortcut::ScreenRight,
         PageUp if alt => Shortcut::ScreenLeft,

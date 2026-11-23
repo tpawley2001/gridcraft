@@ -408,6 +408,14 @@ impl SheetApp {
                 }
                 Ok(json!({"page": self.backstage.as_ref().map(|b| b.page.id())}))
             }
+            "ui.search" => {
+                // The command search box's matches for `query`, without opening it. `mac` picks
+                // the shortcut text for that platform (default: the one this build runs on).
+                let query = p.get("query").and_then(Json::as_str).unwrap_or("");
+                let mac = p.get("mac").and_then(Json::as_bool).unwrap_or(cfg!(target_os = "macos"));
+                let found = crate::dialogs::command_search::matches(&self.session, query, mac);
+                Ok(Json::Array(found.into_iter().map(|m| json!({"id": m.id, "label": m.label, "shortcut": m.shortcut})).collect()))
+            }
             "ui.dialog" => {
                 let name = p.get("name").and_then(Json::as_str).unwrap_or("");
                 self.open_dialog(name, p.clone());
