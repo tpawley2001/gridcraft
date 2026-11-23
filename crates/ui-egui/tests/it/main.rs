@@ -4,6 +4,7 @@
 //! (the installed-font catalog, a registered test command) that would leak into these tests.
 
 #[path = "../common/mod.rs"]
+mod autocomplete_defined_names;
 mod common;
 
 mod accounting_fill;
