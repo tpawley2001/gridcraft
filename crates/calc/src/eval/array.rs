@@ -22,7 +22,8 @@ impl Agg {
 /// What a folded aggregate carries from one value to the next.
 #[derive(Default)]
 pub(super) struct Acc {
-    pub(super) sum: f64,
+    /// `SUM` snaps its last addition (see `gridcraft_core::arith`).
+    pub(super) sum: gridcraft_core::arith::RunningSum,
     pub(super) count: u64,
 }
 
@@ -32,7 +33,7 @@ impl Acc {
     pub(super) fn add_cell(&mut self, kind: Agg, v: &Value) -> Result<(), CellError> {
         match v {
             Value::Number(n) => {
-                self.sum += n;
+                self.sum.add(*n);
                 self.count = self.count.saturating_add(1);
                 Ok(())
             }
@@ -43,10 +44,10 @@ impl Acc {
 
     pub(super) fn finish(&self, kind: Agg) -> Value {
         match kind {
-            Agg::Sum => Value::number(self.sum),
+            Agg::Sum => Value::number(self.sum.snapped()),
             Agg::Count => Value::number(self.count as f64),
             Agg::Average if self.count == 0 => Value::Error(CellError::Div0),
-            Agg::Average => Value::number(self.sum / self.count as f64),
+            Agg::Average => Value::number(self.sum.sum / self.count as f64),
         }
     }
 }
@@ -166,6 +167,21 @@ pub(super) fn single(v: Value) -> Option<Value> {
 pub(super) const MAX_CONCAT_ARRAY_BYTES: usize = 512 * 1024 * 1024;
 
 pub fn binary_values(op: BinOp, x: &Value, y: &Value, sys: gridcraft_core::DateSystem) -> Value {
+    binary_values_at(op, x, y, sys, false)
+}
+
+/// [`binary_values`]; with `root` (the last step of a formula, a name's or a LAMBDA's body) an
+/// add or subtract snaps a near-cancellation to 0, element-wise on arrays.
+pub fn binary_values_at(op: BinOp, x: &Value, y: &Value, sys: gridcraft_core::DateSystem, root: bool) -> Value {
+    if root && matches!(op, BinOp::Add | BinOp::Sub) {
+        return zip2(x, y, |a, b| match binary_scalar(op, a, b, sys) {
+            Value::Number(_) => match (a.to_number_in(sys), b.to_number_in(sys)) {
+                (Ok(p), Ok(q)) => Value::number(gridcraft_core::arith::snap_add(p, if op == BinOp::Sub { -q } else { q })),
+                (Err(e), _) | (_, Err(e)) => Value::Error(e),
+            },
+            other => other,
+        });
+    }
     if op == BinOp::Concat && (matches!(x, Value::Array(_)) || matches!(y, Value::Array(_))) {
         return concat_arrays(x, y, sys, MAX_CONCAT_ARRAY_BYTES);
     }

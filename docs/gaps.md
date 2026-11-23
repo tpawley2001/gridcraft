@@ -109,7 +109,9 @@ No alpha blockers: every core workflow passes the [alpha gate](roadmap.md#alpha-
   structural edits and cleared blockers (#133, #139; PRs #148, #157), 3-D span deletion (#140),
   and qualified names after a sheet rename (#134). Iterative calculation for circular references
   landed too, with its settings in File › Options › Formulas. With iteration off a loop keeps
-  the values it shows, as in Excel, instead of the GridCraft-only `#CIRC!`.
+  the values it shows, as in Excel, instead of the GridCraft-only `#CIRC!`. A near-cancelling
+  `+`/`-` at a formula's root, as SUM's last addition and at a name's or LAMBDA's body root is
+  exactly 0 (`=0.1+0.2-0.3`), as Excel's snap to zero (#249).
 - **Impact:** wrong numbers are worse than missing features, so this entry is kept until the
   oracle suite of §15 can say the category is clear rather than only these five reports being so.
 - **Estimate:** — [function-parity.md](function-parity.md#formula-language)
@@ -310,6 +312,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | G0538: §6: Excel's snap to zero: a near-cancelling add or subtract at a formula's root, as SUM's last addition and at a name's or LAMBDA's body root gives exactly 0 (from storytold/gridcraft#249). |
 | 2026-11-22 | minor | G0532: §4: reversed category and value axes are kept on save and drawn mirrored (from storytold/gridcraft#1895). |
 | 2026-11-22 | minor | G0507: §4: chart error bars (`c:errBars`) are read, written and drawn (from storytold/gridcraft#2623). |
 | 2026-11-21 | minor | G0485: the `.xlsx` open re-fit of an automatic row also counts wrapped text in a hidden column, laid out at the column's stored width as Excel does (hidden G, width 19, 92 characters: 5 lines, 75 pt); interactive AutoFit and `.xls` still skip hidden columns. |

@@ -38,7 +38,7 @@ impl<'h> Evaluator<'h> {
         self.calls += 1;
         let saved = std::mem::replace(&mut self.env, l.env.clone());
         self.env.extend(bound);
-        let r = self.eval(&l.body);
+        let r = self.eval_root(&l.body);
         self.env = saved;
         self.calls -= 1;
         r

@@ -972,7 +972,7 @@ pub fn now_serial() -> f64 {
 pub fn evaluate(wb: &Workbook, sheet: usize, at: CellRef, formula: &str) -> Value {
     let body = formula.strip_prefix('=').unwrap_or(formula);
     let Ok(expr) = gridcraft_formula::parse(body) else { return Value::Error(CellError::Name) };
-    evaluate_expr(wb, sheet, at, &expr)
+    evaluate_formula_expr(wb, sheet, at, &expr)
 }
 
 /// The single block of cells a formula refers to (`Sheet1!$A$2:$A$4`, a defined name, an
@@ -991,12 +991,24 @@ pub fn evaluate_area(wb: &Workbook, sheet: usize, at: CellRef, formula: &str) ->
     }
 }
 
+/// Evaluates an expression (a part of a formula, an argument) in the context of a cell. Unlike
+/// [`evaluate_formula_expr`], a root `+`/`-` keeps its IEEE residue.
 pub fn evaluate_expr(wb: &Workbook, sheet: usize, at: CellRef, expr: &Expr) -> Value {
     let exprs = HashMap::default();
     let mut rng = 0x1234_5678_9ABC_DEF0u64;
     let mut host = PassHost::new(wb, &exprs, &mut rng, now_serial(), None);
     let mut ev = Evaluator::new(&mut host, sheet, at);
     ev.value(expr)
+}
+
+/// Evaluates a whole formula in the context of a cell, as the cell would show it: a root `+`/`-`
+/// that nearly cancels is exactly 0, as in Excel.
+pub fn evaluate_formula_expr(wb: &Workbook, sheet: usize, at: CellRef, expr: &Expr) -> Value {
+    let exprs = HashMap::default();
+    let mut rng = 0x1234_5678_9ABC_DEF0u64;
+    let mut host = PassHost::new(wb, &exprs, &mut rng, now_serial(), None);
+    let mut ev = Evaluator::new(&mut host, sheet, at);
+    ev.formula_value(expr)
 }
 
 fn prof_now() -> f64 {

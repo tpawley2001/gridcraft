@@ -15,7 +15,7 @@ const MAX_NESTED: usize = 64;
 const MAX_ITERATION_WORK: usize = 10_000_000;
 
 /// A block's results by last row: its sum and count, or `None` when it can't be summed from constants.
-type BlockSums = std::collections::BTreeMap<u32, Option<(f64, u64)>>;
+type BlockSums = std::collections::BTreeMap<u32, Option<(gridcraft_core::arith::RunningSum, u64)>>;
 
 /// Whether `expr` calls a cube function anywhere. Without a cube connection such a formula keeps
 /// the value it shows (see `PassHost::compute`).
@@ -441,7 +441,7 @@ impl PassHost<'_> {
             }
         } else {
             let mut ev = Evaluator::new(self, k.0, k.1);
-            ev.value(&expr)
+            ev.formula_value(&expr)
         };
         let out_of_stack = std::mem::replace(&mut self.out_of_stack, outer_out_of_stack);
         let unknown = std::mem::replace(&mut self.unknown_link, outer_unknown);
@@ -868,7 +868,7 @@ impl Host for PassHost<'_> {
         }
         true
     }
-    fn range_sum(&mut self, sheet: usize, range: RangeRef) -> Option<(f64, u64)> {
+    fn range_sum(&mut self, sheet: usize, range: RangeRef) -> Option<(gridcraft_core::arith::RunningSum, u64)> {
         // Constants can't change during a pass, so a block's result stays valid for it. Spills
         // found in this pass (and iteration, which tracks what a read depends on) go the long way.
         if self.iterate || self.spills.keys().any(|a| a.0 == sheet) {
@@ -888,7 +888,7 @@ impl Host for PassHost<'_> {
                 return None;
             }
             Some((&row, &Some((sum, count)))) => (row + 1, sum, count),
-            None => (range.start.row, 0.0, 0),
+            None => (range.start.row, gridcraft_core::arith::RunningSum::default(), 0),
         };
         let rest = RangeRef::new(CellRef::new(from, range.start.col), range.end);
         let mut plain = sh.spill.range(rest.start..=rest.end).all(|(c, _)| !rest.contains(*c));
@@ -898,7 +898,7 @@ impl Host for PassHost<'_> {
                     _ if cell.formula.is_some() || cell.py.is_some() => plain = false,
                     Value::Error(_) => plain = false,
                     Value::Number(n) => {
-                        sum += n;
+                        sum.add(*n);
                         count = u64::saturating_add(count, 1);
                     }
                     _ => {}

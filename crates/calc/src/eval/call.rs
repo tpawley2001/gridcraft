@@ -701,7 +701,7 @@ impl<'h> Evaluator<'h> {
         if !a.range.is_single() && linked_parts(a.sheet).is_none() {
             // Adding the block's remembered sum to anything but +0.0 would add in another order.
             // COUNT never reads the sum, so it may reuse every block.
-            if (kind == Agg::Count || acc.sum.to_bits() == 0)
+            if (kind == Agg::Count || acc.sum.sum.to_bits() == 0)
                 && let Some((sum, count)) = self.host.range_sum(a.sheet, a.range)
             {
                 acc.sum = sum;
@@ -742,7 +742,7 @@ impl<'h> Evaluator<'h> {
         let args = [Arg { value, from_ref, blank_value, trimmed_blanks: 0 }];
         if kind != Agg::Count {
             match gridcraft_functions::call(sum, &args, &mut FnCtx { ev: self, criteria: None, lambda: None }) {
-                Value::Number(n) => acc.sum += n,
+                Value::Number(n) => acc.sum.add(n),
                 other => return Err(Ev::V(other)),
             }
         }
