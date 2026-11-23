@@ -305,6 +305,7 @@ scrollbar bugs 2–4 · pixel/feel pass against observed Excel 7–12.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-23 | minor | Borders take every one of Excel's 13 line styles by name (adds Medium Dash Dot Dot) and Format Cells › Border lists None and all 13; an unknown `home.borders` style or preset is refused with the valid names instead of drawing a thin line (from storytold/gridcraft#3218 by hectorviov) |
 | 2026-11-23 | minor | G0565: Select Data Source: the chart data range and the Horizontal (Category) Axis Labels are reference boxes; a range selected on the grid fills the box (`Two!$A$1:$B$3` on another sheet), OK shows the chart's sheet again before applying, and is refused once that sheet is deleted (from storytold/gridcraft#3236) |
 | 2026-11-23 | minor | PivotTable Fields pane: fields drag between Filters, Columns, Rows and Values, reorder with an insertion line, drag out to remove and cancel with Esc; duplicate Values summaries keep their identity (from storytold/gridcraft#698 by derechopiano) |
 | 2026-11-23 | minor | Alt+Q and key tip Q open the command search box (Excel's Search) with an empty box; the typed q does not start a cell edit. `ui.search {query}` returns the box's matches without opening it |

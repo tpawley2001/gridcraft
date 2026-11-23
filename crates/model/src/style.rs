@@ -340,19 +340,34 @@ pub enum BorderStyle {
 }
 
 impl BorderStyle {
-    /// SpreadsheetML names (ECMA-376 Part 1 §18.18.3): `none` and Excel's 13 line styles.
-    /// STUB (P06-174): fill in the real table.
-    pub const NAMES: [(BorderStyle, &'static str); 14] = [(BorderStyle::None, "none"); 14];
+    /// Every style with its SpreadsheetML name (ECMA-376 Part 1 §18.18.3 ST_BorderStyle: `none`
+    /// and Excel's 13 line styles), the one name table the file reader and writer and the
+    /// commands share.
+    pub const NAMES: [(BorderStyle, &'static str); 14] = [
+        (BorderStyle::None, "none"),
+        (BorderStyle::Thin, "thin"),
+        (BorderStyle::Medium, "medium"),
+        (BorderStyle::Thick, "thick"),
+        (BorderStyle::Dashed, "dashed"),
+        (BorderStyle::Dotted, "dotted"),
+        (BorderStyle::Double, "double"),
+        (BorderStyle::Hair, "hair"),
+        (BorderStyle::MediumDashed, "mediumDashed"),
+        (BorderStyle::DashDot, "dashDot"),
+        (BorderStyle::MediumDashDot, "mediumDashDot"),
+        (BorderStyle::DashDotDot, "dashDotDot"),
+        (BorderStyle::MediumDashDotDot, "mediumDashDotDot"),
+        (BorderStyle::SlantDashDot, "slantDashDot"),
+    ];
 
-    /// The SpreadsheetML name. STUB (P06-174).
+    /// The SpreadsheetML name.
     pub fn name(self) -> &'static str {
-        todo!("P06-174")
+        Self::NAMES.iter().find(|(style, _)| *style == self).map_or("none", |(_, name)| name)
     }
 
-    /// The style a SpreadsheetML name stands for (case-sensitive). STUB (P06-174).
+    /// The style a SpreadsheetML name stands for (case-sensitive, as in the file format).
     pub fn from_name(name: &str) -> Option<BorderStyle> {
-        let _ = name;
-        todo!("P06-174")
+        Self::NAMES.iter().find(|(_, n)| *n == name).map(|(style, _)| *style)
     }
 
     pub fn width(&self) -> f32 {

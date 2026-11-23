@@ -250,41 +250,12 @@ pub fn read_fill(e: &El, palette: &[u32], dxf: bool) -> Fill {
 }
 
 fn border_style(s: &str) -> BorderStyle {
-    match s {
-        "thin" => BorderStyle::Thin,
-        "medium" => BorderStyle::Medium,
-        "thick" => BorderStyle::Thick,
-        "dashed" => BorderStyle::Dashed,
-        "dotted" => BorderStyle::Dotted,
-        "double" => BorderStyle::Double,
-        "hair" => BorderStyle::Hair,
-        "mediumDashed" => BorderStyle::MediumDashed,
-        "dashDot" => BorderStyle::DashDot,
-        "mediumDashDot" => BorderStyle::MediumDashDot,
-        "dashDotDot" => BorderStyle::DashDotDot,
-        "mediumDashDotDot" => BorderStyle::MediumDashDotDot,
-        "slantDashDot" => BorderStyle::SlantDashDot,
-        _ => BorderStyle::None,
-    }
+    // Lenient on read: a name the format doesn't define reads as no border.
+    BorderStyle::from_name(s).unwrap_or_default()
 }
 
 fn border_style_name(s: BorderStyle) -> &'static str {
-    match s {
-        BorderStyle::None => "none",
-        BorderStyle::Thin => "thin",
-        BorderStyle::Medium => "medium",
-        BorderStyle::Thick => "thick",
-        BorderStyle::Dashed => "dashed",
-        BorderStyle::Dotted => "dotted",
-        BorderStyle::Double => "double",
-        BorderStyle::Hair => "hair",
-        BorderStyle::MediumDashed => "mediumDashed",
-        BorderStyle::DashDot => "dashDot",
-        BorderStyle::MediumDashDot => "mediumDashDot",
-        BorderStyle::DashDotDot => "dashDotDot",
-        BorderStyle::MediumDashDotDot => "mediumDashDotDot",
-        BorderStyle::SlantDashDot => "slantDashDot",
-    }
+    s.name()
 }
 
 fn read_line(e: Option<&El>, palette: &[u32]) -> BorderLine {
