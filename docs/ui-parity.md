@@ -304,6 +304,7 @@ scrollbar bugs 2–4 · pixel/feel pass against observed Excel 7–12.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-23 | minor | Desktop restores the main window's size, position and maximized state from prefs.json; the normal bounds survive maximize, minimize and interface scaling, and malformed values keep the defaults (from storytold/gridcraft#1730 by TheRenegadeDev) |
 | 2026-11-23 | minor | PivotTable Fields pane: fields drag between Filters, Columns, Rows and Values, reorder with an insertion line, drag out to remove and cancel with Esc; duplicate Values summaries keep their identity (from storytold/gridcraft#698 by derechopiano) |
 | 2026-11-23 | minor | Alt+Q and key tip Q open the command search box (Excel's Search) with an empty box; the typed q does not start a cell edit. `ui.search {query}` returns the box's matches without opening it |
 | 2026-11-23 | minor | Vertical (stacked) text (`textRotation` 255) draws on the grid as a column of upright characters at the wrapped-line pitch, centred under General alignment, placed by the vertical alignment (Bottom by default) and clipped to its cell, and prints the same way (it used to draw as horizontal text and print from the top). Format Cells > Alignment has a Vertical text checkbox, so opening the dialog and pressing OK keeps it (from storytold/gridcraft#1987) |
