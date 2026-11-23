@@ -6,6 +6,12 @@ use gridcraft_engine::core::{CellRef, RangeRef};
 /// How many distinct reference colours a formula cycles through (`Tokens::ref_colors`).
 pub const REF_COLOR_COUNT: usize = 8;
 
+/// A character of a function or defined name at the caret: letters (any script), digits and
+/// `_ . \ ?`, as Excel's name syntax allows.
+fn is_formula_name_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '.' | '\\' | '?')
+}
+
 #[derive(Clone, Debug)]
 pub struct EditState {
     /// The workbook (`DocState::uid`) the draft belongs to: it is drawn and committed only there.
@@ -47,6 +53,8 @@ pub struct EditState {
     /// The fixed range anchor and its sheet while pointing with the mouse or keyboard.
     pub point_anchor: Option<(usize, CellRef)>,
     pub autocomplete: Vec<String>,
+    /// AutoComplete candidates that are defined names, not functions: accepting one adds no `(`.
+    pub plain_names: Vec<String>,
     pub ac_index: usize,
     pub request_focus: bool,
     /// The text changed programmatically: push `caret` into the widget on the next frame.
@@ -95,6 +103,7 @@ impl EditState {
             point_sheet: None,
             point_anchor: None,
             autocomplete: vec![],
+            plain_names: vec![],
             ac_index: 0,
             request_focus: true,
             sync_caret: true,
@@ -256,30 +265,41 @@ impl EditState {
             return;
         }
         let before = self.text.get(..self.byte_caret()).unwrap_or("");
-        let word: String =
-            before.chars().rev().take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_').collect::<String>().chars().rev().collect();
+        let word: String = before.chars().rev().take_while(|c| is_formula_name_char(*c)).collect::<String>().chars().rev().collect();
         if word.is_empty() || word.chars().next().is_some_and(|c| c.is_ascii_digit()) {
             return;
         }
-        let u = word.to_ascii_uppercase();
-        // Not after a column letter of a reference like A1 (digits follow) – fine either way.
-        self.autocomplete = names.iter().filter(|n| n.starts_with(&u)).take(12).cloned().collect();
-        if self.autocomplete.len() == 1 && self.autocomplete[0] == u {
+        let folded = gridcraft_engine::formula::fold_name(&word);
+        // Case-insensitive, at the start of the name or of any `_`/`.`-delimited segment
+        // (`wdv` offers BI_WDVSchedule). Not after a column letter of a reference like A1
+        // (digits follow) – fine either way.
+        self.autocomplete = names
+            .iter()
+            .filter(|n| {
+                let f = gridcraft_engine::formula::fold_name(n);
+                f.starts_with(&folded) || f.split(|c: char| !c.is_alphanumeric()).any(|part| part.starts_with(&folded))
+            })
+            .take(12)
+            .cloned()
+            .collect();
+        if self.autocomplete.len() == 1 && self.autocomplete.first().is_some_and(|n| gridcraft_engine::formula::fold_name(n) == folded) {
             self.autocomplete.clear();
         }
         self.ac_index = self.ac_index.min(self.autocomplete.len().saturating_sub(1));
     }
 
-    /// Accepts the highlighted autocomplete entry: replaces the word and adds `(`.
+    /// Accepts the highlighted autocomplete entry: replaces the word and adds `(`, except after a
+    /// defined name that is not a LAMBDA (one of `plain_names`), which goes in as it is.
     pub fn accept_autocomplete(&mut self) -> bool {
         let Some(name) = self.autocomplete.get(self.ac_index).cloned() else { return false };
         let caret_b = self.byte_caret();
         let before = self.text.get(..caret_b).unwrap_or("");
-        let wlen: usize = before.chars().rev().take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_').map(char::len_utf8).sum();
+        let wlen: usize = before.chars().rev().take_while(|c| is_formula_name_char(*c)).map(char::len_utf8).sum();
         let start = caret_b - wlen;
         let (Some(a), Some(b)) = (self.text.get(..start), self.text.get(caret_b..)) else { return false };
-        self.text = format!("{a}{name}({b}");
-        self.caret = self.text.get(..start + name.len() + 1).map(|s| s.chars().count()).unwrap_or(0);
+        let open = if self.plain_names.iter().any(|p| p == &name) { "" } else { "(" };
+        self.text = format!("{a}{name}{open}{b}");
+        self.caret = self.text.get(..start + name.len() + open.len()).map(|s| s.chars().count()).unwrap_or(0);
         self.autocomplete.clear();
         self.caret_to_end = false;
         self.sync_caret = true;
@@ -304,8 +324,7 @@ impl EditState {
             return false;
         }
         let head = before.strip_suffix('(').unwrap_or(before);
-        let name: String =
-            head.chars().rev().take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_').collect::<String>().chars().rev().collect();
+        let name: String = head.chars().rev().take_while(|c| is_formula_name_char(*c)).collect::<String>().chars().rev().collect();
         if name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit()) {
             return false;
         }
@@ -350,14 +369,8 @@ impl EditState {
                 '{' | '[' => depth -= 1,
                 '(' => {
                     if depth == 0 {
-                        let name: String = chars[..i]
-                            .iter()
-                            .rev()
-                            .take_while(|c| c.is_ascii_alphanumeric() || **c == '.' || **c == '_')
-                            .collect::<String>()
-                            .chars()
-                            .rev()
-                            .collect();
+                        let name: String =
+                            chars[..i].iter().rev().take_while(|c| is_formula_name_char(**c)).collect::<String>().chars().rev().collect();
                         if name.is_empty() {
                             return None;
                         }
@@ -606,6 +619,39 @@ fn split_call_arguments(text: &str, from: usize, sep: char) -> (usize, Vec<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn autocomplete_matches_a_delimited_name_segment() {
+        let names = vec!["BI_WDVSchedule".to_string()];
+        let mut e = EditState::new(1, 0, CellRef::new(0, 0), "=wdv".into(), true, false);
+        e.update_autocomplete(&names);
+        assert_eq!(e.autocomplete, names);
+    }
+
+    #[test]
+    fn autocomplete_keeps_unicode_letters_in_names() {
+        let names = vec!["BI_Économie".to_string()];
+        let mut e = EditState::new(1, 0, CellRef::new(0, 0), "=BI_é".into(), true, false);
+        e.update_autocomplete(&names);
+        assert_eq!(e.autocomplete, names);
+    }
+
+    #[test]
+    fn accepting_a_plain_name_adds_no_parenthesis() {
+        let names = vec!["TaxRate".to_string(), "TAN".to_string()];
+        let mut e = EditState::new(1, 0, CellRef::new(0, 0), "=1+ta".into(), true, false);
+        e.plain_names = vec!["TaxRate".into()];
+        e.update_autocomplete(&names);
+        e.ac_index = e.autocomplete.iter().position(|n| n == "TaxRate").unwrap();
+        assert!(e.accept_autocomplete());
+        assert_eq!(e.text, "=1+TaxRate");
+        e.text = "=ta".into();
+        e.caret = 3;
+        e.update_autocomplete(&names);
+        e.ac_index = e.autocomplete.iter().position(|n| n == "TAN").unwrap();
+        assert!(e.accept_autocomplete());
+        assert_eq!(e.text, "=TAN(");
+    }
 
     #[test]
     fn call_at_caret_finds_the_innermost_call_and_its_top_level_arguments() {

@@ -10,6 +10,7 @@ mod accounting_fill;
 mod active_row_highlight;
 mod advanced_filter;
 mod argument_names;
+mod autocomplete_defined_names;
 mod autocorrect_entries;
 mod autocorrect_entry;
 mod autocorrect_exceptions;
