@@ -285,6 +285,11 @@ impl Geo {
         }
         ys.iter().flat_map(|&(y0, y1)| xs.iter().map(move |&(x0, x1)| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1)))).collect()
     }
+    /// Screen area a floating object anchored at `cell` may be drawn in (stub: G0539 implements it).
+    pub fn object_area(&self, cell: CellRef) -> Rect {
+        let _ = cell;
+        self.cells
+    }
     /// True when cell `c` is in the scrolling pane but scrolled entirely under the frozen rows or columns.
     pub fn hidden_under_frozen(&self, sh: &Sheet, c: CellRef) -> bool {
         let r = self.cell_rect(sh, c);
