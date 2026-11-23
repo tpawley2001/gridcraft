@@ -703,28 +703,9 @@ fn read_cell(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &El, pos
     // The rich text runs of the cell's string, attached once the final value is known.
     let mut runs: Option<Vec<gridcraft_model::Run>> = None;
     let value = match c.attr("t").unwrap_or("n") {
-        "s" => match v.and_then(|v| v.trim().parse::<usize>().ok()) {
-            Some(i) => match cx.sst.get(i) {
-                Some(s) => {
-                    runs = cx.sst_runs.get(&i).cloned();
-                    Value::Text(s.clone())
-                }
-                None => {
-                    cx.warn("some cells refer to missing shared strings");
-                    Value::Empty
-                }
-            },
-            None => Value::Empty,
-        },
+        "s" => shared_string(cx, v, &mut runs),
         "str" => v.map(|v| Value::text(xml::decode_xstring(v))).unwrap_or(Value::Empty),
-        "inlineStr" => match c.child("is") {
-            Some(is) => {
-                let text = xml::rich_text(is);
-                runs = crate::runs::read_runs(is, &text);
-                Value::text(text)
-            }
-            None => v.map(|v| Value::text(xml::decode_xstring(v))).unwrap_or(Value::Empty),
-        },
+        "inlineStr" => inline_string(c, v, &mut runs),
         "b" => v.map(|v| Value::Bool(matches!(v.trim(), "1" | "true" | "TRUE"))).unwrap_or(Value::Empty),
         "e" => v.map(|v| Value::Error(CellError::parse(v.trim()).unwrap_or(CellError::Value))).unwrap_or(Value::Empty),
         "d" => match v.and_then(|v| parse_iso_datetime(v.trim(), cx.date_system)) {
@@ -842,18 +823,53 @@ fn read_cell(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &El, pos
         sheet.spill_ranges.insert(pos, *r);
     }
     // Runs describe a typed string only: not a formula's or a Python cell's result.
-    if let Some(runs) = runs.filter(|r| formula.is_none() && py.is_none() && r.len() <= cx.run_budget)
-        && let Value::Text(t) = &value
-        && gridcraft_model::split_runs(t, &runs).is_some()
-    {
-        cx.run_budget -= runs.len();
-        sheet.cell_runs.insert(pos, runs);
+    if formula.is_none() && py.is_none() {
+        attach_runs(cx, sheet, pos, &value, runs);
     }
     let cell = Cell { value, formula: formula.map(Arc::new), style, py };
     note_default_reset(st, c, &cell, mdx.is_some(), pos);
     sheet.cells.set(pos, cell);
     if let Some(record) = mdx {
         sheet.cell_mdx.insert(pos, record);
+    }
+}
+
+/// A shared string cell's text, with the string's rich text runs put in `runs`.
+fn shared_string(cx: &mut Ctx<'_>, v: Option<&str>, runs: &mut Option<Vec<gridcraft_model::Run>>) -> Value {
+    let Some(i) = v.and_then(|v| v.trim().parse::<usize>().ok()) else { return Value::Empty };
+    match cx.sst.get(i) {
+        Some(s) => {
+            let text = s.clone();
+            *runs = cx.sst_runs.get(&i).cloned();
+            Value::Text(text)
+        }
+        None => {
+            cx.warn("some cells refer to missing shared strings");
+            Value::Empty
+        }
+    }
+}
+
+/// An inline string's text (`<is>`, else a plain `<v>`), with its rich text runs put in `runs`.
+fn inline_string(c: &El, v: Option<&str>, runs: &mut Option<Vec<gridcraft_model::Run>>) -> Value {
+    match c.child("is") {
+        Some(is) => {
+            let text = xml::rich_text(is);
+            *runs = crate::runs::read_runs(is, &text);
+            Value::text(text)
+        }
+        None => v.map(|v| Value::text(xml::decode_xstring(v))).unwrap_or(Value::Empty),
+    }
+}
+
+/// Keeps a cell's rich text runs when they split its text and fit the workbook's run budget.
+fn attach_runs(cx: &mut Ctx<'_>, sheet: &mut Sheet, pos: CellRef, value: &Value, runs: Option<Vec<gridcraft_model::Run>>) {
+    if let Some(runs) = runs.filter(|r| r.len() <= cx.run_budget)
+        && let Value::Text(t) = value
+        && gridcraft_model::split_runs(t, &runs).is_some()
+    {
+        cx.run_budget -= runs.len();
+        sheet.cell_runs.insert(pos, runs);
     }
 }
 

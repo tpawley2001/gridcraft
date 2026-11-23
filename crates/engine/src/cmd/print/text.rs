@@ -887,6 +887,9 @@ pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) 
     pg.restore();
 }
 
+/// A run's text with its printed font, size, colour, underline and strikethrough.
+type RunPiece<'a> = (&'a str, Font, f32, [u8; 3], Underline, bool);
+
 /// One line of rich text runs at baseline `ly`: each piece in the cell's font with its run's
 /// properties put over it (`look` is the cell style, its text colour and the print scale;
 /// `place` the cell's left, width, Center Across extra width, padding, indent and alignment).
@@ -901,7 +904,7 @@ fn draw_runs(
     let (st, base_color, scale) = look;
     let (x, w, across, pad, indent, h_align) = place;
     let palette = b.wb.indexed_colors.as_deref().unwrap_or(&gridcraft_core::color::INDEXED);
-    let pieces: Vec<(&str, Font, f32, [u8; 3], Underline, bool)> = parts
+    let pieces: Vec<RunPiece<'_>> = parts
         .iter()
         .map(|(piece, rf)| {
             let f = rf.over(&st.font, palette);
