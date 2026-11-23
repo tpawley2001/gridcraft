@@ -166,6 +166,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | BESSELI and BESSELK return Excel's values: orders 0 and 1 use the Abramowitz & Stegun 9.8.1-9.8.8 approximations with their printed coefficients, BESSELK higher orders recur upward from those, and BESSELI higher orders use Miller's downward recurrence normalised by that I0 (from storytold/gridcraft#2835 by Harrison-Booth) |
 | 2026-11-22 | minor | SORT, SORTBY and Data > Sort order numbers by their exact value, as Excel does: 0.3 sorts before `=0.1+0.2` ascending; `=` and criteria still compare at 15 significant digits (#2503) |
 | 2026-11-22 | minor | Date text with a month name reads as Excel reads it (storytold/gridcraft#1359 by Harrison-Booth, #1342): touching or spaced parts (`1Jan`, `Mar 15`, `Sept 5`, `15Mar2024`), month and year (`March 2024`, `Jan2021`) and a month then 1-2 digits as a day of the current year (`Jan-21`) or else a two-digit year (`Jan 32`), in DATEVALUE, VALUE, text arithmetic, cell entry and CSV import; `4.Mar.2026`, `4 Mar, 2026`, `1Jan, 2021`, `32Jan` and `2021Jan` stay text (`date_text_month_names.rs`). |
 | 2026-11-22 | minor | IFERROR in a chain of formulas deeper than the 64 calculated in one go: a fallback it does not use is no longer counted as a dependency, so a fallback that refers back to the chain is not reported as a circular reference; a used one still is (port of storytold/gridcraft#2156) (`unused_error_fallback.rs`). |
