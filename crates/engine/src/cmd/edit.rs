@@ -355,6 +355,8 @@ fn clear(s: &mut Session, p: &Json, what: &str) -> Result<Json> {
                     }
                     "formats" => {
                         cell.style = StyleId::DEFAULT;
+                        // A cell's rich text runs are formatting too.
+                        sh.cell_runs.remove(&c);
                         sh.cells.set(c, cell);
                     }
                     _ => {}

@@ -109,20 +109,29 @@ impl Rels {
 /// Shared string table being built.
 #[derive(Default)]
 pub struct Sst {
-    list: Vec<String>,
-    map: HashMap<String, u32>,
+    /// Each string once: its text and, for a string with rich text runs, their `<r>` elements.
+    list: Vec<(String, Option<String>)>,
+    map: HashMap<(String, Option<String>), u32>,
     pub count: u64,
 }
 
 impl Sst {
     pub fn index(&mut self, s: &str) -> u32 {
+        self.entry((s.to_string(), None))
+    }
+    /// A string with rich text runs (`runs` is its `<r>` elements): the same text plain or with
+    /// other runs is another string.
+    pub fn index_rich(&mut self, s: &str, runs: String) -> u32 {
+        self.entry((s.to_string(), Some(runs)))
+    }
+    fn entry(&mut self, key: (String, Option<String>)) -> u32 {
         self.count += 1;
-        if let Some(&i) = self.map.get(s) {
+        if let Some(&i) = self.map.get(&key) {
             return i;
         }
         let i = self.list.len() as u32;
-        self.list.push(s.to_string());
-        self.map.insert(s.to_string(), i);
+        self.list.push(key.clone());
+        self.map.insert(key, i);
         i
     }
 }
@@ -591,8 +600,8 @@ pub fn write_xlsx_named_with(wb: &Workbook, kind: XlsxKind, book_name: Option<&s
     // the runs of the entry with that text are written next to it (`Workbook::phonetics`).
     let phonetics: HashMap<&str, &PhoneticString> = wb.phonetics.iter().map(|p| (p.text.as_str(), p)).collect();
     let mut sst = format!("{XML_DECL}<sst xmlns=\"{NS_MAIN}\" count=\"{}\" uniqueCount=\"{}\">", out.sst.count, out.sst.list.len());
-    for t in &out.sst.list {
-        let _ = write!(sst, "<si>{}</si>", crate::xml::si_body(t, phonetics.get(t.as_str()).copied()));
+    for (t, runs) in &out.sst.list {
+        let _ = write!(sst, "<si>{}</si>", crate::xml::si_body(t, runs.as_deref(), phonetics.get(t.as_str()).copied()));
     }
     sst.push_str("</sst>");
     out.part("xl/sharedStrings.xml", Some("application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"), sst.into_bytes());

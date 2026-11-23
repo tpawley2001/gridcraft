@@ -106,10 +106,13 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
         };
         let mut moved_formulas = std::collections::BTreeMap::new();
         let mut moved_pictures = std::collections::BTreeMap::new();
+        let mut moved_runs = std::collections::BTreeMap::new();
         if cut_move {
             // Remove the source first (contents and formats), and fix references to it.
             let source = cx.sheet_mut(clip.sheet)?;
             moved_pictures = source.cell_pictures.iter().filter(|(c, _)| src.contains(**c)).map(|(c, p)| (*c, p.clone())).collect();
+            // Rich text runs move with their cell, like pictures.
+            moved_runs = source.cell_runs.iter().filter(|(c, _)| src.contains(**c)).map(|(c, r)| (*c, r.clone())).collect();
             let taken = source.take_cells(src);
             // Notes, hyperlinks and merged areas sit beside the cells, and a cut takes them
             // with the block: the destination is written from the clipboard snapshot taken
@@ -344,6 +347,15 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
                             }
                         }
                     }
+                    // Rich text runs: a cut moves them with the text; a paste that leaves the
+                    // destination's text alone keeps its runs. A copy pastes flat text.
+                    let runs = match what {
+                        What::Formats | What::Comments | What::Validation | What::ColumnWidths => {
+                            cx.wb.sheet(dest_sheet).and_then(|sh| sh.cell_runs.get(&dest)).cloned()
+                        }
+                        What::All | What::AllExceptBorders if cut_move && op == "none" && new.formula.is_none() => moved_runs.get(&sc).cloned(),
+                        _ => None,
+                    };
                     match what {
                         What::Comments => {
                             if let Some(cm) = src_sheet.comments.get(&sc).cloned() {
@@ -363,6 +375,9 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
                     }
                     if let Some(picture) = new_picture {
                         cx.sheet_mut(dest_sheet)?.cell_pictures.insert(dest, picture);
+                    }
+                    if let Some(runs) = runs {
+                        cx.sheet_mut(dest_sheet)?.cell_runs.insert(dest, runs);
                     }
                     cx.touch(dest_sheet, dest);
                 }

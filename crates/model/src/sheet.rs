@@ -137,6 +137,11 @@ pub struct Sheet {
     /// `cell_pictures`, replacing a cell's content drops its entry. Not in JSON.
     #[serde(skip)]
     pub cell_mdx: BTreeMap<CellRef, u32>,
+    /// Rich text runs of a cell's text ([`crate::runs`]): how pieces of the plain text are drawn
+    /// and saved. Like `cell_pictures`, replacing a cell's content drops its entry, and moving a
+    /// cell moves it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "crate::cellmap")]
+    pub cell_runs: BTreeMap<CellRef, Vec<crate::runs::Run>>,
     /// Values spilled by dynamic-array formulas (maintained by calc), keyed by cell.
     #[serde(skip)]
     pub spill: BTreeMap<CellRef, Value>,
@@ -369,6 +374,7 @@ impl Sheet {
             cells: CellStore::new(),
             cell_pictures: BTreeMap::new(),
             cell_mdx: BTreeMap::new(),
+            cell_runs: BTreeMap::new(),
             spill: BTreeMap::new(),
             spill_ranges: BTreeMap::new(),
             cols: BTreeMap::new(),
@@ -634,21 +640,25 @@ impl Sheet {
         let style = self.style_id(c);
         self.set_cell(c, Cell { value: v, formula: None, style, py: None });
     }
-    /// Replaces content, removing any picture at this address. Style-only edits use set_style.
+    /// Replaces content, removing any picture or rich text runs at this address. Style-only
+    /// edits use set_style.
     pub fn set_cell(&mut self, c: CellRef, cell: Cell) {
         self.cell_pictures.remove(&c);
         self.cell_mdx.remove(&c);
+        self.cell_runs.remove(&c);
         self.store_cell(c, cell);
     }
     pub fn remove_cell(&mut self, c: CellRef) -> Option<Cell> {
         self.cell_pictures.remove(&c);
         self.cell_mdx.remove(&c);
+        self.cell_runs.remove(&c);
         self.cells.remove(c)
     }
     /// Removes content in a range; returns scalar cells, with pictures removed from the side map.
     pub fn take_cells(&mut self, range: RangeRef) -> Vec<(CellRef, Cell)> {
         self.cell_pictures.retain(|c, _| !range.contains(*c));
         self.cell_mdx.retain(|c, _| !range.contains(*c));
+        self.cell_runs.retain(|c, _| !range.contains(*c));
         self.cells.take_range(range)
     }
     /// Pictures retain a scalar fallback for calculation and unsupported consumers.
@@ -656,6 +666,7 @@ impl Sheet {
         let style = self.style_id(c);
         self.cells.set(c, Cell { value: Value::Error(gridcraft_core::CellError::Value), formula: None, style, py: None });
         self.cell_mdx.remove(&c);
+        self.cell_runs.remove(&c);
         self.cell_pictures.insert(c, picture);
     }
     pub fn input_text(&self, c: CellRef) -> String {

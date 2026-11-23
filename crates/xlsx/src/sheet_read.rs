@@ -700,10 +700,15 @@ fn read_cell(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &El, pos
             sheet.script_run_fonts.insert(pos, fonts);
         }
     }
+    // The rich text runs of the cell's string, attached once the final value is known.
+    let mut runs: Option<Vec<gridcraft_model::Run>> = None;
     let value = match c.attr("t").unwrap_or("n") {
         "s" => match v.and_then(|v| v.trim().parse::<usize>().ok()) {
             Some(i) => match cx.sst.get(i) {
-                Some(s) => Value::Text(s.clone()),
+                Some(s) => {
+                    runs = cx.sst_runs.get(&i).cloned();
+                    Value::Text(s.clone())
+                }
                 None => {
                     cx.warn("some cells refer to missing shared strings");
                     Value::Empty
@@ -712,9 +717,14 @@ fn read_cell(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &El, pos
             None => Value::Empty,
         },
         "str" => v.map(|v| Value::text(xml::decode_xstring(v))).unwrap_or(Value::Empty),
-        "inlineStr" => {
-            c.child("is").map(|is| Value::text(xml::rich_text(is))).or_else(|| v.map(|v| Value::text(xml::decode_xstring(v)))).unwrap_or(Value::Empty)
-        }
+        "inlineStr" => match c.child("is") {
+            Some(is) => {
+                let text = xml::rich_text(is);
+                runs = crate::runs::read_runs(is, &text);
+                Value::text(text)
+            }
+            None => v.map(|v| Value::text(xml::decode_xstring(v))).unwrap_or(Value::Empty),
+        },
         "b" => v.map(|v| Value::Bool(matches!(v.trim(), "1" | "true" | "TRUE"))).unwrap_or(Value::Empty),
         "e" => v.map(|v| Value::Error(CellError::parse(v.trim()).unwrap_or(CellError::Value))).unwrap_or(Value::Empty),
         "d" => match v.and_then(|v| parse_iso_datetime(v.trim(), cx.date_system)) {
@@ -830,6 +840,14 @@ fn read_cell(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &El, pos
         && let Some(r) = st.dynamic.last().filter(|r| r.start == pos)
     {
         sheet.spill_ranges.insert(pos, *r);
+    }
+    // Runs describe a typed string only: not a formula's or a Python cell's result.
+    if let Some(runs) = runs.filter(|r| formula.is_none() && py.is_none() && r.len() <= cx.run_budget)
+        && let Value::Text(t) = &value
+        && gridcraft_model::split_runs(t, &runs).is_some()
+    {
+        cx.run_budget -= runs.len();
+        sheet.cell_runs.insert(pos, runs);
     }
     let cell = Cell { value, formula: formula.map(Arc::new), style, py };
     note_default_reset(st, c, &cell, mdx.is_some(), pos);

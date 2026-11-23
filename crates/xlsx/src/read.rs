@@ -23,6 +23,11 @@ pub struct Ctx<'a> {
     pub sst_script_runs: std::collections::BTreeSet<usize>,
     /// The script-run fonts of the strings in `sst_script_runs` ([`xml::script_run_fonts`]).
     pub sst_script_run_fonts: std::collections::BTreeMap<usize, Vec<gridcraft_model::ScriptRunFont>>,
+    /// Rich text runs of the shared strings that have them, by index into `sst`.
+    pub sst_runs: HashMap<usize, Vec<gridcraft_model::Run>>,
+    /// Rich text runs the workbook may still attach to cells
+    /// ([`gridcraft_model::MAX_RUNS_PER_WORKBOOK`]); past it, cells are flat text.
+    pub run_budget: usize,
     /// Phonetic (furigana) data of the shared strings, one entry per base text.
     pub phonetics: Vec<PhoneticString>,
     /// Cell format index → model style.
@@ -78,6 +83,8 @@ impl<'a> Ctx<'a> {
             sst: vec![],
             sst_script_runs: Default::default(),
             sst_script_run_fonts: Default::default(),
+            sst_runs: HashMap::new(),
+            run_budget: gridcraft_model::MAX_RUNS_PER_WORKBOOK,
             phonetics: vec![],
             xf_map: vec![],
             dxfs: vec![],
@@ -227,6 +234,9 @@ fn read_shared_strings(cx: &mut Ctx<'_>, wb_rels: &[Rel]) -> Result<(), IoError>
                 let mut script_run_fonts = std::collections::BTreeMap::new();
                 let mut phonetics = Vec::new();
                 let mut dropped = 0usize;
+                let mut sst_runs = HashMap::new();
+                // Runs the table itself may hold, as many as the workbook may attach.
+                let mut parse_budget = gridcraft_model::MAX_RUNS_PER_WORKBOOK;
                 let res = xml::parse_streaming(&b, &["si"], &mut |si| {
                     if sst.len() >= MAX_STRINGS {
                         return Err(IoError::TooLarge(format!("the workbook has more than {MAX_STRINGS} shared strings")));
@@ -242,6 +252,10 @@ fn read_shared_strings(cx: &mut Ctx<'_>, wb_rels: &[Rel]) -> Result<(), IoError>
                         script_runs.insert(sst.len());
                         script_run_fonts.insert(sst.len(), xml::script_run_fonts(&si));
                     }
+                    if let Some(runs) = crate::runs::read_runs(&si, &text).filter(|r| r.len() <= parse_budget) {
+                        parse_budget -= runs.len();
+                        sst_runs.insert(sst.len(), runs);
+                    }
                     sst.push(Arc::from(text));
                     Ok(())
                 });
@@ -256,6 +270,7 @@ fn read_shared_strings(cx: &mut Ctx<'_>, wb_rels: &[Rel]) -> Result<(), IoError>
                 cx.sst = sst;
                 cx.sst_script_runs = script_runs;
                 cx.sst_script_run_fonts = script_run_fonts;
+                cx.sst_runs = sst_runs;
                 cx.keep_phonetics(phonetics);
             }
             None => cx.warn(format!("missing part {}", r.target)),

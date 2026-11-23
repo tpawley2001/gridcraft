@@ -320,6 +320,8 @@ struct CellWriteInput<'a> {
     reference: CellRef,
     cell: Option<&'a Cell>,
     picture: Option<&'a std::sync::Arc<gridcraft_model::CellPicture>>,
+    /// The rich text runs of the cell's text.
+    runs: Option<&'a [gridcraft_model::Run]>,
     /// The cube (MDX) record the cell's value comes from.
     mdx: Option<u32>,
     header_override: Option<&'a String>,
@@ -1121,6 +1123,7 @@ fn write_sheet_data(s: &mut String, data: SheetCellData<'_>, sid: &dyn Fn(gridcr
                     reference: cell_ref,
                     cell,
                     picture: sheet.cell_pictures.get(&cell_ref),
+                    runs: sheet.cell_runs.get(&cell_ref).map(Vec::as_slice),
                     mdx: sheet.cell_mdx.get(&cell_ref).copied(),
                     header_override: ov,
                     spill_value: ex,
@@ -1299,6 +1302,7 @@ fn write_cell(s: &mut String, input: CellWriteInput<'_>, sid: &dyn Fn(gridcraft_
         reference: c,
         cell,
         picture,
+        runs,
         mdx,
         header_override: ov,
         spill_value: extra,
@@ -1444,7 +1448,13 @@ fn write_cell(s: &mut String, input: CellWriteInput<'_>, sid: &dyn Fn(gridcraft_
             let _ = write!(s, " t=\"str\"><v>{}</v></c>", esc(&encode_xstring(t)));
         }
         Value::Text(t) => {
-            let i = out.sst.index(t);
+            // A typed string's rich text runs are part of its shared string; a formula's cached
+            // result stays plain, and so do runs that don't cover the text.
+            let rich = runs.filter(|_| cell.is_some_and(|x| x.formula.is_none() && x.py.is_none())).and_then(|r| crate::runs::runs_xml(t, r));
+            let i = match rich {
+                Some(body) => out.sst.index_rich(t, body),
+                None => out.sst.index(t),
+            };
             let _ = write!(s, " t=\"s\"><v>{i}</v></c>");
         }
         Value::Bool(b) => {

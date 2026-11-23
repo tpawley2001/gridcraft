@@ -377,10 +377,17 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
     let indent = st.align.indent as f32 * 9.0 * z;
     let pad = 2.5 * z;
     let rotated = st.align.rotation != 0 && st.align.rotation != 255;
+    // Rich text runs: the text draws one section per run, each in its own font and colour (a
+    // number format's colour doesn't override them). Runs that don't cover the shown text draw flat.
+    let runs = sh.cell_runs.get(&c).filter(|_| !sh.show_formulas);
+    let runs_job = |one_line: bool| runs.and_then(|r| super::cell_runs::job(&text, r, &st.font, lk.text_color, wb, z, one_line));
     // Rotated text wraps along its own direction (below), not across the column width.
     if !rotated && st.align.folds() {
         let wrap_w = (rect.width() - 2.0 * pad - indent).max(4.0);
-        let mut job = egui::text::LayoutJob::simple(text.clone(), font.clone(), color, wrap_w);
+        let rich = runs_job(false);
+        let has_runs = rich.is_some();
+        let mut job = rich.unwrap_or_else(|| egui::text::LayoutJob::simple(text.clone(), font.clone(), color, wrap_w));
+        job.wrap.max_width = wrap_w;
         job.direction = direction;
         job.halign_min_is_start = false;
         job.halign = match painted_halign(halign, geo.rtl) {
@@ -398,7 +405,9 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         let y = wrapped_cell_text_y(st.align.v, *rect, text_bottom - text_top, z) - text_top;
         let text_clip = wrapped_text_clip(p, *rect, &galley, y, st.align.v);
         let cp = p.with_clip_rect(text_clip);
-        paint_folded_decorations(&cp, &galley, pos2(x, y), color, &st.font);
+        if !has_runs {
+            paint_folded_decorations(&cp, &galley, pos2(x, y), color, &st.font);
+        }
         cp.galley(pos2(x, y), galley, color);
         return;
     }
@@ -419,7 +428,17 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         job.halign_min_is_start = false;
         p.layout_job(job)
     };
-    let mut galley = layout(first_line.clone());
+    // Shrink to fit and fill characters re-lay the text in one font: those cells draw flat.
+    let rich = if shrunk || fill_char.is_some() { None } else { runs_job(true) };
+    let mut runs_drawn = rich.is_some();
+    let mut galley = match rich {
+        Some(mut job) => {
+            job.direction = direction;
+            job.halign_min_is_start = false;
+            p.layout_job(job)
+        }
+        None => layout(first_line.clone()),
+    };
     let mut w = galley.size().x;
     // Numbers and dates never overflow: they show #### when too narrow.
     let hashed = !shrunk && (numeric || matches!(v, Value::Number(_))) && w > avail_w - 2.0 * pad && st.align.h != HAlign::Fill;
@@ -429,6 +448,7 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         let n = ((avail_w - 2.0 * pad) / hash_w).floor().max(1.0) as usize;
         galley = layout("#".repeat(n));
         w = galley.size().x;
+        runs_drawn = false;
     }
     // Repeat fill (`*` in number formats) / Fill alignment. A number already shown as #### keeps
     // it: rebuilding it from the text would overflow and clip its leading digits.
@@ -509,7 +529,10 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         let angle = -(st.align.rotation as f32).to_radians();
         // Upright (±90°) wrapped text wraps to the row height: lines then stack across the column.
         let galley = if st.align.folds() && st.align.rotation.abs() == 90 {
-            let mut job = egui::text::LayoutJob::simple(text.clone(), font.clone(), color, (rect.height() - 2.0 * pad).max(4.0));
+            let wrap_h = (rect.height() - 2.0 * pad).max(4.0);
+            let mut job =
+                runs_job(false).filter(|_| runs_drawn).unwrap_or_else(|| egui::text::LayoutJob::simple(text.clone(), font.clone(), color, wrap_h));
+            job.wrap.max_width = wrap_h;
             job.direction = direction;
             p.layout_job(job)
         } else {
@@ -522,10 +545,13 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
     } else {
         cp.galley(pos2(x, y), galley.clone(), color);
     }
-    paint_text_decorations(
-        &cp,
-        TextDecoration { x, y: y + text_top, width: w, height: text_height, color, underline: st.font.underline, strike: st.font.strike },
-    );
+    // A runs galley carries each run's own underline and strikethrough.
+    if !runs_drawn {
+        paint_text_decorations(
+            &cp,
+            TextDecoration { x, y: y + text_top, width: w, height: text_height, color, underline: st.font.underline, strike: st.font.strike },
+        );
+    }
 }
 
 /// Underline and strikethrough under each line of folded text at `origin`, as long as the line.

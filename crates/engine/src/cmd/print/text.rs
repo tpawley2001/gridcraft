@@ -735,6 +735,9 @@ pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) 
         crate::display::value_text_as(wb, &v, code)
     };
     crate::display::truncate_displayed(&mut text);
+    // Rich text runs apply where the cell shows its text as typed (a line break prints as one
+    // space, the same length, so the runs still split it).
+    let runs = sh.cell_runs.get(&c).filter(|_| !sh.show_formulas && matches!(&v, Value::Text(t) if **t == *text));
     if !wrap {
         text = text.replace(['\n', '\r'], " ");
     }
@@ -843,6 +846,19 @@ pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) 
         pg.restore();
         return;
     }
+    // One line drawn run by run, each in the cell's font with the run's properties over it.
+    let unscaled = size == st.font.size.clamp(1.0, 409.0) * b.scale;
+    if !wrap
+        && fit_x.is_none()
+        && unscaled
+        && direction != TextDirection::RightToLeft
+        && let [line] = lines.as_slice()
+        && let Some(parts) = runs.and_then(|r| gridcraft_model::split_runs(&line.text, r))
+    {
+        draw_runs(pg, b, &parts, (st, color, b.scale), (x, w, across, pad, indent, h_align), first_baseline);
+        pg.restore();
+        return;
+    }
     for (i, line) in lines.iter().enumerate() {
         let lw = gridcraft_pdf::text_width_with_direction(font, size, &line.text, line.direction);
         let lx = match (fit_x, h_align) {
@@ -869,4 +885,55 @@ pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) 
         }
     }
     pg.restore();
+}
+
+/// One line of rich text runs at baseline `ly`: each piece in the cell's font with its run's
+/// properties put over it (`look` is the cell style, its text colour and the print scale;
+/// `place` the cell's left, width, Center Across extra width, padding, indent and alignment).
+fn draw_runs(
+    pg: &mut Page,
+    b: &Block,
+    parts: &[(&str, &gridcraft_model::RunFont)],
+    look: (&Style, [u8; 3], f32),
+    place: (f32, f32, f32, f32, f32, HAlign),
+    ly: f32,
+) {
+    let (st, base_color, scale) = look;
+    let (x, w, across, pad, indent, h_align) = place;
+    let palette = b.wb.indexed_colors.as_deref().unwrap_or(&gridcraft_core::color::INDEXED);
+    let pieces: Vec<(&str, Font, f32, [u8; 3], Underline, bool)> = parts
+        .iter()
+        .map(|(piece, rf)| {
+            let f = rf.over(&st.font, palette);
+            let font = Font::styled(Font::family_for(&f.name), f.bold, f.italic);
+            let size = f.size.clamp(1.0, 409.0) * scale;
+            let color = match rf.color.as_ref().and_then(|c| c.resolve(palette)) {
+                None => base_color,
+                Some(c) => rgb_of(c, b.wb).unwrap_or([0, 0, 0]),
+            };
+            (*piece, font, size, color, f.underline, f.strike)
+        })
+        .collect();
+    let lw: f32 = pieces.iter().map(|(t, font, size, ..)| gridcraft_pdf::text_width(*font, *size, t)).sum();
+    let mut lx = match h_align {
+        HAlign::Right => x + w - pad - lw - indent,
+        HAlign::Center => x + (w + across - lw) / 2.0,
+        _ => x + pad + indent,
+    };
+    for (t, font, size, color, underline, strike) in pieces {
+        let pw = gridcraft_pdf::text_width(font, size, t);
+        let px = b.text_x(lx, pw);
+        pg.text_with_direction(Point::new(px, ly), size, font, color, t, TextDirection::LeftToRight);
+        let uw = (size * 0.06).max(0.2);
+        if underline != Underline::None {
+            pg.stroke_line(px, ly + size * 0.12, px + pw, ly + size * 0.12, uw, color);
+            if matches!(underline, Underline::Double | Underline::DoubleAccounting) {
+                pg.stroke_line(px, ly + size * 0.24, px + pw, ly + size * 0.24, uw, color);
+            }
+        }
+        if strike {
+            pg.stroke_line(px, ly - size * 0.3, px + pw, ly - size * 0.3, uw, color);
+        }
+        lx += pw;
+    }
 }
