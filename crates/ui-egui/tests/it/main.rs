@@ -97,6 +97,7 @@ mod page_setup_page_order;
 mod paste_names;
 mod paste_options_button;
 mod paste_special_dialog;
+mod paste_values_shortcut;
 mod pivot_pane;
 mod pivot_show_details;
 mod pivot_show_details_menu;
