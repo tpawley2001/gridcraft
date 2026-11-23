@@ -188,6 +188,9 @@ pub(super) fn table_flag(s: &mut Session, p: &Json, which: &str) -> Result<Json>
     let on = bool_param(p, "on");
     edit(s, |cx| {
         let sh = cx.sheet_mut(si)?;
+        if which == "totals" {
+            total_row_room(sh, ti, on)?;
+        }
         let Some(t) = sh.tables.get_mut(ti) else { return Ok(Json::Null) };
         match which {
             "totals" => {
@@ -234,6 +237,35 @@ pub(super) fn table_flag(s: &mut Session, p: &Json, which: &str) -> Result<Json>
         }
         Ok(Json::Null)
     })
+}
+
+/// Turning the Total Row on takes over the row below the table; refuses (changing nothing) when that row holds a
+/// value or formula within the table's columns, or belongs to another table, so nothing is overwritten.
+fn total_row_room(sh: &Sheet, ti: usize, on: Option<bool>) -> Result<()> {
+    let Some(t) = sh.tables.get(ti) else { return Ok(()) };
+    if t.totals_row || !on.unwrap_or(true) {
+        return Ok(());
+    }
+    let Some(row) = t.range.end.row.checked_add(1).filter(|r| *r < MAX_ROWS) else {
+        return Err(EngineError::Other("There's no room below the table for the total row.".into()));
+    };
+    let (c0, c1) = (t.range.start.col, t.range.end.col);
+    let occupied = (c0..=c1)
+        .any(|c| sh.cell(CellRef::new(row, c)).is_some_and(|cell| cell.formula.is_some() || !matches!(cell.value, gridcraft_core::Value::Empty)));
+    if occupied {
+        return Err(EngineError::Other(
+            "The row below the table isn't empty, so the total row can't be added. Move or clear those cells first.".into(),
+        ));
+    }
+    let other = sh
+        .tables
+        .iter()
+        .enumerate()
+        .any(|(i, o)| i != ti && o.range.start.row <= row && row <= o.range.end.row && o.range.start.col <= c1 && c0 <= o.range.end.col);
+    if other {
+        return Err(EngineError::Other("Another table is directly below this table, so the total row can't be added.".into()));
+    }
+    Ok(())
 }
 
 /// Writes the totals row cells (labels and SUBTOTAL formulas).
