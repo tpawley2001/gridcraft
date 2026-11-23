@@ -1242,6 +1242,14 @@ impl SheetState<'_> {
         self.styles.get(usize::from(ixfe)).copied().unwrap_or(StyleId::DEFAULT)
     }
 
+    /// Digit width of the Normal font (FONT record 0) in pixels: the unit of the column widths
+    /// read, as in .xlsx. 7 when the file has no font.
+    fn digit_width(&self) -> f64 {
+        styles::normal_font(&self.g.styles).map_or(gridcraft_model::DEFAULT_DIGIT_WIDTH, |(name, size)| {
+            gridcraft_model::digit_width(&gridcraft_model::Font { name, size, ..Default::default() })
+        })
+    }
+
     fn pos(&mut self, row: u16, col: u16) -> Option<CellRef> {
         let (r, c) = (u32::from(row), u32::from(col));
         if r >= MAX_ROWS || c >= MAX_COLS.min(256) {
@@ -1487,11 +1495,12 @@ fn worksheet<'g>(
 /// Sets the sheet's default column width from DefColWidth and DxGCol (DxGCol wins; 0 is ignored),
 /// then drops the ColInfo sizes without fUserSet that equal it.
 fn resolve_default_col_width(st: &mut SheetState<'_>) {
+    let dw = st.digit_width();
     if let Some(w) = st.dxgcol.filter(|&w| w > 0) {
-        st.sheet.default_col_width = col_width_to_px(f64::from(w) / 256.0, gridcraft_model::DEFAULT_DIGIT_WIDTH);
-    } else if let Some(n) = st.def_col_width {
-        // The same width the .xlsx reader gives baseColWidth n.
-        st.sheet.default_col_width = ((f64::from(n.min(255)) * 7.0 + 5.0) / 8.0).ceil() as f32 * 8.0;
+        st.sheet.default_col_width = col_width_to_px(f64::from(w) / 256.0, dw);
+    } else {
+        // The same width the .xlsx reader gives baseColWidth n (8 without DefColWidth).
+        st.sheet.default_col_width = gridcraft_model::base_col_width(f64::from(st.def_col_width.unwrap_or(8)), dw);
     }
     let default = st.sheet.default_col_width;
     for col in std::mem::take(&mut st.auto_width_cols) {
@@ -1848,8 +1857,7 @@ fn sheet_record(rec: &Record<'_>, st: &mut SheetState<'_>, budget: &mut Budget, 
             }
             // The size is kept for now; one equal to the sheet's final default is dropped when the
             // substream ends unless fUserSet is on (see `resolve_default_col_width`).
-            let mut info =
-                LineInfo { size: Some(col_width_to_px(f64::from(width) / 256.0, gridcraft_model::DEFAULT_DIGIT_WIDTH)), ..LineInfo::default() };
+            let mut info = LineInfo { size: Some(col_width_to_px(f64::from(width) / 256.0, st.digit_width())), ..LineInfo::default() };
             let user_set = flags & 0x0002 != 0;
             info.hidden = flags & 0x0001 != 0;
             info.outline = ((flags >> 8) & 7) as u8;

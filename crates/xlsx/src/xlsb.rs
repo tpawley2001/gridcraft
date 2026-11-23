@@ -214,6 +214,8 @@ pub fn read_xlsb_with(bytes: &[u8], functions: crate::FunctionInfo) -> Result<(W
     }
     let mut budget = Budget::default();
     let (styles, formats) = import_styles(&mut package, &types, &rels, &mut wb, &mut budget, &mut report);
+    // Column widths count digits of the Normal font, read with the styles above.
+    let dw = wb.digit_width();
     let dxfs = dxf::import(&mut package, &types, &rels, &mut budget, &mut report);
     let mut caches = pivot::Caches::new(&cache_ids, &rels, formats, wb.date_system);
     let mut kept_connections = connections::read_connections(&mut package, &types, &rels, &links, &mut report);
@@ -289,7 +291,20 @@ pub fn read_xlsb_with(bytes: &[u8], functions: crate::FunctionInfo) -> Result<(W
         if matches!(rel.kind.as_str(), "xlMacrosheet" | "xlIntlMacrosheet") {
             // An Excel 4.0 macro sheet: its cells are kept for a macro-enabled save, never evaluated.
             let kept_before = budget.formulas_kept;
-            match macro_sheet(&mut package, &types, &rel.target, &info.name, &strings, &styles, &dxfs, &links, &cell_meta, &mut budget, &mut report) {
+            match macro_sheet(
+                &mut package,
+                &types,
+                &rel.target,
+                &info.name,
+                &strings,
+                &styles,
+                dw,
+                &dxfs,
+                &links,
+                &cell_meta,
+                &mut budget,
+                &mut report,
+            ) {
                 Some(sheet) => {
                     report.warn(kept_warning(&info.name));
                     macro_sheets.push(MacroSheet {
@@ -338,6 +353,7 @@ pub fn read_xlsb_with(bytes: &[u8], functions: crate::FunctionInfo) -> Result<(W
             &info.name,
             &strings,
             &styles,
+            dw,
             &dxfs,
             &links,
             &cell_meta,
@@ -1641,6 +1657,7 @@ fn macro_sheet(
     name: &str,
     strings: &[Arc<str>],
     styles: &[StyleId],
+    dw: f64,
     dxfs: &[gridcraft_model::Style],
     links: &Links,
     cell_meta: &cell_meta::CellMeta,
@@ -1654,7 +1671,7 @@ fn macro_sheet(
     // A part that fails part-way reports only that it was skipped.
     let mut notes = ReadReport::default();
     let sheet =
-        worksheet(&bytes, name, strings, styles, dxfs, links, cell_meta, &[], budget, &mut SheetParts::default(), &mut None, &mut notes, true)
+        worksheet(&bytes, name, strings, styles, dw, dxfs, links, cell_meta, &[], budget, &mut SheetParts::default(), &mut None, &mut notes, true)
             .ok()?;
     for note in notes.warnings {
         report.warn(note);
@@ -1668,6 +1685,7 @@ fn worksheet(
     name: &str,
     strings: &[Arc<str>],
     styles: &[StyleId],
+    dw: f64,
     dxfs: &[gridcraft_model::Style],
     links: &Links,
     cell_meta: &cell_meta::CellMeta,
@@ -1681,6 +1699,8 @@ fn worksheet(
     let mut records = Records::new(bytes);
     records.first(129, report)?;
     let mut sheet = Sheet::new(name);
+    // Widths count digits of the Normal font (`dw`): without BrtWsFmtInfo a column is 8 of them.
+    sheet.default_col_width = gridcraft_model::base_col_width(8.0, dw);
     let mut data = false;
     let mut data_seen = false;
     let mut row = None;
@@ -1834,12 +1854,12 @@ fn worksheet(
                 sheet.merges.push(RangeRef::new(CellRef::new(r0, c0), CellRef::new(r1, c1)));
             }
             60 => {
-                if col_info(&mut sheet, payload, styles, &mut col_budget).is_err() {
+                if col_info(&mut sheet, payload, styles, dw, &mut col_budget).is_err() {
                     report.warn("Malformed XLSB column information records were skipped.");
                 }
             }
             485 => {
-                if sheet_format(&mut sheet, payload).is_err() {
+                if sheet_format(&mut sheet, payload, dw).is_err() {
                     report.warn("Malformed XLSB default row height and column width records were skipped.");
                 }
             }
@@ -1951,7 +1971,7 @@ fn row_layout(sheet: &mut Sheet, r: u32, ixfe: u32, height: u16, flags: u16, sty
 }
 
 /// BrtColInfo: colFirst, colLast, coldx (1/256 characters), ixfe and flags.
-fn col_info(sheet: &mut Sheet, payload: &[u8], styles: &[StyleId], budget: &mut u64) -> Result<(), IoError> {
+fn col_info(sheet: &mut Sheet, payload: &[u8], styles: &[StyleId], dw: f64, budget: &mut u64) -> Result<(), IoError> {
     let mut b = Bytes::new(payload);
     let first = b.u32()?;
     let last = b.u32()?.min(MAX_COLS - 1);
@@ -1962,7 +1982,7 @@ fn col_info(sheet: &mut Sheet, payload: &[u8], styles: &[StyleId], budget: &mut 
         return Err(invalid("invalid column range"));
     }
     let mut info = LineInfo::default();
-    let px = col_width_to_px(f64::from(width) / 256.0, gridcraft_model::DEFAULT_DIGIT_WIDTH);
+    let px = col_width_to_px(f64::from(width) / 256.0, dw);
     // fUserSet: a custom width equal to the default still pins the column.
     if flags & 0x0002 != 0 || px != sheet.default_col_width {
         info.size = Some(px);
@@ -1985,7 +2005,8 @@ fn col_info(sheet: &mut Sheet, payload: &[u8], styles: &[StyleId], budget: &mut 
 }
 
 /// BrtWsFmtInfo: default column width (dxGCol, else cchDefColWidth) and default row height.
-fn sheet_format(sheet: &mut Sheet, payload: &[u8]) -> Result<(), IoError> {
+/// Widths count digits of the Normal font, `dw` pixels each.
+fn sheet_format(sheet: &mut Sheet, payload: &[u8], dw: f64) -> Result<(), IoError> {
     let mut b = Bytes::new(payload);
     let width = b.u32()?;
     let chars = b.u16()?;
@@ -1995,14 +2016,13 @@ fn sheet_format(sheet: &mut Sheet, payload: &[u8]) -> Result<(), IoError> {
         sheet.default_row_height = px;
     }
     if width != u32::MAX {
-        let px = col_width_to_px(f64::from(width) / 256.0, gridcraft_model::DEFAULT_DIGIT_WIDTH);
+        let px = col_width_to_px(f64::from(width) / 256.0, dw);
         if px > 0.0 {
             sheet.default_col_width = px;
         }
     } else {
         // A base width in characters gets the cell padding, rounded up to whole 8 px steps.
-        let px = ((f64::from(chars).min(255.0) * 7.0 + 5.0) / 8.0).ceil() * 8.0;
-        sheet.default_col_width = px as f32;
+        sheet.default_col_width = gridcraft_model::base_col_width(f64::from(chars), dw);
     }
     Ok(())
 }
