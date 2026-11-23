@@ -569,6 +569,11 @@ pub(super) fn open_confirmed_link(app: &mut SheetApp, d: &Dialog) -> Result<(), 
 }
 
 pub(super) fn ok_cancel(ui: &mut egui::Ui, confirm: &mut bool, open: &mut bool) {
+    ok_cancel_enabled(ui, true, confirm, open);
+}
+
+/// OK and Cancel, OK (and Enter) disabled while `enabled` is false.
+pub(super) fn ok_cancel_enabled(ui: &mut egui::Ui, enabled: bool, confirm: &mut bool, open: &mut bool) {
     ui.add_space(8.0);
     // A row as tall as the buttons: a right-to-left layout straight in the window takes all the
     // height it is offered, which stretched every form dialog to the screen's height.
@@ -576,8 +581,9 @@ pub(super) fn ok_cancel(ui: &mut egui::Ui, confirm: &mut bool, open: &mut bool) 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let lang = crate::i18n::current(ui.ctx());
             let t = crate::theme::Tokens::get(ui.ctx());
-            let ok = ui.add(egui::Button::new(egui::RichText::new(format!("   {}   ", lang.tr("OK"))).color(t.on_accent)).fill(t.accent));
-            if ok.clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+            let ok =
+                ui.add_enabled(enabled, egui::Button::new(egui::RichText::new(format!("   {}   ", lang.tr("OK"))).color(t.on_accent)).fill(t.accent));
+            if enabled && (ok.clicked() || ui.input(|i| i.key_pressed(Key::Enter))) {
                 *confirm = true;
             }
             if ui.button(format!(" {} ", lang.tr("Cancel"))).clicked() {
@@ -588,8 +594,12 @@ pub(super) fn ok_cancel(ui: &mut egui::Ui, confirm: &mut bool, open: &mut bool) 
 }
 
 fn form(app: &SheetApp, ui: &mut egui::Ui, d: &mut Dialog, confirm: &mut bool, open: &mut bool) {
-    form_fields(app, ui, d);
-    ok_cancel(ui, confirm, open);
+    let activated = form_fields(app, ui, d);
+    let ready = d.lists_ready();
+    ok_cancel_enabled(ui, ready, confirm, open);
+    if activated && ready {
+        *confirm = true;
+    }
 }
 
 /// Gives keyboard focus to the first text or number field the first time a form is drawn. A
@@ -633,10 +643,12 @@ fn track_pick(pick: &mut RefPick, r: &egui::Response, typed: bool) {
     }
 }
 
-/// Draws a dialog's `fields`, editing its values.
-pub(super) fn form_fields(app: &SheetApp, ui: &mut egui::Ui, d: &mut Dialog) {
+/// Draws a dialog's `fields`, editing its values. True when a list item was double-clicked,
+/// which is OK.
+pub(super) fn form_fields(app: &SheetApp, ui: &mut egui::Ui, d: &mut Dialog) -> bool {
     // Field labels, choices and notes are English source strings, translated as they are drawn.
     let lang = crate::i18n::current(ui.ctx());
+    let mut activated = false;
     egui::Grid::new("form").num_columns(1).spacing(vec2(8.0, 6.0)).show(ui, |ui| {
         for f in d.fields.clone() {
             match f {
@@ -739,6 +751,12 @@ pub(super) fn form_fields(app: &SheetApp, ui: &mut egui::Ui, d: &mut Dialog) {
                         d.values.insert(key.into(), json!(b));
                     }
                 }
+                Field::MultiList { key, label, options } => {
+                    ui.vertical(|ui| {
+                        ui.label(lang.tr(label));
+                        activated |= multi_list(ui, d, key, &options);
+                    });
+                }
                 Field::Note(t) => {
                     // A note can carry user data (a URL, a file or sheet name); `tr` reads a `|` as a
                     // context separator, so such a note is shown as it is.
@@ -749,6 +767,98 @@ pub(super) fn form_fields(app: &SheetApp, ui: &mut egui::Ui, d: &mut Dialog) {
             ui.end_row();
         }
     });
+    activated
+}
+
+/// A multi-selection list (`Field::MultiList`): the value under `key` is the selected names, in
+/// list order. `d.list_index` is the item the keyboard is on and the anchor of a Shift+click run.
+/// Up and Down move the selection to one item (and the keyboard focus with it); a double-click is
+/// OK, which the return value reports.
+fn multi_list(ui: &mut egui::Ui, d: &mut Dialog, key: &'static str, options: &[String]) -> bool {
+    let mut picked: Vec<bool> = {
+        let sel = d.values.get(key).and_then(Json::as_array);
+        options.iter().map(|o| sel.is_some_and(|a| a.iter().any(|x| x.as_str() == Some(o.as_str())))).collect()
+    };
+    let last = options.len().saturating_sub(1);
+    d.list_index = d.list_index.min(last);
+    let mut activated = false;
+    let mut changed = false;
+    let mut moved = None;
+    let rows = egui::ScrollArea::vertical().id_salt(("multiList", key)).max_height(180.0).auto_shrink([false, true]).show(ui, |ui| {
+        ui.set_width(300.0);
+        let mut rows = Vec::with_capacity(options.len());
+        for (i, name) in options.iter().enumerate() {
+            let on = picked.get(i).copied().unwrap_or(false);
+            let r = ui.add(egui::Button::selectable(on, name.as_str()).truncate().min_size(vec2(300.0, 0.0)));
+            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, on, name.as_str()));
+            if r.clicked() {
+                let mods = ui.input(|inp| inp.modifiers);
+                if mods.shift {
+                    let (a, b) = (d.list_index.min(i), d.list_index.max(i));
+                    for (j, p) in picked.iter_mut().enumerate() {
+                        *p = (a..=b).contains(&j);
+                    }
+                } else if mods.command {
+                    if let Some(p) = picked.get_mut(i) {
+                        *p = !*p;
+                    }
+                    d.list_index = i;
+                } else {
+                    for (j, p) in picked.iter_mut().enumerate() {
+                        *p = j == i;
+                    }
+                    d.list_index = i;
+                }
+                changed = true;
+                r.request_focus();
+            }
+            if r.double_clicked() {
+                activated = true;
+            }
+            rows.push(r);
+        }
+        rows
+    });
+    let rows = rows.inner;
+    // The list takes the keyboard when the dialog opens, on the selected item.
+    if d.focus_first_field
+        && let Some(r) = rows.get(d.list_index)
+    {
+        if r.has_focus() {
+            d.focus_first_field = false;
+        } else {
+            r.request_focus();
+        }
+    }
+    if let Some(i) = rows.iter().position(egui::Response::has_focus) {
+        // Up/Down are the list's own: they move the selection, not egui's focus by direction.
+        if let Some(r) = rows.get(i) {
+            ui.memory_mut(|m| m.set_focus_lock_filter(r.id, egui::EventFilter { vertical_arrows: true, ..Default::default() }));
+        }
+        let (down, up) =
+            ui.input_mut(|inp| (inp.consume_key(egui::Modifiers::NONE, Key::ArrowDown), inp.consume_key(egui::Modifiers::NONE, Key::ArrowUp)));
+        if down {
+            moved = Some((i + 1).min(last));
+        } else if up {
+            moved = Some(i.saturating_sub(1));
+        }
+    }
+    if let Some(i) = moved {
+        for (j, p) in picked.iter_mut().enumerate() {
+            *p = j == i;
+        }
+        d.list_index = i;
+        changed = true;
+        if let Some(r) = rows.get(i) {
+            r.request_focus();
+            r.scroll_to_me(None);
+        }
+    }
+    if changed {
+        let sel: Vec<Json> = options.iter().zip(&picked).filter(|(_, on)| **on).map(|(o, _)| json!(o)).collect();
+        d.values.insert(key.into(), Json::Array(sel));
+    }
+    activated
 }
 
 /// Page Setup's picture of a page order: four pages, two tall and two wide, numbered in the

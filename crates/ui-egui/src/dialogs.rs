@@ -50,12 +50,39 @@ use zoom::zoom_preset;
 /// (a RefEdit box).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Field {
-    Text { key: &'static str, label: &'static str },
-    Ref { key: &'static str, label: &'static str },
-    Password { key: &'static str, label: &'static str },
-    Number { key: &'static str, label: &'static str },
-    Choice { key: &'static str, label: &'static str, options: Vec<(&'static str, &'static str)> },
-    Check { key: &'static str, label: &'static str },
+    Text {
+        key: &'static str,
+        label: &'static str,
+    },
+    Ref {
+        key: &'static str,
+        label: &'static str,
+    },
+    Password {
+        key: &'static str,
+        label: &'static str,
+    },
+    Number {
+        key: &'static str,
+        label: &'static str,
+    },
+    Choice {
+        key: &'static str,
+        label: &'static str,
+        options: Vec<(&'static str, &'static str)>,
+    },
+    Check {
+        key: &'static str,
+        label: &'static str,
+    },
+    /// A list of names (not translated: sheet names and the like) where several can be selected:
+    /// a click picks one, Ctrl+click adds or removes one, Shift+click picks the run from the last
+    /// one clicked. The value is the selected names, in list order; OK needs at least one.
+    MultiList {
+        key: &'static str,
+        label: &'static str,
+        options: Vec<String>,
+    },
     Note(String),
 }
 
@@ -117,6 +144,14 @@ struct RefPick {
 impl Dialog {
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Every multi-selection list has something selected, so OK has something to act on.
+    pub(crate) fn lists_ready(&self) -> bool {
+        self.fields.iter().all(|f| match f {
+            Field::MultiList { key, .. } => self.values.get(*key).and_then(Json::as_array).is_some_and(|a| !a.is_empty()),
+            _ => true,
+        })
     }
 
     /// Sets a form value. In Zoom, a Magnification choice is also the percentage `view.zoom`
@@ -479,21 +514,18 @@ impl Dialog {
                 json!({}),
             ),
             "unhideSheet" => {
+                // Excel's list of Hidden sheets, the first one selected; OK unhides every
+                // selected sheet (`sheets`), in one undo step.
                 let opts: Vec<String> =
                     p("sheets").as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
-                let first = opts.first().cloned().unwrap_or_default();
-                let mut d = Dialog::form(
+                let first: Vec<String> = opts.first().cloned().into_iter().collect();
+                Dialog::form(
                     "unhideSheet",
                     "Unhide",
                     "sheet.unhide",
-                    vec![
-                        Text { key: "sheet", label: "Unhide sheet:" },
-                        Note(app.ui.language.tr_fill("Hidden: {sheets}", &[("sheets", &opts.join(", "))])),
-                    ],
-                    json!({"sheet": first}),
-                );
-                d.values.insert("sheet".into(), json!(first));
-                d
+                    vec![MultiList { key: "sheets", label: "Unhide sheet:", options: opts }],
+                    json!({"sheets": first}),
+                )
             }
             "pasteSpecial" => Dialog::form(
                 "pasteSpecial",
@@ -1193,15 +1225,15 @@ mod tests {
         app.run("home.insertSheet", json!({})).unwrap();
         let unhide = json!({"sheets": ["Sheet2"]});
         assert_eq!(note(&Dialog::open(&mut app, "moveSheet", json!({})).unwrap()), "Sheets: Sheet1, Sheet2");
-        assert_eq!(note(&Dialog::open(&mut app, "unhideSheet", unhide.clone()).unwrap()), "Hidden: Sheet2");
+        let d = Dialog::open(&mut app, "unhideSheet", unhide).unwrap();
+        // Unhide lists the hidden sheets, the first one selected, rather than a note.
+        assert_eq!(d.fields, vec![Field::MultiList { key: "sheets", label: "Unhide sheet:", options: vec!["Sheet2".into()] }]);
+        assert_eq!(d.values.get("sheets"), Some(&json!(["Sheet2"])));
         let it = Language::It;
         app.ui.language = it;
         let moved = note(&Dialog::open(&mut app, "moveSheet", json!({})).unwrap());
         assert_eq!(moved, it.tr("Sheets: {sheets}").replace("{sheets}", "Sheet1, Sheet2"));
         assert!(!moved.starts_with("Sheets"));
-        let hidden = note(&Dialog::open(&mut app, "unhideSheet", unhide).unwrap());
-        assert_eq!(hidden, it.tr("Hidden: {sheets}").replace("{sheets}", "Sheet2"));
-        assert!(!hidden.starts_with("Hidden"));
     }
 
     #[test]

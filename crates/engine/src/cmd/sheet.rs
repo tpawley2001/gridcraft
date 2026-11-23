@@ -88,7 +88,15 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("sheet.move", "Move or Copy Sheet…", ["Home", "Cells", "Format"], None, "{sheet?, to: index, copy?: bool}", has_doc, move_sheet),
         cmd!("sheet.tabColor", "Tab Color", ["Home", "Cells", "Format"], None, "{sheet?, color: \"#FF0000\"|\"none\"}", has_doc, tab_color),
         cmd!("sheet.hide", "Hide Sheet", ["Home", "Cells", "Format", "Hide & Unhide"], None, "{sheet?}", has_doc, hide_sheet),
-        cmd!("sheet.unhide", "Unhide Sheet…", ["Home", "Cells", "Format", "Hide & Unhide"], None, "{sheet}", has_doc, unhide_sheet),
+        cmd!(
+            "sheet.unhide",
+            "Unhide Sheet…",
+            ["Home", "Cells", "Format", "Hide & Unhide"],
+            None,
+            "{sheet: index | name} | {sheets: [name, ...]}",
+            has_doc,
+            unhide_sheet
+        ),
         cmd!(noundo "sheet.activate", "Activate Sheet", [], None, "{sheet: index | name}", has_doc, activate),
         cmd!(
             noundo "sheet.group",

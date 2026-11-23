@@ -294,8 +294,26 @@ pub(super) fn unhide_sheet(s: &mut Session, p: &Json) -> Result<Json> {
     if s.doc()?.wb.protected_structure {
         return Err(EngineError::Other("The workbook is protected and cannot be changed.".into()));
     }
+    if let Some(list) = p.get("sheets") {
+        // Several sheets at once (the dialog's multi-selection): all are checked before any
+        // changes, and they unhide in one edit, so one undo step brings them all back.
+        let names = list.as_array().ok_or_else(|| crate::cmd::bad("sheets", "expected a list of sheet names"))?;
+        let mut targets = Vec::with_capacity(names.len());
+        for v in names {
+            targets.push(target_sheet(s, &json!({"sheet": v}))?);
+        }
+        let Some(&first) = targets.first() else { return Err(crate::cmd::bad("sheets", "no sheet to unhide")) };
+        return edit(s, |cx| {
+            for &i in &targets {
+                cx.sheet_mut(i)?.visibility = Visibility::Visible;
+            }
+            cx.wb.set_active_sheet(first);
+            Ok(Json::Null)
+        });
+    }
     if p.get("sheet").is_none() {
-        let hidden: Vec<String> = s.doc()?.wb.sheets.iter().filter(|s| s.visibility != Visibility::Visible).map(|s| s.name.clone()).collect();
+        // Very Hidden sheets are left out, as in Excel: only code can unhide them.
+        let hidden: Vec<String> = s.doc()?.wb.sheets.iter().filter(|s| s.visibility == Visibility::Hidden).map(|s| s.name.clone()).collect();
         if hidden.is_empty() {
             return Err(EngineError::Other("No sheets are hidden.".into()));
         }
