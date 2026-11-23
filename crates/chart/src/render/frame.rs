@@ -216,7 +216,17 @@ fn stub_w(cat: &CatAxis) -> f32 {
 fn cat_axis_value(y: &ValAxis) -> (f64, bool) {
     match cross_value(y.cross, &y.scale) {
         Some(v) => (v, true),
-        None => (if y.scale.min <= 0.0 && y.scale.max >= 0.0 { 0.0 } else { y.scale.min }, false),
+        // Automatic: at 0, else where bars start (the minimum, or the maximum of all-negative values).
+        None => (
+            if y.scale.min <= 0.0 && y.scale.max >= 0.0 {
+                0.0
+            } else if y.scale.max < 0.0 {
+                y.scale.max
+            } else {
+                y.scale.min
+            },
+            false,
+        ),
     }
 }
 

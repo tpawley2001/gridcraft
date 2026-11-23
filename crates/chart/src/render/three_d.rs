@@ -426,7 +426,7 @@ pub(super) fn cartesian_3d(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area:
     let fams = vec![fam; nser];
     let sec = vec![false; nser];
     let spans = series_spans(data, &fams, &sec, ncat);
-    let axes = axis_scales(chart, data, &fams, &sec, &spans, &Vec::new());
+    let axes = axis_scales(chart, data, &fams, &sec, &spans, &Vec::new(), false);
     let Some((scale, fmt)) = axes.first() else { return };
     let ticks = scale.ticks();
     let labels: Vec<String> = ticks.iter().map(|t| fmt.format(*t, Some(scale.step))).collect();

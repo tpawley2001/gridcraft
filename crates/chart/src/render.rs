@@ -5,7 +5,7 @@ use std::f32::consts::{PI, TAU};
 
 use gridcraft_model::{Chart, ChartKind, ErrorBarDirection, LineDash, QuartileMethod, Theme, TrendlineKind};
 
-use crate::axis::{Fmt, Scale, clean, nice_scale, radar_scale, with_fixed};
+use crate::axis::{Fmt, Scale, clean, nice_scale, radar_scale, value_axis_scale, with_fixed};
 use crate::errbars::error_spans;
 use crate::resolve::{MAX_POINTS, MAX_SERIES, MAX_TRENDLINES, points_per_series, series_color};
 use crate::trend::{auto_name, fit_trendline, moving_average};
