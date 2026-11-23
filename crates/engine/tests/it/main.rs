@@ -88,6 +88,7 @@ mod print_long_text;
 mod print_multi_area;
 mod print_nonvisual_only_sheets;
 mod print_overflow_past_last_col;
+mod protected_format_unavailable;
 mod protection_delete_lines;
 mod range_fill_formats;
 mod recently_used;
