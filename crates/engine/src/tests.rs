@@ -6794,10 +6794,13 @@ fn paste_of_a_huge_untrimmed_copy_neither_hangs_nor_aborts() {
     s.execute("edit.paste", json!({"at": "A2"})).unwrap();
     assert_eq!(v(&s, "A2"), Value::Number(5.0));
     assert_eq!(v(&s, "B3"), Value::Number(10.0));
-    // A used range that is itself huge is refused, not walked.
-    s.execute("cell.set", json!({"cell": "XFD1048576", "input": "1"})).unwrap();
+    // A used range that is itself huge (27 M cells, past the paste walk cap) is refused, not walked.
+    s.execute("cell.set", json!({"cell": "Z1048576", "input": "1"})).unwrap();
     s.execute("edit.copy", json!({"range": "A1:XFD1048576"})).unwrap();
     assert!(s.execute("edit.paste", json!({"at": "A1"})).is_err());
+    // A whole used sheet (17 G cells) is refused already at the copy: its text would pass 256 MiB.
+    s.execute("cell.set", json!({"cell": "XFD1048576", "input": "1"})).unwrap();
+    assert!(s.execute("edit.copy", json!({"range": "A1:XFD1048576"})).is_err());
 }
 
 #[test]
