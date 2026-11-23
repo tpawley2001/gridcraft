@@ -5,7 +5,7 @@ use super::controls::{
 use super::galleries::{cell_style_gallery, table_gallery};
 use super::{
     HAlign, Icon, Key, Modifiers, Rect, SheetApp, Style, Tokens, Ui, VAlign, big_button, color_palette, icon_button, json, keytip_table,
-    small_button, small_split_button, split_button, theme, toggle_button, vec2,
+    small_button, small_split_button, split_button, split_button_with, theme, toggle_button, vec2,
 };
 
 /// The Accounting Number Format dropdown: label and the code Excel applies for that symbol.
@@ -152,7 +152,14 @@ pub(super) fn home(app: &mut SheetApp, ui: &mut Ui) {
             if __k.clicked() {
                 act(app, "home.strikethrough", json!({}));
             }
-            let (b, ba) = split_button(ui, Icon::Borders, None, "Borders");
+            // The picture is the last preset a click applies, as Excel's; the Bottom Border icon until one is picked.
+            let last = app.grid.last_border.clone();
+            let (b, ba) = if last == "bottom" {
+                split_button(ui, Icon::Borders, None, "Borders")
+            } else {
+                let tokens = Tokens::get(ui.ctx());
+                split_button_with(ui, |painter, rect| crate::border_preview::paint_preset(painter, rect.shrink(1.0), &last, &tokens), None, "Borders")
+            };
             control_keytip(app, ui, &ba, "home.borders");
             if b {
                 act(app, "home.borders", json!({"preset": app.grid.last_border.clone()}));
