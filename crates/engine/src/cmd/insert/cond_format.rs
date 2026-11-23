@@ -377,7 +377,7 @@ pub(super) fn insert_icon(s: &mut Session, p: &Json) -> Result<Json> {
         id,
         kind: ShapeKind::Icon,
         geometry: None,
-        anchor: Anchor { cell: at, dx: 4.0, dy: 4.0, width: size, height: size, mode: anchor_mode_param(p).unwrap_or_default() },
+        anchor: Anchor { cell: at, dx: 4.0, dy: 4.0, width: size, height: size, mode: anchor_mode_param(p).unwrap_or_default(), hidden_end: None },
         fill: color,
         line: Color::Auto,
         text: name,

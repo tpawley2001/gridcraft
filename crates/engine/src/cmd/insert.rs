@@ -404,6 +404,7 @@ mod tests {
                     width: old_w,
                     height: old_h,
                     mode: AnchorMode::MoveAndSize,
+                    hidden_end: None,
                 },
                 data: Vec::new().into(),
                 mime: "image/png".into(),

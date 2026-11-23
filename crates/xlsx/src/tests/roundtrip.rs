@@ -438,7 +438,7 @@ fn sample() -> Workbook {
         name: None,
         id: 10,
         // A non-default anchor mode, to prove it survives an xlsx round-trip.
-        anchor: Anchor { cell: at("C10"), dx: 5.0, dy: 4.0, width: 120.0, height: 80.0, mode: AnchorMode::MoveOnly },
+        anchor: Anchor { cell: at("C10"), dx: 5.0, dy: 4.0, width: 120.0, height: 80.0, mode: AnchorMode::MoveOnly, hidden_end: None },
         data: png.into(),
         mime: "image/png".into(),
         alt: "Logo \"x\"".into(),
@@ -460,7 +460,7 @@ fn sample() -> Workbook {
         id: 11,
         kind: ShapeKind::Ellipse,
         geometry: None,
-        anchor: Anchor { cell: at("E10"), dx: 0.0, dy: 0.0, width: 64.0, height: 40.0, mode: AnchorMode::Absolute },
+        anchor: Anchor { cell: at("E10"), dx: 0.0, dy: 0.0, width: 64.0, height: 40.0, mode: AnchorMode::Absolute, hidden_end: None },
         fill: Color::Rgb(0x4472C4),
         line: Color::Rgb(0x000000),
         text: "Hi\nthere".into(),
@@ -2721,4 +2721,44 @@ fn table_alt_text_limits_count_characters_and_clones_keep_values() {
     assert_eq!(t.alt_text_summary.as_deref(), Some("🦉".repeat(50_000).as_str()));
     // Saving limits the serialized values without changing the model.
     assert_eq!(wb.sheets[0].tables[0], original);
+}
+
+/// A "move and size" shape whose bottom-right marker sits in a hidden row keeps that marker
+/// through save and open, so unhiding the row gives the shape its size back.
+#[test]
+fn hidden_two_cell_anchor_survives_xlsx_round_trip() {
+    let mut wb = Workbook::new();
+    let sh = wb.sheet_mut(0).unwrap();
+    sh.rows.insert(8, LineInfo { hidden: true, ..Default::default() });
+    sh.shapes.push(Shape {
+        alt: String::new(),
+        hidden: false,
+        no_print: false,
+        unlocked: false,
+        alt_title: String::new(),
+        hyperlink: None,
+        name: None,
+        flip_h: false,
+        flip_v: false,
+        math: Default::default(),
+        id: 1,
+        kind: ShapeKind::Rectangle,
+        geometry: None,
+        anchor: Anchor {
+            cell: at("C5"),
+            dx: 3.0,
+            dy: 4.0,
+            width: 144.0,
+            height: 57.6,
+            mode: AnchorMode::MoveAndSize,
+            hidden_end: Some(AnchorEnd { cell: at("E9"), dx: 0.0, dy: 0.0 }),
+        },
+        fill: Color::Auto,
+        line: Color::Auto,
+        text: String::new(),
+        format: Default::default(),
+        rotation: 0.0,
+    });
+    let (back, _) = read_xlsx(&write_xlsx(&wb).unwrap()).unwrap();
+    assert_eq!(back.sheets[0].shapes[0].anchor.hidden_end, wb.sheets[0].shapes[0].anchor.hidden_end);
 }

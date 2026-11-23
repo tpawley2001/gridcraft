@@ -301,6 +301,7 @@ pub fn build_chart(s: &Session, p: &Json) -> Result<(usize, Chart)> {
             width: f64_param(p, "width").unwrap_or(480.0) as f32,
             height: f64_param(p, "height").unwrap_or(288.0) as f32,
             mode: anchor_mode_param(p).unwrap_or_default(),
+            hidden_end: None,
         },
         title,
         series,
@@ -369,6 +370,9 @@ pub(super) fn chart_set(s: &mut Session, p: &Json) -> Result<Json> {
     edit(s, |cx| {
         let sh = cx.sheet_mut(si)?;
         let Some(c) = sh.charts.get_mut(ci) else { return Ok(Json::Null) };
+        let moved_cell = at.is_some_and(|cell| cell != c.anchor.cell);
+        let horizontal = !moved_cell && (p.get("dx").is_some() || p.get("width").is_some());
+        let vertical = !moved_cell && (p.get("dy").is_some() || p.get("height").is_some());
         if let Some(t) = str_param(p, "type") {
             c.kind = chart_kind(t, str_param(p, "subtype").unwrap_or(""));
             if matches!(c.kind, ChartKind::PieOfPie | ChartKind::BarOfPie) && c.of_pie.is_none() {
@@ -419,6 +423,9 @@ pub(super) fn chart_set(s: &mut Session, p: &Json) -> Result<Json> {
         }
         if let Some(at) = at {
             c.anchor.cell = at;
+            if moved_cell {
+                c.anchor.hidden_end = None;
+            }
         }
         if let Some(w) = f64_param(p, "width") {
             c.anchor.width = w.clamp(20.0, size_cap(c.anchor.width)) as f32;
@@ -431,6 +438,13 @@ pub(super) fn chart_set(s: &mut Session, p: &Json) -> Result<Json> {
         }
         if let Some(v) = f64_param(p, "dy") {
             c.anchor.dy = v as f32;
+        }
+        let snapshot = c.anchor;
+        if let Some(end) = snapshot.hidden_end {
+            let end = crate::cmd::sheet::update_hidden_end(sh, &snapshot, end, horizontal, vertical);
+            if let Some(c) = sh.charts.get_mut(ci) {
+                c.anchor.hidden_end = end;
+            }
         }
         Ok(Json::Null)
     })

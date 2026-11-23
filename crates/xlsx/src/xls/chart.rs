@@ -1431,6 +1431,7 @@ fn place_at(sheet: &Sheet, p: &Place) -> Anchor {
         width: clamp(fw * gw) as f32,
         height: clamp(fh * gh) as f32,
         mode: AnchorMode::MoveAndSize,
+        hidden_end: None,
     }
 }
 
@@ -1450,6 +1451,7 @@ fn place(sheet: &Sheet, a: &ClientAnchor) -> Anchor {
         width: (x2 - x1).max(0.0) as f32,
         height: (y2 - y1).max(0.0) as f32,
         mode: AnchorMode::MoveAndSize,
+        hidden_end: None,
     }
 }
 

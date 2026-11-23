@@ -16,7 +16,15 @@ fn pdf_with_object(print: bool) -> (Vec<u8>, u64) {
     let d = s.doc_mut().unwrap();
     let wb = std::sync::Arc::make_mut(&mut d.wb);
     wb.sheet_mut(0).unwrap().embedded_objects.push(EmbeddedObject {
-        anchor: Anchor { cell: CellRef::new(2, 1), dx: 0.0, dy: 0.0, width: 80.0, height: 60.0, mode: gridcraft_model::AnchorMode::MoveAndSize },
+        anchor: Anchor {
+            cell: CellRef::new(2, 1),
+            dx: 0.0,
+            dy: 0.0,
+            width: 80.0,
+            height: 60.0,
+            mode: gridcraft_model::AnchorMode::MoveAndSize,
+            hidden_end: None,
+        },
         print,
         kind: EmbeddedObjectKind::Ole,
         prog_id: "Package".into(),
