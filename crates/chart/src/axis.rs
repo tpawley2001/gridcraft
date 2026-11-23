@@ -244,3 +244,9 @@ fn general_text(v: f64, step: Option<f64>) -> String {
 pub fn format_number(v: f64, code: &str, step: Option<f64>) -> String {
     Fmt::new(code).format(v, step)
 }
+
+/// Automatic bounds of a column, bar, area or line chart's value axis, as Excel picks them.
+// Stub for the acceptance tests: the task replaces it.
+pub fn value_axis_scale(lo: f64, hi: f64) -> Scale {
+    nice_scale(lo, hi, true)
+}
