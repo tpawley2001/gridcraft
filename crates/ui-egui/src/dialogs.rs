@@ -17,7 +17,7 @@ mod about;
 mod analysis;
 mod auto_correct;
 mod charts;
-mod command_search;
+pub(crate) mod command_search;
 mod cond_format_rules;
 mod data;
 mod find;

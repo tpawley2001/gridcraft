@@ -160,6 +160,7 @@ A character egui has no key for (`č`, `ö`, `<`) falls back to the key's positi
 | Alt+=, Alt+Down, Alt+Page Down / Up | Option+Down, Option+Page Down / Up | AutoSum, drop-down list, one screen right / left | **added** |
 | Alt+Down on a filter header | Option+Down | Open the existing AutoFilter popup; validation dropdowns keep priority | **added** (AutoFilter portion of #441; Ribbon dropdowns and column value picker are separate work) |
 | Alt+F1, Alt+Shift+F1, Shift+F11 | Shift+F11 | embedded chart, new sheet | **added** |
+| Alt+Q, key tip Q | — | the command search box, empty (the q the key types goes nowhere) | **added** |
 | Shift+F2, Ctrl+Shift+F2 | Shift+F2, Cmd+Shift+F2 | note, threaded comment | **added** |
 | Shift+F3, Ctrl+F3, Ctrl+Shift+F3 | Shift+F3, Cmd+F3 (Define Name), Cmd+Shift+F3 | Insert Function, Name Manager, Create from Selection | **added** |
 | F5, Shift+F5 (Mac), F7, Shift+F9, Ctrl+Alt+F9, F12, Ctrl+F4 | same | Go To, Find, Spelling, calculate sheet / all, Save As, close | **added** |
@@ -300,6 +301,7 @@ scrollbar bugs 2–4 · pixel/feel pass against observed Excel 7–12.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-23 | minor | Alt+Q and key tip Q open the command search box (Excel's Search) with an empty box; the typed q does not start a cell edit. `ui.search {query}` returns the box's matches without opening it |
 | 2026-11-22 | minor | Ctrl+Shift+= (or Ctrl with the numpad +) with cells copied or cut inserts them as Insert Copied Cells / Insert Cut Cells: whole rows or columns at once (a cut moves them as one undo step), a copied block through the Insert Paste dialog; a copy of several separate areas is refused before anything changes (from storytold/gridcraft#3452 by REYBORN) |
 | 2026-11-22 | minor | Text to Columns keeps a field that isn't a valid formula (`=1+*`) as text instead of clearing its destination cell; fields past the last column are dropped, and a result that runs past the last row is refused with nothing written (#998) |
 | 2026-11-22 | minor | Tables: a formula entered in an empty table column fills it as a calculated column, and editing a consistent calculated column updates every row, as in Excel; `options.fillTableFormulas` turns it off (from storytold/gridcraft#1748 by derechopiano) |

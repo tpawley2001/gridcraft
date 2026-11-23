@@ -2908,11 +2908,9 @@
   },
   {
    "seq": "Q",
-   "kind": "command",
-   "target": "ui.search",
-   "pending": true,
-   "excel": "Search / Tell Me",
-   "note": "Alt+Q search box does not exist yet (issue #49)"
+   "kind": "dialog",
+   "target": "commandSearch",
+   "excel": "Search / Tell Me"
   }
  ]
 }
