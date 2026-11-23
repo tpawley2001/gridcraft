@@ -26,7 +26,7 @@ mod validation;
 pub use filter::filter_values;
 pub(crate) use filter::{apply_filter, grow_autofilter};
 use filter::{clear_filter, filter_by, reapply, toggle_filter};
-use grouping::{auto_outline, detail, group, outline_settings, show_levels, subtotal};
+use grouping::{auto_outline, clear_outline, detail, group, outline_settings, show_levels, subtotal};
 pub use sort::sort_context;
 use sort::{quick_sort, sort};
 #[cfg(test)]
@@ -140,6 +140,15 @@ pub fn specs() -> Vec<CommandSpec> {
             "{range?, sheet?} (rows and columns grouped from summary formulas; replaces the existing outline)",
             has_doc,
             auto_outline
+        ),
+        cmd!(
+            "data.clearOutline",
+            "Clear Outline",
+            ["Data", "Outline"],
+            None,
+            "{range?, sheet?} (removes the outline levels of the range's rows and columns, or of the whole sheet for one cell, and shows the detail they hid)",
+            has_doc,
+            clear_outline
         ),
         cmd!(
             "data.hideDetail",

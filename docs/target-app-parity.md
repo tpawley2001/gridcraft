@@ -13,7 +13,7 @@ generated ribbon checklist is [`parity-checklist.md`](parity-checklist.md).
 | Number | Value | Kind |
 |---|---|---|
 | Feature breadth (weighted by use) | **~75%** | estimated from the area table below; anchored on two measurements |
-| Ribbon and menu catalog | **281 / 296 (94.9%)** | measured: `cargo xtask parity` (`crates/engine/src/catalog.rs` ∩ registered command ids) |
+| Ribbon and menu catalog | **288 / 302 (95.4%)** | measured: `cargo xtask parity` (`crates/engine/src/catalog.rs` ∩ registered command ids) |
 | Worksheet functions, by name | **514 / 523 (98.3%)** | measured: registered functions vs Microsoft's published function list (method below) |
 | Worksheet functions that do real work | **505 / 523 (96.6%)** | measured: excludes 9 stubs (7 CUBE functions, WEBSERVICE, FILTERXML) |
 | **Ready for real work** | **~50%** | estimated; written weights below (51.6 computed) |
@@ -334,6 +334,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | Data › Outline › Ungroup › Clear Outline (`data.clearOutline`) removes the outline of the sheet (one cell selected) or of the range's rows and columns and shows the detail it hid, as Excel (from storytold/gridcraft#3235 by hectorviov); catalog recounted 288 / 302 |
 | 2026-11-22 | minor | AutoFilter value lists match cells case-insensitively for accented and other non-ASCII text ("árbol" ticked keeps "ÁRBOL"; accents still matter), and the dropdown ticks both, agreeing with the custom `=` filter, as Excel (from storytold/gridcraft#3341 by AnhNgoo; no score change) |
 | 2026-11-22 | minor | G0510: conditional formatting: a colour-scale or data-bar stop of kind number, percent or percentile whose value is a formula keeps its kind through open and save (2006 and x14 `cfvo`) instead of becoming a formula stop, and draws as that kind; a Percentile stop's formula counts only as a single cell reference, as Excel does (from storytold/gridcraft#1885) (no score change) |
 | 2026-11-22 | minor | G0505: sort: `textAsNumbers` (data.sort for all keys or per key, and the A-to-Z / Z-to-A commands) orders numeric-looking text by its value among the numbers, like the Sort Warning option; cells keep their text and custom-list keys still match text (no score change) |
