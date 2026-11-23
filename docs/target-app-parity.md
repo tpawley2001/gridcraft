@@ -12,6 +12,7 @@ generated ribbon checklist is [`parity-checklist.md`](parity-checklist.md).
 
 | Number | Value | Kind |
 |---|---|---|
+| 2026-11-22 | minor | Custom lists saved with the application's options (`options.customLists`, add/replace/delete/import from cells, File › Options editor) continue in AutoFill and are offered in the Sort dialog's Order list; never written into the workbook (from storytold/gridcraft#2850) (no score change) |
 | Feature breadth (weighted by use) | **~75%** | estimated from the area table below; anchored on two measurements |
 | Ribbon and menu catalog | **281 / 296 (94.9%)** | measured: `cargo xtask parity` (`crates/engine/src/catalog.rs` ∩ registered command ids) |
 | Worksheet functions, by name | **514 / 523 (98.3%)** | measured: registered functions vs Microsoft's published function list (method below) |
@@ -290,7 +291,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
   point mode (click/drag/arrow references), reference colouring, F4 anchor cycling, function
   autocomplete and argument hints, copy/cut/paste and Paste Special (values, formats, transpose,
   operations, link, skip blanks), AutoFill series (numbers, dates, months, weekdays, custom lists,
-  text+number), Fill Series, Flash Fill, find/replace with wildcards, Go To / Go To Special,
+  text+number; custom lists can be saved with the app's options: File › Options › Custom Lists), Fill Series, Flash Fill, find/replace with wildcards, Go To / Go To Special,
   undo/redo with history, format painter. Quick selection drags retain their final endpoint;
   the fill handle explains how to fill versus select cells.
 - Formatting: fonts, fills, all border styles, alignment (wrap, indent, rotation, merge), number

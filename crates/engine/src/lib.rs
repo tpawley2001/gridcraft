@@ -458,6 +458,9 @@ pub struct Prefs {
     /// File › Options › Proofing › AutoCorrect Options › AutoFormat As You Type: "Fill formulas
     /// in tables to create calculated columns" (`options.fillTableFormulas`). On by default.
     pub fill_table_formulas: bool,
+    /// File › Options › Advanced › Edit Custom Lists: lists AutoFill continues and Sort can order
+    /// by, kept with the application's options and never written into a workbook.
+    pub custom_lists: Vec<Vec<String>>,
 }
 
 /// The selection statistics shown on the status bar, set with `view.statusBar`. Excel turns on
@@ -494,6 +497,7 @@ impl Default for Prefs {
             status_bar: StatusBarStats::default(),
             recent_functions: recent::defaults(),
             fill_table_formulas: true,
+            custom_lists: vec![],
         }
     }
 }

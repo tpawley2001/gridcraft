@@ -87,10 +87,17 @@ pub fn holds_source_in_corner(src: RangeRef, target: RangeRef) -> bool {
 
 /// Fills `target` (which contains `src` at one edge) from the pattern in `src`.
 pub fn fill(cx: &mut Ctx, sheet: usize, src: RangeRef, target: RangeRef, mode: FillMode) -> Result<()> {
-    fill_except(cx, sheet, src, target, mode, &std::collections::BTreeSet::new())
+    fill_except(cx, sheet, src, target, mode, &std::collections::BTreeSet::new(), &[])
 }
 
-/// [`fill`], leaving the rows in `skip_rows` untouched (Fill Down over a filtered range).
+/// [`fill`], also continuing the custom lists saved with the application's options
+/// (`app_lists`, after the built-in and the workbook's lists).
+pub fn fill_with_lists(cx: &mut Ctx, sheet: usize, src: RangeRef, target: RangeRef, mode: FillMode, app_lists: &[Vec<String>]) -> Result<()> {
+    fill_except(cx, sheet, src, target, mode, &std::collections::BTreeSet::new(), app_lists)
+}
+
+/// [`fill`], leaving the rows in `skip_rows` untouched (Fill Down over a filtered range), with
+/// the application's saved custom lists `app_lists` (see [`fill_with_lists`]).
 pub fn fill_except(
     cx: &mut Ctx,
     sheet: usize,
@@ -98,8 +105,10 @@ pub fn fill_except(
     target: RangeRef,
     mode: FillMode,
     skip_rows: &std::collections::BTreeSet<u32>,
+    app_lists: &[Vec<String>],
 ) -> Result<()> {
-    let custom = cx.wb.custom_lists.clone();
+    // The workbook's lists, then the application's; the built-in lists come before both.
+    let custom: Vec<Vec<String>> = cx.wb.custom_lists.iter().chain(app_lists).cloned().collect();
     let Some(sh) = cx.wb.sheet(sheet) else { return Ok(()) };
     // Direction: down/up if target extends rows, else right/left.
     let vertical = target.height() != src.height() || target.width() == src.width();
@@ -361,7 +370,7 @@ impl Pattern {
         // Text.
         if !vals.is_empty() && vals.iter().all(|v| v.is_text()) {
             let texts: Vec<String> = vals.iter().filter_map(|v| v.as_text().map(str::to_string)).collect();
-            let all_lists: Vec<Vec<String>> = custom.iter().cloned().chain(lists()).collect();
+            let all_lists: Vec<Vec<String>> = lists().into_iter().chain(custom.iter().cloned()).collect();
             for list in &all_lists {
                 let idx: Vec<Option<usize>> = texts.iter().map(|t| list.iter().position(|l| l.eq_ignore_ascii_case(t))).collect();
                 if idx.iter().all(Option::is_some) {

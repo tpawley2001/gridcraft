@@ -54,6 +54,9 @@ pub(super) fn options(app: &mut SheetApp, ui: &mut Ui) {
     if ui.checkbox(&mut autosave, lang.tr("Save .xlsx workbooks automatically after every change")).changed() {
         app.toggle_autosave();
     }
+    ui.add_space(18.0);
+    section(ui, lang, "Custom Lists");
+    custom_lists(app, ui, lang);
     let Some((calc, view)) = app.session.active().map(|d| (d.wb.calc.clone(), d.wb.view)) else { return };
     ui.add_space(18.0);
     // Excel's Advanced › Display options for this workbook: saved with the workbook (#3101).
@@ -186,6 +189,93 @@ fn iteration_options(app: &mut SheetApp, ui: &mut Ui, lang: Language, calc: &gri
                 ui.end_row();
             });
         });
+    });
+}
+
+/// Advanced › Edit Custom Lists: the saved lists (AutoFill continues them, Sort can order by
+/// them), an entries box with one item per line, and Add, Delete and Import. Kept with the
+/// application's options, not in the workbook; every change runs its `options.*CustomList`
+/// command.
+fn custom_lists(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
+    let sel_id = ui.make_persistent_id("backstage_custom_list_selected");
+    let text_id = ui.make_persistent_id("backstage_custom_list_entries");
+    let lists = app.session.prefs.custom_lists.clone();
+    // `None` is NEW LIST; a saved list is picked by its position.
+    let mut picked: Option<usize> = ui.data(|d| d.get_temp(sel_id)).flatten().filter(|&i: &usize| i < lists.len());
+    let mut entries: String = ui.data(|d| d.get_temp(text_id)).unwrap_or_default();
+    dim(ui, lang.tr("AutoFill continues these lists, and Sort can order by them. They are kept with the application, not in the workbook."));
+    ui.add_space(4.0);
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            let list_label = ui.label(lang.tr("Custom lists:"));
+            egui::ScrollArea::vertical().id_salt("backstage_custom_lists").max_height(140.0).min_scrolled_width(220.0).show(ui, |ui| {
+                let r = ui.selectable_label(picked.is_none(), lang.tr("NEW LIST")).labelled_by(list_label.id);
+                if r.clicked() {
+                    picked = None;
+                    entries.clear();
+                }
+                for (i, items) in lists.iter().enumerate() {
+                    let mut text = items.join(", ");
+                    if text.chars().count() > 40 {
+                        text = text.chars().take(39).collect::<String>() + "…";
+                    }
+                    if ui.selectable_label(picked == Some(i), text).labelled_by(list_label.id).clicked() {
+                        picked = Some(i);
+                        entries = items.join("\n");
+                    }
+                }
+            });
+        });
+        ui.vertical(|ui| {
+            let label = ui.label(lang.tr("List entries (one per line):"));
+            ui.add(egui::TextEdit::multiline(&mut entries).desired_rows(6).desired_width(220.0)).labelled_by(label.id);
+        });
+    });
+    ui.horizontal(|ui| {
+        if ui.button(lang.tr("Add")).clicked() {
+            let items: Vec<&str> = entries.lines().collect();
+            let r = match picked {
+                Some(i) => app.run("options.replaceCustomList", json!({"index": i, "items": items})),
+                None => app.run("options.addCustomList", json!({"items": items})),
+            };
+            match r {
+                Ok(v) => picked = v["index"].as_u64().and_then(|i| usize::try_from(i).ok()).or(picked),
+                Err(e) => app.message = Some((lang.tr("Custom Lists").into(), crate::clean_error(&e))),
+            }
+        }
+        if ui.add_enabled(picked.is_some(), egui::Button::new(lang.tr("Delete"))).clicked()
+            && let Some(i) = picked
+        {
+            match app.run("options.deleteCustomList", json!({"index": i})) {
+                Ok(_) => {
+                    picked = None;
+                    entries.clear();
+                }
+                Err(e) => app.message = Some((lang.tr("Custom Lists").into(), crate::clean_error(&e))),
+            }
+        }
+        let range = app.session.active().and_then(|d| d.selection.ranges.first().copied());
+        if ui.add_enabled(range.is_some(), egui::Button::new(lang.tr("Import list from selected cells"))).clicked()
+            && let Some(r) = range
+        {
+            match app.run("options.importCustomList", json!({"range": r.a1()})) {
+                Ok(v) => {
+                    picked = v["index"].as_u64().and_then(|i| usize::try_from(i).ok());
+                    entries = picked.and_then(|i| app.session.prefs.custom_lists.get(i)).map(|l| l.join("\n")).unwrap_or_default();
+                }
+                Err(e) => app.message = Some((lang.tr("Custom Lists").into(), crate::clean_error(&e))),
+            }
+        }
+    });
+    if let Some(i) = picked
+        && let Some(items) = app.session.prefs.custom_lists.get(i)
+        && entries.is_empty()
+    {
+        entries = items.join("\n");
+    }
+    ui.data_mut(|d| {
+        d.insert_temp(sel_id, picked);
+        d.insert_temp(text_id, entries);
     });
 }
 
