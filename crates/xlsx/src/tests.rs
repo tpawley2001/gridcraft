@@ -53,6 +53,7 @@ mod encrypted_tests;
 mod equation_tests;
 mod errbars;
 mod extlist;
+mod filter_database_name_tests;
 mod fit_to_stored_tests;
 mod fixtures;
 mod form_check_option_controls_tests;
