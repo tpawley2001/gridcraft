@@ -559,3 +559,39 @@ fn ribbon_paste_prefers_clipboard_text_over_a_picture() {
     assert_eq!(value_at(&h, "D2"), Some(Value::from("words")));
     assert!(pictures(&h).is_empty());
 }
+
+/// A desktop host sends its own Paste event for Ctrl/Cmd+Shift+V too: with the key press it is
+/// dropped, and on its own (Shift still held) it pastes values. Either way the copied cells'
+/// formatting is not pasted on top of the values.
+#[test]
+fn ctrl_shift_v_with_the_hosts_paste_event_pastes_values_once() {
+    let ctrl_shift = Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true };
+    for with_key in [true, false] {
+        let mut session = Session::new();
+        session.new_workbook();
+        session.execute("cell.set", json!({"cell": "A1", "input": "=1+1"})).unwrap();
+        session.execute("home.bold", json!({"range": "A1", "on": true})).unwrap();
+        session.execute("selection.set", json!({"range": "A1"})).unwrap();
+        let mut h = crate::support::harness(session, 4);
+        h.input_mut().events.push(Event::Copy);
+        h.run_steps(2);
+        h.state_mut().session.execute("selection.set", json!({"range": "C3"})).unwrap();
+        let undo_before = h.state().session.active().unwrap().undo.len();
+        h.input_mut().events.push(Event::ModifiersChanged(ctrl_shift));
+        if with_key {
+            let key = egui::Key::V;
+            h.input_mut().events.push(Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: ctrl_shift });
+        }
+        h.input_mut().events.push(Event::Paste("2".into()));
+        h.run_steps(1);
+        h.input_mut().events.push(Event::ModifiersChanged(Modifiers::NONE));
+        h.run_steps(2);
+        let d = h.state().session.active().unwrap();
+        let sh = d.wb.active().unwrap();
+        let c3 = CellRef::parse("C3").unwrap();
+        assert_eq!(sh.value(c3), Value::Number(2.0), "with_key {with_key}");
+        assert!(sh.cell(c3).is_some_and(|c| c.formula.is_none()), "a value, not the formula (with_key {with_key})");
+        assert!(!d.wb.styles.get(sh.style_id(c3)).font.bold, "the source's bold stays behind (with_key {with_key})");
+        assert_eq!(d.undo.len(), undo_before + 1, "one paste (with_key {with_key})");
+    }
+}

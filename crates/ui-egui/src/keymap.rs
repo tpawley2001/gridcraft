@@ -41,6 +41,9 @@ pub enum Shortcut {
     Zoom(i32),
     /// Ctrl+Alt+Shift+P: edit the active cell as Python code (Python mode).
     PythonMode,
+    /// Ctrl+Shift+V (Cmd+Shift+V on a Mac): paste values into the destination's formatting, as
+    /// Excel for Microsoft 365 does.
+    PasteValues,
 }
 
 fn run(id: &'static str) -> Shortcut {
@@ -92,6 +95,12 @@ pub fn us_key(key: Key, physical: Option<Key>, shift: bool) -> Option<(Key, bool
         }),
         _ => None,
     }
+}
+
+/// Whether these modifiers with V are Paste Values: Ctrl+Shift+V, or Cmd+Shift+V on a Mac
+/// (where Control+Shift+V is not the shortcut).
+pub(crate) fn is_paste_values(m: Modifiers, mac: bool) -> bool {
+    m.shift && m.command && !m.alt && !(mac && m.ctrl)
 }
 
 /// The shortcut for a key press in the grid, if any. `physical` is the key's position on a US
@@ -260,6 +269,7 @@ fn lookup_control_alt_shortcuts(ctx: LookupContext) -> Option<Shortcut> {
     Some(match k {
         // Ctrl+Alt / Cmd+Option combinations.
         V if ctrl_alt || (mac && m.ctrl && m.command) => Shortcut::Dialog("pasteSpecial", json!({})),
+        V if is_paste_values(m, mac) => Shortcut::PasteValues,
         Equals | Plus if ctrl_alt => Shortcut::Zoom(10),
         Minus if ctrl_alt && !mac => Shortcut::Zoom(-10),
         F9 if ctrl_alt => run("formulas.calculateNow"),
@@ -389,6 +399,10 @@ pub(crate) fn dispatch(app: &mut SheetApp, ctx: &egui::Context, key: Key, physic
         }
         Shortcut::Edit => app.begin_edit(None, false),
         Shortcut::PythonMode => app.toggle_python_mode(),
+        Shortcut::PasteValues => {
+            app.paste_values(None);
+            app.grid.ensure_visible = true;
+        }
         Shortcut::ContextMenu => app.grid.context_menu = Some(geo.cell_rect(sh, active).center()),
         Shortcut::DropDown => {
             if sh.validations.iter().any(|d| d.in_cell_dropdown && d.ranges.iter().any(|r| r.contains(active))) {

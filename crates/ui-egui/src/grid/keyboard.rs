@@ -46,6 +46,9 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
         matches!(e, egui::Event::Key { pressed: true, modifiers: m, key, .. }
             if !m.alt && (m.ctrl || m.command || (m.shift && *key == egui::Key::Space)))
     });
+    // Ctrl/Cmd+Shift+V pastes values. A desktop host may also send its own Paste event for the
+    // same key press (it treats any Ctrl/Cmd+V as paste), before or after the key.
+    let events_values_key = paste_values_key(ctx, &events);
     let page = ((geo.cells.height() / geo.z) / sh.default_row_height).floor().max(1.0) as i64;
     // Alt shortcuts type their character too on Windows and Linux (Alt+= sends Text("=")): once
     // a shortcut ran, that text must not start an edit over what it just did.
@@ -63,7 +66,7 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
             egui::Event::Cut => {
                 app.copy_to_clipboard(ctx, "edit.cut");
             }
-            egui::Event::Paste(text) => app.paste_external(text),
+            egui::Event::Paste(text) => paste_event(app, ctx, events_values_key, text),
             // A picture with no text on the clipboard (a screenshot, a browser image) is pasted as
             // a floating picture at the active cell, as Excel does.
             egui::Event::PasteImage(image) => app.paste_color_image(&image),
@@ -247,6 +250,31 @@ fn request_grid_ime(app: &SheetApp, ctx: &egui::Context, resp: &egui::Response, 
 }
 
 /// This frame's input events, without those the focused form control took.
+/// Whether this frame's events hold a Ctrl+Shift+V (Cmd+Shift+V on a Mac) key press.
+fn paste_values_key(ctx: &egui::Context, events: &[egui::Event]) -> bool {
+    let mac = ctx.os() == egui::os::OperatingSystem::Mac;
+    events.iter().any(|e| {
+        matches!(e, egui::Event::Key { key, physical_key, pressed: true, modifiers: m, .. }
+            if physical_key.unwrap_or(*key) == egui::Key::V && crate::keymap::is_paste_values(*m, mac))
+    })
+}
+
+/// A Paste event from the host. With Shift held (Ctrl/Cmd+Shift+V) it pastes values; when the
+/// key press itself is in this frame's events, the key already pasted the values and this
+/// paired event is dropped, so the cells are not pasted a second time in full.
+fn paste_event(app: &mut SheetApp, ctx: &egui::Context, values_key: bool, text: String) {
+    if values_key {
+        return;
+    }
+    let mac = ctx.os() == egui::os::OperatingSystem::Mac;
+    if ctx.input(|i| crate::keymap::is_paste_values(i.modifiers, mac)) {
+        app.paste_values(Some(text));
+        app.grid.ensure_visible = true;
+    } else {
+        app.paste_external(text);
+    }
+}
+
 fn grid_events(app: &mut SheetApp, ctx: &egui::Context, sh: &Sheet) -> Vec<egui::Event> {
     let events = ctx.input(|i| i.events.clone());
     events.into_iter().filter(|ev| !form_control_event(app, sh, ev)).collect()

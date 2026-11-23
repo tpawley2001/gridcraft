@@ -14,6 +14,7 @@ Sources: `crates/ui-egui/src` (ribbon, grid, editor, formula bar, dialogs, panes
 
 | Element | Excel | GridCraft | Status |
 |---|---|---|---|
+| 2026-11-22 | minor | Ctrl+Shift+V / Cmd+Shift+V pastes values into the destination's formatting, as Excel for Microsoft 365; the host's paired Paste event no longer pastes in full on top |
 | 2026-11-22 | minor | Sheet groups: Shift/Ctrl+click tabs and Select All Sheets group sheets; edits on the active sheet repeat on every grouped sheet (#991) |
 | 2026-11-08 | minor | G0191: Data › Outline › Group › Auto Outline (`data.autoOutline`, keytip Alt A G A, Group split button and header menus) builds nested row and column groups from summary formulas next to their detail, in the sheet's outline direction |
 | 2026-10-14 | minor | Dialogs (Find and Replace, Go To, Format Cells, Sort and the rest) move by their title bar instead of staying pinned to the centre (#1250) |
@@ -153,6 +154,7 @@ A character egui has no key for (`č`, `ö`, `<`) falls back to the key's positi
 | Ctrl+P | Cmd+P | print | **added** |
 | Ctrl+Shift+> / < | Cmd+Shift+> / < | font size | **added** |
 | Ctrl+Alt+V | Cmd+Control+V, Cmd+Option+V | Paste Special | **added** |
+| Ctrl+Shift+V | Cmd+Shift+V | Paste Values into the destination's formatting (Microsoft 365): copied cells paste as Paste Special Values, a cut source stays in place, other text pastes as plain text; no dialog, one undo step | **added** |
 | Ctrl+Alt+= / Ctrl+Alt+- | — | zoom in / out (10% steps) | **added** |
 | Alt+=, Alt+Down, Alt+Page Down / Up | Option+Down, Option+Page Down / Up | AutoSum, drop-down list, one screen right / left | **added** |
 | Alt+Down on a filter header | Option+Down | Open the existing AutoFilter popup; validation dropdowns keep priority | **added** (AutoFilter portion of #441; Ribbon dropdowns and column value picker are separate work) |

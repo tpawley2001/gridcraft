@@ -52,6 +52,23 @@ impl SheetApp {
         self.run_or_alert("edit.paste", params);
     }
 
+    /// Ctrl+Shift+V (Cmd+Shift+V on a Mac): paste values, keeping the destination's formatting,
+    /// as Excel for Microsoft 365 does. Cells copied or cut in GridCraft paste as Paste Special
+    /// Values (formulas become their results; a cut source is left in place). Other text on the
+    /// system clipboard is pasted as plain text, without its HTML formatting. `text` is the
+    /// host's Paste event text, or `None` to read the system clipboard.
+    pub fn paste_values(&mut self, text: Option<String>) {
+        let text = text.or_else(|| self.system_clipboard_text());
+        let ours = self.session.clipboard.as_ref().is_some_and(|clip| match &text {
+            None => true,
+            Some(t) => Self::same_clipboard_text(Some(&clip.text), Some(t)) || self.clipboard_text_at_copy.as_ref() == Some(t),
+        });
+        match text {
+            Some(text) if !ours => self.run_or_alert("edit.paste", json!({"text": text})),
+            _ => self.run_or_alert("edit.pasteSpecial", json!({"what": "values"})),
+        }
+    }
+
     /// Ribbon and menu Paste: paste the text on the system clipboard, as Cmd/Ctrl+V does. With no
     /// text there but a picture, the picture is pasted. With neither, no host clipboard (web), or
     /// the text that was there when GridCraft last copied without publishing, GridCraft's own
