@@ -421,3 +421,65 @@ pub(super) fn auto_outline(s: &mut Session, p: &Json) -> Result<Json> {
         Ok(Json::Null)
     })
 }
+
+/// Data ▸ Outline ▸ Ungroup ▸ Clear Outline: removes every outline level of the block's rows and of its
+/// columns (the whole sheet for a single-cell selection), shows the detail those levels hid and drops
+/// their collapsed marks. Lines hidden outside any group stay hidden. No outline is no error and no
+/// undo step.
+pub(super) fn clear_outline(s: &mut Session, p: &Json) -> Result<Json> {
+    let si = target_sheet(s, p)?;
+    let d = s.doc()?;
+    let block = if str_param(p, "range").is_some() {
+        Some(super::target_range(s, p)?)
+    } else if si == d.wb.active_sheet() {
+        Some(d.selection.current()).filter(|r| !r.is_single())
+    } else {
+        None
+    };
+    let lines = |rows: bool| block.map_or((0, u32::MAX), |r| if rows { (r.start.row, r.end.row) } else { (r.start.col, r.end.col) });
+    let sh = d.wb.sheet(si).ok_or(EngineError::NoDocument)?;
+    let touched = |rows: bool| {
+        let (a, b) = lines(rows);
+        let map = if rows { &sh.rows } else { &sh.cols };
+        map.range(a..=b).any(|(_, e)| e.outline > 0 || e.collapsed)
+    };
+    let (do_rows, do_cols) = (touched(true), touched(false));
+    for rows in [true, false] {
+        refuse_unless_outline_allowed(s, si, rows)?;
+    }
+    if !do_rows && !do_cols {
+        return Ok(json!({"rows": 0, "cols": 0}));
+    }
+    edit(s, |cx| {
+        let sh = cx.sheet_mut(si)?;
+        let before = (outline::summary_before(sh, true), outline::summary_before(sh, false));
+        let (mut row_count, mut col_count) = (0u32, 0u32);
+        for (map, wanted, rows, before, count) in
+            [(&mut sh.rows, do_rows, true, before.0, &mut row_count), (&mut sh.cols, do_cols, false, before.1, &mut col_count)]
+        {
+            if !wanted {
+                continue;
+            }
+            let (a, b) = lines(rows);
+            for (_, e) in map.range_mut(a..=b) {
+                if e.outline > 0 {
+                    e.outline = 0;
+                    set_hidden(e, false);
+                    *count += 1;
+                }
+                e.collapsed = false;
+            }
+            // The summary line just outside the block keeps its mark only for a group that still exists.
+            let summary = if before { a.checked_sub(1) } else { b.checked_add(1) };
+            if let Some(i) = summary
+                && map.get(&i).is_some_and(|e| e.collapsed)
+                && !outline::groups_with(map, before).iter().any(|g| g.has_summary() && g.summary() == i)
+                && let Some(e) = map.get_mut(&i)
+            {
+                e.collapsed = false;
+            }
+        }
+        cx.structural = true;
+        Ok(json!({"rows": row_count, "cols": col_count}))
+    })
+}

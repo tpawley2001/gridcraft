@@ -14,7 +14,7 @@ generated ribbon checklist is [`parity-checklist.md`](parity-checklist.md).
 |---|---|---|
 | 2026-11-22 | minor | Custom lists saved with the application's options (`options.customLists`, add/replace/delete/import from cells, File › Options editor) continue in AutoFill and are offered in the Sort dialog's Order list; never written into the workbook (from storytold/gridcraft#2850) (no score change) |
 | Feature breadth (weighted by use) | **~75%** | estimated from the area table below; anchored on two measurements |
-| Ribbon and menu catalog | **281 / 296 (94.9%)** | measured: `cargo xtask parity` (`crates/engine/src/catalog.rs` ∩ registered command ids) |
+| Ribbon and menu catalog | **288 / 302 (95.4%)** | measured: `cargo xtask parity` (`crates/engine/src/catalog.rs` ∩ registered command ids) |
 | Worksheet functions, by name | **514 / 523 (98.3%)** | measured: registered functions vs Microsoft's published function list (method below) |
 | Worksheet functions that do real work | **505 / 523 (96.6%)** | measured: excludes 9 stubs (7 CUBE functions, WEBSERVICE, FILTERXML) |
 | **Ready for real work** | **~50%** | estimated; written weights below (51.6 computed) |
@@ -335,6 +335,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | Data › Outline › Ungroup › Clear Outline (`data.clearOutline`) removes the outline of the sheet (one cell selected) or of the range's rows and columns and shows the detail it hid, as Excel (from storytold/gridcraft#3235 by hectorviov); catalog recounted 288 / 302 |
 | 2026-11-22 | minor | G0529: wrapped text: a '-' that reaches past the line's edge hangs on that line like a trailing space, as Excel (Calibri 11, 49 px: "of Non-Individuals" 3 lines, not 4), so row re-fit and print match (no score change) |
 | 2026-11-22 | minor | Protect Sheet: Delete rows / Delete columns allow a line only when every cell in it is unlocked, empty cells judged by the format they draw with (own, else the row's, else the column's, else locked), so Select All -> unlock lets blank rows be deleted, as Excel; Move Columns asks the same of the moved columns (from storytold/gridcraft#1929 by zyzabruh; no score change) |
 | 2026-11-22 | minor | Tables: turning the Total Row on refuses, changing nothing, when the row below the table holds a value or formula in the table's columns or belongs to another table, instead of overwriting it; cells beside the table don't block it (from storytold/gridcraft#1118 by MarekSpodBiedry; no score change) |

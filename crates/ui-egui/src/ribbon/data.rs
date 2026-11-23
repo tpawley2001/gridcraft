@@ -109,11 +109,14 @@ pub(super) fn data(app: &mut SheetApp, ui: &mut Ui) {
         egui::Popup::menu(&group_arrow).show(|ui| {
             menu_items(app, ui, &[("Group", "data.group", json!({})), ("Auto Outline", "data.autoOutline", json!({}))]);
         });
-        let __k = small_button(ui, Icon::Ungroup, "Ungroup", "Ungroup", false);
+        let (__k, ungroup_arrow) = small_split_button(ui, Icon::Ungroup, "Ungroup", "Ungroup");
         control_keytip(app, ui, &__k, "data.ungroup");
         if __k.clicked() {
             act(app, "data.ungroup", json!({}));
         }
+        egui::Popup::menu(&ungroup_arrow).show(|ui| {
+            menu_items(app, ui, &[("Ungroup", "data.ungroup", json!({})), ("Clear Outline", "data.clearOutline", json!({}))]);
+        });
         let __k = small_button(ui, Icon::Subtotal, "Subtotal", "Subtotal", false);
         control_keytip(app, ui, &__k, "dialog:subtotal");
         if __k.clicked() {
