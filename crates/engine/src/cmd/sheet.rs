@@ -885,16 +885,71 @@ fn check_lines_protection(s: &Session, p: &Json, axis: Axis, at: u32, count: u32
     if insert {
         return Ok(());
     }
-    let end = at.saturating_add(count - 1).min(if axis == Axis::Rows { MAX_ROWS - 1 } else { MAX_COLS - 1 });
-    let infos = if axis == Axis::Rows { &sh.rows } else { &sh.cols };
-    if (at..=end).any(|i| locked(infos.get(&i).and_then(|x| x.style).unwrap_or_default())) {
-        return Err(refuse());
-    }
-    let block = if axis == Axis::Rows { RangeRef::rows(at, end) } else { RangeRef::cols(at, end) };
-    if sh.cells.iter_range(block).any(|(_, cell)| locked(cell.style)) {
+    let end = at.saturating_add(count.saturating_sub(1)).min(if axis == Axis::Rows { MAX_ROWS - 1 } else { MAX_COLS - 1 });
+    if !lines_fully_unlocked(sh, &locked, axis, at, end) {
         return Err(refuse());
     }
     Ok(())
+}
+
+/// Whether one line's empty cells are all unlocked, from its own format and its stored cells' crossing indices.
+type LineCheck<'a> = dyn Fn(Option<gridcraft_model::StyleId>, &std::collections::BTreeSet<u32>) -> bool + 'a;
+
+/// Whether every cell of lines `at..=end` is unlocked, as Excel requires to delete them on a
+/// protected sheet. A stored cell is judged by its own format; an empty cell by the format it
+/// draws with (`Sheet::style_id`): its row's, else its column's, else the locked default.
+/// Works from the line-format maps and the stored cells, never address by address.
+fn lines_fully_unlocked(sh: &Sheet, locked: &dyn Fn(gridcraft_model::StyleId) -> bool, axis: Axis, at: u32, end: u32) -> bool {
+    use std::collections::{BTreeMap, BTreeSet};
+    let block = if axis == Axis::Rows { RangeRef::rows(at, end) } else { RangeRef::cols(at, end) };
+    // Crossing indices of the stored cells, per deleted line.
+    let mut stored: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+    for (c, cell) in sh.cells.iter_range(block) {
+        if locked(cell.style) {
+            return false;
+        }
+        let (line, cross) = if axis == Axis::Rows { (c.row, c.col) } else { (c.col, c.row) };
+        stored.entry(line).or_default().insert(cross);
+    }
+    let row_style = |r: u32| sh.rows.get(&r).and_then(|x| x.style);
+    let col_style = |c: u32| sh.cols.get(&c).and_then(|x| x.style);
+    // Whether one line's empty cells are all unlocked, given its own format and stored cells.
+    let line_ok: Box<LineCheck<'_>> = match axis {
+        Axis::Rows => {
+            // A row with no format of its own shows its columns' formats.
+            let locked_cols: Vec<u32> = (0..MAX_COLS).filter(|&c| locked(col_style(c).unwrap_or_default())).collect();
+            Box::new(move |own, cells| match own {
+                Some(st) => !locked(st) || cells.len() as u64 >= MAX_COLS as u64,
+                None => locked_cols.iter().all(|c| cells.contains(c)),
+            })
+        }
+        Axis::Cols => {
+            // A row's own format outranks the column's for that row's empty cells.
+            let locked_rows: Vec<u32> = sh.rows.iter().filter(|(_, x)| x.style.is_some_and(locked)).map(|(r, _)| *r).collect();
+            let unstyled_rows = MAX_ROWS as u64 - sh.rows.values().filter(|x| x.style.is_some()).count() as u64;
+            Box::new(move |own, cells| {
+                if !locked_rows.iter().all(|r| cells.contains(r)) {
+                    return false;
+                }
+                if own.is_some_and(|st| !locked(st)) {
+                    return true;
+                }
+                // The column's format is locked: each row without its own format needs a stored cell here.
+                cells.iter().filter(|r| row_style(**r).is_none()).count() as u64 >= unstyled_rows
+            })
+        }
+    };
+    let own_style = |i: u32| if axis == Axis::Rows { row_style(i) } else { col_style(i) };
+    let infos = if axis == Axis::Rows { &sh.rows } else { &sh.cols };
+    let mut lines: BTreeSet<u32> = infos.range(at..=end).filter(|(_, x)| x.style.is_some()).map(|(i, _)| *i).collect();
+    lines.extend(stored.keys().copied());
+    let empty = BTreeSet::new();
+    if !lines.iter().all(|&i| line_ok(own_style(i), stored.get(&i).unwrap_or(&empty))) {
+        return false;
+    }
+    // The remaining lines have no format and no stored cells: all alike.
+    let plain = (end as u64 - at as u64 + 1).saturating_sub(lines.len() as u64);
+    plain == 0 || line_ok(None, &empty)
 }
 
 /// Where a range of the edited sheet goes after a structural edit (`None` = deleted).

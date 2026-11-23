@@ -334,6 +334,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-22 | minor | Protect Sheet: Delete rows / Delete columns allow a line only when every cell in it is unlocked, empty cells judged by the format they draw with (own, else the row's, else the column's, else locked), so Select All -> unlock lets blank rows be deleted, as Excel; Move Columns asks the same of the moved columns (from storytold/gridcraft#1929 by zyzabruh; no score change) |
 | 2026-11-22 | minor | Tables: turning the Total Row on refuses, changing nothing, when the row below the table holds a value or formula in the table's columns or belongs to another table, instead of overwriting it; cells beside the table don't block it (from storytold/gridcraft#1118 by MarekSpodBiedry; no score change) |
 | 2026-11-22 | minor | AutoFilter value lists match cells case-insensitively for accented and other non-ASCII text ("árbol" ticked keeps "ÁRBOL"; accents still matter), and the dropdown ticks both, agreeing with the custom `=` filter, as Excel (from storytold/gridcraft#3341 by AnhNgoo; no score change) |
 | 2026-11-22 | minor | G0510: conditional formatting: a colour-scale or data-bar stop of kind number, percent or percentile whose value is a formula keeps its kind through open and save (2006 and x14 `cfvo`) instead of becoming a formula stop, and draws as that kind; a Percentile stop's formula counts only as a single cell reference, as Excel does (from storytold/gridcraft#1885) (no score change) |
