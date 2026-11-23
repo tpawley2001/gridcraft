@@ -290,7 +290,7 @@ fn list_entries(wb: &Workbook, sheet: usize, at: CellRef, dv: &Validation) -> Ve
     };
     let label = |i: usize, cols: usize, v: &Value| -> String {
         let Some((sh, range)) = block else { return v.display() };
-        let (r, c) = if cols == 0 { (0, 0) } else { (i / cols, i % cols) };
+        let (r, c) = i.checked_div(cols).zip(i.checked_rem(cols)).unwrap_or((0, 0));
         let cell = u32::try_from(r)
             .ok()
             .zip(u32::try_from(c).ok())
