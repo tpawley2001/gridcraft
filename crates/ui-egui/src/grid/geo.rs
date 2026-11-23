@@ -285,6 +285,15 @@ impl Geo {
         }
         ys.iter().flat_map(|&(y0, y1)| xs.iter().map(move |&(x0, x1)| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1)))).collect()
     }
+    /// Screen area a floating object anchored at `cell` (its top-left anchor cell) may be drawn in:
+    /// an object in the scrolling pane slides under the frozen rows and columns, while one anchored
+    /// in the frozen rows or columns is not cut at the freeze line. Logical (left-to-right)
+    /// coordinates, mirrored later on a right-to-left sheet.
+    pub fn object_area(&self, cell: CellRef) -> Rect {
+        let x0 = if cell.col < self.fc { self.cells.left() } else { self.cells.left() + self.frozen_w };
+        let y0 = if cell.row < self.fr { self.cells.top() } else { self.cells.top() + self.frozen_h };
+        Rect::from_min_max(pos2(x0.min(self.cells.right()), y0.min(self.cells.bottom())), self.cells.max)
+    }
     /// True when cell `c` is in the scrolling pane but scrolled entirely under the frozen rows or columns.
     pub fn hidden_under_frozen(&self, sh: &Sheet, c: CellRef) -> bool {
         let r = self.cell_rect(sh, c);

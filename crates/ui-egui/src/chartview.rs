@@ -490,6 +490,8 @@ pub(crate) fn paint_objects(app: &SheetApp, p: &Painter, geo: &Geo, wb: &Arc<Wor
     let doc = app.session.active().map_or(0, |d| d.uid);
     for sp in sh.shapes.iter().filter(|o| !o.hidden) {
         let r = anchor_rect(geo, sh, &sp.anchor);
+        // Slides under the frozen rows and columns unless anchored in them.
+        let p = &p.with_clip_rect(geo.object_area(sp.anchor.cell).intersect(p.clip_rect()));
         if !r.intersects(p.clip_rect()) {
             continue;
         }
@@ -604,6 +606,7 @@ pub(crate) fn paint_objects(app: &SheetApp, p: &Painter, geo: &Geo, wb: &Arc<Wor
     // A linked picture without a cached copy has no bytes to draw.
     for im in sh.images.iter().filter(|o| !o.hidden && !o.data.is_empty()) {
         let r = anchor_rect(geo, sh, &im.anchor);
+        let p = &p.with_clip_rect(geo.object_area(im.anchor.cell).intersect(p.clip_rect()));
         if !r.intersects(p.clip_rect()) {
             continue;
         }
@@ -621,6 +624,7 @@ pub(crate) fn paint_objects(app: &SheetApp, p: &Painter, geo: &Geo, wb: &Arc<Wor
     }
     for (ci, ch) in sh.charts.iter().enumerate().filter(|(_, o)| !o.hidden) {
         let r = anchor_rect(geo, sh, &ch.anchor);
+        let p = &p.with_clip_rect(geo.object_area(ch.anchor.cell).intersect(p.clip_rect()));
         if !r.intersects(p.clip_rect()) {
             continue;
         }
@@ -637,6 +641,7 @@ pub(crate) fn paint_objects(app: &SheetApp, p: &Painter, geo: &Geo, wb: &Arc<Wor
     let hover = p.ctx().input(|i| i.pointer.hover_pos()).map(|h| geo.mirror_pos(h)).filter(|h| geo.in_cells(*h));
     for c in &sh.controls {
         let r = anchor_rect(geo, sh, &c.anchor);
+        let p = &p.with_clip_rect(geo.object_area(c.anchor.cell).intersect(p.clip_rect()));
         // A slider's value shows beside it while it is dragged.
         if !r.expand(24.0).intersects(p.clip_rect()) {
             continue;
@@ -706,6 +711,7 @@ fn paint_slicers(p: &Painter, geo: &Geo, wb: &Workbook, si: usize, sh: &Sheet) {
     let tk = theme::Tokens::get(p.ctx());
     for sl in &sh.slicers {
         let r = anchor_rect(geo, sh, &sl.anchor);
+        let p = &p.with_clip_rect(geo.object_area(sl.anchor.cell).intersect(p.clip_rect()));
         if !r.intersects(p.clip_rect()) {
             continue;
         }
@@ -753,7 +759,7 @@ pub fn slicer_click(geo: &Geo, sh: &Sheet, wb: &Workbook, si: usize, p: Pos2) ->
     }
     for sl in sh.slicers.iter().rev() {
         let r = anchor_rect(geo, sh, &sl.anchor);
-        if !r.contains(p) {
+        if !r.contains(p) || !geo.object_area(sl.anchor.cell).contains(p) {
             continue;
         }
         let items = gridcraft_engine::cmd::slicer::slicer_items(wb, si, sl);
@@ -876,6 +882,9 @@ pub fn selected_handle(app: &SheetApp, geo: &Geo, sh: &Sheet, p: Pos2) -> Option
         return None;
     }
     let o = app.selected_object?;
+    if !geo.object_area(sh.object_anchor(o)?.cell).contains(p) {
+        return None;
+    }
     let r = object_rect(geo, sh, o)?;
     let (deg, _, resizes) = frame_of(sh, o);
     if !resizes {
@@ -890,6 +899,9 @@ pub fn selected_rotate(app: &SheetApp, geo: &Geo, sh: &Sheet, p: Pos2) -> Option
         return None;
     }
     let o = app.selected_object?;
+    if !geo.object_area(sh.object_anchor(o)?.cell).contains(p) {
+        return None;
+    }
     let r = object_rect(geo, sh, o)?;
     let (deg, rotates, _) = frame_of(sh, o);
     (rotates && matches!(crate::frame::grab_at(r, deg, true, p), Some(crate::frame::Grab::Rotate))).then_some((o, r))
@@ -904,31 +916,31 @@ pub fn hit(app: &SheetApp, geo: &Geo, sh: &Sheet, p: Pos2) -> Option<(ObjRef, Re
     }
     for c in sh.controls.iter().rev() {
         let r = anchor_rect(geo, sh, &c.anchor);
-        if r.contains(p) {
+        if r.contains(p) && geo.object_area(c.anchor.cell).contains(p) {
             return Some((ObjRef::new(ObjKind::Control, c.id), r));
         }
     }
     for sl in sh.slicers.iter().rev() {
         let r = anchor_rect(geo, sh, &sl.anchor);
-        if r.contains(p) {
+        if r.contains(p) && geo.object_area(sl.anchor.cell).contains(p) {
             return Some((ObjRef::new(ObjKind::Slicer, sl.id), r));
         }
     }
     for ch in sh.charts.iter().rev().filter(|o| !o.hidden) {
         let r = anchor_rect(geo, sh, &ch.anchor);
-        if r.expand(4.0).contains(p) {
+        if r.expand(4.0).contains(p) && geo.object_area(ch.anchor.cell).contains(p) {
             return Some((ObjRef::new(ObjKind::Chart, ch.id), r));
         }
     }
     for im in sh.images.iter().rev().filter(|o| !o.hidden) {
         let r = anchor_rect(geo, sh, &im.anchor);
-        if r.contains(p) {
+        if r.contains(p) && geo.object_area(im.anchor.cell).contains(p) {
             return Some((ObjRef::new(ObjKind::Image, im.id), r));
         }
     }
     for s in sh.shapes.iter().rev().filter(|o| !o.hidden) {
         let r = anchor_rect(geo, sh, &s.anchor);
-        if r.expand(3.0).contains(crate::frame::turn(p, r.center(), -s.rotation)) {
+        if r.expand(3.0).contains(crate::frame::turn(p, r.center(), -s.rotation)) && geo.object_area(s.anchor.cell).contains(p) {
             let kind = if s.kind == ShapeKind::Equation { ObjKind::Equation } else { ObjKind::Shape };
             return Some((ObjRef::new(kind, s.id), r));
         }

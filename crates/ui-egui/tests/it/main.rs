@@ -90,6 +90,7 @@ mod nowrap_line_breaks;
 mod number_stored_as_text;
 mod object_resize_modifiers;
 mod objects;
+mod objects_frozen_panes;
 mod open_encrypted;
 mod outline;
 mod page_layout_view;
