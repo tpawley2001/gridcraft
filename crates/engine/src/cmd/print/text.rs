@@ -732,6 +732,14 @@ fn first_baseline(v: VAlign, extents: Option<(f32, f32)>, (y, h): (f32, f32), pa
     }
 }
 
+/// Stacked text places its block as ordinary text does, with Justify and Distributed at the top.
+fn stacked_v_align(v: VAlign) -> VAlign {
+    match v {
+        VAlign::Justify | VAlign::Distributed => VAlign::Top,
+        other => other,
+    }
+}
+
 pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) {
     let TextPlacement { cell: c, look: l, rect, merged, merges, limits } = placement;
     let (x, y, w, h) = rect;
@@ -843,7 +851,7 @@ pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) 
     let spans = st.align.h == HAlign::CenterAcross && !wrap && !merged && rot == 0;
     let across = if spans { center_across_width(&wb.styles, sh, c, merges) * b.k } else { 0.0 };
     let (mut clip_l, mut clip_r) = (x, x + w + across);
-    if !wrap && !merged && !is_num && rot.abs() != 90 && across <= 0.0 && tw + 2.0 * pad + indent > w {
+    if !wrap && !merged && !is_num && rot.abs() != 90 && rot != 255 && across <= 0.0 && tw + 2.0 * pad + indent > w {
         let need = tw + 2.0 * pad + indent - w;
         (clip_l, clip_r) = extend_text_bounds(sh, c, merges, b.k, need, h_align, (clip_l, clip_r));
     }
@@ -875,17 +883,24 @@ pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) 
         return;
     }
     if rot == 255 {
-        // Vertical stacked text.
+        // Vertical stacked text: one upright grapheme per line at the wrapped-line pitch, the
+        // block placed by the vertical alignment and each glyph centred unless Left / Right.
         let stacked: String = lines.iter().map(|line| line.text.as_str()).collect();
-        let chars: Vec<&str> = stacked.graphemes(true).take(500).collect();
-        let mut yy = y + pad + extents.map_or(size * 0.8, |e| e.0);
-        for ch in chars {
-            let cw = gridcraft_pdf::text_width(font, size, ch);
-            pg.text_with_direction(Point::new(b.text_x(x + (w - cw) / 2.0, cw), yy), size, font, color, ch, direction);
-            yy += line_h;
-            if yy > y + h + line_h {
-                break;
+        let chars = crate::display::stacked_graphemes(&stacked, 500);
+        let n = chars.len().max(1) as f32;
+        let top = self::first_baseline(stacked_v_align(st.align.v), extents, (y, h), pad, size, n, line_h);
+        for (i, ch) in chars.into_iter().enumerate() {
+            let yy = top + i as f32 * line_h;
+            if yy - size > y + h || yy < y - line_h {
+                continue;
             }
+            let cw = gridcraft_pdf::text_width(font, size, ch);
+            let cx = match st.align.h {
+                HAlign::Left => x + pad + indent,
+                HAlign::Right => x + w - pad - cw - indent,
+                _ => x + (w - cw) / 2.0,
+            };
+            pg.text_with_direction(Point::new(b.text_x(cx, cw), yy), size, font, color, ch, direction);
         }
         pg.restore();
         return;

@@ -62,6 +62,14 @@ pub fn truncate_displayed(text: &mut String) {
     text.truncate(end);
 }
 
+/// The graphemes vertical (stacked, `textRotation` 255) text draws, one per line, top to
+/// bottom: line breaks are dropped so the lines join into one column, and at most `max` are
+/// kept (no row fits more).
+pub fn stacked_graphemes(text: &str, max: usize) -> Vec<&str> {
+    use unicode_segmentation::UnicodeSegmentation;
+    text.graphemes(true).filter(|g| !g.chars().all(|c| c == '\n' || c == '\r')).take(max).collect()
+}
+
 /// A text value cut to what a cell displays; other values are returned as they are. Formatting
 /// the cut text gives the displayed prefix of the formatted full text (a text section only adds
 /// literals around it), without copying a huge string first.

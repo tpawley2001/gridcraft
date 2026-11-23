@@ -37,6 +37,7 @@ pub(crate) mod paste_options;
 mod quadrant;
 mod selection;
 mod show;
+mod stacked_text;
 mod tables;
 
 pub(crate) use cell_paint::paint_border;
