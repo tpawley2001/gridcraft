@@ -104,12 +104,20 @@ fn text_needs_quote_prefix(t: &str, sys: gridcraft_core::date::DateSystem) -> bo
     !matches!(gridcraft_core::parse::parse_input(t, sys).value, Value::Text(ref x) if x.as_ref() == t)
 }
 
+/// The short date the formula bar writes dates with (built-in number format 14 in en-US). The
+/// engine does not follow the regional short date yet, so this is the en-US one.
+const SHORT_DATE: &str = "m/d/yyyy";
+/// The time the formula bar writes with a date or alone (with seconds).
+const EDIT_TIME: &str = "h:mm:ss AM/PM";
+/// The date and time the formula bar writes for a serial with a time of day.
+const SHORT_DATE_TIME: &str = "m/d/yyyy h:mm:ss AM/PM";
+
 /// What the cell editor and the formula bar start from. Same as `Cell::input_text`, except that
 /// references into linked workbooks name the linked file (`Workbook::shown_formula`) and a
-/// constant number in a date or time format is shown as a date (as the grid shows it), not as its
-/// serial. When the formatted text would not read back as the same date (for example
-/// `dddd, mmmm d`), an ISO `yyyy-mm-dd` (with `hh:mm:ss` for a time of day; just `hh:mm:ss`
-/// for a time alone) is used instead, and if even that would not read back, the serial.
+/// constant number in a date or time format is shown the same way whatever that format is, as
+/// Excel: the short date ([`SHORT_DATE`]), with the time and its seconds when there is a time of
+/// day (`9/1/2026 1:30:00 PM`), the time alone below 1 (`9:36:00 AM`). When that text would not
+/// read back as the same number (a negative number, a fraction of a second), the serial.
 pub fn edit_text(wb: &Workbook, sheet: &Sheet, c: CellRef) -> String {
     let raw = sheet.input_text(c);
     let Some(cell) = sheet.cell(c) else { return raw };
@@ -135,22 +143,16 @@ pub fn edit_text(wb: &Workbook, sheet: &Sheet, c: CellRef) -> String {
     if cell.formula.is_some() || !parsed(code).is_date() {
         return raw;
     }
-    let reads_back = |s: &str| matches!(gridcraft_core::parse::parse_input(s, wb.date_system).value, Value::Number(m) if (m - n).abs() < 1e-9);
-    let shown = format(&cell.value, code, wb).text;
-    if reads_back(&shown) {
-        return shown;
-    }
-    let Some(dt) = gridcraft_core::date::datetime_from_serial(wb.date_system, *n) else { return raw };
-    let time = format!("{:02}:{:02}:{:02}", dt.hour, dt.minute, dt.second);
-    let date = format!("{:04}-{:02}-{:02}", dt.year, dt.month, dt.day);
-    let iso = if *n < 1.0 {
-        time
+    let edit_code = if *n < 1.0 {
+        EDIT_TIME
     } else if n.fract() == 0.0 {
-        date
+        SHORT_DATE
     } else {
-        format!("{date} {time}")
+        SHORT_DATE_TIME
     };
-    if reads_back(&iso) { iso } else { raw }
+    let shown = format(&cell.value, edit_code, wb).text;
+    let reads_back = matches!(gridcraft_core::parse::parse_input(&shown, wb.date_system).value, Value::Number(m) if (m - n).abs() < 1e-9);
+    if reads_back { shown } else { raw }
 }
 
 /// Whether `c` has a formula or Python code that must not be shown: its cell is formatted
