@@ -7,13 +7,24 @@ use gridcraft_core::{CellRef, number_to_short_text};
 use crate::ast::{Anchor, BinOp, Expr, RefKind, Reference, SheetSel, StructItem, StructRef, UnOp, book_prefix};
 
 use gridcraft_core::sheet_needs_quotes as core_sheet_needs_quotes;
-/// Whether a sheet name needs quotes, preserving the unquoted `[n]` workbook prefix form.
+/// Whether a sheet name needs quotes, preserving the unquoted `[n]` workbook prefix form. A sheet
+/// in a workbook typed by file name, `[Source.xlsx]Prices`, is quoted only when the sheet name
+/// needs it, as Excel shows it.
 pub fn needs_quotes(name: &str) -> bool {
     match book_prefix(name) {
         Some((_, "")) => false,
         Some((_, sheet)) => core_sheet_needs_quotes(sheet),
-        None => core_sheet_needs_quotes(name),
+        None => match file_book_sheet(name) {
+            Some(sheet) if !sheet.is_empty() => core_sheet_needs_quotes(sheet),
+            _ => core_sheet_needs_quotes(name),
+        },
     }
+}
+
+/// The sheet after a workbook's file name in brackets (`[Source.xlsx]Prices`), with no folder.
+fn file_book_sheet(name: &str) -> Option<&str> {
+    let (book, sheet) = name.strip_prefix('[')?.split_once(']')?;
+    (!book.is_empty() && book.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '.'))).then_some(sheet)
 }
 
 pub fn quote_sheet(name: &str) -> String {

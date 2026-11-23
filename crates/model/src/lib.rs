@@ -10,6 +10,7 @@ pub use b64::encode as encode_base64;
 pub mod cell;
 mod cellmap;
 pub mod features;
+mod links;
 pub mod macros;
 pub mod password;
 pub mod preserved;

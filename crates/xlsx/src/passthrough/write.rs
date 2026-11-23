@@ -56,6 +56,11 @@ impl KeptOut {
         self.claim_with(original, false)
     }
 
+    /// Takes `name` as it is for a part written here; `false` when a kept part already has it.
+    pub(crate) fn claim_exact(&mut self, name: &str) -> bool {
+        self.used.insert(name.to_ascii_lowercase())
+    }
+
     #[cfg(test)]
     pub(super) fn claim_third_party(&mut self, original: &str) -> String {
         self.claim_with(original, true)

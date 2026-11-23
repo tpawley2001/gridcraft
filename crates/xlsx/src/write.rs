@@ -518,7 +518,7 @@ pub fn write_xlsx_named_with(wb: &Workbook, kind: XlsxKind, book_name: Option<&s
     let _ = write!(w, "<bookViews><workbookView activeTab=\"{}\"", kept.file_index(active));
     w.push_str(&workbook_view_attrs(wb));
     let _ = write!(w, "/></bookViews><sheets>{sheets_xml}</sheets>");
-    w.push_str(&kept.elements);
+    w.push_str(&crate::external::write(wb, kept.elements.clone(), &mut wb_rels, &mut out));
     if !names.is_empty() {
         let _ = write!(w, "<definedNames>{names}</definedNames>");
     }

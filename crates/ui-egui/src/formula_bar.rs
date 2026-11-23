@@ -303,7 +303,14 @@ fn active_input(app: &SheetApp) -> String {
         }
         return sh
             .cell(anchor)
-            .map(|c| crate::formula_locale::display(&c.input_text(), app.ui.language.formula_locale(), &d.wb, d.wb.active_sheet()))
+            .map(|_| {
+                crate::formula_locale::display(
+                    &gridcraft_engine::display::edit_text(&d.wb, sh, anchor),
+                    app.ui.language.formula_locale(),
+                    &d.wb,
+                    d.wb.active_sheet(),
+                )
+            })
             .unwrap_or_default();
     }
     if let Some(c) = sh.cell(a) {
@@ -312,7 +319,9 @@ fn active_input(app: &SheetApp) -> String {
             return String::new();
         }
         return if let Some(f) = &c.formula {
-            let shown = crate::formula_locale::display(&c.input_text(), app.ui.language.formula_locale(), &d.wb, d.wb.active_sheet());
+            // References into linked workbooks name the linked file (`display::edit_text`).
+            let text = gridcraft_engine::display::edit_text(&d.wb, sh, a);
+            let shown = crate::formula_locale::display(&text, app.ui.language.formula_locale(), &d.wb, d.wb.active_sheet());
             // A legacy array formula shows in braces (`{=A1:A2*2}`), as `Cell::bar_text` does.
             if f.array.is_some() { format!("{{{shown}}}") } else { shown }
         } else {

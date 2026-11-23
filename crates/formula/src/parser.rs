@@ -370,8 +370,16 @@ impl Parser {
                     Some(b) => SheetSel::Span(a, b),
                     None => SheetSel::Named(a),
                 };
+                // `[Book.xlsx]!A1`, `'C:\links\[Book.xlsx]'!A1`: a cell in another workbook needs a
+                // sheet (only a name, `Book.xlsx!Rate`, follows the workbook directly). A link's
+                // number read from a file (`[1]!A1`) is kept as written.
+                let no_sheet =
+                    matches!(&sheet, SheetSel::Named(s) | SheetSel::Span(s, _) if s.ends_with(']') && s.contains('[') && book_prefix(s).is_none());
                 match self.next() {
-                    Tok::Word(w) => self.reference_from_word(sheet, &w),
+                    Tok::Word(w) => match self.reference_from_word(sheet, &w)? {
+                        e if no_sheet && !matches!(e, Expr::Name(_)) => Err(self.err("a reference to another workbook needs a sheet name")),
+                        e => Ok(e),
+                    },
                     // A reference Excel found deleted in a linked workbook keeps the link
                     // (`[1]Data!#REF!`), so it prints back as written.
                     Tok::Error(CellError::Ref) => Ok(match &sheet {

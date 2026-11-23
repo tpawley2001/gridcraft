@@ -168,7 +168,11 @@ pub(crate) fn keep(kept: Vec<Kept>, links: &mut Links, wb: &mut Workbook, report
     p.elements.push(PreservedXml { slot: "externalReferences".into(), xml: x });
     let mut books = Vec::with_capacity(kept.len());
     for (n, k) in kept.into_iter().enumerate() {
-        books.push(crate::external::book_of_part(&k.part.data));
+        let mut book = crate::external::book_of_part(&k.part.data);
+        if let Some(r) = k.part.rels.iter().find(|r| r.external && r.rel_type.ends_with("/externalLinkPath")) {
+            book.path = crate::external::link_path(&r.target);
+        }
+        books.push(book);
         p.parts.push(k.part);
         p.rels.push(k.rel);
         if let Some(b) = links.books.get_mut(k.book) {

@@ -344,7 +344,8 @@ fn typed_references_to_workbooks_that_are_not_linked_are_refused_on_entry() {
         "='Sheet1:[5]Dec'!A1",
         "='[-1]Sheet1'!A1",
         "='[ 1]Sheet1'!A1",
-        "='[Book2.xlsx]Sheet1'!A1",
+        // (`'[Book2.xlsx]Sheet1'!A1` names a workbook by its file: it is linked, see
+        // `tests/it/linked_workbooks_typed.rs`.)
     ] {
         refused(&mut s, input);
     }

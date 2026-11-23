@@ -719,3 +719,49 @@ fn wrappers_stacked_across_levels_are_bounded_as_a_whole() {
     assert!(parse(&format!("{}1{}", "(".repeat(200), ")".repeat(200))).is_ok());
     assert!(parse(&format!("={}", vec!["A1%"; 100].join("+"))).is_ok(), "siblings are not stacked");
 }
+
+#[test]
+fn another_workbook_without_a_sheet_is_not_a_cell_reference() {
+    // A cell or range needs a sheet after the workbook: Excel refuses these. A name doesn't.
+    // (`[1]!A1` read from a file is kept: `book_only_references_print_back_without_quotes`.)
+    for src in ["[Sheet1]!A1", "'[Source.xlsx]'!A1", "'Q1 [draft]'!A1", r"'C:\links\[Source.xlsx]'!A1:B2"] {
+        assert!(parse(src).is_err(), "{src}: {:?}", parse(src));
+    }
+    for (src, name) in [("[1]!Rate", "[1]!Rate"), ("[Source.xlsx]!Rate", "[Source.xlsx]!Rate"), ("Source.xlsx!Rate", "Source.xlsx!Rate")] {
+        assert_eq!(parse(src).ok(), Some(Expr::Name(name.into())), "{src}");
+        assert_eq!(print(&Expr::Name(name.into())), src, "{src}");
+    }
+}
+
+#[test]
+fn another_workbook_by_file_name_or_path_parses() {
+    // Typed references to a workbook that isn't linked yet: the file name in brackets, with or
+    // without its folder. A drive's `C:` isn't the colon of a sheet range.
+    let named = |s: &str| SheetSel::Named(s.into());
+    for (src, sheet, printed) in [
+        ("[Source.xlsx]Sheet1!A1", named("[Source.xlsx]Sheet1"), "[Source.xlsx]Sheet1!A1"),
+        ("'[Source.xlsx]Sheet1'!A1", named("[Source.xlsx]Sheet1"), "[Source.xlsx]Sheet1!A1"),
+        ("'[Source.xlsx]P&L Data'!A1", named("[Source.xlsx]P&L Data"), "'[Source.xlsx]P&L Data'!A1"),
+        (r"'C:\links\[Source.xlsx]Sheet1'!A1", named(r"C:\links\[Source.xlsx]Sheet1"), r"'C:\links\[Source.xlsx]Sheet1'!A1"),
+        (r"SUM('C:\links\[Source.xlsx]Sheet1'!A1:A3)", named(r"C:\links\[Source.xlsx]Sheet1"), r"SUM('C:\links\[Source.xlsx]Sheet1'!A1:A3)"),
+        (r"'C:\links\[Source.xlsx]P&L Data'!A1", named(r"C:\links\[Source.xlsx]P&L Data"), r"'C:\links\[Source.xlsx]P&L Data'!A1"),
+        (
+            r"SUM('C:\links\[Source.xlsx]Jan:Dec'!A1)",
+            SheetSel::Span(r"C:\links\[Source.xlsx]Jan".into(), "Dec".into()),
+            r"SUM('C:\links\[Source.xlsx]Jan:Dec'!A1)",
+        ),
+    ] {
+        let e = parse(src).unwrap_or_else(|e| panic!("{src}: {e}"));
+        let first = match &e {
+            Expr::Call(_, args) => args.first(),
+            r => Some(r),
+        };
+        let Some(Expr::Ref(r)) = first else { panic!("{src}: {e:?}") };
+        assert_eq!(r.sheet, sheet, "{src}");
+        assert_eq!(print(&e), printed, "{src}");
+        assert_eq!(parse(printed).ok(), Some(e), "{src} printed as {printed}");
+    }
+    for (src, name) in [("Source.xlsx!Rate", "Source.xlsx!Rate"), (r"'C:\links\Source.xlsx'!Rate", r"C:\links\Source.xlsx!Rate")] {
+        assert_eq!(parse(src).ok(), Some(Expr::Name(name.into())), "{src}");
+    }
+}
