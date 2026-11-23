@@ -421,6 +421,20 @@ pub fn formula_refs(text: &str) -> Vec<(usize, usize, RangeRef, Option<String>, 
     out
 }
 
+/// The live rectangle a formula reference denotes on `sheet`: `A1#` (spill) is the anchor's
+/// current spill range. Stub for the acceptance tests; see the task spec.
+pub fn resolved_formula_range(sheet: &gridcraft_engine::model::Sheet, range: RangeRef, spill: bool) -> RangeRef {
+    let _ = (sheet, spill);
+    range
+}
+
+/// The spill range to outline when `active` is the only selected cell. Stub for the acceptance
+/// tests; see the task spec.
+pub fn selected_spill_range(sheet: &gridcraft_engine::model::Sheet, active: CellRef) -> Option<RangeRef> {
+    let _ = (sheet, active);
+    None
+}
+
 /// Whether a reference of the formula being edited belongs on the sheet shown: a reference with a
 /// sheet name is on that sheet, one without is on the sheet the edit started on, even while
 /// pointing at another sheet.
