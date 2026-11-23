@@ -41,6 +41,7 @@ fn literal_category_with_separators_survives_save() {
         rounded_corners: false,
         lang: None,
         print_settings: None,
+        show_hidden_data: false,
         of_pie: None,
         alt: String::new(),
         theme_override: None,

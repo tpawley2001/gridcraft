@@ -457,6 +457,8 @@ pub fn read_chart(root: &El) -> Option<Chart> {
         },
         view_3d: if groups.len() == 1 { read_3d(chart, plot, first) } else { None },
         print_settings: root.child("printSettings").map(read_print_settings),
+        // `c:plotVisOnly` (§21.2.2.143, a CT_Boolean: no `val` is true) off shows hidden cells.
+        show_hidden_data: chart.child("plotVisOnly").is_some_and(|e| !e.flag("val", true)),
     })
 }
 
@@ -1975,7 +1977,8 @@ pub fn write_chart(wb: &Workbook, si: usize, ch: &Chart, book_name: &str) -> Str
     if let Some(p) = pos {
         let _ = write!(s, "<c:legend><c:legendPos val=\"{p}\"/><c:overlay val=\"0\"/></c:legend>");
     }
-    s.push_str("<c:plotVisOnly val=\"1\"/><c:dispBlanksAs val=\"gap\"/></c:chart></c:chartSpace>");
+    let _ = write!(s, "<c:plotVisOnly val=\"{}\"/>", u8::from(!ch.show_hidden_data));
+    s.push_str("<c:dispBlanksAs val=\"gap\"/></c:chart></c:chartSpace>");
     insert_print_settings(&mut s, ch.print_settings.as_ref());
     s
 }
