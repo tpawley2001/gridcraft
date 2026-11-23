@@ -42,6 +42,7 @@ pub mod objects;
 pub mod outline;
 pub mod panes;
 pub mod paper_view;
+mod picture_crop;
 pub mod pivot_pane;
 pub mod printing;
 pub mod ribbon;
@@ -393,6 +394,8 @@ pub struct SheetApp {
     /// text noted for an unpublished cut); `None` after a copy, or once the clipboard is seen
     /// holding other text. Once the cut has been pasted, Paste leaves this text alone.
     cut_text: Option<String>,
+    /// The picture in crop mode (Picture Format › Crop), by id.
+    pub(crate) crop: Option<u32>,
     /// A run of Tabs: (doc uid, sheet, column it started in, cell the last Tab landed on).
     /// Enter on that cell goes to the next row in the starting column, as in Excel (#911).
     tab_run: Option<(u64, usize, u32, CellRef)>,

@@ -97,6 +97,7 @@ mod passthrough_tests;
 mod per_view_zoom_tests;
 mod phonetic_tests;
 mod picture_border_kept_tests;
+mod picture_crop_kept_tests;
 mod picture_effects;
 mod picture_locks_tests;
 mod pivot_axis_dup_tests;

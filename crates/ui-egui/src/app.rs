@@ -75,6 +75,7 @@ impl SheetApp {
             chart_cache: Default::default(),
             clipboard_text_at_copy: None,
             cut_text: None,
+            crop: None,
             tab_run: None,
             macros: macro_ui::MacroUi::default(),
             started: now_ms(),

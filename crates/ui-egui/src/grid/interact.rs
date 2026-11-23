@@ -136,6 +136,11 @@ pub(super) fn interact(app: &mut SheetApp, ui: &mut egui::Ui, resp: &egui::Respo
     // Objects (charts, pictures, shapes, slicers) take clicks first. Only the primary button moves
     // them: a right-click that wobbles into a drag still opens the object's menu (#2067).
     let primary_drag = resp.drag_started_by(egui::PointerButton::Primary);
+    // Crop mode: its handles and the picture inside the frame come first.
+    let crop_at = if primary_drag { pointer.press_origin().map(|p| geo.mirror_pos(p)).or(pos) } else { pos };
+    if crate::picture_crop::press(app, &ctx, geo, sh, crop_at, primary_drag, primary_clicked) {
+        return;
+    }
     if primary_drag || primary_clicked {
         // A drag is recognised only after the pointer has moved, so grab the object where the press began.
         let at = if primary_drag { pointer.press_origin().map(|p| geo.mirror_pos(p)).or(pos) } else { pos };
@@ -892,6 +897,7 @@ fn handle_dragging(app: &mut SheetApp, input: &InteractionInput<'_>) {
                 scroll_by(app, auto);
             }
             Drag::Object { .. } => drag_object(app, geo, sh, p),
+            Drag::Crop { .. } => drag_crop(app, geo, sh, p),
             Drag::Rotate { obj, rect, .. } => rotate_object(app, obj, rect, p, input.modifiers.shift),
             Drag::ChartData { .. } => {
                 drag_chart_data(app, geo, sh, p);
@@ -1453,6 +1459,22 @@ fn drag_object(app: &mut SheetApp, geo: &Geo, sh: &Sheet, p: Pos2) {
         && let Drag::Object { stepped, .. } = &mut app.grid.drag
     {
         // The first step of this drag stays apart from an earlier drag's step of the same name.
+        *stepped = true;
+    }
+}
+
+/// A crop drag (`picture_crop`) at `p`: the frame and crop it makes, one undo step per drag.
+fn drag_crop(app: &mut SheetApp, geo: &Geo, sh: &Sheet, p: Pos2) {
+    let Drag::Crop { id, handle, start, frame, crop, stepped } = app.grid.drag.clone() else { return };
+    let d = (p - start) / geo.z;
+    let (f, c) = crate::picture_crop::crop_drag(frame, crop, handle, (d.x, d.y));
+    let revision = app.session.active().map(|d| d.revision);
+    let _ = app.session.run("picture.crop", crate::picture_crop::params(sh, id, f, c));
+    if stepped {
+        coalesce_last_undo(app);
+    } else if app.session.active().map(|d| d.revision) != revision
+        && let Drag::Crop { stepped, .. } = &mut app.grid.drag
+    {
         *stepped = true;
     }
 }

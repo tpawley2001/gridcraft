@@ -1012,6 +1012,7 @@ impl Embedded {
             };
             let anchor = place_at(sheet, &a);
             sheet.images.push(Image {
+                crop: props.crop,
                 camera: None,
                 locks: None,
                 hidden: props.hidden,
@@ -1031,6 +1032,7 @@ impl Embedded {
         // A damaged store was reported when it was read.
         for (a, name, data) in self.biff5_pictures {
             sheet.images.push(Image {
+                crop: [0.0; 4],
                 camera: None,
                 locks: None,
                 hidden: false,

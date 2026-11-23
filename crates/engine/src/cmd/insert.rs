@@ -197,6 +197,15 @@ pub fn specs() -> Vec<CommandSpec> {
             image_set_size
         ),
         cmd!(
+            "picture.crop",
+            "Crop",
+            ["Picture Format", "Size"],
+            None,
+            "{id, left?, top?, right?, bottom?: fraction of the picture cut off that side (0..0.95), reset?: bool (the whole picture again, at the scale its visible part had), at?: \"C3\", dx?, dy?, width?, height?: the frame after the crop}",
+            has_doc,
+            crop_picture
+        ),
+        cmd!(
             "object.setAnchorMode",
             "Object Properties",
             [],
@@ -362,6 +371,66 @@ fn image_set_size(s: &mut Session, p: &Json) -> Result<Json> {
     })
 }
 
+/// `picture.crop`: a picture's crop (`a:srcRect`), and with it its frame (where a crop handle
+/// left it), as one edit. A picture whose locks forbid cropping (`noCrop`) is refused.
+fn crop_picture(s: &mut Session, p: &Json) -> Result<Json> {
+    const CMD: &str = "picture.crop";
+    let (sheet, id) = image_param(s, p, CMD)?;
+    let at = cell_param(s, p, "at")?;
+    let reset = bool_param(p, "reset").unwrap_or(false);
+    edit(s, |cx| {
+        let sh = cx.sheet_mut(sheet)?;
+        let im = sh.images.iter_mut().find(|im| im.id == id).ok_or_else(|| bad(CMD, "no such picture"))?;
+        if im.locks.as_ref().is_some_and(|l| l.no_crop) {
+            return Err(bad(CMD, "this picture is locked against cropping"));
+        }
+        if reset {
+            // The whole picture again, at the scale its visible part had.
+            let [sx, sy] = im.crop_span();
+            im.anchor.width = (f64::from(im.anchor.width) / f64::from(sx)).clamp(1.0, size_cap(im.anchor.width)) as f32;
+            im.anchor.height = (f64::from(im.anchor.height) / f64::from(sy)).clamp(0.0, size_cap(im.anchor.height)) as f32;
+            im.crop = [0.0; 4];
+            im.anchor.hidden_end = None;
+            return Ok(json!({"crop": im.crop}));
+        }
+        for (i, k) in ["left", "top", "right", "bottom"].into_iter().enumerate() {
+            if let (Some(v), Some(c)) = (f64_param(p, k).filter(|v| v.is_finite()), im.crop.get_mut(i)) {
+                *c = v.clamp(0.0, 0.95) as f32;
+            }
+        }
+        // Each way, something stays visible.
+        for (lo, hi) in [(0, 2), (1, 3)] {
+            let (Some(&l), Some(h)) = (im.crop.get(lo), im.crop.get(hi).copied()) else { continue };
+            if l + h > 0.99
+                && let Some(c) = im.crop.get_mut(hi)
+            {
+                *c = (0.99 - l).max(0.0);
+            }
+        }
+        let a = &mut im.anchor;
+        let framed = at.is_some_and(|c| c != a.cell) || ["dx", "dy", "width", "height"].iter().any(|k| p.get(k).is_some());
+        if let Some(at) = at {
+            a.cell = at;
+        }
+        if let Some(v) = f64_param(p, "dx").filter(|v| v.is_finite()) {
+            a.dx = v.clamp(-MAX_OBJECT_OFFSET, MAX_OBJECT_OFFSET) as f32;
+        }
+        if let Some(v) = f64_param(p, "dy").filter(|v| v.is_finite()) {
+            a.dy = v.clamp(-MAX_OBJECT_OFFSET, MAX_OBJECT_OFFSET) as f32;
+        }
+        if let Some(v) = f64_param(p, "width").filter(|v| v.is_finite()) {
+            a.width = v.clamp(1.0, size_cap(a.width)) as f32;
+        }
+        if let Some(v) = f64_param(p, "height").filter(|v| v.is_finite()) {
+            a.height = v.clamp(1.0, size_cap(a.height)) as f32;
+        }
+        if framed {
+            a.hidden_end = None;
+        }
+        Ok(json!({"crop": im.crop}))
+    })
+}
+
 fn insert_symbol(s: &mut Session, p: &Json) -> Result<Json> {
     let ch = str_param(p, "char").unwrap_or("").to_string();
     let d = s.doc()?;
@@ -391,6 +460,7 @@ mod tests {
             let wb = std::sync::Arc::make_mut(&mut d.wb);
             let id = wb.next_object_id();
             wb.sheet_mut(0).unwrap().images.push(gridcraft_model::Image {
+                crop: [0.0; 4],
                 locks: None,
                 hidden: false,
                 no_print: false,

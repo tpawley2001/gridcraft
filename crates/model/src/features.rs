@@ -1682,6 +1682,16 @@ pub struct Image {
     /// is no border.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub border: Option<PictureBorder>,
+    /// What is cut off each side of the picture (left, top, right, bottom), as fractions of its
+    /// width and height: DrawingML's `a:srcRect` (ECMA-376 Part 1 §20.1.8.55). Zero: the whole
+    /// picture shows in the frame. A negative side is an outset: empty space inside the frame
+    /// past that edge of the picture.
+    #[serde(default, skip_serializing_if = "is_uncropped")]
+    pub crop: [f32; 4],
+}
+
+fn is_uncropped(c: &[f32; 4]) -> bool {
+    c.iter().all(|v| *v == 0.0)
 }
 
 /// A picture's border: a solid line around the picture's rectangle.
@@ -1717,6 +1727,61 @@ impl Image {
     /// default, which saves `noChangeAspect="1"`.
     pub fn aspect_locked(&self) -> bool {
         self.locks.as_ref().is_none_or(|locks| locks.no_change_aspect)
+    }
+
+    /// Whether any side of the picture is cropped (or outset).
+    pub fn is_cropped(&self) -> bool {
+        !is_uncropped(&self.crop)
+    }
+
+    /// The crop kept sane: finite, each side at most 0.99 (an outset at most 10 times the
+    /// picture), and at least 1 % of the picture's span left between opposite sides.
+    fn crop_sides(&self) -> [f32; 4] {
+        let c = self.crop.map(|v| if v.is_finite() { v.clamp(-10.0, 0.99) } else { 0.0 });
+        let (l, t) = (c[0], c[1]);
+        [l, t, c[2].min(0.99 - l), c[3].min(0.99 - t)]
+    }
+
+    /// The span of the picture (width, height fractions, outsets included) the frame shows:
+    /// 1 for an uncropped picture, 0.5 when half of it is cut away.
+    pub fn crop_span(&self) -> [f32; 2] {
+        let c = self.crop_sides();
+        [(1.0 - c[0] - c[2]).max(0.01), (1.0 - c[1] - c[3]).max(0.01)]
+    }
+
+    /// The part of the picture that shows, as texture coordinates (left, top) and (right, bottom)
+    /// within 0..1. An outset side shows the picture up to that edge.
+    pub fn visible_uv(&self) -> ([f32; 2], [f32; 2]) {
+        let (uv, _) = self.crop_placement();
+        ([uv[0], uv[1]], [uv[2], uv[3]])
+    }
+
+    /// Where the picture goes in its frame: `(uv, dst)`. `uv` is the part of the picture drawn
+    /// (texture coordinates left, top, right, bottom in 0..1); `dst` is where in the frame it goes
+    /// (fractions of the frame's width and height). The kept part of the picture is stretched over
+    /// the frame, so `dst` is the whole frame unless a side is an outset, which leaves that side of
+    /// the frame empty.
+    pub fn crop_placement(&self) -> ([f32; 4], [f32; 4]) {
+        let c = self.crop_sides();
+        let [sx, sy] = self.crop_span();
+        let (u0, u1) = (c[0].max(0.0), (1.0 - c[2]).min(1.0));
+        let (v0, v1) = (c[1].max(0.0), (1.0 - c[3]).min(1.0));
+        let dst = [(u0 - c[0]) / sx, (v0 - c[1]) / sy, (u1 - c[0]) / sx, (v1 - c[1]) / sy];
+        ([u0, v0, u1, v1], dst.map(|v| v.clamp(0.0, 1.0)))
+    }
+
+    /// Where the whole picture goes for it to show cropped in `frame` (x, y, width, height): its
+    /// kept part stretched over the frame (drawn clipped to the frame). The frame itself when the
+    /// picture is not cropped.
+    pub fn whole_picture_rect(&self, (x, y, w, h): (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
+        if !self.is_cropped() {
+            return (x, y, w, h);
+        }
+        let (uv, dst) = self.crop_placement();
+        let (sw, sh) = ((uv[2] - uv[0]).max(0.01), (uv[3] - uv[1]).max(0.01));
+        // The picture's part `uv` lands on the frame's part `dst`.
+        let (fw, fh) = ((dst[2] - dst[0]) * w / sw, (dst[3] - dst[1]) * h / sh);
+        (x + dst[0] * w - uv[0] * fw, y + dst[1] * h - uv[1] * fh, fw, fh)
     }
 }
 

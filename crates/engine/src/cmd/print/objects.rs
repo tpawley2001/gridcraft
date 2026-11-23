@@ -192,10 +192,21 @@ pub(super) fn draw_objects(pg: &mut Page, wb: &Workbook, si: usize, sh: &Sheet, 
             continue;
         }
         let (x, y, w, h) = place(&im.anchor, r);
+        // A cropped picture (`a:srcRect`) is drawn whole, scaled so its kept part fills the frame,
+        // and clipped to the frame; an outset side leaves that side of the frame empty.
+        let (px0, py0, pw0, ph0) = im.whole_picture_rect((x, y, w, h));
+        let clip = im.crop.iter().any(|c| *c > 0.0);
+        if clip {
+            pg.save();
+            pg.clip_rect(x, y, w, h);
+        }
         if im.data.get(40..44) == Some(b" EMF") || crate::metafile::is_wmf(&im.data) {
             let drawing = pics.metafiles.entry((si, imi)).or_insert_with(|| parse_metafile(&im.data));
             if let Some(d) = drawing.as_ref() {
-                draw_metafile(pg, d, (x, y, w, h), &mut pics.image_bytes);
+                draw_metafile(pg, d, (px0, py0, pw0, ph0), &mut pics.image_bytes);
+            }
+            if clip {
+                pg.restore();
             }
             if let Some((c, width)) = picture_border_stroke(wb, im, b.scale) {
                 pg.rect_stroke(x, y, w, h, width, c);
@@ -203,15 +214,18 @@ pub(super) fn draw_objects(pg: &mut Page, wb: &Workbook, si: usize, sh: &Sheet, 
             continue;
         }
         // About 150 dpi is plenty for print.
-        let (mw, mh) = (((w / 72.0) * 150.0).ceil().clamp(1.0, 4000.0) as u32, ((h / 72.0) * 150.0).ceil().clamp(1.0, 4000.0) as u32);
+        let (mw, mh) = (((pw0 / 72.0) * 150.0).ceil().clamp(1.0, 4000.0) as u32, ((ph0 / 72.0) * 150.0).ceil().clamp(1.0, 4000.0) as u32);
         let decoded = pics.decoded.entry((si, imi)).or_insert_with(|| decode_image(&im.data, mw, mh));
         if let Some((px, pw, ph)) = decoded.as_ref() {
             // Every page the picture touches embeds its own copy: past the budget it is left out.
             let bytes = px.len();
             if pics.image_bytes.saturating_add(bytes) <= super::MAX_EMBEDDED_IMAGE_BYTES {
                 pics.image_bytes += bytes;
-                pg.image_rgba(Rect::new(x, y, w, h), px, [*pw, *ph]);
+                pg.image_rgba(Rect::new(px0, py0, pw0, ph0), px, [*pw, *ph]);
             }
+        }
+        if clip {
+            pg.restore();
         }
         if let Some((c, width)) = picture_border_stroke(wb, im, b.scale) {
             pg.rect_stroke(x, y, w, h, width, c);
