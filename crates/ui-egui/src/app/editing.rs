@@ -73,6 +73,14 @@ impl SheetApp {
         let mut ed = editor::EditState::new(d.uid, d.wb.active_sheet(), at, text, replace, from_formula_bar).on_sheet(&d.wb);
         ed.window = self.session.active_window();
         ed.locale = locale;
+        // The cell's character formatting: an edit of its text (F2, the formula bar) keeps it;
+        // typing over the cell starts in the cell's font.
+        let base = d.wb.styles.get(sh.style_id(at)).font.clone();
+        ed.rich = match (replace, sh.cell_runs.get(&at), sh.value(at).as_text()) {
+            (false, Some(runs), Some(value)) => editor::EditRuns::of(Some(runs.clone()), value.to_string(), base),
+            _ => editor::EditRuns::of(None, ed.text.clone(), base),
+        };
+        ed.rich.sync(&ed.text);
         if replace && self.ui.autocomplete && !ed.is_formula() {
             ed.completion = editor::column_completion(sh, at, &ed.text);
         }
@@ -144,8 +152,9 @@ impl SheetApp {
             Some(full) if !ed.python && full.to_lowercase().starts_with(&ed.text.to_lowercase()) => full.clone(),
             _ => ed.text.clone(),
         };
+        ed.rich.sync(&ed.text);
         // F2 then Enter (or a file command) on an untouched draft: nothing to write.
-        if !fill_selection && !array && ed.original.as_ref() == Some(&text) {
+        if !fill_selection && !array && ed.original.as_ref() == Some(&text) && !ed.rich.changed {
             if dr != 0 || dc != 0 {
                 self.move_after_enter(dr, dc);
             }
@@ -204,7 +213,13 @@ impl SheetApp {
         } else if fill_selection {
             self.session.run("range.fill", json!({"input": text}))
         } else {
-            self.session.run("cell.set", json!({"cell": ed.cell.a1(), "input": text, "array": array}))
+            let mut params = json!({"cell": ed.cell.a1(), "input": text, "array": array});
+            // The character formatting goes in with the text (the engine keeps none for a number
+            // or formula).
+            if !array && let Some(runs) = ed.rich.for_commit(&text).and_then(|r| serde_json::to_value(r).ok()) {
+                params["runs"] = runs;
+            }
+            self.session.run("cell.set", params)
         };
         match r {
             Ok(_) => {

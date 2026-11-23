@@ -527,8 +527,30 @@ pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: 
     let cell_text_color = if on_sheet { t.cell_text } else { t.text };
     let font2 = font.clone();
     let reading_order = cell_reading_order(app, ed.sheet, ed.cell);
+    // The in-cell editor draws the text's character formatting as it is typed (the formula bar
+    // shows it plain, as Excel's does).
+    ed.rich.sync(&ed.text);
+    let rich = match (&ed.rich.runs, on_sheet && !ed.is_formula(), app.session.documents().iter().find(|d| d.uid == ed.doc)) {
+        (Some(runs), true, Some(d)) => {
+            Some((runs.clone(), ed.rich.text.clone(), ed.rich.base.clone(), crate::grid::cell_runs::palette(&d.wb).to_vec(), d.wb.theme.clone()))
+        }
+        _ => None,
+    };
     let mut layouter = move |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
         let s = buf.as_str();
+        if let Some((runs, text, base, palette, wb_theme)) = &rich {
+            // The text widget lays out its new text before the edit's runs follow it.
+            let runs = if s == text { Some(runs.clone()) } else { gridcraft_engine::model::runs::filled(runs, text, s) };
+            let z = font2.size / (base.size.max(1.0) * 96.0 / 72.0);
+            if let Some(mut job) =
+                runs.and_then(|r| crate::grid::cell_runs::job_in(s, &r, base, cell_text_color, (palette.as_slice(), wb_theme), z, false))
+            {
+                job.direction = crate::text_direction::cell_direction(reading_order, s);
+                job.keep_trailing_whitespace = true;
+                job.wrap.max_width = if multiline { wrap_width } else { f32::INFINITY };
+                return ui.fonts_mut(|f| f.layout_job(job));
+            }
+        }
         let mut job = egui::text::LayoutJob {
             direction: crate::text_direction::cell_direction(reading_order, s),
             keep_trailing_whitespace: true,
@@ -879,6 +901,19 @@ fn editor_other_shortcuts(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, e
     }
     if ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, Key::U)) {
         app.run_or_alert("view.expandFormulaBar", json!({}));
+    }
+    // Character formatting of the text being typed (Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+5), as Excel.
+    // The edit is out of `app` while its widget draws: put it back for the command.
+    let font_key = ui.input_mut(|i| {
+        [(Key::B, "home.bold"), (Key::I, "home.italic"), (Key::U, "home.underline"), (Key::Num5, "home.strikethrough")]
+            .into_iter()
+            .find(|(k, _)| i.consume_key(egui::Modifiers::COMMAND, *k))
+            .map(|(_, id)| id)
+    });
+    if let Some(id) = font_key {
+        if let Err(e) = crate::editor::format_chars(ed, id, &json!({})) {
+            app.message = Some((crate::brand::APP_NAME.into(), e));
+        }
     }
 }
 
@@ -1313,5 +1348,92 @@ fn show_editor_suggestions(ui: &mut egui::Ui, suggestion: EditorSuggestion<'_>) 
                 }
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod rich_text_tests {
+    use super::*;
+    use gridcraft_engine::Session;
+    use gridcraft_engine::core::CellRef;
+
+    fn app() -> SheetApp {
+        let mut s = Session::new();
+        s.new_workbook();
+        SheetApp::new(s, Default::default())
+    }
+
+    /// One pass of the in-cell editor with `events` as the frame's input.
+    fn editor_pass(ctx: &egui::Context, app: &mut SheetApp, events: Vec<egui::Event>) {
+        let raw = egui::RawInput { events, ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| {
+            editor_widget(app, ui, egui::Id::unique("gridcraft.cell_editor"), FontId::proportional(14.0), false, 300.0, 20.0);
+        });
+        out.textures_delta.clear();
+    }
+
+    fn bold_spans(app: &SheetApp, cell: &str) -> Vec<(u32, bool)> {
+        let d = app.session.active().unwrap();
+        let runs = d.wb.sheet(0).unwrap().cell_runs.get(&CellRef::parse(cell).unwrap()).cloned().unwrap_or_default();
+        runs.iter().map(|r| (r.len, r.font.bold == Some(true))).collect()
+    }
+
+    #[test]
+    fn ctrl_b_on_selected_characters_bolds_only_them_when_entered() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        app.begin_edit(Some("plain BOLD".into()), false);
+        if let Some(ed) = app.editor.as_mut() {
+            ed.anchor = 6;
+            ed.caret = 10;
+        }
+        let ctrl_b = egui::Event::Key { key: Key::B, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
+        editor_pass(&ctx, &mut app, vec![ctrl_b]);
+        assert!(app.editor.is_some(), "the edit stays open");
+        assert!(app.commit_edit(1, 0, false, false));
+        assert_eq!(bold_spans(&app, "A1"), vec![(6, false), (4, true)]);
+        let d = app.session.active().unwrap();
+        assert!(!d.wb.styles.get(d.wb.sheet(0).unwrap().style_id(CellRef::parse("A1").unwrap())).font.bold, "the cell's own font stays regular");
+    }
+
+    #[test]
+    fn a_font_chosen_at_the_caret_formats_the_text_typed_next() {
+        let mut app = app();
+        app.begin_edit(Some("plain ".into()), false);
+        app.run("home.bold", json!({})).unwrap();
+        if let Some(ed) = app.editor.as_mut() {
+            ed.text.push_str("BOLD");
+            ed.caret = 10;
+            ed.anchor = 10;
+        }
+        assert!(app.commit_edit(1, 0, false, false));
+        assert_eq!(bold_spans(&app, "A1"), vec![(6, false), (4, true)]);
+    }
+
+    #[test]
+    fn escape_discards_the_formatting_and_f2_keeps_it_through_an_edit() {
+        let mut app = app();
+        app.run("cell.set", json!({"cell": "A1", "input": "plain BOLD"})).unwrap();
+        app.run("home.bold", json!({"range": "A1", "chars": [6, 4]})).unwrap();
+        // F2, type at the end of the bold word: it carries on bold.
+        app.begin_edit(None, false);
+        if let Some(ed) = app.editor.as_mut() {
+            ed.text.push('!');
+            ed.caret = 11;
+            ed.anchor = 11;
+        }
+        assert!(app.commit_edit(0, 0, false, false));
+        assert_eq!(bold_spans(&app, "A1"), vec![(6, false), (5, true)]);
+        // A format then Esc changes nothing.
+        app.begin_edit(None, false);
+        if let Some(ed) = app.editor.as_mut() {
+            ed.anchor = 0;
+            ed.caret = 5;
+        }
+        app.run("home.italic", json!({})).unwrap();
+        app.cancel_edit();
+        let d = app.session.active().unwrap();
+        let runs = d.wb.sheet(0).unwrap().cell_runs.get(&CellRef::parse("A1").unwrap()).cloned().unwrap_or_default();
+        assert!(runs.iter().all(|r| r.font.italic.is_none()), "{runs:?}");
     }
 }

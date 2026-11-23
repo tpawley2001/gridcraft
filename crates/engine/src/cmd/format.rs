@@ -23,53 +23,53 @@ const MAX_WHOLE_ROW_LINES: u64 = 100_000;
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         // Font
-        cmd!(format "home.bold", "Bold", ["Home", "Font"], Some("Cmd+B"), "{range?, on?: bool}", can_format_cells, |s, p| toggle(
-            s,
-            p,
-            |st| st.font.bold,
-            |st, v| st.font.bold = v
-        )),
-        cmd!(format "home.italic", "Italic", ["Home", "Font"], Some("Cmd+I"), "{range?, on?}", can_format_cells, |s, p| toggle(
-            s,
-            p,
-            |st| st.font.italic,
-            |st, v| st.font.italic = v
-        )),
+        cmd!(format "home.bold", "Bold", ["Home", "Font"], Some("Cmd+B"), "{range?, on?: bool, chars?: [start, len] (characters of one text cell)}", can_format_cells, |s, p| {
+            if chars::has_chars(p) {
+                return chars::run(s, p, "home.bold");
+            }
+            toggle(s, p, |st| st.font.bold, |st, v| st.font.bold = v)
+        }),
+        cmd!(format "home.italic", "Italic", ["Home", "Font"], Some("Cmd+I"), "{range?, on?, chars?: [start, len]}", can_format_cells, |s, p| {
+            if chars::has_chars(p) {
+                return chars::run(s, p, "home.italic");
+            }
+            toggle(s, p, |st| st.font.italic, |st, v| st.font.italic = v)
+        }),
         cmd!(format
             "home.underline",
             "Underline",
             ["Home", "Font"],
             Some("Cmd+U"),
-            "{range?, on?, style?: single|double|singleAccounting|doubleAccounting}",
+            "{range?, on?, style?: single|double|singleAccounting|doubleAccounting, chars?: [start, len]}",
             can_format_cells,
             underline
         ),
-        cmd!(format "home.doubleUnderline", "Double Underline", ["Home", "Font"], None, "{range?}", can_format_cells, |s, p| underline(
+        cmd!(format "home.doubleUnderline", "Double Underline", ["Home", "Font"], None, "{range?, chars?: [start, len]}", can_format_cells, |s, p| underline(
             s,
             &with(p, "style", json!("double"))
         )),
-        cmd!(format "home.strikethrough", "Strikethrough", ["Home", "Font"], Some("Cmd+Shift+X"), "{range?, on?}", can_format_cells, |s, p| toggle(
-            s,
-            p,
-            |st| st.font.strike,
-            |st, v| st.font.strike = v
-        )),
-        cmd!(format "home.superscript", "Superscript", ["Home", "Font"], None, "{range?, on?}", can_format_cells, |s, p| toggle(
-            s,
-            p,
-            |st| st.font.vert == VertAlign::Superscript,
-            |st, v| st.font.vert = if v { VertAlign::Superscript } else { VertAlign::Baseline }
-        )),
-        cmd!(format "home.subscript", "Subscript", ["Home", "Font"], None, "{range?, on?}", can_format_cells, |s, p| toggle(
-            s,
-            p,
-            |st| st.font.vert == VertAlign::Subscript,
-            |st, v| st.font.vert = if v { VertAlign::Subscript } else { VertAlign::Baseline }
-        )),
-        cmd!(format "home.fontName", "Font", ["Home", "Font"], None, "{range?, name: \"Calibri\"}", can_format_cells, font_name),
-        cmd!(format "home.fontSize", "Font Size", ["Home", "Font"], None, "{range?, size: 11}", can_format_cells, font_size),
-        cmd!(format "home.increaseFontSize", "Increase Font Size", ["Home", "Font"], Some("Cmd+Shift+>"), "{range?}", can_format_cells, |s, p| step_font(s, p, true)),
-        cmd!(format "home.decreaseFontSize", "Decrease Font Size", ["Home", "Font"], Some("Cmd+Shift+<"), "{range?}", can_format_cells, |s, p| step_font(
+        cmd!(format "home.strikethrough", "Strikethrough", ["Home", "Font"], Some("Cmd+Shift+X"), "{range?, on?, chars?: [start, len]}", can_format_cells, |s, p| {
+            if chars::has_chars(p) {
+                return chars::run(s, p, "home.strikethrough");
+            }
+            toggle(s, p, |st| st.font.strike, |st, v| st.font.strike = v)
+        }),
+        cmd!(format "home.superscript", "Superscript", ["Home", "Font"], None, "{range?, on?, chars?: [start, len]}", can_format_cells, |s, p| {
+            if chars::has_chars(p) {
+                return chars::run(s, p, "home.superscript");
+            }
+            toggle(s, p, |st| st.font.vert == VertAlign::Superscript, |st, v| st.font.vert = if v { VertAlign::Superscript } else { VertAlign::Baseline })
+        }),
+        cmd!(format "home.subscript", "Subscript", ["Home", "Font"], None, "{range?, on?, chars?: [start, len]}", can_format_cells, |s, p| {
+            if chars::has_chars(p) {
+                return chars::run(s, p, "home.subscript");
+            }
+            toggle(s, p, |st| st.font.vert == VertAlign::Subscript, |st, v| st.font.vert = if v { VertAlign::Subscript } else { VertAlign::Baseline })
+        }),
+        cmd!(format "home.fontName", "Font", ["Home", "Font"], None, "{range?, name: \"Calibri\", chars?: [start, len]}", can_format_cells, font_name),
+        cmd!(format "home.fontSize", "Font Size", ["Home", "Font"], None, "{range?, size: 11, chars?: [start, len]}", can_format_cells, font_size),
+        cmd!(format "home.increaseFontSize", "Increase Font Size", ["Home", "Font"], Some("Cmd+Shift+>"), "{range?, chars?: [start, len]}", can_format_cells, |s, p| step_font(s, p, true)),
+        cmd!(format "home.decreaseFontSize", "Decrease Font Size", ["Home", "Font"], Some("Cmd+Shift+<"), "{range?, chars?: [start, len]}", can_format_cells, |s, p| step_font(
             s, p, false
         )),
         cmd!(format
@@ -77,7 +77,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Font Color",
             ["Home", "Font"],
             None,
-            "{range?, color: \"#C00000\" | \"auto\" | {theme: 4, tint: -0.25}}",
+            "{range?, color: \"#C00000\" | \"auto\" | {theme: 4, tint: -0.25}, chars?: [start, len]}",
             can_format_cells,
             font_color
         ),
@@ -96,7 +96,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Format Cells…",
             ["Home", "Cells", "Format"],
             Some("Cmd+1"),
-            "{range?, style: {font?, fill?, borders?, align?: {reading_order?: Context|LeftToRight|RightToLeft|null, ...}, numFmt?, protection?}} (partial Style JSON merged in; null clears reading_order)",
+            "{range?, style: {font?, fill?, borders?, align?: {reading_order?: Context|LeftToRight|RightToLeft|null, ...}, numFmt?, protection?}} (partial Style JSON merged in; null clears reading_order); with chars?: [start, len] only style.font, on those characters",
             can_format_cells,
             format_cells
         ),
@@ -350,6 +350,9 @@ fn underline(s: &mut Session, p: &Json) -> Result<Json> {
         "none" => Underline::None,
         _ => Underline::Single,
     };
+    if chars::has_chars(p) {
+        return chars::run(s, p, "home.underline");
+    }
     let cur = active_style(s)?.font.underline;
     let on = bool_param(p, "on").unwrap_or(cur != style);
     let u = if on { style } else { Underline::None };
@@ -359,6 +362,9 @@ fn underline(s: &mut Session, p: &Json) -> Result<Json> {
 
 fn font_name(s: &mut Session, p: &Json) -> Result<Json> {
     let Some(name) = str_param(p, "name").map(str::to_string) else { return Err(bad("home.fontName", "missing `name`")) };
+    if chars::has_chars(p) {
+        return chars::run(s, p, "home.fontName");
+    }
     apply_style(s, p, |st| {
         st.font.name = name.clone();
         st.font.charset = None;
@@ -371,16 +377,26 @@ fn font_size(s: &mut Session, p: &Json) -> Result<Json> {
     if !(1.0..=409.0).contains(&size) {
         return Err(EngineError::Other("The number must be between 1 and 409.".into()));
     }
+    if chars::has_chars(p) {
+        return chars::run(s, p, "home.fontSize");
+    }
     let size = ((size * 2.0).round() / 2.0) as f32;
     apply_style(s, p, |st| st.font.size = size)
 }
 
 const SIZES: [f32; 16] = [8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 36.0, 48.0, 72.0, 96.0, 409.0];
 
+/// The next size on the Font Size list from `cur`, up or down.
+fn next_size(cur: f32, up: bool) -> f32 {
+    if up { SIZES.iter().copied().find(|x| *x > cur).unwrap_or(409.0) } else { SIZES.iter().rev().copied().find(|x| *x < cur).unwrap_or(1.0) }
+}
+
 fn step_font(s: &mut Session, p: &Json, up: bool) -> Result<Json> {
+    if chars::has_chars(p) {
+        return chars::run(s, p, if up { "home.increaseFontSize" } else { "home.decreaseFontSize" });
+    }
     let cur = active_style(s)?.font.size;
-    let next =
-        if up { SIZES.iter().copied().find(|x| *x > cur).unwrap_or(409.0) } else { SIZES.iter().rev().copied().find(|x| *x < cur).unwrap_or(1.0) };
+    let next = next_size(cur, up);
     apply_style(s, p, |st| st.font.size = next)?;
     Ok(json!({"size": next}))
 }
@@ -402,6 +418,9 @@ pub(crate) fn color_param(v: Option<&Json>) -> Option<Color> {
 
 fn font_color(s: &mut Session, p: &Json) -> Result<Json> {
     let c = color_param(p.get("color")).ok_or_else(|| bad("home.fontColor", "missing or invalid `color`"))?;
+    if chars::has_chars(p) {
+        return chars::run(s, p, "home.fontColor");
+    }
     apply_style(s, p, |st| st.font.color = c)
 }
 
@@ -714,10 +733,16 @@ fn borders(s: &mut Session, p: &Json) -> Result<Json> {
 
 fn format_cells(s: &mut Session, p: &Json) -> Result<Json> {
     let Some(patch) = p.get("style").map(snake_case_keys) else {
+        if chars::has_chars(p) {
+            return Err(bad("home.formatCells", "`chars` needs `style.font`"));
+        }
         // Menu invocation without params: the UI opens the dialog.
         s.ui_requests.push(crate::UiRequest::Dialog("formatCells".into(), json!({})));
         return ok();
     };
+    if chars::has_chars(p) {
+        return chars::run(s, p, "home.formatCells");
+    }
     // Validate by merging into the active style once.
     let base = serde_json::to_value(active_style(s)?).map_err(|e| EngineError::Other(e.to_string()))?;
     let merged = merge_json(base, &patch);
@@ -994,6 +1019,8 @@ fn decimals(s: &mut Session, p: &Json, delta: i32) -> Result<Json> {
 pub use gridcraft_model::points_to_chars;
 
 mod cell_styles;
+mod chars;
+pub use chars::{CharChange, char_change};
 mod sizes;
 
 use cell_styles::cell_style;

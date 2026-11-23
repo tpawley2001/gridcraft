@@ -26,7 +26,7 @@ mod active_row;
 mod baseline;
 pub use active_row::active_row_band;
 mod cell_paint;
-mod cell_runs;
+pub(crate) mod cell_runs;
 mod cursor;
 mod editor;
 mod geo;

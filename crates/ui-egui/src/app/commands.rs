@@ -60,6 +60,13 @@ impl SheetApp {
         {
             return r;
         }
+        // A Font command while a cell's text is being edited formats the edit's characters (the
+        // selected ones, or the text typed next), as Excel's in-cell editor does.
+        if let Some(ed) = self.editor.as_mut()
+            && crate::editor::formats_edit(ed, id, &params)
+        {
+            return crate::editor::format_chars(ed, id, &params);
+        }
         let before = self.session.active_window();
         let zoom_from = matches!(id, "view.zoom" | "view.zoom100" | "view.zoomToSelection").then(|| crate::grid::Trace::key(self));
         let r = self.session.run(id, params);
