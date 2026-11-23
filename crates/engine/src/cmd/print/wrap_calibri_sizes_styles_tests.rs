@@ -797,20 +797,20 @@ fn assert_runs(runs: &[(char, usize, u32, usize)], size: f32, bold: bool, italic
 
 #[test]
 fn calibri_10_runs_wrap_like_excel() {
-    assert_runs(&CALIBRI_10_RUNS, 1e+01, false, false);
+    assert_runs(&CALIBRI_10_RUNS, 10.0, false, false);
 }
 
 #[test]
 fn calibri_12_runs_wrap_like_excel() {
-    assert_runs(&CALIBRI_12_RUNS, 1e+01, false, false);
+    assert_runs(&CALIBRI_12_RUNS, 12.0, false, false);
 }
 
 #[test]
 fn italic_calibri_11_runs_wrap_like_excel() {
-    assert_runs(&CALIBRI_11_ITALIC_RUNS, 1e+01, false, true);
+    assert_runs(&CALIBRI_11_ITALIC_RUNS, 11.0, false, true);
 }
 
 #[test]
 fn bold_calibri_11_punctuation_wraps_like_excel() {
-    assert_runs(&CALIBRI_11_BOLD_ALL_RUNS, 1e+01, true, false);
+    assert_runs(&CALIBRI_11_BOLD_ALL_RUNS, 11.0, true, false);
 }
