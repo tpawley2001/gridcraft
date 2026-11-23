@@ -17,6 +17,7 @@ fn chart(id: u32, kind: ChartKind, scale: ChartScale) -> Chart {
         alt: String::new(),
         theme_override: None,
         hidden: false,
+        show_hidden_data: false,
         no_print: false,
         unlocked: false,
         alt_title: String::new(),
