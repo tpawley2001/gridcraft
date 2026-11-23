@@ -132,6 +132,17 @@ pub(super) fn display_text(
     (f.text, f.color.map(numfmt_color), f.numeric, f.fill)
 }
 
+/// The cell text's side padding and its indent, in px at zoom `z` (shared by the cell paint and the
+/// in-cell editor, so both wrap at the same width).
+pub(super) fn text_insets(st: &Style, z: f32) -> (f32, f32) {
+    (2.5 * z, st.align.indent as f32 * 9.0 * z)
+}
+
+/// Width a folding (Wrap Text / Justify) cell wraps its text at in `rect`.
+pub(super) fn fold_wrap_width(rect: Rect, pad: f32, indent: f32) -> f32 {
+    (rect.width() - 2.0 * pad - indent).max(4.0)
+}
+
 pub(crate) fn wrapped_cell_text_y(valign: VAlign, rect: Rect, gh: f32, z: f32) -> f32 {
     let y_top = rect.top() + 1.5 * z;
     // Not clamped to `y_top`: text taller than the row overflows upward (Bottom) or both ways

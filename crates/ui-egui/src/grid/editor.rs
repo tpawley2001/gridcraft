@@ -1,6 +1,9 @@
-use super::cell_paint::ink_on;
+use super::baseline;
+use super::cell_paint::{cell_text_y, fold_wrap_width, galley_baseline_bounds, ink_on, text_insets, wrapped_cell_text_y};
 use super::geo::Geo;
-use super::{Align2, CellRef, Color32, FontId, PatternType, Rect, Sheet, SheetApp, Stroke, StrokeKind, Tokens, Workbook, json, pos2, theme, vec2};
+use super::{
+    Align2, CellRef, Color32, FontId, PatternType, Rect, Sheet, SheetApp, Stroke, StrokeKind, Style, Tokens, Workbook, json, pos2, theme, vec2,
+};
 
 /// Room the in-cell editor keeps right of its text. It is sized from the text of the last frame, so
 /// the next typed character must still fit: a fixed 14 px was less than one glyph at high zoom,
@@ -75,13 +78,38 @@ pub(super) fn in_cell_editor(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, s
     painter.rect_filled(erect, 0.0, fill);
     painter.rect_stroke(erect.expand(1.0), 0.0, Stroke::new(2.0, Tokens::get(ui.ctx()).sel_border), StrokeKind::Middle);
     let id = egui::Id::unique("gridcraft.cell_editor");
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(erect.shrink2(vec2(2.0, 1.0))));
+    let field = erect.shrink2(vec2(2.0, 1.0));
+    // The text starts where the cell draws it once entered (its vertical alignment, Excel's
+    // baseline), so Enter doesn't make it jump. Only x mirrors on a right-to-left sheet.
+    let top = typed_text_top(ui, &font, &ed.text, &st, rect, geo.z, wrap);
+    let top = top.min(field.bottom() - size).max(field.top());
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(field.left(), top), field.max)));
     child.set_clip_rect(clip);
     // The theme's caret is meant for the UI chrome and vanishes on some fills (and, in the dark
     // theme, on the white paper): pick black or white against the fill, like Excel.
     child.visuals_mut().text_cursor.stroke.color = ink_on(fill);
     crate::formula_bar::editor_widget(app, &mut child, id, font, wrap, erect.width() - 4.0, erect.height() - 2.0);
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("gridcraft.cell_editor.rect"), erect));
+}
+
+/// The y at which the cell paint puts the top of `text` in `rect` (the cell's own rect, not the
+/// editor box): the same placement and the same layout as `quadrant.rs`. Empty text is measured
+/// as one space, so the caret sits where a line of text would.
+fn typed_text_top(ui: &egui::Ui, font: &FontId, text: &str, st: &Style, rect: Rect, z: f32, folds: bool) -> f32 {
+    let sample = if text.is_empty() { " ".to_string() } else { text.to_string() };
+    let painter = ui.painter();
+    let galley = if folds {
+        let (pad, indent) = text_insets(st, z);
+        painter.layout(sample, font.clone(), Color32::BLACK, fold_wrap_width(rect, pad, indent))
+    } else {
+        painter.layout_no_wrap(sample, font.clone(), Color32::BLACK)
+    };
+    if let Some((y, _)) = baseline::gdi_text_y(ui.ctx(), font, &galley, st.align.v, rect) {
+        return y;
+    }
+    let (text_top, text_bottom) = galley_baseline_bounds(&galley);
+    let place = if folds { wrapped_cell_text_y } else { cell_text_y };
+    place(st.align.v, rect, text_bottom - text_top, z) - text_top
 }
 
 /// Test the popup itself, not whether the pointer is over any part of the app.
