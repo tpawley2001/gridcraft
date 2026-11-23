@@ -6,6 +6,7 @@ use gridcraft_model::{Anchor, Chart, ChartKind, Color, LegendPos, Series, Sparkl
 use crate::*;
 
 mod axis_options;
+mod axis_reverse;
 mod budget;
 mod cat_label_skip;
 mod data_table;

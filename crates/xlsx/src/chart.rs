@@ -454,6 +454,7 @@ pub fn read_chart(root: &El) -> Option<Chart> {
             date_axis: if scatter { None } else { cat_ax.filter(|a| a.name == "dateAx").map(read_date_axis) },
             tick_label_skip: if scatter { None } else { plot.child("catAx").and_then(|a| read_skip(a, "tickLblSkip")) },
             tick_mark_skip: if scatter { None } else { plot.child("catAx").and_then(|a| read_skip(a, "tickMarkSkip")) },
+            cat_reverse: false,
         },
         view_3d: if groups.len() == 1 { read_3d(chart, plot, first) } else { None },
         print_settings: root.child("printSettings").map(read_print_settings),
