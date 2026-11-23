@@ -335,6 +335,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-23 | minor | Protect Sheet: on a sheet protected without Format cells, the cell-format commands (font, fill, borders, alignment, number formats, cell styles, Format Cells, Clear Formats, Format Painter, merges) are greyed for locked and unlocked cells alike; a run aimed at another, unprotected sheet still works, and merges refuse on a protected target sheet, as Excel (from storytold/gridcraft#3247 by hectorviov; no score change) |
 | 2026-11-23 | trivial | G0543: Charts row: per-point formatting (solid point fills, lines, markers, explosion, Invert if Negative, vary colors) no longer listed as missing |
 | 2026-11-22 | minor | Data › Outline › Ungroup › Clear Outline (`data.clearOutline`) removes the outline of the sheet (one cell selected) or of the range's rows and columns and shows the detail it hid, as Excel (from storytold/gridcraft#3235 by hectorviov); catalog recounted 288 / 302 |
 | 2026-11-22 | minor | G0529: wrapped text: a '-' that reaches past the line's edge hangs on that line like a trailing space, as Excel (Calibri 11, 49 px: "of Non-Individuals" 3 lines, not 4), so row re-fit and print match (no score change) |

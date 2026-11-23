@@ -52,6 +52,10 @@ pub struct CommandSpec {
     pub shortcut_mac: Option<&'static str>,
     pub params: &'static str,
     pub enabled: Enabled,
+    /// Whether the command applies to the active sheet as it is (a cell-format command on a sheet
+    /// protected without Format cells). It only greys the command (`info().enabled`):
+    /// [`Session::execute`] still runs it, so a run aimed at another sheet by its range works.
+    pub available: Option<Enabled>,
     pub run: Run,
     pub journal: bool,
     pub undoable: bool,
@@ -91,7 +95,7 @@ impl CommandInfo {
 
 impl CommandSpec {
     pub fn info(&self, s: &Session) -> CommandInfo {
-        let e = (self.enabled)(s);
+        let e = (self.enabled)(s).and_then(|()| self.available.map_or(Ok(()), |a| a(s)));
         CommandInfo {
             id: self.id,
             label: self.label,
@@ -141,6 +145,16 @@ pub fn can_redo(s: &Session) -> std::result::Result<(), String> {
 fn not_grouping(s: &Session) -> std::result::Result<(), String> {
     if s.active().is_some_and(|d| s.in_group(d.uid)) { Err("finish or stop the running action first (automate.stopAction)".into()) } else { Ok(()) }
 }
+/// Cell formatting on the active sheet: a sheet protected without the Format cells allowance
+/// (`sheetProtection@formatCells`) refuses it for every cell, locked or not, as Excel greys
+/// every cell-format control there.
+pub fn can_format_cells(s: &Session) -> std::result::Result<(), String> {
+    has_doc(s)?;
+    if crate::active_sheet(s).and_then(|sh| sh.protection.as_ref()).is_some_and(|pr| !pr.format_cells) {
+        return Err(PROTECTED.into());
+    }
+    Ok(())
+}
 pub fn has_clipboard(s: &Session) -> std::result::Result<(), String> {
     has_doc(s)?;
     if s.clipboard.is_some() { Ok(()) } else { Err("the clipboard is empty".into()) }
@@ -148,13 +162,18 @@ pub fn has_clipboard(s: &Session) -> std::result::Result<(), String> {
 
 macro_rules! cmd {
     ($id:literal, $label:literal, [$($m:literal),*], $sc:expr, $params:literal, $en:expr, $run:expr) => {
-        $crate::cmd::CommandSpec { id: $id, label: $label, menu: &[$($m),*], shortcut: $sc, shortcut_mac: None, params: $params, enabled: $en, run: $run, journal: true, undoable: true }
+        $crate::cmd::CommandSpec { id: $id, label: $label, menu: &[$($m),*], shortcut: $sc, shortcut_mac: None, params: $params, enabled: $en, available: None, run: $run, journal: true, undoable: true }
     };
     (query $id:literal, $label:literal, [$($m:literal),*], $sc:expr, $params:literal, $en:expr, $run:expr) => {
-        $crate::cmd::CommandSpec { id: $id, label: $label, menu: &[$($m),*], shortcut: $sc, shortcut_mac: None, params: $params, enabled: $en, run: $run, journal: false, undoable: false }
+        $crate::cmd::CommandSpec { id: $id, label: $label, menu: &[$($m),*], shortcut: $sc, shortcut_mac: None, params: $params, enabled: $en, available: None, run: $run, journal: false, undoable: false }
     };
     (noundo $id:literal, $label:literal, [$($m:literal),*], $sc:expr, $params:literal, $en:expr, $run:expr) => {
-        $crate::cmd::CommandSpec { id: $id, label: $label, menu: &[$($m),*], shortcut: $sc, shortcut_mac: None, params: $params, enabled: $en, run: $run, journal: true, undoable: false }
+        $crate::cmd::CommandSpec { id: $id, label: $label, menu: &[$($m),*], shortcut: $sc, shortcut_mac: None, params: $params, enabled: $en, available: None, run: $run, journal: true, undoable: false }
+    };
+    // A cell-format command: runnable with a workbook open, greyed while `$en` says the active
+    // sheet doesn't allow it (the run itself is judged by the sheet it targets).
+    (format $id:literal, $label:literal, [$($m:literal),*], $sc:expr, $params:literal, $en:expr, $run:expr) => {
+        $crate::cmd::CommandSpec { id: $id, label: $label, menu: &[$($m),*], shortcut: $sc, shortcut_mac: None, params: $params, enabled: $crate::cmd::has_doc, available: Some($en), run: $run, journal: true, undoable: true }
     };
 }
 pub(crate) use cmd;
@@ -218,6 +237,7 @@ pub fn register_test_command(id: &'static str, run: Run) {
         shortcut_mac: None,
         params: "",
         enabled: |_| Ok(()),
+        available: None,
         run,
         journal: true,
         undoable: false,
@@ -236,6 +256,7 @@ pub(crate) fn register_undoable_test_command(id: &'static str, run: Run) {
         shortcut_mac: None,
         params: "",
         enabled: |_| Ok(()),
+        available: None,
         run,
         journal: false,
         undoable: true,

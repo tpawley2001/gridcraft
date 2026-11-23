@@ -5,8 +5,8 @@ use gridcraft_model::{Cell, Formula, StyleId};
 use serde_json::{Value as Json, json};
 
 use super::{
-    CommandSpec, EngineError, Result, bad, bool_param, can_redo, can_undo, cell_param, cell_param_on, cmd, edit, f64_param, has_clipboard, has_doc,
-    locked_cell_error, ok, split_sheet, str_param, target_range, target_ranges, target_sheet, u32_param,
+    CommandSpec, EngineError, Result, bad, bool_param, can_format_cells, can_redo, can_undo, cell_param, cell_param_on, cmd, edit, f64_param,
+    has_clipboard, has_doc, locked_cell_error, ok, split_sheet, str_param, target_range, target_ranges, target_sheet, u32_param,
 };
 use crate::selection::{current_region, jump};
 use crate::{Clipboard, Session};
@@ -117,7 +117,7 @@ pub fn specs() -> Vec<CommandSpec> {
         },
         cmd!(noundo "edit.clearClipboard", "Cancel Copy", [], Some("Escape"), "{}", has_doc, clear_clipboard),
         cmd!("edit.clearAll", "Clear All", ["Home", "Editing", "Clear"], None, "{range?}", has_doc, |s, p| clear(s, p, "all")),
-        cmd!("edit.clearFormats", "Clear Formats", ["Home", "Editing", "Clear"], None, "{range?}", has_doc, |s, p| clear(s, p, "formats")),
+        cmd!(format "edit.clearFormats", "Clear Formats", ["Home", "Editing", "Clear"], None, "{range?}", can_format_cells, |s, p| clear(s, p, "formats")),
         cmd!("edit.clearContents", "Clear Contents", ["Home", "Editing", "Clear"], Some("Delete"), "{range?}", has_doc, |s, p| clear(
             s, p, "contents"
         )),
@@ -158,13 +158,13 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             replace
         ),
-        cmd!(
+        cmd!(format
             "edit.formatPainter",
             "Format Painter",
             ["Home", "Clipboard"],
             None,
             "{sticky?: bool} — first call picks up the selection's formats; with {apply: \"C3:D4\"} pastes them",
-            has_doc,
+            can_format_cells,
             format_painter
         ),
         cmd!(noundo "edit.beginEdit", "Edit Cell", [], Some("F2"), "{}", has_doc, begin_edit),
