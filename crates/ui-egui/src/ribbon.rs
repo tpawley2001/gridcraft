@@ -10,7 +10,7 @@ use crate::keytips::keytip_table;
 use crate::theme::{self, Cat, Tokens};
 use crate::widgets::{
     big_button, big_split_button, color_palette, icon_button, small_button, small_split_button, small_toggle_button, small_toggle_icon, split_button,
-    toggle_button,
+    split_button_with, toggle_button,
 };
 
 mod automate;
