@@ -69,13 +69,14 @@ impl Default for BarLayout {
 
 impl BarLayout {
     /// Returns the stable widget id used for the formula-bar layout state.
-    pub fn id() -> egui::Id {
+    // STUB (test commit): `window` is the workbook window's id; still ignored, so every window shares one layout.
+    pub fn id(_window: Option<u64>) -> egui::Id {
         egui::Id::unique("formula_bar.layout")
     }
 
     /// Last frame's layout.
-    pub fn get(ctx: &egui::Context) -> BarLayout {
-        ctx.data(|d| d.get_temp(Self::id())).unwrap_or_default()
+    pub fn get(ctx: &egui::Context, window: Option<u64>) -> BarLayout {
+        ctx.data(|d| d.get_temp(Self::id(window))).unwrap_or_default()
     }
 }
 
@@ -91,7 +92,7 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
     let font = theme::ui_font(13.0);
     let row_h = ui.ctx().fonts_mut(|f| f.row_height(&font));
-    let last = BarLayout::get(ui.ctx());
+    let last = BarLayout::get(ui.ctx(), None);
     // Height follows the content's line count (last frame's), 1 to MAX_LINES; expanded (the
     // chevron), it is the height the bottom edge was dragged to. It eases only when that target
     // changes.
@@ -189,7 +190,7 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
             });
         });
     layout.handle = resize_handle(app, ui, panel.response.rect, row_h, most);
-    ui.ctx().data_mut(|d| d.insert_temp(BarLayout::id(), layout));
+    ui.ctx().data_mut(|d| d.insert_temp(BarLayout::id(None), layout));
 }
 
 /// The most lines the bar takes in a window `window_h` tall with `room` left under the ribbon:
