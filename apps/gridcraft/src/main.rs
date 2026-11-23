@@ -19,6 +19,7 @@ mod logging;
 mod native_menu;
 mod opener;
 mod print;
+mod window;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -29,20 +30,33 @@ use gridcraft_ui_egui::{Services, SheetApp, brand};
 use serde_json::json;
 
 /// The app, its native window per workbook window, and (macOS) the menu bar and Finder events.
-struct App(SheetApp, DocWindows, #[cfg(target_os = "macos")] Option<native_menu::NativeMenu>, #[cfg(target_os = "macos")] fmv_macos_events::Inbox);
+struct App(
+    SheetApp,
+    DocWindows,
+    window::WindowState,
+    #[cfg(target_os = "macos")] Option<native_menu::NativeMenu>,
+    #[cfg(target_os = "macos")] fmv_macos_events::Inbox,
+);
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         #[cfg(target_os = "macos")]
         {
-            if self.2.is_none() && std::env::var_os("GRIDCRAFT_NO_NATIVE_MENU").is_none() {
-                self.2 = Some(native_menu::NativeMenu::install(ctx));
+            if self.3.is_none() && std::env::var_os("GRIDCRAFT_NO_NATIVE_MENU").is_none() {
+                self.3 = Some(native_menu::NativeMenu::install(ctx));
             }
-            if let Some(m) = &mut self.2 {
+            if let Some(m) = &mut self.3 {
                 m.poll(&mut self.0, ctx, self.1.focused_viewport());
             }
-            apple_events::poll(&self.3, &mut self.0, ctx);
+            apple_events::poll(&self.4, &mut self.0, ctx);
         }
+        // The main window's size, position and maximized state, saved in prefs.json at exit.
+        let zoom = ctx.zoom_factor();
+        ctx.input(|input| {
+            if let Some(root) = input.raw.viewports.get(&egui::ViewportId::ROOT) {
+                self.2.update(root, zoom);
+            }
+        });
         self.0.logic(ctx);
         self.1.logic(&mut self.0, ctx);
         if ctx.input(|input| input.viewport().close_requested()) && self.0.printing.busy() {
@@ -64,7 +78,7 @@ impl eframe::App for App {
     }
     fn on_exit(&mut self) {
         print::finish_pending_jobs();
-        save_prefs(&self.0);
+        save_prefs(&self.0, &self.2);
         // A ready update installs once the process has exited. The macOS exit below skips
         // dropping the app, so the helper is started here.
         self.0.start_pending_update();
@@ -105,15 +119,16 @@ fn log_dir() -> Option<std::path::PathBuf> {
     Some(config_dir()?.join("logs"))
 }
 
-fn load_prefs(app: &mut SheetApp) {
+/// Reads ui.json and prefs.json, and returns the main window's saved geometry from prefs.json.
+fn load_prefs(app: &mut SheetApp) -> window::WindowState {
     if !prefs_enabled() {
-        return;
+        return window::WindowState::default();
     }
     // First run (or a ui.json without a usable language): follow the desktop's language.
     app.ui.language = gridcraft_ui_egui::i18n::Language::system();
     // ...and its light or dark appearance (#239), until a theme is chosen and saved in ui.json.
     app.ui.system_theme = true;
-    let Some(dir) = config_dir() else { return };
+    let Some(dir) = config_dir() else { return window::WindowState::default() };
     if let Ok(b) = std::fs::read(dir.join("ui.json"))
         && let Ok(ui) = serde_json::from_slice::<gridcraft_ui_egui::UiState>(&b)
     {
@@ -123,13 +138,18 @@ fn load_prefs(app: &mut SheetApp) {
         app.ui.language = language;
     }
     if let Ok(b) = std::fs::read(dir.join("prefs.json"))
-        && let Ok(p) = serde_json::from_slice(&b)
+        && let Ok(p) = serde_json::from_slice::<serde_json::Value>(&b)
     {
-        app.session.prefs = p;
+        let window = window::WindowState::from_prefs(&p);
+        if let Ok(prefs) = serde_json::from_value(p) {
+            app.session.prefs = prefs;
+        }
+        return window;
     }
+    window::WindowState::default()
 }
 
-fn save_prefs(app: &SheetApp) {
+fn save_prefs(app: &SheetApp, window: &window::WindowState) {
     if !prefs_enabled() {
         return;
     }
@@ -138,8 +158,11 @@ fn save_prefs(app: &SheetApp) {
     if let Ok(b) = serde_json::to_vec_pretty(&app.ui) {
         let _ = std::fs::write(dir.join("ui.json"), b);
     }
-    if let Ok(b) = serde_json::to_vec_pretty(&app.session.prefs) {
-        let _ = std::fs::write(dir.join("prefs.json"), b);
+    if let Ok(mut prefs) = serde_json::to_value(&app.session.prefs) {
+        window.store(&mut prefs);
+        if let Ok(b) = serde_json::to_vec_pretty(&prefs) {
+            let _ = std::fs::write(dir.join("prefs.json"), b);
+        }
     }
 }
 
@@ -346,7 +369,7 @@ fn main() -> eframe::Result<()> {
     app.watch_desktop_theme();
     app.start_update_check();
     let control_port = control_port;
-    load_prefs(&mut app);
+    let window_state = load_prefs(&mut app);
     // Stamp the startup workbook's author from the persisted user name.
     if app.session.documents().is_empty() {
         app.session.new_workbook();
@@ -380,7 +403,8 @@ fn main() -> eframe::Result<()> {
         viewport = viewport.with_icon(i);
     }
     let window_builder = viewport.clone();
-    let options = eframe::NativeOptions { viewport, ..Default::default() };
+    // The main window reopens where it was closed; new workbook windows keep the default size.
+    let options = eframe::NativeOptions { viewport: window_state.apply(viewport), ..Default::default() };
     #[cfg(target_os = "macos")]
     let mut options = options;
     // Intel Macs: Metal's compiler aborts on wgpu's indirect-validation shaders (see graphics.rs).
@@ -426,6 +450,7 @@ fn main() -> eframe::Result<()> {
                 Ok(Box::new(App(
                     app,
                     windows,
+                    window_state,
                     #[cfg(target_os = "macos")]
                     None,
                     #[cfg(target_os = "macos")]

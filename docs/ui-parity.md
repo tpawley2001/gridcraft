@@ -306,6 +306,7 @@ scrollbar bugs 2–4 · pixel/feel pass against observed Excel 7–12.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-23 | minor | Desktop restores the main window's size, position and maximized state from prefs.json; the normal bounds survive maximize, minimize and interface scaling, and malformed values keep the defaults (from storytold/gridcraft#1730 by TheRenegadeDev) |
 | 2026-11-23 | minor | G0565: Select Data Source: the chart data range and the Horizontal (Category) Axis Labels are reference boxes; a range selected on the grid fills the box (`Two!$A$1:$B$3` on another sheet), OK shows the chart's sheet again before applying, and is refused once that sheet is deleted (from storytold/gridcraft#3236) |
 | 2026-11-23 | minor | G0573: pictures cropped in Excel show cropped on screen and in print; Picture Format › Crop puts crop handles on the selected picture (drag an edge to cut, drag inside to move the picture under its frame, one undo step per drag; Enter or Escape ends it) and Reset Crop shows the whole picture again (`picture.crop`, from storytold/gridcraft#3456). |
 | 2026-11-23 | minor | PivotTable Fields pane: fields drag between Filters, Columns, Rows and Values, reorder with an insertion line, drag out to remove and cancel with Esc; duplicate Values summaries keep their identity (from storytold/gridcraft#698 by derechopiano) |
