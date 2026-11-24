@@ -824,7 +824,7 @@ pub(crate) fn rewrite_all_formulas_many(
         }
     }
     // Objects' references Workbook::rewrite_references doesn't visit.
-    rewrite_cell_links(wb, &adjust_all);
+    rewrite_cell_links(wb, adjust_all);
     rewrite_python_refs(wb, &adjust_all)?;
     let mut forgotten = Vec::new();
     for (si, cells) in before.into_iter().enumerate() {
