@@ -166,6 +166,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-24 | minor | SMALL and LARGE (and AGGREGATE 14/15) check the rank as given (below 1 or above the count is #NUM!), then round a fraction down for SMALL and up for LARGE, and return the rank's error before the data's; QUARTILE and QUARTILE.INC refuse a negative quart; FREQUENCY skips error bins and, with no numeric bin, counts against a single bin 0; as Excel (from storytold/gridcraft#4338, #4341, #4340, #4342) |
 | 2026-11-23 | minor | Text sorts and compares with Excel's collation in SORT, SORTBY, MATCH/XMATCH/LOOKUP and `< = >`: symbols before digits before letters, hyphens, dashes and apostrophes only break ties (`ab` < `ac` < `a-c`), `ß` = `ss`, `æ` = `ae`, accented letters right after their base letter (`e` < `é` < `f`); measured in Excel (`text_collation_excel.rs`, from storytold/gridcraft#3458 by haisondb35-blip) |
 | 2026-11-23 | minor | Recalculate workbook before saving (on by default): in manual calculation mode every save, copy and CSV/HTML export recalculates the workbook first, so the file holds current results; `formulas.calculationOptions` takes `recalculateBeforeSave` (from storytold/gridcraft#3553 by iluebbe) |
 | 2026-11-23 | minor | HYPGEOM.DIST and HYPGEOMDIST give 0 (or 1 cumulative above the support) for a sample count the draw can't produce, instead of #NUM!; only k < 0, n > N or K > N stay #NUM!, as Excel (from storytold/gridcraft#3004) |

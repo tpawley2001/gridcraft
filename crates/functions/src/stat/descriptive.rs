@@ -148,10 +148,12 @@ pub(super) fn max_of(v: &[f64]) -> f64 {
 
 /// k-th largest (k is rounded up like Excel).
 pub(super) fn kth(v: Vec<f64>, k: f64, largest: bool) -> R<f64> {
-    let k = k.ceil();
+    // Excel checks the rank as given (1 <= k <= n), then rounds a fraction toward the smaller
+    // values: down for SMALL, up for LARGE.
     if k.is_nan() || k < 1.0 || k > v.len() as f64 {
         return Err(CellError::Num);
     }
+    let k = if largest { k.ceil() } else { k.floor() };
     let mut v = v;
     let k = k as usize;
     let idx = if largest { v.len() - k } else { k - 1 };
@@ -210,6 +212,10 @@ pub(super) fn percentile_exc(v: Vec<f64>, k: f64) -> R<f64> {
 }
 
 pub(super) fn quartile_inc(v: Vec<f64>, q: f64) -> R<f64> {
+    // A negative quart is refused before the fraction is dropped (-0.1 is #NUM!, not 0).
+    if q < 0.0 {
+        return Err(CellError::Num);
+    }
     let q = q.trunc();
     if !(0.0..=4.0).contains(&q) {
         return Err(CellError::Num);
@@ -376,11 +382,14 @@ pub(super) fn mode_mult(a: &[Arg], _: C) -> R<Value> {
 }
 
 pub(super) fn large(a: &[Arg], _: C) -> R<Value> {
-    num_val(kth(arg_nums(a, 0)?, num(a, 1)?, true)?)
+    // The rank's error comes before the data's.
+    let k = num(a, 1)?;
+    num_val(kth(arg_nums(a, 0)?, k, true)?)
 }
 
 pub(super) fn small(a: &[Arg], _: C) -> R<Value> {
-    num_val(kth(arg_nums(a, 0)?, num(a, 1)?, false)?)
+    let k = num(a, 1)?;
+    num_val(kth(arg_nums(a, 0)?, k, false)?)
 }
 
 pub(super) fn rank_impl(a: &[Arg], avg: bool) -> R<Value> {
@@ -518,9 +527,14 @@ pub(super) fn avedev(v: &[f64]) -> R<f64> {
 
 pub(super) fn frequency(a: &[Arg], _: C) -> R<Value> {
     let data = arg_nums(a, 0)?;
-    let bins = arg_nums(a, 1)?;
+    // An error among the bins is skipped like text and blanks; with no numeric bin at all, the
+    // data is counted against a single bin 0.
+    let mut bins = match &arg(a, 1)?.value {
+        Value::Array(arr) => arr.iter().filter_map(|v| if let Value::Number(n) = v { Some(*n) } else { None }).collect(),
+        _ => arg_nums(a, 1)?,
+    };
     if bins.is_empty() {
-        return col_value(vec![data.len() as f64]);
+        bins.push(0.0);
     }
     // a NaN bin equals no value (and would break the ascending order searched below)
     let mut order: Vec<usize> = (0..bins.len()).filter(|&i| bins.get(i).is_some_and(|b| !b.is_nan())).collect();

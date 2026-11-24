@@ -225,10 +225,10 @@ fn old_median(v: Vec<f64>) -> R<f64> {
 }
 
 fn old_kth(v: Vec<f64>, k: f64, largest: bool) -> R<f64> {
-    let k = k.ceil();
     if k.is_nan() || k < 1.0 || k > v.len() as f64 {
         return Err(CellError::Num);
     }
+    let k = if largest { k.ceil() } else { k.floor() };
     let s = sorted(v);
     let k = k as usize;
     let idx = if largest { s.len() - k } else { k - 1 };
