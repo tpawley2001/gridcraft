@@ -442,9 +442,12 @@ pub const MAX_PAGE_LIST: usize = 2000;
 
 fn print_preview(s: &mut Session, p: &Json) -> Result<Json> {
     let opts = PrintOptions::from_params(p, "file.printPreview")?;
+    let wanted = u32_param(p, "page").map(|page| page as usize);
+    if wanted == Some(0) {
+        return Err(bad("file.printPreview", "page numbers start at 1"));
+    }
     let d = s.doc()?;
     let lays = layouts(&d.wb, &opts);
-    let wanted = u32_param(p, "page").map(|page| (page as usize).max(1));
     // Builds the entry of page `n` only when it is listed or asked for.
     let keep = |n: usize| wanted.map_or(n <= MAX_PAGE_LIST, |w| w == n);
     let mut list = Vec::new();
