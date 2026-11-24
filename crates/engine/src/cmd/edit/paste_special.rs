@@ -805,6 +805,22 @@ pub(crate) fn rewrite_all_formulas_many(
     let adjust_all =
         |host: &str, expr: gridcraft_formula::Expr| edits.iter().fold(expr, |expr, e| gridcraft_formula::adjust::adjust(expr, host, target, e));
     wb.rewrite_references(&|host, expr| adjust_all(host.name, expr));
+    // A defined name's relative references are offsets from the cell that uses it, so inserted or
+    // deleted lines move only their absolute parts: redo the names from what they were.
+    let sheet_names: Vec<String> = wb.sheets.iter().map(|s| s.name.clone()).collect();
+    for (n, old) in wb.names.iter_mut().zip(&before_names) {
+        let Ok(expr) = gridcraft_formula::parse_name(old.trim_start_matches('=')) else { continue };
+        let host = n.scope.and_then(|i| sheet_names.get(i)).map_or(gridcraft_model::workbook::NAME_HOST, String::as_str);
+        let new = edits.iter().fold(expr.clone(), |expr, e| gridcraft_formula::adjust::adjust_name(expr, host, target, e));
+        let text = gridcraft_formula::print(&new);
+        n.formula = if text == gridcraft_formula::print(&expr) {
+            old.clone()
+        } else if old.starts_with('=') {
+            format!("={text}")
+        } else {
+            text
+        };
+    }
     // Rows and columns inserted or deleted on the target sheet move its legacy array ranges too
     // (a cut moves its arrays itself).
     let moves_arrays = |e: &&Edit| matches!(e, Edit::Insert { .. } | Edit::Delete { .. } | Edit::InsertCells { .. } | Edit::DeleteCells { .. });

@@ -213,11 +213,12 @@ pub fn adjust(e: Expr, host: &str, target: &str, edit: &Edit) -> Expr {
 /// parts of its references as offsets from the cell that uses it, and inserting or deleting rows
 /// or columns never changes that offset, so on the edited axis only the absolute parts move (and
 /// become `#REF!` when their line is deleted). A span with two absolute ends adjusts as a span;
-/// with one absolute end, only that end moves. Other edits adjust as [`adjust`] does.
-pub fn adjust_name(e: Expr, target: &str, edit: &Edit) -> Expr {
-    const HOST: &str = "\u{0}";
+/// with one absolute end, only that end moves. Other edits adjust as [`adjust`] does. `host` is
+/// the sheet unqualified references in the name are on (its scope sheet), or a name no sheet has
+/// for a workbook-level name.
+pub fn adjust_name(e: Expr, host: &str, target: &str, edit: &Edit) -> Expr {
     e.map(&mut |x| match x {
-        Expr::Ref(r) if on_target(&r, HOST, target) => match adjust_name_ref(r, edit) {
+        Expr::Ref(r) if on_target(&r, host, target) => match adjust_name_ref(r, edit) {
             Some(r) => Expr::Ref(r),
             None => Expr::Error(CellError::Ref),
         },
