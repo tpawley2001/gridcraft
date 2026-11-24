@@ -210,7 +210,11 @@ pub(super) fn table_flag(s: &mut Session, p: &Json, which: &str) -> Result<Json>
                     t.totals_row = v;
                     if v {
                         t.range.end.row += 1;
-                        if let Some(first) = t.columns.first_mut() {
+                        // A first column that kept its own label or function from before keeps it, as Excel.
+                        if let Some(first) = t.columns.first_mut()
+                            && first.totals == TotalsFn::None
+                            && first.totals_label.is_none()
+                        {
                             first.totals_label = Some("Total".into());
                         }
                         if t.columns.len() > 1
@@ -276,7 +280,7 @@ fn total_row_room(sh: &Sheet, ti: usize, on: Option<bool>) -> Result<()> {
     Ok(())
 }
 
-/// Writes the totals row cells (labels and SUBTOTAL formulas).
+/// Writes the totals row cells (labels, SUBTOTAL formulas, and custom totals as their own formula).
 fn write_totals(sh: &mut Sheet, ti: usize) {
     let Some(t) = sh.tables.get(ti).cloned() else { return };
     if !t.totals_row {
@@ -287,6 +291,14 @@ fn write_totals(sh: &mut Sheet, ti: usize) {
         let c = CellRef::new(row, t.range.start.col + i as u32);
         if let Some(code) = col.totals.subtotal_code() {
             let f = format!("=SUBTOTAL({code},{}[{}])", t.name, col.name);
+            sh.set_cell(
+                c,
+                Cell { formula: Some(std::sync::Arc::new(Formula::new(&f))), value: gridcraft_core::Value::Empty, style: sh.style_id(c), py: None },
+            );
+        } else if col.totals == TotalsFn::Custom
+            && let Some(text) = col.totals_label.as_deref().map(|l| l.trim_start_matches('=')).filter(|l| !l.trim().is_empty())
+        {
+            let f = format!("={text}");
             sh.set_cell(
                 c,
                 Cell { formula: Some(std::sync::Arc::new(Formula::new(&f))), value: gridcraft_core::Value::Empty, style: sh.style_id(c), py: None },
