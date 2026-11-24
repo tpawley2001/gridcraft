@@ -146,7 +146,7 @@ pub(super) fn max_of(v: &[f64]) -> f64 {
     if v.is_empty() { 0.0 } else { v.iter().copied().fold(f64::NEG_INFINITY, f64::max) }
 }
 
-/// k-th largest (k is rounded up like Excel).
+/// k-th largest or smallest (a fractional k rounds toward the smaller values, as Excel).
 pub(super) fn kth(v: Vec<f64>, k: f64, largest: bool) -> R<f64> {
     // Excel checks the rank as given (1 <= k <= n), then rounds a fraction toward the smaller
     // values: down for SMALL, up for LARGE.
