@@ -167,6 +167,11 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-24 | minor | INT rounds down the value taken to 15 significant digits, as FLOOR.MATH and Excel: `INT(3-2^-51)` is 3, `INT(-3-2^-51)` is -3, a difference visible in 15 digits still counts (`excel_edge_1124_tests.rs`, from storytold/gridcraft#4378) |
+| 2026-11-24 | minor | EVEN and ODD take the ceiling of the stored value below 2^53, as Excel: `EVEN(4+2^-50)` is 6, `ODD(3+2^-51)` is 5 (from storytold/gridcraft#4343) |
+| 2026-11-24 | minor | MATCH with match_type -1 gives the first of equal descending entries, as Excel: `MATCH(1,{2,1,1},-1)` is 2; ascending searches still give the last (from storytold/gridcraft#4406) |
+| 2026-11-24 | minor | PROB needs its weights to total 1 to 15 significant digits, as Excel compares numbers: `{0.5,0.50000001}` is `#NUM!`, ten weights of 0.1 still work (from storytold/gridcraft#4379) |
+| 2026-11-24 | minor | DB answers a period between 0 and 1 as the first period, and with a life under a year answers period 1 with the last-period formula: `DB(1000,100,0.5,1,6)` is 249.975, `DB(1000,100,0.5,1,12)` is `#NUM!` (from storytold/gridcraft#4062) |
 | 2026-11-24 | minor | Statistical edge cases measured in Excel: SKEW.P of fewer than three numbers is #DIV/0!; NEGBINOM.DIST probability 1, BINOM.INV probability or alpha of 0 or 1, and BETA.INV probability 0 or 1 are #NUM!; PERCENTRANK.EXC of one number is 1 (from storytold/gridcraft#4035, #4036, #4037, #4061, #4064 by Hamza0101) |
 | 2026-11-23 | minor | Text sorts and compares with Excel's collation in SORT, SORTBY, MATCH/XMATCH/LOOKUP and `< = >`: symbols before digits before letters, hyphens, dashes and apostrophes only break ties (`ab` < `ac` < `a-c`), `ß` = `ss`, `æ` = `ae`, accented letters right after their base letter (`e` < `é` < `f`); measured in Excel (`text_collation_excel.rs`, from storytold/gridcraft#3458 by haisondb35-blip) |
 | 2026-11-23 | minor | Recalculate workbook before saving (on by default): in manual calculation mode every save, copy and CSV/HTML export recalculates the workbook first, so the file holds current results; `formulas.calculationOptions` takes `recalculateBeforeSave` (from storytold/gridcraft#3553 by iluebbe) |

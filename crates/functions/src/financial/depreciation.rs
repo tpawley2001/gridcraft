@@ -22,13 +22,16 @@ pub(super) fn syd(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 
 pub(super) fn db(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let (cost, salvage, life, period) = (num(a, 0)?, num(a, 1)?, num(a, 2)?, num(a, 3)?.trunc());
+    let (cost, salvage, life, period_in) = (num(a, 0)?, num(a, 1)?, num(a, 2)?, num(a, 3)?);
     let month = opt_num(a, 4, 12.0)?.trunc();
-    if cost < 0.0 || salvage < 0.0 || life <= 0.0 || period <= 0.0 || !(1.0..=12.0).contains(&month) {
+    if cost < 0.0 || salvage < 0.0 || life <= 0.0 || period_in <= 0.0 || !(1.0..=12.0).contains(&month) {
         return Err(CellError::Num);
     }
+    // Excel answers a period between 0 and 1 as the first period.
+    let period = period_in.trunc();
+    let below_one = period == 0.0;
     let max_period = if month == 12.0 { life.trunc() } else { life.trunc() + 1.0 };
-    if period > max_period.max(1.0) || period > 1e7 {
+    if period > max_period || period > 1e7 {
         return Err(CellError::Num);
     }
     if cost == 0.0 {
@@ -38,9 +41,11 @@ pub(super) fn db(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let mut total = 0.0;
     let mut dep = 0.0;
     let mut p = 1.0;
-    while p <= period {
+    while p <= period.max(1.0) {
         dep = if p == 1.0 {
-            cost * rate * month / 12.0
+            let first = cost * rate * month / 12.0;
+            // With a life under a year, period 1 is also the last one.
+            if life < 1.0 && !below_one { (cost - first) * rate * (12.0 - month) / 12.0 } else { first }
         } else if p == life.trunc() + 1.0 {
             (cost - total) * rate * (12.0 - month) / 12.0
         } else {

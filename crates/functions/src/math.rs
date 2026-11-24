@@ -204,8 +204,13 @@ fn rounddown(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 fn trunc(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     num_val(round_dir(num(a, 0)?, digits_arg(a, 1)?, false))
 }
+/// Rounds down the value taken to 15 significant digits, as Excel (`INT(3-2^-51)` is 3), so it
+/// agrees with FLOOR.MATH. Near ±f64::MAX the rounding overflows; the input is whole there.
 fn int_fn(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    unary(a, |x| Ok(x.floor()))
+    unary(a, |x| {
+        let c = clean(x);
+        Ok(if c.is_finite() { c.floor() } else { x })
+    })
 }
 
 fn mround(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
@@ -291,8 +296,10 @@ fn floor_precise(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 
 fn even_odd(x: f64, odd: bool) -> f64 {
     let sign = if x < 0.0 { -1.0 } else { 1.0 };
-    let ax = clean(x.abs());
-    let mut v = ax.ceil();
+    // Excel takes the ceiling of the stored value (EVEN(4+2^-50) is 6). From 2^53 up every
+    // double is even and whole, so the 15-digit value is kept there as before.
+    let ax = x.abs();
+    let mut v = if ax < 9_007_199_254_740_992.0 { ax.ceil() } else { clean(ax).ceil() };
     if odd {
         if v % 2.0 == 0.0 {
             v += 1.0;
