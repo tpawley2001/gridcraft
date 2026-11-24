@@ -3126,6 +3126,31 @@ fn total_row_turned_on_again_restores_custom_totals_and_labels() {
     assert_eq!((v(&s, "A4"), v(&s, "B4")), (Value::text("Total"), Value::Number(7.0)));
 }
 
+/// The same cases as `total_row_turned_on_again_restores_custom_totals_and_labels`, with the table
+/// made by `insert.table` and its columns' stored totals set as a file would leave them.
+#[test]
+fn total_row_on_again_shows_stored_custom_formula_and_first_column_label() {
+    use gridcraft_model::TotalsFn;
+    let opened = |cols: [(TotalsFn, Option<&str>); 3]| {
+        let mut s = self::s();
+        s.execute("range.setValues", json!({"range": "A1", "values": [["Group", "Amount", "Mean"], ["x", 7, 1], ["y", 8, 2]]})).unwrap();
+        s.execute("insert.table", json!({"range": "A1:C3"})).unwrap();
+        let t = &mut std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().wb).sheet_mut(0).unwrap().tables[0];
+        for (c, (f, l)) in t.columns.iter_mut().zip(cols) {
+            (c.totals, c.totals_label) = (f, l.map(str::to_string));
+        }
+        s.execute("table.totalRow", json!({"on": true, "table": "Table1"})).unwrap();
+        s
+    };
+    let mut s = opened([(TotalsFn::None, Some("Total")), (TotalsFn::Custom, Some("SUM(B2:B3)+10")), (TotalsFn::Average, None)]);
+    assert_eq!(s.execute("cell.get", json!({"cell": "B4"})).unwrap()["formula"], json!("=SUM(B2:B3)+10"));
+    assert_eq!((v(&s, "A4"), v(&s, "B4"), v(&s, "C4")), (Value::text("Total"), Value::Number(25.0), Value::Number(1.5)));
+    let s = opened([(TotalsFn::None, Some("All groups")), (TotalsFn::Sum, None), (TotalsFn::None, None)]);
+    assert_eq!(v(&s, "A4"), Value::text("All groups"));
+    let s = opened([(TotalsFn::Count, None), (TotalsFn::Sum, None), (TotalsFn::None, None)]);
+    assert_eq!(v(&s, "A4"), Value::Number(2.0));
+}
+
 #[test]
 fn structured_refs_to_columns_with_edge_spaces() {
     let mut s = s();
