@@ -218,7 +218,10 @@ fn undo(s: &mut Session, p: &Json) -> Result<Json> {
         d.selection = e.selection;
         // Step by step: a rename and a new sheet undone together match up only one step apart.
         super::extra::keep_view_modes(d, &cur_wb);
-        crate::push_history(&mut d.redo, label.clone(), cur_wb, &d.wb, cur_selection);
+        // Undo only moves snapshots that already exist, and any new edit clears the redo stack, so the
+        // byte budget does not bound redo: charged against the older state, a bulk step would push it
+        // over budget and drop the latest steps. Only the step-count limit applies (#4005).
+        crate::push_history_with_budget(&mut d.redo, label.clone(), cur_wb, &d.wb, cur_selection, usize::MAX);
     }
     super::extra::keep_watch_list(&now, &mut d.wb);
     d.calc.rebuild(&d.wb);
