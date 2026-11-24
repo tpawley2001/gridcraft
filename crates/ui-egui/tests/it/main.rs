@@ -122,6 +122,8 @@ mod ref_edit;
 mod ribbon_layout;
 mod right_to_left;
 mod scroll_position;
+mod scroll_to_sheet_end;
+mod scroll_to_sheet_end_frozen;
 mod scrollbar_column_fill;
 mod selection;
 mod selection_fill;

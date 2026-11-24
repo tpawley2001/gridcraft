@@ -143,7 +143,18 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
     }
     update_zoom_glide(app, ui, place, sh.zoom, now);
     view.scroll = view.scroll.max(egui::Vec2::ZERO);
-    let (mut max_x, mut max_y) = (lines.ci.start(MAX_COLS - 20) as f32, lines.ri.start(MAX_ROWS - 40) as f32);
+    // Normal view scrolls until the last row and column are the last ones in view: the end of the
+    // sheet less the scrolling part of the window (frozen panes don't scroll), at the current zoom.
+    let (mut max_x, mut max_y) = {
+        let g = Geo::with_lines(sh, rect, view.scroll, &lines);
+        let z = g.z.max(f32::EPSILON);
+        let visible_w = (g.cells.width() - g.frozen_w).max(0.0) / z;
+        let visible_h = (g.cells.height() - g.frozen_h).max(0.0) / z;
+        // The scroll position counts from the first unfrozen line (see `Geo::x`).
+        let end_x = (lines.ci.start(MAX_COLS) - lines.ci.start(g.fc)) as f32;
+        let end_y = (lines.ri.start(MAX_ROWS) - lines.ri.start(g.fr)) as f32;
+        ((end_x - visible_w).max(0.0), (end_y - visible_h).max(0.0))
+    };
     if paper {
         // Page layout units run past sheet units (margins and gaps); the end is known once the
         // pages reach the last row / column.
