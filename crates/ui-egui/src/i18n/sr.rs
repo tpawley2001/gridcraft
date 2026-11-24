@@ -440,6 +440,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Save .xlsx workbooks automatically after every change" => "Automatski sačuvaj .xlsx radne sveske posle svake izmene",
         "Workbook calculation" => "Izračunavanje radne sveske",
         "Enable iterative calculation" => "Omogući iterativno izračunavanje",
+        "Recalculate workbook before saving" => "Ponovo izračunaj radnu svesku pre čuvanja",
         "Maximum Iterations:" => "Maksimalan broj iteracija:",
         "Maximum Change:" => "Maksimalna promena:",
         "Maximum Iterations must be a whole number from 1 to 32767." => "Maksimalan broj iteracija mora biti ceo broj od 1 do 32767.",

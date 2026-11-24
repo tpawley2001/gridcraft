@@ -555,6 +555,10 @@ pub fn write_xlsx_named_with(wb: &Workbook, kind: XlsxKind, book_name: Option<&s
     if wb.calc.r1c1 {
         w.push_str(" refMode=\"R1C1\"");
     }
+    // CT_CalcPr calcOnSave defaults to on; Excel writes it only when off, in any calculation mode.
+    if !wb.calc.recalculate_before_save {
+        w.push_str(" calcOnSave=\"0\"");
+    }
     if out.needs_calc {
         w.push_str(" fullCalcOnLoad=\"1\"");
     }

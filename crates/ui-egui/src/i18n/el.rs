@@ -333,6 +333,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Save .xlsx workbooks automatically after every change" => "Αυτόματη αποθήκευση βιβλίων .xlsx μετά από κάθε αλλαγή",
         "Workbook calculation" => "Υπολογισμός βιβλίου εργασίας",
         "Enable iterative calculation" => "Ενεργοποίηση επαναληπτικού υπολογισμού",
+        "Recalculate workbook before saving" => "Επανυπολογισμός βιβλίου εργασίας πριν από την αποθήκευση",
         "Calculation settings are saved with the workbook." => "Οι ρυθμίσεις υπολογισμού αποθηκεύονται στο βιβλίο εργασίας.",
         "Interface size" => "Μέγεθος περιβάλλοντος",
         "Auto" => "Αυτόματο",

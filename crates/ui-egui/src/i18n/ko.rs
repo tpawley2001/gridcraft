@@ -457,6 +457,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Save .xlsx workbooks automatically after every change" => "변경할 때마다 .xlsx 통합 문서를 자동으로 저장",
         "Workbook calculation" => "통합 문서 계산",
         "Enable iterative calculation" => "반복 계산 사용",
+        "Recalculate workbook before saving" => "저장하기 전에 통합 문서 다시 계산",
         "Maximum Iterations:" => "최대 반복 횟수:",
         "Maximum Change:" => "변화 한도:",
         "Maximum Iterations must be a whole number from 1 to 32767." => "최대 반복 횟수는 1에서 32767 사이의 정수여야 합니다.",

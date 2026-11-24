@@ -33,7 +33,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Options",
             ["File"],
             None,
-            "{} → {calculation: {mode, iterative, maxIterations, maxChange, date1904, precisionAsDisplayed}} for the active workbook (the interface opens File › Options; change settings with their own commands, e.g. formulas.calculationOptions, view.theme, app.language.set)",
+            "{} → {calculation: {mode, iterative, maxIterations, maxChange, date1904, precisionAsDisplayed, recalculateBeforeSave}} for the active workbook (the interface opens File › Options; change settings with their own commands, e.g. formulas.calculationOptions, view.theme, app.language.set)",
             always,
             options
         ),
@@ -140,6 +140,7 @@ fn save_to(s: &mut Session, p: &Json, as_new: bool) -> Result<Json> {
     if std::path::Path::new(&path).extension().and_then(std::ffi::OsStr::to_str).is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
         return super::print::export_pdf(s, &json!({"path": path}));
     }
+    recalculate_before_save(s)?;
     let d = s.doc_mut()?;
     // The document's own file keeps the format its content had when opened; any other path
     // goes by its extension. Relative paths to linked workbooks are rewritten for the new folder.
@@ -180,11 +181,30 @@ fn save_as(s: &mut Session, p: &Json) -> Result<Json> {
 
 fn save_bytes(s: &mut Session, p: &Json) -> Result<Json> {
     let fmt = str_param(p, "format").unwrap_or("xlsx");
+    recalculate_before_save(s)?;
     let d = s.doc()?;
     let name = format!("{}.{fmt}", std::path::Path::new(&d.display_title()).file_stem().and_then(|x| x.to_str()).unwrap_or("Book"));
     // The file name goes into a PivotChart's link to its PivotTable.
     let bytes = crate::io::save_bytes(&d.wb, &name)?;
     Ok(json!({"name": name, "base64": crate::io::base64_encode(&bytes), "bytes": bytes.len()}))
+}
+
+/// File › Options › Formulas › Recalculate workbook before saving: in manual mode every save,
+/// copy and export recalculates the open workbook first, so the file holds current results (the
+/// open workbook's values change too, as Excel's do). No undo step of its own; a recalculation
+/// that changes nothing leaves the workbook (and so its saved state) as it was.
+fn recalculate_before_save(s: &mut Session) -> Result<()> {
+    let d = s.doc_mut()?;
+    if !d.wb.calc.recalculates_on_save() {
+        return Ok(());
+    }
+    let mut wb = (*d.wb).clone();
+    d.calc.recalc_all(&mut wb);
+    d.last_data_tables_recalculated = crate::cmd::whatif::recalc_data_tables(&mut d.calc, &mut wb, None);
+    if wb != *d.wb {
+        d.wb = std::sync::Arc::new(wb);
+    }
+    Ok(())
 }
 
 /// File › Close closes the active window; the workbook closes with its last window.
@@ -210,6 +230,7 @@ fn close(s: &mut Session, p: &Json) -> Result<Json> {
 
 fn export(s: &mut Session, p: &Json, ext: &str) -> Result<Json> {
     let path = str_param(p, "path").ok_or_else(|| bad("file.export", "missing `path`"))?.to_string();
+    recalculate_before_save(s)?;
     let d = s.doc()?;
     let wb = (*d.wb).clone();
     if p.get("sheet").is_some() {
@@ -255,7 +276,7 @@ fn options(s: &mut Session, _: &Json) -> Result<Json> {
             gridcraft_model::CalcMode::AutomaticExceptTables => "automaticExceptTables",
             gridcraft_model::CalcMode::Manual => "manual",
         };
-        json!({"mode": mode, "iterative": c.iterative, "maxIterations": c.max_iterations, "maxChange": c.max_change, "date1904": d.wb.date_system == gridcraft_core::DateSystem::D1904, "precisionAsDisplayed": c.precision_as_displayed})
+        json!({"mode": mode, "iterative": c.iterative, "maxIterations": c.max_iterations, "maxChange": c.max_change, "date1904": d.wb.date_system == gridcraft_core::DateSystem::D1904, "precisionAsDisplayed": c.precision_as_displayed, "recalculateBeforeSave": c.recalculate_before_save})
     });
     Ok(json!({"calculation": calculation}))
 }

@@ -436,6 +436,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Save .xlsx workbooks automatically after every change" => "Salva automaticamente le cartelle di lavoro .xlsx dopo ogni modifica",
         "Workbook calculation" => "Calcolo della cartella di lavoro",
         "Enable iterative calculation" => "Abilita calcolo iterativo",
+        "Recalculate workbook before saving" => "Ricalcola la cartella di lavoro prima di salvarla",
         "Calculation settings are saved with the workbook." => "Le impostazioni di calcolo vengono salvate con la cartella di lavoro.",
         "OK" => "OK",
         "Cancel" => "Annulla",
