@@ -457,3 +457,46 @@ fn accrintm_equal_dates_accrue_zero() {
         close(crate::call(crate::lookup("ACCRINTM").unwrap(), &args, &mut ctx), 0.0);
     }
 }
+
+/// From storytold/gridcraft#4244 (#4094): distinct dates can have zero 30/360 days between settlement and
+/// maturity; Excel returns a zero yield rather than #NUM!.
+#[test]
+fn yieldmat_zero_30_360_days_is_zero() {
+    close_tol(ev("YIELDMAT", vec![d(2025, 1, 30), d(2025, 1, 31), d(2025, 1, 29), n(0.05), n(100.0), n(4.0)]), 0.0, 0.0);
+    close_tol(ev("YIELDMAT", vec![d(2025, 1, 30), d(2025, 1, 31), d(2025, 1, 29), n(0.05), n(95.0), n(4.0)]), 0.0, 0.0);
+    close_tol(ev("YIELDMAT", vec![d(2025, 5, 30), d(2025, 5, 31), d(2025, 4, 30), n(0.05), n(100.0), n(0.0)]), 0.0, 0.0);
+    close_tol(ev("YIELDMAT", vec![d(2025, 5, 30), d(2025, 5, 31), d(2025, 4, 30), n(0.05), n(100.0), n(2.0)]), 0.04979253112033974, 1e-15);
+    // A non-positive price and equal dates stay errors.
+    is_err(ev("YIELDMAT", vec![d(2025, 1, 30), d(2025, 1, 31), d(2025, 1, 29), n(0.05), n(0.0), n(4.0)]), CellError::Num);
+    is_err(ev("YIELDMAT", vec![d(2025, 1, 30), d(2025, 1, 30), d(2025, 1, 29), n(0.05), n(100.0), n(4.0)]), CellError::Num);
+}
+
+/// From storytold/gridcraft#4232 (#4068): a fraction strictly between -1 and 0 truncates to -0.0, but its sign is
+/// checked first.
+#[test]
+fn dollar_fraction_sign_is_checked_before_truncation() {
+    for f in [-0.9, -0.1, -0.0000001] {
+        is_err(ev("DOLLARDE", vec![n(1.125), n(f)]), CellError::Num);
+        is_err(ev("DOLLARFR", vec![n(1.125), n(f)]), CellError::Num);
+    }
+    for name in ["DOLLARDE", "DOLLARFR"] {
+        is_err(ev(name, vec![n(1.125), n(-1.0)]), CellError::Num);
+        is_err(ev(name, vec![n(1.125), n(0.0)]), CellError::Div0);
+        is_err(ev(name, vec![n(1.125), n(0.9)]), CellError::Div0);
+        close(ev(name, vec![n(1.125), n(1.0)]), 1.125);
+    }
+    close(ev("DOLLARDE", vec![n(1.125), n(16.0)]), 1.78125);
+    close(ev("DOLLARDE", vec![n(1.125), n(16.9)]), 1.78125);
+    close(ev("DOLLARFR", vec![n(1.125), n(16.0)]), 1.02);
+}
+
+/// From storytold/gridcraft#4229 (#4080): a discount that drives the price to zero or below has no equivalent yield,
+/// on the short (<= 182 days) branch too.
+#[test]
+fn tbilleq_rejects_non_positive_price_on_short_branch() {
+    is_err(ev("TBILLEQ", vec![d(2023, 1, 1), d(2023, 7, 2), n(2.0)]), CellError::Num);
+    is_err(ev("TBILLEQ", vec![d(2023, 1, 1), d(2023, 7, 1), n(2.0)]), CellError::Num);
+    is_err(ev("TBILLEQ", vec![d(2023, 1, 1), d(2023, 4, 11), n(4.0)]), CellError::Num);
+    close_tol(ev("TBILLEQ", vec![d(2023, 1, 1), d(2023, 6, 30), n(1.0)]), 2.0277777777777777, 1e-12);
+    close_tol(ev("TBILLEQ", vec![d(2008, 3, 31), d(2008, 6, 1), n(0.0914)]), 0.094151, 1e-6);
+}
