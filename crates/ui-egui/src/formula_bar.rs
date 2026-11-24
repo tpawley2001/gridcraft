@@ -75,8 +75,13 @@ impl BarLayout {
     }
 
     /// Last frame's layout for this workbook window.
-    pub fn get(ctx: &egui::Context, window: Option<u64>) -> BarLayout {
+    pub fn for_window(ctx: &egui::Context, window: Option<u64>) -> BarLayout {
         ctx.data(|d| d.get_temp(Self::id(window))).unwrap_or_default()
+    }
+
+    /// The layout the formula bar drew last, in whichever workbook window (enough with one window).
+    pub fn get(ctx: &egui::Context) -> BarLayout {
+        ctx.data(|d| d.get_temp(egui::Id::unique("formula_bar.layout.last"))).unwrap_or_default()
     }
 }
 
@@ -93,7 +98,7 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
     let font = theme::ui_font(13.0);
     let row_h = ui.ctx().fonts_mut(|f| f.row_height(&font));
     let window = app.ui_window();
-    let last = BarLayout::get(ui.ctx(), window);
+    let last = BarLayout::for_window(ui.ctx(), window);
     // Height follows the content's line count (last frame's), 1 to MAX_LINES; expanded (the
     // chevron), it is the height the bottom edge was dragged to. It eases only when that target
     // changes.
@@ -195,7 +200,10 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
             });
         });
     layout.handle = resize_handle(app, ui, panel.response.rect, row_h, most);
-    ui.ctx().data_mut(|d| d.insert_temp(BarLayout::id(window), layout));
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(BarLayout::id(window), layout);
+        d.insert_temp(egui::Id::unique("formula_bar.layout.last"), layout);
+    });
 }
 
 /// The most lines the bar takes in a window `window_h` tall with `room` left under the ribbon:
@@ -443,13 +451,14 @@ fn name_box(app: &mut SheetApp, ui: &mut egui::Ui, t: &Tokens) -> Rect {
         app.name_box = None;
     }
     ui.allocate_space(vec2(118.0, 24.0));
-    // Dropdown of names.
-    let names: Vec<String> =
-        app.session.active().map(|d| d.wb.names.iter().filter(|n| !n.hidden).map(|n| n.name.clone()).collect()).unwrap_or_default();
+    // Dropdown of the named ranges, as Go To lists them: another sheet's local names keep their
+    // sheet qualifier, the active sheet's own names hide the workbook names they share, and names
+    // that are not ranges are left out. Built only while the dropdown is open.
     let mb = Rect::from_min_size(pos2(rect.right() - 16.0, rect.top() + 4.0), vec2(14.0, 16.0));
     icons::paint(ui.painter(), mb, Icon::Chevron, t.text_dim);
     let r = ui.interact(mb, id.with("drop"), Sense::click());
     egui::Popup::menu(&r).show(|ui| {
+        let names = app.session.active().map(|d| gridcraft_engine::cmd::edit::go_to_names(&d.wb, d.wb.active_sheet())).unwrap_or_default();
         if names.is_empty() {
             ui.label(egui::RichText::new("No names defined").italics());
         }

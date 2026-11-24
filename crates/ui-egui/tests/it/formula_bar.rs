@@ -54,7 +54,7 @@ fn alt_enter(h: &mut Harness) {
 /// Reads the layout after the harness has initialized its workbook-window identity.
 fn layout(h: &Harness) -> BarLayout {
     let window = h.state().ui_window().expect("the harness has a workbook window");
-    BarLayout::get(&h.ctx, Some(window))
+    BarLayout::for_window(&h.ctx, Some(window))
 }
 
 fn row_height(h: &Harness) -> f32 {
@@ -72,7 +72,7 @@ fn layout_cache_isolates_windows_and_the_no_window_fallback() {
     let ctx = egui::Context::default();
     let keys = [Some(1), Some(2), None];
     for (i, &key) in keys.iter().enumerate() {
-        assert_eq!(BarLayout::get(&ctx, key), BarLayout::default());
+        assert_eq!(BarLayout::for_window(&ctx, key), BarLayout::default());
         for &other in &keys[i + 1..] {
             assert_ne!(BarLayout::id(key), BarLayout::id(other));
         }
@@ -80,11 +80,11 @@ fn layout_cache_isolates_windows_and_the_no_window_fallback() {
         ctx.data_mut(|d| d.insert_temp(BarLayout::id(key), layout));
     }
     for (i, &key) in keys.iter().enumerate() {
-        let layout = BarLayout::get(&ctx, key);
+        let layout = BarLayout::for_window(&ctx, key);
         assert_eq!(layout.lines, i + 2);
         assert_eq!(layout.height, 40.0 + i as f32);
     }
-    assert_eq!(BarLayout::get(&ctx, Some(3)), BarLayout::default());
+    assert_eq!(BarLayout::for_window(&ctx, Some(3)), BarLayout::default());
 }
 
 #[test]
