@@ -399,6 +399,43 @@ fn workbook_view_attrs(wb: &Workbook) -> String {
     attrs
 }
 
+/// `<calcPr>` (ECMA-376 Part 1 §18.2.2): the calculation settings, writing only non-default attributes.
+fn calc_pr(wb: &Workbook, needs_calc: bool) -> String {
+    let mut w = String::from("<calcPr calcId=\"191029\"");
+    match wb.calc.mode {
+        CalcMode::Automatic => {}
+        CalcMode::Manual => w.push_str(" calcMode=\"manual\""),
+        CalcMode::AutomaticExceptTables => w.push_str(" calcMode=\"autoNoTable\""),
+    }
+    // CT_CalcPr defaults: iterate off, 100 iterations, 0.001 maximum change. The limits are kept
+    // while iteration is off, as Options keeps them.
+    let calc = &wb.calc;
+    if calc.iterative {
+        w.push_str(" iterate=\"1\"");
+    }
+    if calc.iterative || calc.max_iterations != CalcSettings::DEFAULT_ITERATIONS {
+        let _ = write!(w, " iterateCount=\"{}\"", calc.max_iterations);
+    }
+    if calc.iterative || calc.max_change != CalcSettings::DEFAULT_CHANGE {
+        let _ = write!(w, " iterateDelta=\"{}\"", crate::xml::num(calc.max_change));
+    }
+    if wb.calc.precision_as_displayed {
+        w.push_str(" fullPrecision=\"0\"");
+    }
+    if wb.calc.r1c1 {
+        w.push_str(" refMode=\"R1C1\"");
+    }
+    // CT_CalcPr calcOnSave defaults to on; Excel writes it only when off, in any calculation mode.
+    if !wb.calc.recalculate_before_save {
+        w.push_str(" calcOnSave=\"0\"");
+    }
+    if needs_calc {
+        w.push_str(" fullCalcOnLoad=\"1\"");
+    }
+    w.push_str("/>");
+    w
+}
+
 /// The `<workbookPr>` element (ECMA-376 Part 1 §18.2.28).
 fn workbook_pr(wb: &Workbook) -> String {
     let mut w = String::from("<workbookPr");
@@ -531,34 +568,7 @@ pub fn write_xlsx_named_with(wb: &Workbook, kind: XlsxKind, book_name: Option<&s
     if !names.is_empty() {
         let _ = write!(w, "<definedNames>{names}</definedNames>");
     }
-    w.push_str("<calcPr calcId=\"191029\"");
-    match wb.calc.mode {
-        CalcMode::Automatic => {}
-        CalcMode::Manual => w.push_str(" calcMode=\"manual\""),
-        CalcMode::AutomaticExceptTables => w.push_str(" calcMode=\"autoNoTable\""),
-    }
-    // CT_CalcPr defaults: iterate off, 100 iterations, 0.001 maximum change. The limits are kept
-    // while iteration is off, as Options keeps them.
-    let calc = &wb.calc;
-    if calc.iterative {
-        w.push_str(" iterate=\"1\"");
-    }
-    if calc.iterative || calc.max_iterations != CalcSettings::DEFAULT_ITERATIONS {
-        let _ = write!(w, " iterateCount=\"{}\"", calc.max_iterations);
-    }
-    if calc.iterative || calc.max_change != CalcSettings::DEFAULT_CHANGE {
-        let _ = write!(w, " iterateDelta=\"{}\"", crate::xml::num(calc.max_change));
-    }
-    if wb.calc.precision_as_displayed {
-        w.push_str(" fullPrecision=\"0\"");
-    }
-    if wb.calc.r1c1 {
-        w.push_str(" refMode=\"R1C1\"");
-    }
-    if out.needs_calc {
-        w.push_str(" fullCalcOnLoad=\"1\"");
-    }
-    w.push_str("/>");
+    w.push_str(&calc_pr(wb, out.needs_calc));
     // CT_Workbook: customWorkbookViews after calcPr (and oleSize), before pivotCaches.
     w.push_str(&kept.custom_views);
     w.push_str(&pivots.workbook_xml(&mut wb_rels));

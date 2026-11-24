@@ -103,7 +103,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Calculation Options",
             ["Formulas", "Calculation"],
             None,
-            "{mode?: automatic|automaticExceptTables|manual, iterative?: bool (Enable iterative calculation), maxIterations?: 1–32767 (100), maxChange?: number (0.001), date1904?: bool (Use 1904 date system: stored numbers are kept, so dates show 4 years and 1 day later, and the workbook is recalculated), precisionAsDisplayed?: bool (Set precision as displayed: numbers are stored as their format shows them; turning it on rounds every number constant permanently)} → the settings. File › Options › Formulas › Calculation options; stored in the workbook.",
+            "{mode?: automatic|automaticExceptTables|manual, iterative?: bool (Enable iterative calculation), maxIterations?: 1–32767 (100), maxChange?: number (0.001), date1904?: bool (Use 1904 date system: stored numbers are kept, so dates show 4 years and 1 day later, and the workbook is recalculated), precisionAsDisplayed?: bool (Set precision as displayed: numbers are stored as their format shows them; turning it on rounds every number constant permanently), recalculateBeforeSave?: bool (Recalculate workbook before saving: in manual mode every save recalculates first; on by default)} → the settings. File › Options › Formulas › Calculation options; stored in the workbook.",
             has_doc,
             calc_options
         ),
@@ -994,6 +994,9 @@ fn calc_options(s: &mut Session, p: &Json) -> Result<Json> {
             None => false,
         };
         let date1904 = cx.wb.date_system == DateSystem::D1904;
+        if let Some(v) = bool_param(p, "recalculateBeforeSave") {
+            cx.wb.calc.recalculate_before_save = v;
+        }
         let c = &cx.wb.calc;
         // Switching to automatic, or changing how circular references are calculated outside
         // manual mode, recalculates the workbook.
@@ -1012,6 +1015,7 @@ fn calc_options(s: &mut Session, p: &Json) -> Result<Json> {
             "maxChange": c.max_change,
             "date1904": date1904,
             "precisionAsDisplayed": c.precision_as_displayed,
+            "recalculateBeforeSave": c.recalculate_before_save,
         }))
     })
 }

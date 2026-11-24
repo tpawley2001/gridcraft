@@ -431,6 +431,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Save .xlsx workbooks automatically after every change" => "Автоматично зберігати книги .xlsx після кожної зміни",
         "Workbook calculation" => "Обчислення в книзі",
         "Enable iterative calculation" => "Увімкнути ітеративні обчислення",
+        "Recalculate workbook before saving" => "Переобчислювати книгу перед збереженням",
         "Calculation settings are saved with the workbook." => "Параметри обчислень зберігаються разом із книгою.",
         "OK" => "OK",
         "Cancel" => "Cancel",

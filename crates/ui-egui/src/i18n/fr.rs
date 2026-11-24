@@ -449,6 +449,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Save .xlsx workbooks automatically after every change" => "Enregistrer automatiquement les classeurs .xlsx après chaque modification",
         "Workbook calculation" => "Calcul du classeur",
         "Enable iterative calculation" => "Activer le calcul itératif",
+        "Recalculate workbook before saving" => "Recalculer le classeur avant de l’enregistrer",
         "Maximum Iterations:" => "Nombre maximal d'itérations :",
         "Maximum Change:" => "Écart maximal :",
         "Maximum Iterations must be a whole number from 1 to 32767." => {

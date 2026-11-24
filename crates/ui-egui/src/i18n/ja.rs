@@ -437,6 +437,7 @@ pub(super) const CORE: &[(&str, &str)] = &[
     ("Save .xlsx workbooks automatically after every change", "変更のたびに .xlsx ブックを自動的に保存する"),
     ("Workbook calculation", "ブックの計算"),
     ("Enable iterative calculation", "反復計算を行う"),
+    ("Recalculate workbook before saving", "ブックの保存前に再計算を行う"),
     ("Maximum Iterations:", "最大反復回数:"),
     ("Maximum Change:", "変化の最大値:"),
     ("Maximum Iterations must be a whole number from 1 to 32767.", "最大反復回数には 1 から 32767 までの整数を指定してください。"),

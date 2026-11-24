@@ -256,6 +256,23 @@ pub struct CalcSettings {
     /// GridCraft itself shows and takes A1 references.
     #[serde(default)]
     pub r1c1: bool,
+    /// File › Options › Formulas › Recalculate workbook before saving (`calcPr calcOnSave`), on by
+    /// default: in manual mode a save recalculates the workbook first, so the file holds current
+    /// results. Kept but without effect while the workbook calculates automatically.
+    #[serde(default = "default_true_calc_on_save")]
+    pub recalculate_before_save: bool,
+}
+
+fn default_true_calc_on_save() -> bool {
+    true
+}
+
+impl CalcSettings {
+    /// Whether a save recalculates the workbook first: manual mode with the setting on.
+    #[must_use]
+    pub fn recalculates_on_save(&self) -> bool {
+        self.mode == CalcMode::Manual && self.recalculate_before_save
+    }
 }
 
 impl Default for CalcSettings {
@@ -267,6 +284,7 @@ impl Default for CalcSettings {
             max_change: Self::DEFAULT_CHANGE,
             precision_as_displayed: false,
             r1c1: false,
+            recalculate_before_save: true,
         }
     }
 }

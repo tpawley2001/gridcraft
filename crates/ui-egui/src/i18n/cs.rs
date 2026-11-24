@@ -364,6 +364,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Save .xlsx workbooks automatically after every change" => "Automaticky ukládat sešity .xlsx po každé změně",
         "Workbook calculation" => "Výpočet sešitu",
         "Enable iterative calculation" => "Povolit iterativní výpočet",
+        "Recalculate workbook before saving" => "Před uložením přepočítat sešit",
         "Maximum Iterations:" => "Maximální počet iterací:",
         "Maximum Change:" => "Maximální změna:",
         "Maximum Iterations must be a whole number from 1 to 32767." => "Maximální počet iterací musí být celé číslo od 1 do 32767.",

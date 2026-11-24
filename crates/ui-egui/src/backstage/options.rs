@@ -141,6 +141,20 @@ fn calc_options(app: &mut SheetApp, ui: &mut Ui, lang: Language, calc: &gridcraf
             app.run_or_alert("formulas.calculationOptions", json!({"mode": id}));
         }
     }
+    // Live only in manual mode, as in Excel; greyed out, it keeps its state.
+    let mut before_save = calc.recalculate_before_save;
+    let toggled = ui
+        .add_enabled_ui(calc.mode == CalcMode::Manual, |ui| {
+            ui.horizontal(|ui| {
+                ui.add_space(24.0);
+                ui.checkbox(&mut before_save, lang.tr("Recalculate workbook before saving")).changed()
+            })
+            .inner
+        })
+        .inner;
+    if toggled {
+        app.run_or_alert("formulas.calculationOptions", json!({"recalculateBeforeSave": before_save}));
+    }
     ui.add_space(4.0);
     let mut iterative = calc.iterative;
     if ui.checkbox(&mut iterative, lang.tr("Enable iterative calculation")).changed() {
