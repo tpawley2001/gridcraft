@@ -1232,6 +1232,38 @@ pub fn read_file(path: &str) -> Result<Vec<u8>> {
     Err(EngineError::Other(format!("{path}: no file system in the browser")))
 }
 
+/// Fully resolved path (follows symbolic links); None when it does not resolve. Stub: see task spec.
+pub fn resolve_path(path: impl AsRef<std::path::Path>) -> Option<std::path::PathBuf> {
+    let _ = path;
+    todo!("resolve_path")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+fn simplified(path: std::path::PathBuf) -> std::path::PathBuf {
+    let _ = path;
+    todo!("simplified")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+fn strip_verbatim(path: &str) -> Option<String> {
+    let _ = path;
+    todo!("strip_verbatim")
+}
+
+/// Where a save to `path` lands (resolved target, or the resolved folder for a new file). Stub: see task spec.
+pub fn resolve_destination(path: &str) -> Option<std::path::PathBuf> {
+    let _ = path;
+    todo!("resolve_destination")
+}
+
+/// Writes `bytes` into the resolved target of `path`, refusing when it no longer resolves to `expected`. Stub.
+pub fn write_file_expecting(path: &str, bytes: &[u8], expected: Option<&std::path::Path>) -> Result<std::path::PathBuf> {
+    let _ = (path, bytes, expected);
+    todo!("write_file_expecting")
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_file(path: &str, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
