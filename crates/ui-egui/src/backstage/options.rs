@@ -57,7 +57,11 @@ pub(super) fn options(app: &mut SheetApp, ui: &mut Ui) {
     ui.add_space(18.0);
     section(ui, lang, "Custom Lists");
     custom_lists(app, ui, lang);
-    let Some((calc, view)) = app.session.active().map(|d| (d.wb.calc.clone(), d.wb.view)) else { return };
+    let Some((calc, view, date1904)) =
+        app.session.active().map(|d| (d.wb.calc.clone(), d.wb.view, d.wb.date_system == gridcraft_engine::core::DateSystem::D1904))
+    else {
+        return;
+    };
     ui.add_space(18.0);
     // Excel's Advanced › Display options for this workbook: saved with the workbook (#3101).
     section(ui, lang, "Display options for this workbook");
@@ -74,7 +78,7 @@ pub(super) fn options(app: &mut SheetApp, ui: &mut Ui) {
     ui.add_space(18.0);
     section(ui, lang, "Formulas");
     ui.label(lang.tr("Workbook calculation"));
-    calc_options(app, ui, lang, &calc);
+    calc_options(app, ui, lang, &calc, date1904);
     ui.add_space(6.0);
     dim(ui, lang.tr("Calculation settings are saved with the workbook."));
     ui.add_space(10.0);
@@ -125,8 +129,8 @@ fn general_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
     });
 }
 
-/// The calculation mode, and iterative calculation, of the active workbook.
-fn calc_options(app: &mut SheetApp, ui: &mut Ui, lang: Language, calc: &gridcraft_engine::model::CalcSettings) {
+/// The calculation mode, iterative calculation and date system of the active workbook.
+fn calc_options(app: &mut SheetApp, ui: &mut Ui, lang: Language, calc: &gridcraft_engine::model::CalcSettings, date1904: bool) {
     use gridcraft_engine::model::CalcMode;
     for (mode, id, label) in [
         (CalcMode::Automatic, "automatic", "Automatic"),
@@ -144,6 +148,13 @@ fn calc_options(app: &mut SheetApp, ui: &mut Ui, lang: Language, calc: &gridcraf
     }
     // Maximum Iterations and Maximum Change apply only while iteration is on, as in Excel.
     iteration_options(app, ui, lang, calc, iterative);
+    ui.add_space(4.0);
+    // Excel's Advanced › When calculating this workbook: stored numbers are kept, so dates
+    // show four years and a day later; the workbook is recalculated.
+    let mut date1904 = date1904;
+    if ui.checkbox(&mut date1904, lang.tr("Use 1904 date system")).changed() {
+        app.run_or_alert("formulas.calculationOptions", json!({"date1904": date1904}));
+    }
     // TODO: add "Set precision as displayed" here once `formulas.calculationOptions` takes
     // `precisionAsDisplayed` (PR #1366); the model already stores it.
 }

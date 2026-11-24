@@ -1,6 +1,6 @@
 //! Formulas tab: AutoSum, Insert Function, names, auditing, calculation.
 
-use gridcraft_core::{CellError, CellRef, RangeRef, Value};
+use gridcraft_core::{CellError, CellRef, DateSystem, RangeRef, Value};
 use gridcraft_model::{CalcMode, Cell, DefinedName, Formula, Workbook};
 use serde_json::{Value as Json, json};
 
@@ -103,7 +103,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Calculation Options",
             ["Formulas", "Calculation"],
             None,
-            "{mode?: automatic|automaticExceptTables|manual, iterative?: bool (Enable iterative calculation), maxIterations?: 1–32767 (100), maxChange?: number (0.001), precisionAsDisplayed?: bool (Set precision as displayed: numbers are stored as their format shows them; turning it on rounds every number constant permanently)} → the settings. File › Options › Formulas › Calculation options; stored in the workbook.",
+            "{mode?: automatic|automaticExceptTables|manual, iterative?: bool (Enable iterative calculation), maxIterations?: 1–32767 (100), maxChange?: number (0.001), date1904?: bool (Use 1904 date system: stored numbers are kept, so dates show 4 years and 1 day later, and the workbook is recalculated), precisionAsDisplayed?: bool (Set precision as displayed: numbers are stored as their format shows them; turning it on rounds every number constant permanently)} → the settings. File › Options › Formulas › Calculation options; stored in the workbook.",
             has_doc,
             calc_options
         ),
@@ -983,6 +983,17 @@ fn calc_options(s: &mut Session, p: &Json) -> Result<Json> {
                 crate::cmd::round_all_constants_as_displayed(&mut cx.wb);
             }
         }
+        // Use 1904 date system: stored numbers are kept as they are; only their meaning changes.
+        let date_system_changed = match bool_param(p, "date1904") {
+            Some(v) => {
+                let sys = if v { DateSystem::D1904 } else { DateSystem::D1900 };
+                let changed = cx.wb.date_system != sys;
+                cx.wb.date_system = sys;
+                changed
+            }
+            None => false,
+        };
+        let date1904 = cx.wb.date_system == DateSystem::D1904;
         let c = &cx.wb.calc;
         // Switching to automatic, or changing how circular references are calculated outside
         // manual mode, recalculates the workbook.
@@ -990,7 +1001,8 @@ fn calc_options(s: &mut Session, p: &Json) -> Result<Json> {
         // Switching precision as displayed recalculates the workbook, in manual mode too, so the
         // values change as soon as it is switched on or off.
         let precision_changed = c.precision_as_displayed != before.precision_as_displayed;
-        if mode == Some(CalcMode::Automatic) || (iteration_changed && c.mode != CalcMode::Manual) || precision_changed {
+        // A change of date system recalculates every formula, in manual mode too.
+        if mode == Some(CalcMode::Automatic) || (iteration_changed && c.mode != CalcMode::Manual) || precision_changed || date_system_changed {
             cx.structural = true;
         }
         Ok(json!({
@@ -998,6 +1010,7 @@ fn calc_options(s: &mut Session, p: &Json) -> Result<Json> {
             "iterative": c.iterative,
             "maxIterations": c.max_iterations,
             "maxChange": c.max_change,
+            "date1904": date1904,
             "precisionAsDisplayed": c.precision_as_displayed,
         }))
     })
