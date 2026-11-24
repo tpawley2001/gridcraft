@@ -1,7 +1,7 @@
 //! File › Options › General › User name (`options.userName`, #1449): the name that signs new notes
 //! and comments and becomes the author of new workbooks, kept with the preferences.
 
-use gridcraft_engine::{Prefs, Session, core::CellRef};
+use gridcraft_engine::{Prefs, Session, core::CellRef, core::brand::DEFAULT_USER};
 use serde_json::{Value as Json, json};
 
 fn user_name(s: &mut Session, params: Json) -> Result<String, String> {
@@ -12,8 +12,8 @@ fn user_name(s: &mut Session, params: Json) -> Result<String, String> {
 fn the_user_name_is_reported_and_set_without_a_workbook() {
     let mut s = Session::new();
     assert!(s.active().is_none());
-    assert_eq!(user_name(&mut s, json!({})), Ok("GridCraft User".into()), "the default, with no workbook open");
-    assert_eq!(user_name(&mut s, json!({"name": null})), Ok("GridCraft User".into()), "a null name only reports");
+    assert_eq!(user_name(&mut s, json!({})), Ok(DEFAULT_USER.into()), "the default, with no workbook open");
+    assert_eq!(user_name(&mut s, json!({"name": null})), Ok(DEFAULT_USER.into()), "a null name only reports");
     // Control characters become spaces and the ends are trimmed.
     assert_eq!(user_name(&mut s, json!({"name": "  Ann\tLee \n"})), Ok("Ann Lee".into()));
     assert_eq!(s.prefs.user_name, "Ann Lee");
@@ -52,9 +52,9 @@ fn a_long_name_is_cut_to_200_characters() {
 fn new_notes_comments_and_workbooks_take_the_name() {
     let mut s = Session::new();
     let first = s.new_workbook();
-    assert_eq!(s.documents()[first].wb.props.author, "GridCraft User");
+    assert_eq!(s.documents()[first].wb.props.author, DEFAULT_USER);
     user_name(&mut s, json!({"name": "  Ann\tLee \n"})).unwrap();
-    assert_eq!(s.documents()[first].wb.props.author, "GridCraft User", "an open workbook keeps its author");
+    assert_eq!(s.documents()[first].wb.props.author, DEFAULT_USER, "an open workbook keeps its author");
 
     s.execute("review.newNote", json!({"cell": "A1", "text": "a note"})).unwrap();
     s.execute("review.newComment", json!({"cell": "B1", "text": "a comment"})).unwrap();
