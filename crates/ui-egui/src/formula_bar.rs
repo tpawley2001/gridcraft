@@ -652,6 +652,10 @@ pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: 
         ed.caret = r.primary.index.into();
         ed.anchor = r.secondary.index.into();
     }
+    // The caret moved off the reference being pointed without a change to the text: no longer pointing.
+    if mine && !resp.changed() && app.session.mode == gridcraft_engine::Mode::Point && !ed.can_point() {
+        app.session.mode = if ed.enter_mode { gridcraft_engine::Mode::Enter } else { gridcraft_engine::Mode::Edit };
+    }
     if resp.changed() {
         ed.completion = None;
         ed.update_list();
@@ -840,79 +844,137 @@ fn editor_confirm_keys(ui: &mut egui::Ui, ed: &mut crate::editor::EditState) -> 
     (action, cancel, py_trigger)
 }
 
+/// One key the in-cell editor applies in input order: a plain F2, or an arrow with its modifiers.
+#[derive(Clone, Copy)]
+enum ModeKey {
+    F2,
+    Arrow(Key, egui::Modifiers),
+}
+
+/// The frame's F2 and arrow presses, with their places in the input. The modifiers come with the
+/// key event: an arrow pressed and released within one frame (a control client's or an automation
+/// tool's keystroke) has already lost them from `i.modifiers`.
+fn mode_keys(ui: &egui::Ui) -> Vec<(usize, ModeKey)> {
+    ui.input(|i| {
+        i.events
+            .iter()
+            .enumerate()
+            .filter_map(|(n, e)| match e {
+                egui::Event::Key { key: Key::F2, pressed: true, modifiers, .. } if modifiers.is_none() => Some((n, ModeKey::F2)),
+                egui::Event::Key {
+                    key: key @ (Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight), pressed: true, modifiers, ..
+                } => Some((n, ModeKey::Arrow(*key, *modifiers))),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+/// F2 while editing in the cell switches between Edit mode (the arrows move the caret) and Enter
+/// mode (the arrows point at cells, or commit the entry), as in Excel; the status bar follows.
+/// Any reference already pointed is kept, so pointing resumes from it.
+fn toggle_enter_mode(app: &mut SheetApp, ed: &mut crate::editor::EditState) {
+    ed.enter_mode = !ed.enter_mode;
+    app.session.mode = if !ed.enter_mode {
+        gridcraft_engine::Mode::Edit
+    } else if ed.can_point() {
+        gridcraft_engine::Mode::Point
+    } else {
+        gridcraft_engine::Mode::Enter
+    };
+}
+
+/// Moves the caret one character for Left or Right in Edit mode (a selection collapses to its
+/// end on that side), for an arrow the text widget can't apply before a later F2 of the frame.
+fn step_caret(ed: &mut crate::editor::EditState, key: Key) {
+    let (lo, hi) = (ed.caret.min(ed.anchor), ed.caret.max(ed.anchor));
+    let len = ed.text.chars().count();
+    ed.caret = match (key == Key::ArrowLeft, lo == hi) {
+        (true, true) => lo.saturating_sub(1),
+        (true, false) => lo,
+        (false, true) => (hi + 1).min(len),
+        (false, false) => hi,
+    };
+    ed.anchor = ed.caret;
+    ed.caret_to_end = false;
+    ed.sync_caret = true;
+}
+
+/// The frame's F2 and arrow keys, in input order: each F2 switches the mode and each arrow
+/// follows the mode it finds. Returns the move to commit with (an arrow in Enter mode that can't
+/// point) and whether an arrow made it.
 fn editor_arrow_keys(
     app: &mut SheetApp,
     ui: &mut egui::Ui,
     ed: &mut crate::editor::EditState,
     mut action: Option<EditorAction>,
 ) -> (Option<EditorAction>, bool) {
-    // The modifiers come with the key event: an arrow pressed and released within one frame (a
-    // control client's or an automation tool's keystroke) has already lost them from `i.modifiers`.
-    let arrow = ui.input(|i| {
-        i.events.iter().find_map(|e| match e {
-            egui::Event::Key { key: key @ (Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight), pressed: true, modifiers, .. } => {
-                Some((*key, *modifiers))
-            }
-            _ => None,
-        })
-    });
-    let (up, down, left, right) = (
-        arrow.is_some_and(|(k, _)| k == Key::ArrowUp),
-        arrow.is_some_and(|(k, _)| k == Key::ArrowDown),
-        arrow.is_some_and(|(k, _)| k == Key::ArrowLeft),
-        arrow.is_some_and(|(k, _)| k == Key::ArrowRight),
-    );
-    let (shift, jump) = arrow.map_or((false, false), |(_, m)| (m.shift, m.command));
-    if (up || down) && !shift && ed.list_open() {
-        // The searched validation list takes Up/Down, even in Enter mode.
-        ui.input_mut(|i| {
-            i.consume_key(egui::Modifiers::NONE, Key::ArrowUp);
-            i.consume_key(egui::Modifiers::NONE, Key::ArrowDown);
-        });
-        ed.list_step(down);
-        return (action, false);
-    }
-    if (up || down) && !ed.autocomplete.is_empty() {
-        ui.input_mut(|i| {
-            i.consume_key(egui::Modifiers::NONE, Key::ArrowUp);
-            i.consume_key(egui::Modifiers::NONE, Key::ArrowDown);
-        });
-        let n = ed.autocomplete.len();
-        ed.ac_index = if down { (ed.ac_index + 1) % n } else { (ed.ac_index + n - 1) % n };
-        return (action, false);
-    }
-    if !ed.enter_mode || (!up && !down && !left && !right) || ed.from_formula_bar {
-        return (action, false);
-    }
-    let (dr, dc) = if up {
-        (-1, 0)
-    } else if down {
-        (1, 0)
-    } else if left {
-        (0, -1)
-    } else {
-        (0, 1)
-    };
+    let keys = mode_keys(ui);
+    let last_f2 = keys.iter().rev().find(|(_, k)| matches!(k, ModeKey::F2)).map(|(n, _)| *n);
     let rtl = app.session.active().and_then(|d| d.wb.active()).is_some_and(|s| s.right_to_left);
-    let dc = if rtl { -dc } else { dc };
-    if ed.can_point() {
-        // Ctrl+arrow (⌘arrow) jumps the pointed cell to the edge of its data, Ctrl+Shift+arrow
-        // extends the pointed range there, as the same keys do on the selection.
-        ui.input_mut(|i| {
-            for key in [Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight] {
-                for modifiers in
-                    [egui::Modifiers::NONE, egui::Modifiers::SHIFT, egui::Modifiers::COMMAND, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT]
-                {
-                    i.consume_key(modifiers, key);
-                }
+    let mut taken = Vec::new();
+    let mut committed = false;
+    for (n, k) in keys {
+        let (key, m) = match k {
+            // The formula bar's arrows always move the caret, so F2 has nothing to switch there.
+            ModeKey::F2 if ed.from_formula_bar => continue,
+            ModeKey::F2 => {
+                toggle_enter_mode(app, ed);
+                taken.push(n);
+                continue;
             }
-        });
-        crate::grid::point_move(app, ed, dr, dc, shift, jump);
-        (action, false)
-    } else {
-        action = Some((dr, dc, false, false));
-        (action, true)
+            ModeKey::Arrow(key, m) => (key, m),
+        };
+        let (up, down) = (key == Key::ArrowUp, key == Key::ArrowDown);
+        if (up || down) && !m.shift && ed.list_open() {
+            // The searched validation list takes Up/Down, even in Enter mode.
+            ed.list_step(down);
+            taken.push(n);
+            continue;
+        }
+        if (up || down) && !ed.autocomplete.is_empty() {
+            let len = ed.autocomplete.len();
+            ed.ac_index = if down { (ed.ac_index + 1) % len } else { (ed.ac_index + len - 1) % len };
+            taken.push(n);
+            continue;
+        }
+        if !ed.enter_mode || ed.from_formula_bar {
+            // The text widget moves the caret, after this pass: one followed by a later F2 is
+            // applied here so it lands before that F2.
+            if !ed.from_formula_bar && last_f2.is_some_and(|f| f > n) && matches!(key, Key::ArrowLeft | Key::ArrowRight) && m.is_none() {
+                step_caret(ed, key);
+                taken.push(n);
+            }
+            continue;
+        }
+        let (dr, dc) = match key {
+            Key::ArrowUp => (-1, 0),
+            Key::ArrowDown => (1, 0),
+            Key::ArrowLeft => (0, -1),
+            _ => (0, 1),
+        };
+        let dc = if rtl { -dc } else { dc };
+        if ed.can_point() {
+            // Ctrl+arrow (⌘arrow) jumps the pointed cell to the edge of its data, Ctrl+Shift+arrow
+            // extends the pointed range there, as the same keys do on the selection.
+            crate::grid::point_move(app, ed, dr, dc, m.shift, m.command);
+            taken.push(n);
+        } else {
+            action = Some((dr, dc, false, false));
+            committed = true;
+            break;
+        }
     }
+    if !taken.is_empty() {
+        ui.input_mut(|i| {
+            let mut n = 0;
+            i.events.retain(|_| {
+                n += 1;
+                !taken.contains(&(n - 1))
+            });
+        });
+    }
+    (action, committed)
 }
 
 fn editor_other_shortcuts(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, ed: &mut crate::editor::EditState) {
