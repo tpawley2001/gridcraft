@@ -50,6 +50,8 @@ pub(super) fn table_resize(s: &mut Session, p: &Json) -> Result<Json> {
         }
         t.columns = cols;
         t.range = r;
+        // A table never holds merged cells: unmerge what the new range covers.
+        sheet.merges.retain(|m| !m.intersects(&r));
         cx.structural = true;
         Ok(Json::Null)
     })

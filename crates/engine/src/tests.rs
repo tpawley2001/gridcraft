@@ -8358,6 +8358,7 @@ fn text_to_columns_keeps_a_mid_field_quote() {
 
 mod seams;
 mod shape_text_links;
+mod table_merges;
 
 #[test]
 fn a_saved_workbook_keeps_its_values_until_an_edit_reaches_them() {
