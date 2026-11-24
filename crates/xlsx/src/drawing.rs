@@ -899,8 +899,8 @@ fn read_shape(obj: &El, anchor: Anchor, theme: &[u32; 12], scheme: &shape_style:
 }
 
 /// A shape's text formatting: vertical anchor (`a:bodyPr anchor`), the first paragraph's
-/// alignment and direction (`a:pPr algn`, `rtl`) and the first run's properties (`a:rPr`: size,
-/// bold, italic, fill, outline, `a:latin` typeface).
+/// alignment and direction (`a:pPr algn`, `rtl`) and the first run's properties (`a:rPr` over the
+/// `a:defRPr` defaults: size, bold, italic, fill, outline, typeface).
 fn read_text_format(body: Option<&El>) -> ShapeFormat {
     let mut f = ShapeFormat::default();
     let Some(body) = body else { return f };
@@ -944,23 +944,55 @@ fn read_text_format(body: Option<&El>) -> ShapeFormat {
         _ => ShapeTextAlign::Left,
     });
     f.rtl = ppr.is_some_and(|p| p.flag("rtl", false));
-    let rpr = body.kids("p").flat_map(|p| p.children.iter().filter(|r| r.name == "r" || r.name == "fld")).find_map(|r| r.child("rPr"));
-    if let Some(r) = rpr {
-        // `sz` is in hundredths of a point (100..=400000 in the schema).
-        f.font_size = r.attr_f64("sz").filter(|v| v.is_finite()).map(|v| (v / 100.0).clamp(1.0, 4000.0) as f32);
-        f.bold = r.flag("b", false);
-        f.italic = r.flag("i", false);
-        f.font = r.child("latin").and_then(|l| l.attr("typeface")).filter(|t| !t.is_empty() && !t.starts_with('+')).map(str::to_string);
-        f.text_color = r.child("solidFill").and_then(dml_color);
-        f.text_shadow = r.child("effectLst").and_then(|e| e.child("outerShdw")).and_then(dml_color);
-        f.text_outline = r.child("ln").and_then(|l| {
-            let c = l.child("solidFill").and_then(dml_color)?;
-            // Width in EMU (12700 per point); Excel's default hairline is 0.75 pt.
-            let w = l.attr_f64("w").filter(|w| w.is_finite()).map_or(0.75, |w| (w / 12700.0).clamp(0.0, 100.0)) as f32;
-            Some((c, w))
-        });
-    }
+    // Run properties resolve through the cascade: the run's `a:rPr`, then its paragraph's
+    // `a:pPr/a:defRPr`, then the list style's `a:lvl1pPr/a:defRPr` and `a:defPPr/a:defRPr`.
+    // The first level that states a property wins.
+    let first = body
+        .kids("p")
+        .find_map(|p| p.children.iter().filter(|r| r.name == "r" || r.name == "fld").find_map(|r| r.child("rPr")).map(|r| (p, Some(r))))
+        .or_else(|| body.kids("p").next().map(|p| (p, None)));
+    let lst = body.child("lstStyle");
+    let levels: Vec<&El> = [
+        first.and_then(|(_, r)| r),
+        first.and_then(|(p, _)| p.child("pPr")).and_then(|p| p.child("defRPr")),
+        lst.and_then(|l| l.child("lvl1pPr")).and_then(|p| p.child("defRPr")),
+        lst.and_then(|l| l.child("defPPr")).and_then(|p| p.child("defRPr")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    // `sz` is in hundredths of a point (100..=400000 in the schema).
+    f.font_size = levels.iter().find_map(|r| r.attr_f64("sz").filter(|v| v.is_finite())).map(|v| (v / 100.0).clamp(1.0, 4000.0) as f32);
+    f.bold = levels.iter().find(|r| r.attr("b").is_some()).is_some_and(|r| r.flag("b", false));
+    f.italic = levels.iter().find(|r| r.attr("i").is_some()).is_some_and(|r| r.flag("i", false));
+    // The first usable typeface: `a:latin`, then `a:ea`, then `a:cs`; theme placeholders (`+mn-lt`)
+    // and empty names are skipped.
+    f.font = levels.iter().find_map(|r| {
+        ["latin", "ea", "cs"]
+            .iter()
+            .find_map(|k| r.child(k).and_then(|l| l.attr("typeface")).filter(|t| !t.is_empty() && !t.starts_with('+')))
+            .map(str::to_string)
+    });
+    const FILLS: [&str; 6] = ["noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill"];
+    f.text_color = levels
+        .iter()
+        .find_map(|r| r.children.iter().find(|c| FILLS.contains(&c.name.as_str())))
+        .filter(|c| c.name == "solidFill")
+        .and_then(dml_color);
+    f.text_shadow = levels.iter().find_map(|r| r.child("effectLst")).and_then(|e| e.child("outerShdw")).and_then(dml_color);
+    f.text_outline = levels.iter().find_map(|r| r.child("ln")).and_then(|l| {
+        let fill = l.child("solidFill").filter(|c| !transparent(c))?;
+        let c = dml_color(fill)?;
+        // Width in EMU (12700 per point); Excel's default hairline is 0.75 pt.
+        let w = l.attr_f64("w").filter(|w| w.is_finite()).map_or(0.75, |w| (w / 12700.0).clamp(0.0, 100.0)) as f32;
+        Some((c, w))
+    });
     f
+}
+
+/// Whether a fill element's colour is fully transparent (an `a:alpha` of 0 or less on it).
+fn transparent(fill: &El) -> bool {
+    fill.children.iter().any(|c| c.kids("alpha").any(|a| a.attr_f64("val").is_some_and(|v| v <= 0.0)))
 }
 
 /// The `descr` prefix that carries an equation's LaTeX source, as
@@ -1715,7 +1747,7 @@ pub fn write_drawing(
 }
 
 /// A text run's `a:rPr` attributes (size, bold, italic) and children in schema order (outline,
-/// fill, typeface).
+/// fill, effects, then the typeface on `a:latin`, `a:ea` and `a:cs`).
 fn run_props(f: &ShapeFormat, theme: &Theme) -> (String, String) {
     let mut attrs = String::new();
     if let Some(sz) = f.font_size.filter(|v| v.is_finite()) {
@@ -1744,7 +1776,9 @@ fn run_props(f: &ShapeFormat, theme: &Theme) -> (String, String) {
         );
     }
     if let Some(font) = &f.font {
-        let _ = write!(body, "<a:latin typeface=\"{}\"/>", esc_attr(font));
+        // One typeface for every script: Latin, East Asian and complex script.
+        let font = esc_attr(font);
+        let _ = write!(body, "<a:latin typeface=\"{font}\"/><a:ea typeface=\"{font}\"/><a:cs typeface=\"{font}\"/>");
     }
     (attrs, body)
 }
