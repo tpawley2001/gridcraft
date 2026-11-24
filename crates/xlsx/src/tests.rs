@@ -18,6 +18,7 @@ mod chart_axis_options;
 mod chart_book_names;
 mod chart_bool_default;
 mod chart_combo_kinds;
+mod chart_combo_kinds_4142;
 mod chart_combo_pie_doughnut;
 mod chart_data_table;
 mod chart_date_axis;

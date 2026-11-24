@@ -459,6 +459,12 @@ fn group_vary_colors(g: &El) -> Option<bool> {
     schema_has.then(|| g.child("varyColors").is_none_or(|v| v.flag("val", true)))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Value axes visited while finding a chart's primary axis pair (tests check the lookup stays linear).
+    pub(crate) static VAL_AXIS_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub fn read_chart(root: &El) -> Option<Chart> {
     let chart = root.child("chart")?;
     let plot = chart.child("plotArea")?;
