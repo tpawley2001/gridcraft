@@ -465,45 +465,101 @@ thread_local! {
     pub(crate) static VAL_AXIS_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The kind series `s` of group `g` (of kind `gk`) is drawn as: a line keeps its own markers
+/// (`c:marker/c:symbol none` is a plain line) and a scatter its own lines (an `a:ln` without
+/// fill is markers only); every other series is its group's kind.
+fn ser_kind(g: &El, gk: ChartKind, s: &El) -> ChartKind {
+    match gk {
+        ChartKind::Line | ChartKind::LineMarkers if g.name == "lineChart" => {
+            let group_markers = g.child_val("marker").is_none_or(|v| v == "1" || v == "true");
+            let none = s.path(&["marker", "symbol"]).and_then(|m| m.attr("val")) == Some("none");
+            if !group_markers || none { ChartKind::Line } else { ChartKind::LineMarkers }
+        }
+        ChartKind::Scatter | ChartKind::ScatterLines => {
+            let no_line = s.path(&["spPr", "ln"]).is_some_and(|l| l.child("noFill").is_some());
+            if g.child_val("scatterStyle") == Some("marker") || no_line { ChartKind::Scatter } else { ChartKind::ScatterLines }
+        }
+        k => k,
+    }
+}
+
+/// Whether an axis element is deleted (`c:delete`, a CT_Boolean whose absence means shown).
+fn axis_deleted(a: &El) -> bool {
+    a.child("delete").is_some_and(|d| d.flag("val", true))
+}
+
+/// The axis of one of `tags` for a chart: the one with id `id` when it is shown, else the first
+/// shown axis of those tags, else the one with id `id`, else the first of those tags.
+fn pick_axis<'a>(plot: &'a El, by_id: &std::collections::HashMap<&str, &'a El>, tags: &[&str], id: Option<&str>) -> Option<&'a El> {
+    let own = id.and_then(|i| by_id.get(i).copied()).filter(|a| tags.contains(&a.name.as_str()));
+    let of_tags = || plot.children.iter().filter(|a| tags.contains(&a.name.as_str()));
+    own.filter(|a| !axis_deleted(a)).or_else(|| of_tags().find(|a| !axis_deleted(a))).or(own).or_else(|| of_tags().next())
+}
+
 pub fn read_chart(root: &El) -> Option<Chart> {
     let chart = root.child("chart")?;
     let plot = chart.child("plotArea")?;
-    let groups: Vec<(&El, ChartKind)> = plot.children.iter().filter_map(|g| group_kind(g).map(|k| (g, k))).collect();
+    let all_groups: Vec<(&El, ChartKind)> = plot.children.iter().filter_map(|g| group_kind(g).map(|k| (g, k))).collect();
+    let (_, empty_kind) = *all_groups.first()?;
+    // Empty groups (another writer may leave one) count only when no group has series.
+    let with_series: Vec<(&El, ChartKind)> = all_groups.iter().filter(|(g, _)| g.kids("ser").next().is_some()).copied().collect();
+    let groups = if with_series.is_empty() { all_groups } else { with_series };
     let (first, first_kind) = *groups.first()?;
-    let first_axes = axis_ids(first);
-    // Groups that all draw the same kind (e.g. two column groups on different axes) are one
-    // chart of that kind with secondary-axis series, not a combo.
-    let mixed = groups.iter().any(|(_, k)| *k != first_kind);
-    let mut series = vec![];
-    for (gi, (g, k)) in groups.iter().enumerate() {
-        let vary = group_vary_colors(g);
-        for s in g.kids("ser") {
-            let mut ser = read_series(s);
-            if mixed {
-                // Every series of a combo chart keeps its own group's kind, the first group's
-                // included, and its group's varyColors.
-                ser.kind = Some(*k);
-                ser.group_vary_colors = vary;
-            }
-            if gi > 0 {
-                ser.secondary = axis_ids(g) != first_axes;
-            }
-            series.push(ser);
+    // Every axis by id, built once; a value axis's side decides the primary pair.
+    let mut by_id: std::collections::HashMap<&str, &El> = std::collections::HashMap::new();
+    for a in &plot.children {
+        if !matches!(a.name.as_str(), "catAx" | "valAx" | "dateAx" | "serAx") {
+            continue;
+        }
+        if a.name == "valAx" {
+            #[cfg(test)]
+            VAL_AXIS_VISITS.with(|v| v.set(v.get() + 1));
+        }
+        if let Some(id) = a.child_val("axId") {
+            by_id.entry(id).or_insert(a);
         }
     }
-    let kind = if mixed { ChartKind::Combo } else { first_kind };
+    // The primary pair: the group whose value axis (its second axis id) is on the left or bottom.
+    let on_primary_side = |g: &El| {
+        g.kids("axId")
+            .nth(1)
+            .and_then(|a| a.attr("val"))
+            .and_then(|id| by_id.get(id))
+            .is_some_and(|a| a.name == "valAx" && matches!(a.child_val("axPos"), Some("l") | Some("b")))
+    };
+    let (primary_g, primary_kind) = groups.iter().find(|(g, _)| on_primary_side(g)).copied().unwrap_or((first, first_kind));
+    let primary_axes = axis_ids(primary_g);
+    let mut read: Vec<(u64, Series, ChartKind, Option<bool>)> = vec![];
+    for (g, k) in &groups {
+        let vary = group_vary_colors(g);
+        let ids = axis_ids(g);
+        let secondary = !ids.is_empty() && ids != primary_axes;
+        for s in g.kids("ser") {
+            let mut ser = read_series(s);
+            ser.secondary = secondary;
+            let pos = read.len() as u64;
+            let order = s.child_val("order").and_then(|v| v.trim().parse::<u32>().ok()).map_or(u64::from(u32::MAX) + pos, u64::from);
+            read.push((order, ser, ser_kind(g, *k, s), vary));
+        }
+    }
+    read.sort_by_key(|(o, ..)| *o);
+    let drawn: Vec<ChartKind> = read.iter().map(|(_, _, k, _)| *k).collect();
+    let varies: Vec<Option<bool>> = read.iter().map(|(.., v)| *v).collect();
+    let series: Vec<Series> = read.into_iter().map(|(_, s, ..)| s).collect();
     let show_val = |e: &El| e.child("dLbls").is_some_and(|d| bool_val(d, "showVal"));
     let data_labels = groups.iter().any(|(g, _)| show_val(g) || g.kids("ser").any(show_val));
     let val_axes: Vec<&El> = plot.kids("valAx").collect();
-    let cat_ax = plot.child("catAx").or_else(|| plot.child("dateAx"));
-    let scatter = matches!(first_kind, ChartKind::Scatter | ChartKind::ScatterLines | ChartKind::Bubble);
+    let ids: Vec<&str> = primary_axes.iter().map(String::as_str).collect();
+    let scatter = matches!(primary_kind, ChartKind::Scatter | ChartKind::ScatterLines | ChartKind::Bubble);
     let (x_ax, y_ax) = if scatter {
-        let x = val_axes.iter().find(|a| matches!(a.child_val("axPos"), Some("b") | Some("t"))).copied();
-        let y = val_axes.iter().find(|a| matches!(a.child_val("axPos"), Some("l") | Some("r"))).copied();
+        let pos = |sides: [&str; 2]| val_axes.iter().find(|a| a.child_val("axPos").is_some_and(|p| sides.contains(&p))).copied();
+        let x = ids.first().and_then(|i| by_id.get(i).copied()).filter(|a| a.name == "valAx").or_else(|| pos(["b", "t"]));
+        let y = ids.get(1).and_then(|i| by_id.get(i).copied()).filter(|a| a.name == "valAx").or_else(|| pos(["l", "r"]));
         (x, y)
     } else {
-        (cat_ax, val_axes.first().copied())
+        (pick_axis(plot, &by_id, &["catAx", "dateAx"], ids.first().copied()), pick_axis(plot, &by_id, &["valAx"], ids.get(1).copied()))
     };
+    let cat_ax = if scatter { None } else { x_ax };
     let legend = match chart.child("legend") {
         None => LegendPos::None,
         Some(l) => match l.child_val("legendPos").unwrap_or("r") {
@@ -517,7 +573,7 @@ pub fn read_chart(root: &El) -> Option<Chart> {
     let hole_size = doughnut.and_then(|g| g.child_val("holeSize")).and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(75).clamp(10, 90);
     let first_slice_angle =
         plot.child("pieChart").or(doughnut).and_then(|g| g.child_val("firstSliceAng")).and_then(|v| v.trim().parse::<u16>().ok()).unwrap_or(0) % 360;
-    Some(Chart {
+    let mut ch = Chart {
         // CT_Boolean: an absent element, or one without `val`, means rounded (§21.2.2.156).
         rounded_corners: root.child("roundedCorners").is_none_or(|e| e.flag("val", true)),
         lang: root.child_val("lang").map(str::trim).filter(|l| !l.is_empty()).map(str::to_string),
@@ -528,7 +584,7 @@ pub fn read_chart(root: &El) -> Option<Chart> {
         unlocked: false,
         alt_title: String::new(),
         id: 0,
-        kind,
+        kind: empty_kind,
         anchor: Default::default(),
         title: chart.child("title").and_then(rich_title),
         series,
@@ -566,7 +622,15 @@ pub fn read_chart(root: &El) -> Option<Chart> {
         show_hidden_data: chart.child("plotVisOnly").is_some_and(|e| !e.flag("val", true)),
         // Only a value other than the kind's default is kept.
         vary_colors: group_vary_colors(first).filter(|v| *v != Chart::default_vary_colors(first_kind)),
-    })
+    };
+    ch.set_drawn_kinds(&drawn, empty_kind);
+    if ch.kind == ChartKind::Combo {
+        // Every series of a combo chart keeps its group's varyColors.
+        for (s, v) in ch.series.iter_mut().zip(varies) {
+            s.group_vary_colors = v;
+        }
+    }
+    Some(ch)
 }
 
 /// A chart's `c:printSettings` (§21.2.2.149). Damaged values are dropped, never an error.
@@ -1554,9 +1618,30 @@ fn dlbls(show: bool) -> String {
     )
 }
 
-/// One chart group; `vary` is its varyColors.
-fn group_xml(g: G, series: &[(usize, &Series)], ch: &Chart, axes: (u32, u32), vary: bool, wb: &Workbook, si: usize) -> String {
-    let sers: String = series.iter().map(|(i, s)| series_xml(s, *i, g, wb, si)).collect();
+/// A series to write: its index in the chart, the series, and the kind it is drawn as.
+type Ser<'a> = (usize, &'a Series, ChartKind);
+
+/// How a series of kind `k` is written in group `g`: a line keeps its own markers, a scatter its
+/// own lines and a radar its own markers; otherwise as the group.
+fn ser_g(g: G, k: ChartKind) -> G {
+    match (g, group_for(k)) {
+        (G::Line { stacked, .. }, G::Line { markers, .. }) => G::Line { stacked, markers },
+        (G::Scatter { .. }, G::Scatter { lines }) => G::Scatter { lines },
+        (G::Radar { filled: false, .. }, G::Radar { filled: false, markers }) => G::Radar { filled: false, markers },
+        _ => g,
+    }
+}
+
+/// The group's series, each written as its own kind within the group.
+fn sers_xml(g: G, series: &[Ser<'_>], wb: &Workbook, si: usize) -> String {
+    series.iter().map(|(i, s, k)| series_xml(s, *i, ser_g(g, *k), wb, si)).collect()
+}
+
+/// One chart group; `vary` is its varyColors. An empty group still says what it draws (a line
+/// group without markers, a markers-only scatter or radar), so it is read back as that kind.
+fn group_xml(g: G, series: &[Ser<'_>], ch: &Chart, axes: (u32, u32), vary: bool, wb: &Workbook, si: usize) -> String {
+    let sers = sers_xml(g, series, wb, si);
+    let empty = series.is_empty();
     let dl = dlbls(ch.data_labels);
     let vary = vary as u8;
     let ax = format!("<c:axId val=\"{}\"/><c:axId val=\"{}\"/>", axes.0, axes.1);
@@ -1568,9 +1653,10 @@ fn group_xml(g: G, series: &[(usize, &Series)], ch: &Chart, axes: (u32, u32), va
                 if bar { "bar" } else { "col" }
             )
         }
-        G::Line { stacked, .. } => format!(
-            "<c:lineChart><c:grouping val=\"{}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}<c:marker val=\"1\"/>{ax}</c:lineChart>",
-            if stacked { "stacked" } else { "standard" }
+        G::Line { stacked, markers } => format!(
+            "<c:lineChart><c:grouping val=\"{}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}<c:marker val=\"{}\"/>{ax}</c:lineChart>",
+            if stacked { "stacked" } else { "standard" },
+            u8::from(!empty || markers)
         ),
         G::Pie => {
             format!("<c:pieChart><c:varyColors val=\"{vary}\"/>{sers}{dl}<c:firstSliceAng val=\"{}\"/></c:pieChart>", ch.first_slice_angle % 360)
@@ -1584,17 +1670,24 @@ fn group_xml(g: G, series: &[(usize, &Series)], ch: &Chart, axes: (u32, u32), va
             )
         }
         G::Area { grouping } => format!("<c:areaChart><c:grouping val=\"{grouping}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}{ax}</c:areaChart>"),
-        G::Scatter { .. } => {
-            format!("<c:scatterChart><c:scatterStyle val=\"lineMarker\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}{ax}</c:scatterChart>")
+        G::Scatter { lines } => {
+            let style = if empty && !lines { "marker" } else { "lineMarker" };
+            format!("<c:scatterChart><c:scatterStyle val=\"{style}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}{ax}</c:scatterChart>")
         }
         G::Bubble => {
             format!(
                 "<c:bubbleChart><c:varyColors val=\"{vary}\"/>{sers}{dl}<c:bubbleScale val=\"100\"/><c:showNegBubbles val=\"0\"/>{ax}</c:bubbleChart>"
             )
         }
-        G::Radar { filled, .. } => format!(
+        G::Radar { filled, markers } => format!(
             "<c:radarChart><c:radarStyle val=\"{}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}{ax}</c:radarChart>",
-            if filled { "filled" } else { "marker" }
+            if filled {
+                "filled"
+            } else if empty && !markers {
+                "standard"
+            } else {
+                "marker"
+            }
         ),
         G::Stock => format!("<c:stockChart>{sers}{dl}<c:hiLowLines/>{ax}</c:stockChart>"),
         // CT_SurfaceChart / CT_Surface3DChart: wireframe, ser*, bandFmts?, then the category,
@@ -1603,6 +1696,18 @@ fn group_xml(g: G, series: &[(usize, &Series)], ch: &Chart, axes: (u32, u32), va
             let tag = if three_d { "surface3DChart" } else { "surfaceChart" };
             format!("<c:{tag}><c:wireframe val=\"{}\"/>{sers}{ax}<c:axId val=\"{SER_AX}\"/></c:{tag}>", wireframe as u8)
         }
+    }
+}
+
+/// The group a combo chart's series drawn as `k` is written in (on category axes): lines,
+/// columns and areas keep their grouping, axis-less and value-axis kinds are clustered columns.
+fn combo_group(k: ChartKind) -> G {
+    match group_for(k) {
+        G::Line { stacked, .. } => G::Line { stacked, markers: false },
+        G::Radar { filled: false, .. } => G::Radar { filled: false, markers: false },
+        G::Bar { grouping, .. } => G::Bar { bar: false, grouping, three_d: false },
+        g @ (G::Area { .. } | G::Radar { .. }) => g,
+        _ => G::Bar { bar: false, grouping: "clustered", three_d: false },
     }
 }
 
@@ -1670,13 +1775,13 @@ fn in_depth(g: G, v: &Chart3d) -> bool {
 /// A 3-D group (`c:bar3DChart`, `c:line3DChart`, `c:area3DChart`, `c:pie3DChart`) with its children
 /// in schema order; `None` for groups that have no 3-D form here. A third axis id of `0` means
 /// "no series axis"; the series axis is id 3.
-fn group_3d_xml(g: G, v: &Chart3d, series: &[(usize, &Series)], ch: &Chart, vary: bool, wb: &Workbook, si: usize) -> Option<String> {
+fn group_3d_xml(g: G, v: &Chart3d, series: &[Ser<'_>], ch: &Chart, vary: bool, wb: &Workbook, si: usize) -> Option<String> {
     let vary = vary as u8;
     let g = match g {
         G::Bar { bar, grouping, .. } => G::Bar { bar, grouping, three_d: true },
         other => other,
     };
-    let sers: String = series.iter().map(|(i, s)| series_xml(s, *i, g, wb, si)).collect();
+    let sers = sers_xml(g, series, wb, si);
     let dl = dlbls(ch.data_labels);
     let depth = in_depth(g, v);
     let ax = format!("<c:axId val=\"1\"/><c:axId val=\"2\"/><c:axId val=\"{}\"/>", if depth { 3 } else { 0 });
@@ -1916,22 +2021,84 @@ fn chart_space_head(wb: &Workbook, ch: &Chart) -> String {
 fn single_kind_groups_xml(
     g: G,
     three_d: Option<&Chart3d>,
-    all: &[(usize, &Series)],
+    all: &[Ser<'_>],
     ch: &Chart,
     axes: (u32, u32),
     wb: &Workbook,
     si: usize,
 ) -> (String, Option<G>) {
     let axis_g = matches!(g, G::Bar { three_d: false, .. } | G::Line { .. } | G::Area { .. });
-    let sec: Vec<(usize, &Series)> = all.iter().filter(|(_, x)| x.secondary).copied().collect();
+    let sec: Vec<Ser<'_>> = all.iter().filter(|(_, x, _)| x.secondary).copied().collect();
     if three_d.is_none() && axis_g && !sec.is_empty() && sec.len() < all.len() {
-        let prim: Vec<(usize, &Series)> = all.iter().filter(|(_, x)| !x.secondary).copied().collect();
+        let prim: Vec<Ser<'_>> = all.iter().filter(|(_, x, _)| !x.secondary).copied().collect();
         let mut s = group_xml(g, &prim, ch, axes, ch.vary_colors_on(), wb, si);
         s.push_str(&group_xml(g, &sec, ch, (3, 4), false, wb, si));
         return (s, Some(g));
     }
     let x = three_d.and_then(|v| group_3d_xml(g, v, all, ch, ch.vary_colors_on(), wb, si));
     (x.unwrap_or_else(|| group_xml(g, all, ch, axes, ch.vary_colors_on(), wb, si)), None)
+}
+
+/// The plot groups of a combo chart (drawn on category axes): one group per drawn type on each
+/// pair of axes, primary groups first; with the first secondary group, if any.
+fn combo_groups_xml(all: &[Ser<'_>], ch: &Chart, (p1, p2): (u32, u32), wb: &Workbook, si: usize) -> (String, Option<G>) {
+    let mut s = String::new();
+    let mut secondary = None;
+    // A combo is drawn on category axes: one group per drawn type on each pair of axes,
+    // primary groups first. Secondary series without primary ones are drawn on the primary axes.
+    let any_primary = all.iter().any(|(_, x, _)| !x.secondary);
+    let mut groups: Vec<(bool, G, Vec<Ser<'_>>)> = Vec::new();
+    let mut stock: [Vec<Ser<'_>>; 2] = [Vec::new(), Vec::new()];
+    for &(i, x, k) in all {
+        let sec = x.secondary && any_primary;
+        if k == ChartKind::Stock {
+            if let Some(v) = stock.get_mut(usize::from(sec)) {
+                v.push((i, x, k));
+            }
+            continue;
+        }
+        let g = combo_group(k);
+        match groups.iter_mut().find(|(s, gg, _)| *s == sec && std::mem::discriminant(gg) == std::mem::discriminant(&g)) {
+            Some((_, _, v)) => v.push((i, x, k)),
+            None => groups.push((sec, g, vec![(i, x, k)])),
+        }
+    }
+    // A stock group holds 3 or 4 series; fewer or more are lines, joining the line group on
+    // their axes in its grouping (after the other groups are formed), else a line group.
+    for (sec, st) in [false, true].into_iter().zip(stock) {
+        if st.is_empty() {
+            continue;
+        }
+        if (3..=4).contains(&st.len()) {
+            groups.push((sec, G::Stock, st));
+            continue;
+        }
+        match groups.iter_mut().find(|(s, g, _)| *s == sec && matches!(g, G::Line { .. })) {
+            Some((_, _, v)) => {
+                v.extend(st);
+                v.sort_by_key(|(i, ..)| *i);
+            }
+            None => groups.push((sec, G::Line { stacked: false, markers: false }, st)),
+        }
+    }
+    if groups.is_empty() {
+        groups.push((false, G::Bar { bar: false, grouping: "clustered", three_d: false }, Vec::new()));
+    }
+    groups.sort_by_key(|(sec, ..)| *sec);
+    // Each group writes the varyColors it was read with. Without one, the chart's setting
+    // goes to the first group written; the others keep their default, so a combo's
+    // single-series group doesn't start varying its colours.
+    let mut vary = ch.vary_colors_on();
+    for (sec, g, group) in &groups {
+        let v = std::mem::take(&mut vary);
+        let own = group.first().and_then(|(_, x, _)| x.group_vary_colors);
+        let axes = if *sec { (3, 4) } else { (p1, p2) };
+        s.push_str(&group_xml(*g, group, ch, axes, own.unwrap_or(v), wb, si));
+        if *sec && secondary.is_none() {
+            secondary = Some(*g);
+        }
+    }
+    (s, secondary)
 }
 
 pub fn write_chart(wb: &Workbook, si: usize, ch: &Chart, book_name: &str) -> String {
@@ -1980,69 +2147,19 @@ pub fn write_chart(wb: &Workbook, si: usize, ch: &Chart, book_name: &str) -> Str
         .filter(|(a, b)| a != b && ![0, 3, 4, SER_AX].contains(a) && ![0, 3, 4, SER_AX].contains(b))
         .unwrap_or((1, 2));
     s.push_str("<c:plotArea><c:layout/>");
-    let all: Vec<(usize, &Series)> = ch.series.iter().enumerate().collect();
-    let primary_g;
-    let mut secondary: Option<G> = None;
-    if ch.kind == ChartKind::Combo {
-        // Series without a kind of their own: the first is a column, the others lines (as drawn).
-        let kind = |i: usize, x: &Series| x.kind.filter(|k| *k != ChartKind::Combo).or((i > 0).then_some(ChartKind::Line));
-        let is_line = |k: Option<ChartKind>| matches!(k.map(group_for), Some(G::Line { .. } | G::Area { .. } | G::Radar { .. } | G::Scatter { .. }));
-        let bars: Vec<(usize, &Series)> = all.iter().filter(|(i, x)| !x.secondary && !is_line(kind(*i, x))).copied().collect();
-        let lines: Vec<(usize, &Series)> = all.iter().filter(|(i, x)| !x.secondary && is_line(kind(*i, x))).copied().collect();
-        let sec: Vec<(usize, &Series)> = all.iter().filter(|(_, x)| x.secondary).copied().collect();
-        // Pie and doughnut groups only: one axis-less group per kind, in the order the kinds first appear.
-        let round = |i: usize, x: &Series| kind(i, x).map(group_for).filter(|g| matches!(g, G::Pie | G::Doughnut));
-        let mut rounds: Vec<G> = Vec::new();
-        for (i, x) in &all {
-            if let Some(g) = round(*i, x)
-                && !rounds.contains(&g)
-            {
-                rounds.push(g);
-            }
-        }
-        let all_round = !all.is_empty() && sec.is_empty() && all.iter().all(|(i, x)| round(*i, x).is_some());
-        primary_g = match rounds.first() {
-            Some(g) if all_round => *g,
-            _ => G::Bar { bar: false, grouping: "clustered", three_d: false },
-        };
-        // Each group writes the varyColors it was read with. Without one, the chart's setting
-        // goes to the first group written; the others keep their default, so a combo's
-        // single-series group doesn't start varying its colours.
-        let mut vary = ch.vary_colors_on();
-        let own = |group: &[(usize, &Series)]| group.first().and_then(|(_, x)| x.group_vary_colors);
-        if all_round {
-            // Pie-like groups vary by default.
-            let vary = ch.vary_colors.unwrap_or(true);
-            for g in &rounds {
-                let group: Vec<(usize, &Series)> = all.iter().filter(|(i, x)| round(*i, x) == Some(*g)).copied().collect();
-                s.push_str(&group_xml(*g, &group, ch, (p1, p2), own(&group).unwrap_or(vary), wb, si));
-            }
-        } else if !bars.is_empty() || (lines.is_empty() && sec.is_empty()) {
-            let v = std::mem::take(&mut vary);
-            s.push_str(&group_xml(primary_g, &bars, ch, (p1, p2), own(&bars).unwrap_or(v), wb, si));
-        }
-        if !lines.is_empty() {
-            let v = std::mem::take(&mut vary);
-            s.push_str(&group_xml(G::Line { stacked: false, markers: false }, &lines, ch, (p1, p2), own(&lines).unwrap_or(v), wb, si));
-        }
-        if !sec.is_empty() {
-            let g = match sec.first().and_then(|(_, x)| x.kind).map(group_for) {
-                Some(b @ G::Bar { .. }) => b,
-                _ => G::Line { stacked: false, markers: false },
-            };
-            s.push_str(&group_xml(g, &sec, ch, (3, 4), own(&sec).unwrap_or(vary), wb, si));
-            secondary = Some(g);
-        }
+    let kinds = ch.series_kinds();
+    let all: Vec<Ser<'_>> = ch.series.iter().enumerate().zip(kinds).map(|((i, x), k)| (i, x, k)).collect();
+    let (primary_g, (groups, secondary)) = if ch.kind == ChartKind::Combo {
+        (G::Bar { bar: false, grouping: "clustered", three_d: false }, combo_groups_xml(&all, ch, (p1, p2), wb, si))
     } else {
-        primary_g = match group_for(ch.kind) {
+        let g = match group_for(ch.kind) {
             // A stock chart has 3 or 4 series (high-low-close, open-high-low-close).
             G::Stock if !(3..=4).contains(&ch.series.len()) => G::Line { stacked: false, markers: false },
             g => g,
         };
-        let (x, sec) = single_kind_groups_xml(primary_g, three_d, &all, ch, (p1, p2), wb, si);
-        s.push_str(&x);
-        secondary = sec;
-    }
+        (g, single_kind_groups_xml(g, three_d, &all, ch, (p1, p2), wb, si))
+    };
+    s.push_str(&groups);
     match primary_g {
         G::Pie | G::OfPie { .. } | G::Doughnut => {}
         G::Scatter { .. } | G::Bubble => {
