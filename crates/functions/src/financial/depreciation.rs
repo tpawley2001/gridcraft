@@ -180,9 +180,10 @@ pub(super) fn amordegrc(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
         2.5
     };
     let r = rate * coef;
-    // Each charge is taken on the unrounded book value; only the returned charge is rounded. No charge
-    // takes the book value below salvage.
-    let mut dep = (amor_first_frac(c, purchased, first, basis)? * r * cost).min(cost - salvage);
+    // The first-period charge is rounded before it leaves the book value; later charges are taken on the
+    // unrounded book value and only the returned charge is rounded. No charge takes the book value below
+    // salvage.
+    let mut dep = (amor_first_frac(c, purchased, first, basis)? * r * cost).round().min(cost - salvage);
     if period == 0.0 {
         return num_val(dep.round());
     }
