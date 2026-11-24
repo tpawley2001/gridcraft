@@ -4,6 +4,9 @@ use super::{
     json, shared_links, str_param, target_sheet,
 };
 
+/// Excel's formula length limit, in characters, checked when an operation joins two formulas.
+const MAX_FORMULA_CHARS: usize = 8_192;
+
 /// Refuses a copied block over [`super::clipboard::CLIP_WALK_CAP`] cells: a paste walks the
 /// block, and a larger one could run the process out of memory.
 pub(super) fn check_clip_size(cell_count: u64) -> Result<()> {
@@ -332,23 +335,53 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
                             What::Formats => new.style = map_style(sc_cell.style, &mut cx.wb),
                             What::Comments | What::Validation | What::ColumnWidths => {}
                         }
-                        // Operations combine numbers with what is already there.
-                        if op != "none"
-                            && matches!(what, What::All | What::Values | What::ValuesAndNumberFormats | What::Formulas)
-                            && new.formula.is_none()
-                            && new.py.is_none()
+                        let sym = match op.as_str() {
+                            "add" => Some('+'),
+                            "subtract" => Some('-'),
+                            "multiply" => Some('*'),
+                            "divide" => Some('/'),
+                            _ => None,
+                        };
+                        let applies_op = op != "none"
+                            && matches!(
+                                what,
+                                What::All | What::Values | What::ValuesAndNumberFormats | What::Formulas | What::FormulasAndNumberFormats
+                            )
+                            && new.py.is_none();
+                        // A copied formula onto a formula joins both, each in parentheses.
+                        if applies_op
+                            && old.py.is_none()
+                            && let Some(sym) = sym
+                            && let (Some(dest_f), Some(src_f)) = (&old.formula, &new.formula)
+                            && let (Some(dest_e), Some(src_e)) = (dest_f.expr(), src_f.expr())
                         {
+                            let text = format!("=({}){sym}({})", gridcraft_formula::print(&dest_e), gridcraft_formula::print(&src_e));
+                            if text.chars().count() > MAX_FORMULA_CHARS {
+                                return Err(EngineError::Other(format!(
+                                    "The formula pasted into {} would be longer than Excel's 8,192-character limit; nothing was changed.",
+                                    dest.a1()
+                                )));
+                            }
+                            new.formula = Some(std::sync::Arc::new(Formula::new(&text)));
+                            new.value = Value::Empty;
+                        }
+                        // Operations combine numbers with what is already there.
+                        if applies_op && new.formula.is_none() {
                             if old_picture.is_some() || new_picture.is_some() {
                                 new_picture = None;
                                 new.value = Value::Error(gridcraft_core::CellError::Value);
                             }
                             let a = old.value.clone();
                             let b = new.value.clone();
-                            // Numbers stored as text take part (multiplying by 1 turns them into
-                            // numbers); other text and errors stay as they are.
-                            if let (Ok(x), Ok(y)) = (a.to_number(), b.to_number())
+                            // A copied number stored as text takes part as that number.
+                            let b_num = if b.is_number() || b.is_empty() || b.is_text() { b.to_number().ok() } else { None };
+                            // Copied text that is not a number leaves a filled destination as it was.
+                            if b.is_text() && b_num.is_none() && (old.formula.is_some() || old.py.is_some() || !a.is_empty()) {
+                                new.value = a.clone();
+                                new.formula = old.formula.clone();
+                                new.py = old.py.clone();
+                            } else if let (Ok(x), Some(y)) = (a.to_number(), b_num)
                                 && (a.is_number() || a.is_empty() || a.is_text())
-                                && (b.is_number() || b.is_empty())
                             {
                                 new.value = match op.as_str() {
                                     "add" => Value::number(x + y),
@@ -363,20 +396,13 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
                                     }
                                     _ => b.clone(),
                                 };
-                            } else if (a.is_text() || a.is_error()) && (b.is_number() || b.is_empty()) {
+                            } else if (a.is_text() || a.is_error()) && b_num.is_some() {
                                 new.value = a;
                             }
                             // A formula already there is kept and combined with the pasted number.
                             if let Some(f) = &old.formula
-                                && let Ok(y) = b.to_number()
-                                && (b.is_number() || b.is_empty())
-                                && let Some(sym) = match op.as_str() {
-                                    "add" => Some('+'),
-                                    "subtract" => Some('-'),
-                                    "multiply" => Some('*'),
-                                    "divide" => Some('/'),
-                                    _ => None,
-                                }
+                                && let Some(y) = b_num
+                                && let Some(sym) = sym
                             {
                                 let text = format!("=({}){sym}{}", f.text, gridcraft_core::number_to_text(y));
                                 new.formula = Some(std::sync::Arc::new(Formula::new(&text)));
