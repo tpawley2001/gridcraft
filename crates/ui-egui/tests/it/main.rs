@@ -133,6 +133,7 @@ mod selection_scroll;
 mod sheet_navigator;
 mod sheet_tab_rename;
 mod sheet_tabs;
+mod sheet_transfer;
 mod show_objects;
 mod shrink_to_fit;
 mod side_by_side_scroll;
