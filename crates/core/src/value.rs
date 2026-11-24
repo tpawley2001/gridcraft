@@ -347,7 +347,7 @@ pub fn compare_numbers(a: f64, b: f64) -> Ordering {
 }
 
 /// Case-insensitive text order in levels, as Excel's ("word sort") collation compares text:
-/// 1. letters, digits and symbols alone: symbols first, then digits, then letters; case folded,
+/// 1. letters, digits and symbols alone: ASCII symbols first, then digits, then letters; case folded,
 ///    accents removed (`é` reads as `e`), `ß` as `ss`, `æ` as `ae`, `œ` as `oe`; hyphens, dashes,
 ///    apostrophes, Arabic marks, tatweel and invisible format characters skipped; Arabic-Indic
 ///    digits read as digits;
@@ -582,13 +582,13 @@ fn tie_weight(c: char) -> Option<u32> {
     }
 }
 
-/// Primary weight of a symbol (neither letter nor digit): ASCII symbols in Excel's order, then the
-/// rest by code point.
+/// Primary weight of a symbol (neither letter nor digit): ASCII symbols in Excel's order, before
+/// digits; other symbols keep their code-point place among the letters, as before.
 fn symbol_weight(c: char) -> u32 {
     match ASCII_SYMBOLS.find(c) {
         Some(i) => 0x80 + u32::try_from(i).unwrap_or(0),
-        None if u32::from(c) < 0x80 => u32::from(c),
-        None => 0x100 + u32::from(c),
+        None if c.is_ascii() => u32::from(c),
+        None => LETTER_CLASS + u32::from(c),
     }
 }
 
