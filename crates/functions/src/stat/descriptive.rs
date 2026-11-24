@@ -569,7 +569,8 @@ pub(super) fn standardize(a: &[Arg], _: C) -> R<Value> {
 /// Codes 1–11 (and 101–111) are AVERAGE, COUNT, COUNTA, MAX, MIN, PRODUCT, STDEV.S, STDEV.P,
 /// SUM, VAR.S, VAR.P; 12 = MEDIAN, 13 = MODE.SNGL. Codes 14–19 need `k`: use
 /// [`aggregate_values_k`] (they give `#VALUE!` here). Values that are not numbers are ignored
-/// (COUNTA counts non-empty values); the first error value present is returned.
+/// (COUNTA counts non-empty values, errors included; COUNT passes over errors); every other
+/// code returns the first error value present.
 pub fn aggregate_values(function_num: u32, values: &[Value]) -> Value {
     crate::util::finish(aggregate_impl(function_num, values, None, false))
 }
@@ -593,6 +594,8 @@ fn aggregate_impl(function_num: u32, values: &[Value], k: Option<&Value>, count_
     let code = if (101..=111).contains(&function_num) { function_num - 100 } else { function_num };
     let mut xs = Vec::new();
     let mut nonempty = 0usize;
+    // COUNT passes over an error and COUNTA counts it; every other function returns it.
+    let count_errors = count_errors || matches!(code, 2 | 3);
     let mut push = |v: &Value| -> R<()> {
         match v {
             Value::Number(n) => xs.push(*n),

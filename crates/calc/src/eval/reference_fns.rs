@@ -421,8 +421,11 @@ impl<'h> Evaluator<'h> {
             Err(e) => return err(e),
         };
         let (func, options, rest) = if name == "AGGREGATE" {
+            // Options outside 0..=7 are #VALUE! (8, 9, -1, -0.5); a fraction inside the range
+            // truncates (6.9 -> 6).
             let opt = match self.arg_num(args, 1, 0.0) {
-                Ok(n) => n.trunc() as u32,
+                Ok(n) if (0.0..8.0).contains(&n) => n.trunc() as u32,
+                Ok(_) => return err(CellError::Value),
                 Err(e) => return err(e),
             };
             (code, opt, &args[2..])
@@ -444,7 +447,17 @@ impl<'h> Evaluator<'h> {
         let mut k = None;
         let refs = if name == "AGGREGATE" && func >= 14 { &rest[..1.min(rest.len())] } else { rest };
         if name == "AGGREGATE" && func >= 14 {
-            k = rest.get(1).map(|e| self.value(e));
+            // A k read through a reference (cell, name, INDEX, INDIRECT) that holds an error is
+            // #VALUE!; a computed error (E1+0, NA()) keeps its own error.
+            if let Some(e) = rest.get(1) {
+                let ev = self.eval(e);
+                let by_ref = matches!(ev, Ev::R(_));
+                let v = self.deref(ev);
+                if by_ref && v.is_error() {
+                    return err(CellError::Value);
+                }
+                k = Some(v);
+            }
         }
         // Every cell visited (even one skipped as hidden, nested or an error) and every value
         // counts against one budget for the whole call. All arguments are evaluated (references
@@ -494,10 +507,7 @@ impl<'h> Evaluator<'h> {
                             let hidden =
                                 s.is_some_and(|s| if skip_hidden { s.is_row_hidden(c.row) } else { skip_filtered && s.is_row_filtered(c.row) });
                             let nested = skip_nested
-                                && s.and_then(|s| s.cell(c)).and_then(|cell| cell.formula.as_ref()).is_some_and(|f| {
-                                    let u = f.text.to_ascii_uppercase();
-                                    u.contains("SUBTOTAL(") || u.contains("AGGREGATE(")
-                                });
+                                && s.and_then(|s| s.cell(c)).and_then(|cell| cell.formula.as_ref()).is_some_and(|f| calls_subtotal(&f.text));
                             (hidden, nested)
                         };
                         if hidden || nested {
@@ -517,12 +527,26 @@ impl<'h> Evaluator<'h> {
         if let Some(k) = k {
             return Ev::V(gridcraft_functions::aggregate_values_k(func, &values, &k));
         }
-        // SUBTOTAL's COUNTA counts a cell holding an error rather than returning it (AGGREGATE's
-        // does not).
-        if name == "SUBTOTAL" && func == 3 {
-            return Ev::V(gridcraft_functions::subtotal_counta_values(&values));
-        }
         Ev::V(gridcraft_functions::aggregate_values(func, &values))
+    }
+}
+
+#[cfg(test)]
+mod calls_subtotal_tests {
+    use super::calls_subtotal;
+
+    #[test]
+    fn finds_calls_but_not_quoted_text_or_longer_names() {
+        for f in
+            ["=SUBTOTAL(9,A1)", "=1+aggregate(9,0,A1)", "=\"x\"&SUBTOTAL(9,A1)", "='S\"t'!A1+SUBTOTAL(9,A1)", "=T[[#This Row],[a']]]]+SUBTOTAL(9,A1)"]
+        {
+            assert!(calls_subtotal(f), "{f}");
+        }
+        for f in
+            ["=IF(\"SUBTOTAL(\"=\"\",0,1)", "=\"a\"\"SUBTOTAL(\"", "='SUBTOTAL(x'!A1", "=XSUBTOTAL(1)", "=_xlfn.MY_AGGREGATE(1)", "=T[SUBTOTAL(]"]
+        {
+            assert!(!calls_subtotal(f), "{f}");
+        }
     }
 }
 
@@ -563,6 +587,67 @@ mod indirect_text_tests {
         }
         assert!(gridcraft_formula::parse("=1Month!A1").is_err());
     }
+}
+
+/// Whether a formula calls SUBTOTAL or AGGREGATE: the name followed by `(`, in any case, outside
+/// string literals (`""` escapes a quote), quoted sheet names (`''` escapes an apostrophe) and
+/// `[...]` brackets (structured references, where `'` escapes the next character), and not the
+/// tail of a longer name (`XSUBTOTAL(`).
+fn calls_subtotal(formula: &str) -> bool {
+    let b = formula.as_bytes();
+    let mut i = 0;
+    let mut prev_ident = false;
+    while let Some(&ch) = b.get(i) {
+        match ch {
+            b'"' | b'\'' => {
+                // Skip to the closing quote; a doubled quote is an escaped one.
+                i += 1;
+                while let Some(&c) = b.get(i) {
+                    i += 1;
+                    if c == ch {
+                        if b.get(i) == Some(&ch) {
+                            i += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                prev_ident = false;
+                continue;
+            }
+            b'[' => {
+                let mut depth = 0usize;
+                while let Some(&c) = b.get(i) {
+                    i += 1;
+                    match c {
+                        b'\'' => i += 1,
+                        b'[' => depth += 1,
+                        b']' => {
+                            depth = depth.saturating_sub(1);
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                prev_ident = false;
+                continue;
+            }
+            _ => {}
+        }
+        if !prev_ident {
+            let tail = b.get(i..).unwrap_or_default();
+            for name in [&b"SUBTOTAL("[..], &b"AGGREGATE("[..]] {
+                if tail.get(..name.len()).is_some_and(|t| t.eq_ignore_ascii_case(name)) {
+                    return true;
+                }
+            }
+        }
+        prev_ident = ch.is_ascii_alphanumeric() || ch == b'_' || ch == b'.' || ch >= 0x80;
+        i += 1;
+    }
+    false
 }
 
 /// Whether INDEX on an array picks a whole row or column of several values at position

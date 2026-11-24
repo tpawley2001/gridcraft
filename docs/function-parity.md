@@ -166,6 +166,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-24 | minor | AGGREGATE options outside 0 to 7 (8, -1, -0.5, "8") are #VALUE! and a k argument read through a reference that holds an error is #VALUE!; SUBTOTAL/AGGREGATE COUNT passes over error cells and COUNTA counts them; a formula leaves a cell out of SUBTOTAL only when it really calls SUBTOTAL or AGGREGATE, not when the name sits in quoted text; measured in Excel (`aggregate_upstream_1124.rs`, from storytold/gridcraft#4347, #4344, #4348, #4349) |
 | 2026-11-23 | minor | Text sorts and compares with Excel's collation in SORT, SORTBY, MATCH/XMATCH/LOOKUP and `< = >`: symbols before digits before letters, hyphens, dashes and apostrophes only break ties (`ab` < `ac` < `a-c`), `ß` = `ss`, `æ` = `ae`, accented letters right after their base letter (`e` < `é` < `f`); measured in Excel (`text_collation_excel.rs`, from storytold/gridcraft#3458 by haisondb35-blip) |
 | 2026-11-23 | minor | Recalculate workbook before saving (on by default): in manual calculation mode every save, copy and CSV/HTML export recalculates the workbook first, so the file holds current results; `formulas.calculationOptions` takes `recalculateBeforeSave` (from storytold/gridcraft#3553 by iluebbe) |
 | 2026-11-23 | minor | HYPGEOM.DIST and HYPGEOMDIST give 0 (or 1 cumulative above the support) for a sample count the draw can't produce, instead of #NUM!; only k < 0, n > N or K > N stay #NUM!, as Excel (from storytold/gridcraft#3004) |
