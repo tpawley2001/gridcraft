@@ -73,9 +73,11 @@ Data tables are controlled by `chart.addElement {element: "dataTable", on: true,
 `dataTableKeys`, `dataTableHorizontalBorder`, `dataTableVerticalBorder` and `dataTableOutline`.
 Changing to an unsupported chart kind removes the table (Undo restores it). The chart legend
 is independent. Bar charts keep their vertical category axis; other supported charts use the
-table headers instead of repeating category-axis labels. Individual labels and values that
-exceed a cell's width are shortened with an ellipsis. Tables are bounded to 128 categories,
-32 series and half the available chart height; if they cannot fit, a “Data table needs more
+table headers instead of repeating category-axis labels. Category headers wider than their
+column wrap at spaces onto up to five lines, centred in a taller header row (one line again
+when the table would not fit); other labels and values that exceed a cell's width are shortened
+with an ellipsis. Tables are bounded to 128 categories, 32 series and 60% of the available
+chart height; if they cannot fit, a “Data table needs more
 space” notice replaces the table. Enlarge the chart or reduce its source range. Table-specific
 font/fill styling and exact Excel layout fidelity are not implemented; Excel-side verification
 has not been performed.
@@ -148,6 +150,7 @@ Observed in Excel 365 on synthetic charts built through COM (exported pictures s
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-23 | minor | G0600: Long category labels wrap at spaces under a column, line or area chart's category axis (up to three lines) and in a data table's header row (up to five), as Excel, instead of being thinned out or cut short (from storytold/gridcraft#3701 by Morzilla). No readiness score change. |
 | 2026-11-23 | minor | Column, bar, area and line charts leave 0 off an automatic value axis when the data sit far from 0, so a stacked-bar Gantt chart of dates shows its bars, as Excel (from storytold/gridcraft#2277). No readiness score change. |
 | 2026-11-23 | minor | G0565: Select Data: the chart data range and category labels boxes take a range selected on the grid, as Excel (from storytold/gridcraft#3236). No readiness score change. |
 | 2026-11-23 | minor | G0543: Per-point formatting (`c:dPt` fill, line, marker, explosion, point invert), Invert if Negative with the c14 inverted fill, vary colors by point: modelled, round-tripped and drawn as Excel draws them; Format Data Point through `chart.formatSelection` `point` |
