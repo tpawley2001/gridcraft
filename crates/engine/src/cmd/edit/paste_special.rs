@@ -742,8 +742,9 @@ pub(crate) fn rewrite_all_formulas_many(
     let mut changed = Vec::new();
     for n in wb.names.iter_mut() {
         if let Ok(expr) = gridcraft_formula::parse_name(&n.formula) {
-            // Names are workbook-level: unqualified refs don't occur; qualified ones adjust.
-            let new = edits.iter().fold(expr.clone(), |expr, e| gridcraft_formula::adjust::adjust(expr, "\u{0}", target, e));
+            // Names are workbook-level: unqualified refs don't occur; qualified ones adjust, and
+            // inserted or deleted lines move only their absolute parts (relative ones are offsets).
+            let new = edits.iter().fold(expr.clone(), |expr, e| gridcraft_formula::adjust::adjust_name(expr, target, e));
             let text = gridcraft_formula::print(&new);
             if text != n.formula {
                 if reads_differently(&expr, &new) {
