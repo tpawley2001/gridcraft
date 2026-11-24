@@ -204,6 +204,10 @@ pub struct Sheet {
     pub code_name: Option<String>,
     pub visibility: Visibility,
     pub show_gridlines: bool,
+    /// The sheet's gridline colour: an Excel ColorIndex 1..=56, `None` = Automatic
+    /// (`sheetView defaultGridColor="0" colorId` = index + 7). Stub for the acceptance tests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gridline_color: Option<u8>,
     pub show_headings: bool,
     pub show_formulas: bool,
     pub show_zeros: bool,
@@ -442,6 +446,7 @@ impl Sheet {
             code_name: None,
             visibility: Visibility::Visible,
             show_gridlines: true,
+            gridline_color: None,
             show_outline_symbols: true,
             summary_below: true,
             summary_right: true,
