@@ -331,10 +331,25 @@ fn valid_name(n: &str) -> bool {
     if !(first.is_alphabetic() || first == '_' || first == '\\') {
         return false;
     }
-    if n.chars().count() > 255 || CellRef::parse(n).is_some() || is_r1c1(n) {
+    if n.chars().count() > 255 || CellRef::parse(n).is_some() || is_r1c1(n) || r1c1_prefix_with_non_ascii(n) {
         return false;
     }
     n.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '\\' | '?'))
+}
+
+/// Starts with an R1C1-style reference that holds a digit (`R2`, `C3`, `R1C1`, `RC3`, any case)
+/// and holds a non-ASCII character anywhere (`C1244ä`): Excel can't open an `.xlsx` with such a
+/// name without repairing it. `R`, `C` or `RC` without a digit don't count.
+fn r1c1_prefix_with_non_ascii(n: &str) -> bool {
+    if n.is_ascii() {
+        return false;
+    }
+    let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
+    let after_r = n.strip_prefix(['R', 'r']);
+    if after_r.is_some_and(|r| digits(r) > 0) {
+        return true;
+    }
+    after_r.unwrap_or(n).strip_prefix(['C', 'c']).is_some_and(|c| digits(c) > 0)
 }
 
 /// Looks like an R1C1 reference (`R`, `C`, `RC`, `R2`, `C3`, `R1C1`), which Excel doesn't
