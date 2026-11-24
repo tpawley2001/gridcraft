@@ -89,7 +89,7 @@ fn escape_leaves_file_fields_before_closing_the_view() {
         let mut session = Session::new();
         session.new_workbook();
         let mut h = crate::common::harness_with(
-            crate::common::builder().with_size(egui::vec2(1200.0, 1400.0)),
+            crate::common::builder().with_size(egui::vec2(1200.0, 1800.0)),
             crate::common::prepare(SheetApp::new(session, services)),
             4,
         );
@@ -557,7 +557,7 @@ fn options_sets_maximum_iterations_and_change_only_while_iteration_is_on() {
     let mut session = Session::new();
     session.new_workbook();
     // Tall enough that the Formulas section is on screen without scrolling.
-    let mut h = crate::common::builder().with_size(egui::vec2(1200.0, 1400.0)).build_ui_state(
+    let mut h = crate::common::builder().with_size(egui::vec2(1200.0, 1800.0)).build_ui_state(
         |ui, app: &mut SheetApp| {
             let ctx = ui.ctx().clone();
             app.logic(&ctx);

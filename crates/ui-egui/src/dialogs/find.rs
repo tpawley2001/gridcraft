@@ -3,6 +3,11 @@ use egui::Modifiers;
 use super::show::ok_cancel;
 use super::{Dialog, Json, Key, SheetApp, json};
 
+/// The fixed id of the "Find what" field, so a shortcut can put the cursor back in it.
+fn find_what_id() -> egui::Id {
+    egui::Id::unique("gridcraft.find_what")
+}
+
 /// Draws the Find/Replace form with case, whole-cell and workbook options, requests field focus once, and runs find/replace with the current parameters.
 pub(super) fn find(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog) {
     // The dialog stays open over the sheet, so Undo and Redo reach the workbook (a Replace All
@@ -18,6 +23,31 @@ pub(super) fn find(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog) {
             crate::ribbon::shortcut(app, key, m);
         }
     }
+    // As in Excel, Ctrl+F / Ctrl+H (Cmd on a Mac) with the box already open bring the cursor back
+    // to "Find what" with its text selected, on the Find or Replace tab. The keys are consumed
+    // before the fields are drawn, so a focused field never reads Ctrl+H as Backspace. Until the
+    // dialog has drawn once, the press is the one that opened it.
+    if d.values.contains_key("focused") {
+        let tab = ui.input_mut(|i| {
+            // Ctrl+Shift+F is the grid's filter shortcut, not Find.
+            if !i.modifiers.shift && i.consume_key(Modifiers::COMMAND, Key::F) {
+                Some("Find")
+            } else if i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::H) || i.consume_key(Modifiers::COMMAND, Key::H) {
+                Some("Replace")
+            } else {
+                None
+            }
+        });
+        if let Some(tab) = tab {
+            d.tab = tab.into();
+            let id = find_what_id();
+            let len = d.values.get("what").and_then(Json::as_str).map_or(0, |s| s.chars().count());
+            let mut state = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
+            state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(len))));
+            state.store(ui.ctx(), id);
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+    }
     ui.horizontal(|ui| {
         for tab in ["Find", "Replace"] {
             if ui.selectable_label(d.tab == tab, tab).clicked() {
@@ -29,7 +59,7 @@ pub(super) fn find(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog) {
     let mut with = d.values.get("with").and_then(Json::as_str).unwrap_or("").to_string();
     ui.horizontal(|ui| {
         let label = ui.label("Find what:");
-        let r = ui.add(egui::TextEdit::singleline(&mut what).desired_width(260.0)).labelled_by(label.id);
+        let r = ui.add(egui::TextEdit::singleline(&mut what).id(find_what_id()).desired_width(260.0)).labelled_by(label.id);
         // Like Excel, the cursor starts in "Find what" - asked for once, so clicking another field still works.
         if !d.values.contains_key("focused") {
             r.request_focus();
