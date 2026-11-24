@@ -454,10 +454,16 @@ fn format_painter(s: &mut Session, p: &Json) -> Result<Json> {
         let Some((wb, sheet, src, sticky)) = s.format_painter.clone() else { return Err(EngineError::Other("Pick up a format first.".into())) };
         let dest_sheet = s.doc()?.wb.active_sheet();
         let same = std::sync::Arc::ptr_eq(&wb, &s.doc()?.wb) || s.doc()?.wb.styles == wb.styles;
+        let (h, w) = (src.height(), src.width());
+        let dest = if dest.is_single() { RangeRef::new(dest.start, dest.start.offset_clamped(h as i64 - 1, w as i64 - 1)) } else { dest };
+        // Whole rows or columns take a line format below; any other destination gets a style on
+        // each cell, so one too large for that is refused rather than painted in part.
+        let line = dest.is_full_rows() != dest.is_full_cols();
+        if !line && dest.count() > 2_000_000 {
+            return Err(EngineError::Other("The selection is too large to paste the format onto.".into()));
+        }
         edit(s, |cx| {
             let Some(src_sheet) = wb.sheet(sheet) else { return Ok(()) };
-            let (h, w) = (src.height(), src.width());
-            let dest = if dest.is_single() { RangeRef::new(dest.start, dest.start.offset_clamped(h as i64 - 1, w as i64 - 1)) } else { dest };
             // Whole rows or columns take a line format, as the ribbon's formatting commands give
             // them, instead of a style on each of their cells (a column alone has a million). The
             // line format comes from the first cell of the source pattern across the line; cells
@@ -512,17 +518,17 @@ fn format_painter(s: &mut Session, p: &Json) -> Result<Json> {
                         cx.touch(dest_sheet, c);
                     }
                 }
-                *cx.sel = crate::Selection::range(dest);
+                keep_or_select(cx.sel, dest);
                 return Ok(());
             }
-            for c in dest.iter().take(2_000_000) {
+            for c in dest.iter() {
                 let sc = CellRef::new(src.start.row + (c.row - dest.start.row) % h, src.start.col + (c.col - dest.start.col) % w);
                 let st = src_sheet.style_id(sc);
                 let st = if same { st } else { cx.wb.styles.intern(wb.styles.get(st).clone()) };
                 cx.sheet_mut(dest_sheet)?.set_style(c, st);
                 cx.touch(dest_sheet, c);
             }
-            *cx.sel = crate::Selection::range(dest);
+            keep_or_select(cx.sel, dest);
             Ok(())
         })?;
         if !sticky {
@@ -534,6 +540,14 @@ fn format_painter(s: &mut Session, p: &Json) -> Result<Json> {
     let d = s.doc()?;
     s.format_painter = Some((d.wb.clone(), d.wb.active_sheet(), d.selection.current(), sticky));
     ok()
+}
+
+/// Select the painted range, keeping the active cell and Shift-extension anchor when it is
+/// already the selection (a keyboard extension goes on from the same anchor).
+fn keep_or_select(sel: &mut crate::Selection, dest: RangeRef) {
+    if sel.ranges.len() != 1 || sel.current() != dest {
+        *sel = crate::Selection::range(dest);
+    }
 }
 
 fn begin_edit(s: &mut Session, _: &Json) -> Result<Json> {
