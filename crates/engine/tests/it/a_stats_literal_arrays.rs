@@ -67,7 +67,7 @@ fn a_statistics_over_array_constants_ranges_and_arguments() {
             (r##"=VARPA(E1:E4)"##, E::N(3.5)),
             (r##"=VARPA(5,TRUE,2)"##, E::N(2.888888888888889)),
             (r##"=STDEVA({5,TRUE,"x",2})"##, E::N(2.1213203435596424)),
-            (r##"=STDEVA({5,FALSE,3})"##, E::N(1.4142135623730951)),
+            (r##"=STDEVA({5,FALSE,3})"##, E::N(std::f64::consts::SQRT_2)),
             (r##"=STDEVA(E1:E4)"##, E::N(2.160246899469287)),
             (r##"=STDEVA(5,TRUE,2)"##, E::N(2.081665999466133)),
             (r##"=STDEVPA({5,TRUE,"x",2})"##, E::N(1.5)),
