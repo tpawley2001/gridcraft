@@ -5,6 +5,9 @@
 //!   WinAnsiEncoding (CJK and other scripts) are set in a predefined, non-embedded Adobe-GB1 CID
 //!   font with the `UniGB-UTF16-H` CMap instead of being replaced by `?`. Symbol uses its own
 //!   built-in encoding ([`symbol_code`]), for Greek letters and mathematical operators.
+//!   Latin Extended-A letters CP1252 lacks (ő, ű, ł, č ...) go through a second resource per
+//!   face: the same standard font with a `/Differences` encoding of codes 128..=255, so they are
+//!   set in the cell's own font at Latin width.
 //! - Arabic is shaped and set in embedded Type3 subsets, with exact shaped advances.
 //! - Vector drawing: rectangles, lines (solid or dashed), polygons, circles (Bézier), clipping.
 //! - RGBA images as RGB image XObjects with a soft mask for alpha (run-length encoded).
@@ -328,8 +331,11 @@ pub fn win_ansi(c: char) -> u8 {
 
 /// Index of the CID font in a page's font flags (after the [`Font::ALL`] faces).
 const CID_FONT: usize = Font::ALL.len();
+/// Index of the first Latin Extended-A twin (after the CID font): one per [`Font::ALL`] face,
+/// the same base font with a `/Differences` encoding of codes 128..=255 to U+0100..=U+017F.
+const EXT_FONT: usize = CID_FONT + 1;
 /// Number of font resources a page can use.
-const FONT_SLOTS: usize = CID_FONT + 1;
+const FONT_SLOTS: usize = EXT_FONT + Font::ALL.len();
 /// Base font of the CID font used for characters WinAnsiEncoding lacks.
 const CID_BASE_FONT: &str = "STSong-Light";
 /// Default glyph width of the CID font (full-width), in 1/1000 em.
@@ -337,7 +343,55 @@ const CID_WIDTH: u16 = 1000;
 
 /// True when `c` has no WinAnsiEncoding byte and is drawn with the CID font.
 fn needs_cid(c: char) -> bool {
-    !c.is_control() && c != '?' && win_ansi(c) == b'?'
+    !c.is_control() && c != '?' && win_ansi(c) == b'?' && ext_code(c).is_none()
+}
+
+/// Byte of a Latin Extended-A letter that WinAnsiEncoding lacks, in the face's Latin
+/// Extended-A twin (`0x80 + (c - U+0100)`).
+fn ext_code(c: char) -> Option<u8> {
+    let offset = u8::try_from((c as u32).checked_sub(0x100)?).ok()?;
+    (offset < 0x80 && win_ansi(c) == b'?').then_some(0x80 + offset)
+}
+
+/// How a run of text is encoded in [`Page::text`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RunKind {
+    /// WinAnsiEncoding (or Symbol's own encoding) in the face itself.
+    Ansi,
+    /// Latin Extended-A in the face's `/Differences` twin.
+    Ext,
+    /// UTF-16 in the CID font.
+    Cid,
+}
+
+/// Font dictionary of standard-face resource `slot`: a [`Font::ALL`] face in WinAnsiEncoding
+/// (Symbol in its own encoding), or its Latin Extended-A twin with a `/Differences` encoding.
+fn type1_font_dict(slot: usize) -> String {
+    if let Some(face) = slot.checked_sub(EXT_FONT).and_then(|f| Font::ALL.get(f)) {
+        let mut differences = String::from("128");
+        for (glyph, _) in metrics::LATIN_EXT_A {
+            differences.push_str(" /");
+            differences.push_str(glyph);
+        }
+        return format!(
+            "<< /Type /Font /Subtype /Type1 /BaseFont /{} /Encoding << /Type /Encoding /Differences [{differences}] >> >>",
+            face.base_name()
+        );
+    }
+    let name = Font::ALL.get(slot).copied().unwrap_or_default().base_name();
+    let enc = if name.starts_with("Symbol") { "" } else { " /Encoding /WinAnsiEncoding" };
+    format!("<< /Type /Font /Subtype /Type1 /BaseFont /{name}{enc} >>")
+}
+
+/// A PDF hex string `< … >` of `text` in a Latin Extended-A twin's encoding.
+fn pdf_ext_string(text: &str) -> String {
+    let mut s = String::with_capacity(text.len() + 2);
+    s.push('<');
+    for code in text.chars().filter_map(ext_code) {
+        let _ = write!(s, "{code:02X}");
+    }
+    s.push('>');
+    s
 }
 
 /// A PDF hex string `< … >` of `text` in UTF-16BE (the `UniGB-UTF16-H` encoding).
@@ -1041,17 +1095,32 @@ impl Page {
         let fi = font.index();
         let size = n(size);
         let mut runs = String::new();
-        // Runs of WinAnsi text use `font`; runs it cannot encode use the CID font. Each `Tj`
-        // advances the text position, so the runs follow each other on the baseline.
+        // Runs of WinAnsi text use `font`; Latin Extended-A letters WinAnsi lacks use the face's
+        // `/Differences` twin; other runs it cannot encode use the CID font. Each `Tj` advances
+        // the text position, so the runs follow each other on the baseline.
         // Symbol text is one run in Symbol's own encoding (the CID font has no maths symbols).
         let symbol = font == Font::Symbol;
-        let uses_cid = |c: char| !symbol && needs_cid(c);
+        let kind = |c: char| {
+            if symbol {
+                RunKind::Ansi
+            } else if ext_code(c).is_some() {
+                RunKind::Ext
+            } else if needs_cid(c) {
+                RunKind::Cid
+            } else {
+                RunKind::Ansi
+            }
+        };
         let mut rest: &str = &visual;
         while let Some(first) = rest.chars().next() {
-            let cid = uses_cid(first);
-            let end = rest.char_indices().find(|(_, c)| uses_cid(*c) != cid).map_or(rest.len(), |(i, _)| i);
+            let run_kind = kind(first);
+            let end = rest.char_indices().find(|(_, c)| kind(*c) != run_kind).map_or(rest.len(), |(i, _)| i);
             let (run, tail) = rest.split_at(end);
-            let (slot, string) = if cid { (CID_FONT, pdf_utf16_string(run)) } else { (fi, pdf_string_in(run, symbol)) };
+            let (slot, string) = match run_kind {
+                RunKind::Cid => (CID_FONT, pdf_utf16_string(run)),
+                RunKind::Ext => (EXT_FONT + fi, pdf_ext_string(run)),
+                RunKind::Ansi => (fi, pdf_string_in(run, symbol)),
+            };
             if let Some(f) = self.fonts.get_mut(slot) {
                 *f = true;
             }
@@ -1334,9 +1403,7 @@ impl PdfDoc {
                     )?;
                     continue;
                 }
-                let name = Font::ALL.get(i).copied().unwrap_or_default().base_name();
-                let enc = if name.starts_with("Symbol") { "" } else { " /Encoding /WinAnsiEncoding" };
-                out.object(*id, &format!("<< /Type /Font /Subtype /Type1 /BaseFont /{name}{enc} >>"))?;
+                out.object(*id, &type1_font_dict(i))?;
             }
         }
         // Shared images some page draws, once each; object numbers by index (0: no page draws it).
