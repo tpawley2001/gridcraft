@@ -743,10 +743,11 @@ impl Import {
             // A saved error result: the displayed text, else `office:string-value`. Only the seven
             // classic error texts are mapped; anything else (`Err:502`, a localized name) stays text.
             Some("error") => {
-                let text = if draft.text.is_empty() { raw.unwrap_or("") } else { draft.text.as_str() };
+                let text = if draft.text.trim().is_empty() { raw.unwrap_or("") } else { draft.text.as_str() };
+                let text = text.trim();
                 const CLASSIC: [CellError; 7] =
                     [CellError::Null, CellError::Div0, CellError::Value, CellError::Ref, CellError::Name, CellError::Num, CellError::NA];
-                CLASSIC.into_iter().find(|e| e.as_str() == text).map(Value::Error)
+                CLASSIC.into_iter().find(|e| e.as_str().eq_ignore_ascii_case(text)).map(Value::Error)
             }
             None if !draft.formula => Some(if draft.text.is_empty() { Value::Empty } else { Value::Text(Arc::from(draft.text.as_str())) }),
             _ => None,
@@ -977,8 +978,7 @@ fn parse_date(s: &str) -> Option<(f64, &'static str)> {
     if !(1900..=9999).contains(&year) || !(1..=12).contains(&month) || day == 0 || day > days_in_month(year, month) {
         return None;
     }
-    let day = serial_from_ymd(DateSystem::D1900, year.into(), month.into(), day.into())?;
-    let Some(time) = time else { return Some((day, "yyyy-mm-dd")) };
+    let Some(time) = time else { return Some((serial_from_ymd(DateSystem::D1900, year.into(), month.into(), day.into())?, "yyyy-mm-dd")) };
     let mut parts = time.split(':');
     let h = parts.next()?;
     let m = parts.next()?;
@@ -989,9 +989,24 @@ fn parse_date(s: &str) -> Option<(f64, &'static str)> {
     let h: u32 = digits(h)?.parse().ok()?;
     let m: u32 = digits(m)?.parse().ok()?;
     let sec = decimal(sec)?;
+    // XML Schema allows 24:00:00 (any zero fraction) for the midnight that ends the day: take the
+    // next calendar day, then convert it like any other date.
+    let (year, month, day, h) = if h == 24 && m == 0 && sec == 0.0 {
+        let (year, month, day) = if day < days_in_month(year, month) {
+            (year, month, day + 1)
+        } else if month < 12 {
+            (year, month + 1, 1)
+        } else {
+            (year.checked_add(1).filter(|y| *y <= 9999)?, 1, 1)
+        };
+        (year, month, day, 0)
+    } else {
+        (year, month, day, h)
+    };
     if h >= 24 || m >= 60 || sec >= 60.0 {
         return None;
     }
+    let day = serial_from_ymd(DateSystem::D1900, year.into(), month.into(), day.into())?;
     Some((day + (h as f64 * 3600.0 + m as f64 * 60.0 + sec) / 86400.0, "yyyy-mm-dd hh:mm:ss.000"))
 }
 
