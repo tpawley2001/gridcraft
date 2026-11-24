@@ -10,6 +10,7 @@ use gridcraft_model::style::Protection;
 use gridcraft_model::{BorderLine, BorderStyle, Color, Fill, Font, NumFmt, PatternType, Style, Underline, VertAlign};
 
 use super::{Budget, Bytes, Entry, MAX_STYLE_RECORDS, MAX_TEXT, Package, Records, Rel, STYLES, check_type, invalid, required};
+use crate::tables::indexed_color;
 use crate::{IoError, ReadReport};
 
 /// Most XFProp entries one BrtDXF may carry: one per property type.
@@ -293,7 +294,7 @@ pub(super) fn color(b: &mut Bytes<'_>) -> Result<Color, IoError> {
     let (r, g, bl) = (b.u8()?, b.u8()?, b.u8()?);
     b.u8()?; // alpha
     Ok(match kind {
-        1 => INDEXED.get(usize::from(index)).map_or(Color::Auto, |rgb| Color::Rgb(*rgb)),
+        1 => indexed_color(&INDEXED, usize::from(index)),
         2 => Color::Rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(bl)),
         3 if index <= 11 => Color::Theme(index, (f64::from(tint) * 1000.0 / 32767.0).round().clamp(-1000.0, 1000.0) as i16),
         _ => Color::Auto,

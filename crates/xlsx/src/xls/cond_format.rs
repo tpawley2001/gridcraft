@@ -15,7 +15,7 @@ use gridcraft_model::{
 
 use super::formula::{Links, Mode, decode};
 use crate::ReadReport;
-use crate::tables::builtin_format;
+use crate::tables::{builtin_format, indexed_color};
 
 /// Most ranges one CondFmt applies to.
 const MAX_RANGES: usize = 8192;
@@ -257,9 +257,10 @@ fn utf16(raw: &[u8]) -> String {
     String::from_utf16_lossy(&units)
 }
 
-/// A palette index as a colour: the BIFF8 default palette; system colours and "unset" are automatic.
+/// A palette index as a colour: the BIFF8 default palette, the system background (0x41) as white;
+/// the system foreground and "unset" are automatic.
 fn icv(i: u32) -> Color {
-    usize::try_from(i).ok().and_then(|i| INDEXED.get(i)).map_or(Color::Auto, |&c| Color::Rgb(c))
+    usize::try_from(i).map_or(Color::Auto, |i| indexed_color(&INDEXED, i))
 }
 
 /// DXFN: the differential format. `None` when it is shorter than its flags claim.

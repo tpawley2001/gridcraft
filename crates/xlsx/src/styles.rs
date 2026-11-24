@@ -90,7 +90,7 @@ pub fn read_color(e: &El, palette: &[u32]) -> Color {
         return Color::Theme(t as u8, tint);
     }
     if let Some(i) = e.attr_u32("indexed") {
-        return palette.get(i as usize).map(|&c| Color::Rgb(c)).unwrap_or(Color::Auto);
+        return usize::try_from(i).map_or(Color::Auto, |i| crate::tables::indexed_color(palette, i));
     }
     Color::Auto
 }

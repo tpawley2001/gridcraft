@@ -63,6 +63,7 @@ mod group_passthrough;
 mod hidden_drawings;
 mod hyperlink_display_kept_tests;
 mod indexed_colors_roundtrip;
+mod indexed_system_colors;
 mod ink_roundtrip;
 mod kept_macro_dialog_sheets;
 mod legacy_active_sheet_tests;

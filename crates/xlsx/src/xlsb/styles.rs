@@ -16,6 +16,7 @@ use gridcraft_model::{
 };
 
 use super::{Budget, Bytes, MAX_STYLE_RECORDS, MAX_TEXT, Records, invalid};
+use crate::tables::indexed_color;
 use crate::{IoError, ReadReport};
 
 const DEFAULT_FONT_FAMILY: u8 = 2;
@@ -249,7 +250,7 @@ pub(super) fn color(b: &mut Bytes<'_>) -> Result<Color, IoError> {
     let (r, g, bl) = (b.u8()?, b.u8()?, b.u8()?);
     b.u8()?; // alpha
     Ok(match kind {
-        1 => INDEXED.get(usize::from(index)).map_or(Color::Auto, |rgb| Color::Rgb(*rgb)),
+        1 => indexed_color(&INDEXED, usize::from(index)),
         2 => Color::Rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(bl)),
         3 if index <= 11 => {
             let tint = (f64::from(tint) * 1000.0 / 32767.0).round().clamp(-1000.0, 1000.0) as i16;
@@ -399,6 +400,9 @@ mod tests {
     fn colors_out_of_range_are_automatic_and_tints_clamp() {
         let read = |bytes: [u8; 8]| color(&mut Bytes::new(&bytes)).unwrap();
         assert_eq!(read([1 << 1, 64, 0, 0, 0, 0, 0, 0]), Color::Auto);
+        // The system background (index 65) is white; past it is automatic again.
+        assert_eq!(read([1 << 1, 65, 0, 0, 0, 0, 0, 0]), Color::Rgb(0xFFFFFF));
+        assert_eq!(read([1 << 1, 66, 0, 0, 0, 0, 0, 0]), Color::Auto);
         assert_eq!(read([3 << 1, 12, 0, 0, 0, 0, 0, 0]), Color::Auto);
         assert_eq!(read([3 << 1, 4, 0x00, 0x80, 0, 0, 0, 0]), Color::Theme(4, -1000));
         assert_eq!(read([9 << 1, 0, 0, 0, 1, 2, 3, 0]), Color::Auto);

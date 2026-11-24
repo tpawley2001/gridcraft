@@ -21,7 +21,7 @@ use super::records::Cursor;
 use crate::IoError;
 use crate::package::Package;
 use crate::styles::{builtin_style_id, builtin_style_name};
-use crate::tables::{INDEXED, builtin_format};
+use crate::tables::{INDEXED, builtin_format, indexed_color};
 
 /// Font records kept at most ([MS-XLS] FontIndex allows indexes up to 1022).
 const MAX_FONTS: usize = 1024;
@@ -30,14 +30,12 @@ const MAX_STYLES: usize = 65_536;
 /// Characters kept from a style name (Excel allows 255).
 const MAX_STYLE_NAME: usize = 255;
 
-/// The automatic font colour (IcvFont 0x7FFF) and the system foreground/background colours.
+/// The automatic font colour (IcvFont 0x7FFF).
 const ICV_FONT_AUTO: u16 = 0x7FFF;
 /// The largest font family a workbook can hold (`ST_FontFamily`, ECMA-376 Part 1 §18.18.94).
 /// Old writers put the LOGFONT pitch-and-family byte (such as 0x20) in a Font record's `bFamily`;
 /// Excel reads a byte above this as 0, so such a font stays distinct from a twin with family 2.
 const MAX_FONT_FAMILY: u8 = 14;
-const ICV_DEFAULT_FG: u16 = 0x40;
-const ICV_DEFAULT_BG: u16 = 0x41;
 
 /// XFExt colours replacing an XF's palette colours ([MS-XLS] 2.5.108 ExtPropType values).
 #[derive(Clone, Copy, Debug)]
@@ -508,12 +506,9 @@ fn biff5_xf_data(align: u16, fill_bottom: u32, sides: u32) -> [u8; 14] {
 }
 
 /// A colour index in an XF (IcvXF) or Font (IcvFont): 0-63 from the colour table, the system
-/// and automatic colours as automatic.
+/// background (0x41) as white, the system foreground and automatic colours as automatic.
 fn color(icv: u16, table: &[u32; 64]) -> Color {
-    match icv {
-        ICV_DEFAULT_FG | ICV_DEFAULT_BG | ICV_FONT_AUTO => Color::Auto,
-        _ => table.get(usize::from(icv)).map_or(Color::Auto, |c| Color::Rgb(*c)),
-    }
+    indexed_color(table, usize::from(icv))
 }
 
 /// A border line style from its BIFF8 code (dgLeft and the like); unknown codes are no border.
@@ -809,4 +804,17 @@ fn parent_style<'a>(r: &StyleRecords, xf: &Xf, by_ixf: &HashMap<u16, &'a NamedSt
         Some(id) => builtin_style_name(id, ns.level)?,
     };
     Some((ns, name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_background_is_white_and_foreground_automatic() {
+        assert_eq!(color(0x41, &INDEXED), Color::Rgb(0xFFFFFF));
+        assert_eq!(color(0x40, &INDEXED), Color::Auto);
+        assert_eq!(color(ICV_FONT_AUTO, &INDEXED), Color::Auto);
+        assert_eq!(color(10, &INDEXED), Color::Rgb(0xFF0000));
+    }
 }
