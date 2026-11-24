@@ -320,6 +320,7 @@ pub(super) fn cell_set(s: &mut Session, p: &Json) -> Result<Json> {
     }
     let active_sheet = s.doc()?.wb.active_sheet();
     let fill_tables = s.prefs.fill_table_formulas;
+    let unlocked_ranges = s.doc()?.unlocked_ranges.clone();
     edit(s, |cx| {
         if array {
             // Legacy Ctrl+Shift+Enter array formula over the selection, when the selection holds
@@ -329,6 +330,18 @@ pub(super) fn cell_set(s: &mut Session, p: &Json) -> Result<Json> {
             // A table header can't hold an array's value, and a table resizes under it.
             if !range.is_single() && cx.wb.sheet(sheet).is_some_and(|sh| sh.tables.iter().any(|t| t.range.intersects(&range))) {
                 return Err(EngineError::Other("Multi-cell array formulas aren't allowed in tables.".into()));
+            }
+            // On a protected sheet every cell of the array must be editable, not just the formula cell.
+            if !range.is_single()
+                && let Some(sh) = cx.wb.sheet(sheet)
+                && sh.is_protected()
+                && let Some(m) = range
+                    .iter()
+                    .take(1_000_000)
+                    .filter(|&c| cx.wb.styles.get(sh.style_id(c)).protection.locked)
+                    .find_map(|c| locked_cell_error(sh, c, &unlocked_ranges))
+            {
+                return Err(EngineError::Other(m));
             }
             let mut cell = typed_input_to_cell(&input, sheet, range.start, &mut cx.wb)?.unwrap_or_default();
             if let Some(f) = cell.formula.as_mut() {
