@@ -733,12 +733,21 @@ fn write_sheet_printing<'a>(s: &mut String, sheet: &'a Sheet, part: &str, rels: 
     }
     s.push_str("/>");
     write_header_footer(s, p);
-    for (tag, list, max) in [("rowBreaks", &p.row_breaks, 16383u32), ("colBreaks", &p.col_breaks, 1048575)] {
+    // Each break across the whole sheet unless it has its own extent (a break Excel limited to
+    // the print area): `min` only when not the first row or column, then `max`.
+    for (tag, list, extents, max) in
+        [("rowBreaks", &p.row_breaks, &p.row_break_extents, 16383u32), ("colBreaks", &p.col_breaks, &p.col_break_extents, 1048575)]
+    {
         let list: Vec<u32> = list.iter().copied().filter(|&b| b > 0).collect();
         if !list.is_empty() {
             let _ = write!(s, "<{tag} count=\"{0}\" manualBreakCount=\"{0}\">", list.len());
             for b in list {
-                let _ = write!(s, "<brk id=\"{b}\" max=\"{max}\" man=\"1\"/>");
+                let (min, max) = extents.get(&b).copied().unwrap_or((0, max));
+                let _ = write!(s, "<brk id=\"{b}\"");
+                if min != 0 {
+                    let _ = write!(s, " min=\"{min}\"");
+                }
+                let _ = write!(s, " max=\"{max}\" man=\"1\"/>");
             }
             let _ = write!(s, "</{tag}>");
         }

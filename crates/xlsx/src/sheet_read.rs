@@ -337,8 +337,8 @@ pub fn read_sheet(cx: &mut Ctx<'_>, part: &str, name: &str) -> Result<(Sheet, cr
             }
             "headerFooter" => read_header_footer(e, &mut sheet.print),
             "ignoredErrors" => read_ignored_errors(e, &mut sheet),
-            "rowBreaks" => sheet.print.row_breaks = e.kids("brk").filter_map(|b| b.attr_u32("id")).filter(|&r| r > 0 && r < MAX_ROWS).collect(),
-            "colBreaks" => sheet.print.col_breaks = e.kids("brk").filter_map(|b| b.attr_u32("id")).filter(|&c| c > 0 && c < MAX_COLS).collect(),
+            "rowBreaks" => (sheet.print.row_breaks, sheet.print.row_break_extents) = read_breaks(e, MAX_ROWS, MAX_COLS),
+            "colBreaks" => (sheet.print.col_breaks, sheet.print.col_break_extents) = read_breaks(e, MAX_COLS, MAX_ROWS),
             "sheetProtection" => {
                 let protection = Some(SheetProtection {
                     password: read_password(e, ""),
@@ -1306,4 +1306,24 @@ mod tests {
         assert_eq!(ranges.len(), 12_000);
         assert_eq!(ranges.last().copied(), RangeRef::parse("A12000"));
     }
+}
+
+/// A `rowBreaks`/`colBreaks` list (ECMA-376 18.3.1.73 / 18.3.1.14): the break positions below
+/// `limit`, and the `(min, max)` extent across the other axis (`across` long) of each break that
+/// doesn't span the whole sheet. A missing `max`, or `min` past `max`, reads as the whole sheet;
+/// a `max` past the sheet is clamped to its last row or column.
+fn read_breaks(e: &El, limit: u32, across: u32) -> (Vec<u32>, std::collections::BTreeMap<u32, (u32, u32)>) {
+    let last = across.saturating_sub(1);
+    let mut breaks = Vec::new();
+    let mut extents = std::collections::BTreeMap::new();
+    for b in e.kids("brk") {
+        let Some(id) = b.attr_u32("id").filter(|&id| id > 0 && id < limit) else { continue };
+        breaks.push(id);
+        let Some(max) = b.attr_u32("max").map(|m| m.min(last)) else { continue };
+        let min = b.attr_u32("min").unwrap_or(0);
+        if min <= max && (min, max) != (0, last) {
+            extents.insert(id, (min, max));
+        }
+    }
+    (breaks, extents)
 }

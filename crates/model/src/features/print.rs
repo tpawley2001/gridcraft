@@ -47,6 +47,15 @@ pub struct PrintSettings {
     pub footer: String,
     pub row_breaks: Vec<u32>,
     pub col_breaks: Vec<u32>,
+    /// The extent `(min, max)` across the columns of a row break that does not span the whole
+    /// sheet (`brk min`/`max`, as Excel writes a break limited to the print area), keyed by the
+    /// break's row. A break not listed spans the whole sheet. File fidelity only: pagination
+    /// ignores it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub row_break_extents: std::collections::BTreeMap<u32, (u32, u32)>,
+    /// As `row_break_extents`, across the rows of a column break, keyed by the break's column.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub col_break_extents: std::collections::BTreeMap<u32, (u32, u32)>,
     /// Different First Page: the sheet's first printed page uses `first_header`/`first_footer`.
     #[serde(default)]
     pub different_first: bool,
@@ -311,6 +320,8 @@ impl Default for PrintSettings {
             footer: String::new(),
             row_breaks: vec![],
             col_breaks: vec![],
+            row_break_extents: Default::default(),
+            col_break_extents: Default::default(),
             different_first: false,
             different_odd_even: false,
             first_header: String::new(),
