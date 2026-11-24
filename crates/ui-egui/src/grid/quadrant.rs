@@ -1,8 +1,8 @@
 use super::active_row::paint_active_row;
 use super::baseline;
 use super::cell_paint::{
-    Look, MergedArea, cell_text_y, center_across_end, col32, display_text, fold_wrap_width, galley_baseline_bounds, look, merged_edges, paint_border,
-    paint_cf_icon, painted_halign, rotated_text_pos, shrink_font, text_insets, wrapped_cell_text_y,
+    Look, MergedArea, cell_text_y_slack, center_across_end, col32, display_text, fold_wrap_width, galley_baseline_bounds, glyph_slack, look,
+    merged_edges, paint_border, paint_cf_icon, painted_halign, rotated_text_pos, shrink_font, text_insets, wrapped_cell_text_y_slack,
 };
 use super::geo::Geo;
 use super::tables::{filter_button_rect, paint_filter_button};
@@ -61,6 +61,14 @@ fn mirror_shape(shape: &mut egui::Shape, axis: f32) {
         }
         Shape::QuadraticBezier(b) => b.points.iter_mut().for_each(flip),
         Shape::CubicBezier(b) => b.points.iter_mut().for_each(flip),
+        // Upright text mirrors its layout box, not its ink: a mark that overhangs the line
+        // (an Arabic fatha on the first letter) would otherwise shift the whole line.
+        Shape::Text(t) if t.angle == 0.0 => {
+            let b = t.galley.rect.translate(t.pos.to_vec2());
+            if b.is_finite() {
+                t.pos.x += axis - b.right() - b.left();
+            }
+        }
         _ => {
             let b = shape.visual_bounding_rect();
             if b.is_finite() {
@@ -405,7 +413,7 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         let y = gdi.map_or_else(
             || {
                 let (text_top, text_bottom) = galley_baseline_bounds(&galley);
-                wrapped_cell_text_y(st.align.v, *rect, text_bottom - text_top, z) - text_top
+                wrapped_cell_text_y_slack(st.align.v, *rect, text_bottom - text_top, z, glyph_slack(&galley)) - text_top
             },
             |(y, _)| y,
         );
@@ -526,7 +534,7 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
     let text_height = text_bottom - text_top;
     // The baseline where Excel puts it, by the font's win metrics (grid/baseline.rs).
     let y = baseline::gdi_text_y(p.ctx(), &font, &galley, st.align.v, *rect)
-        .map_or_else(|| cell_text_y(st.align.v, *rect, text_height, z) - text_top, |(y, _)| y);
+        .map_or_else(|| cell_text_y_slack(st.align.v, *rect, text_height, z, glyph_slack(&galley)) - text_top, |(y, _)| y);
     let cp = p.with_clip_rect(clip.intersect(p.clip_rect()));
     if rotated {
         let angle = -(st.align.rotation as f32).to_radians();

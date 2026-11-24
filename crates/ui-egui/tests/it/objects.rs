@@ -210,7 +210,8 @@ fn a_click_selects_every_kind_and_slicers_win_over_charts() {
     let (chart, slicer) = (rect(&h, o.chart), rect(&h, o.slicer));
     assert!(chart.contains(grab_point(&h, &o, o.slicer)) && slicer.intersects(chart), "the slicer's header lies over the chart");
     assert_eq!(h.state().selected_chart(), None, "a slicer is not a chart");
-    click(&mut h, chart.right_bottom() + vec2(120.0, 160.0));
+    // 150 x 200 sheet pixels past the chart: clear of every object.
+    click(&mut h, chart.right_bottom() + vec2(150.0, 200.0) * gridcraft_ui_egui::grid::DISPLAY_SCALE);
     assert_eq!(h.state().selected_object, None, "a click on the cells clears the object selection");
     assert_eq!(kept(&h), Value::text("keep me"));
 }
