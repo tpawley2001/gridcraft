@@ -338,6 +338,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-24 | minor | Number formats: in a 1904 date-system workbook a negative value under a time-only format shows its magnitude with a minus (`[h]:mm` of -1.5 is `-36:00`, `h:mm` of -0.25 is `-6:00`), as Excel; 1900 workbooks and formats with date parts still show `########`, `TEXT` is unchanged (from storytold/gridcraft#3362 by chamber074; no score change) |
 | 2026-11-23 | minor | Sort: sorting part of one column, or a whole column, inside a wider block sorts the whole block by that column (Excel's Sort Warning default, Expand the selection, without the dialog); an explicit `range`, tables and sorts by columns are unchanged (no score change) |
 | 2026-11-23 | minor | Tables never hold merged cells, as Excel (which removes such a table on open): merging in a table is refused (unmerging is allowed); Insert Table, Format as Table and Resize Table unmerge the cells the table covers; pasted merges that would land in a table arrive unmerged (from storytold/gridcraft#2331); no score change |
 | 2026-11-23 | minor | Legacy (Ctrl+Shift+Enter) arrays: clearing, pasting over or entering a value in only the formula cell of a multi-cell array is refused with "You can't change part of an array." instead of deleting the whole array; clearing or writing all of it still works (from storytold/gridcraft#3916 by jayzed80; no score change) |
