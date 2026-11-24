@@ -272,6 +272,8 @@ pub fn refresh(wb: &mut Workbook, sheet: usize, idx: usize, replace: bool) -> Re
     }
     // Styles first (the style table is workbook-wide).
     let lk = look(&pt.style);
+    // Report cells use the workbook's Normal font (only the font: not its number format).
+    let normal_font = wb.styles.get(StyleId::DEFAULT).font.clone();
     let header_last = out.row_kinds.iter().rposition(|k| *k == RowKind::Header);
     let mut cache: HashMap<Style, StyleId> = HashMap::new();
     let mut cells: Vec<(CellRef, Cell)> = Vec::new();
@@ -292,7 +294,7 @@ pub fn refresh(wb: &mut Workbook, sheet: usize, idx: usize, replace: bool) -> Re
                 RowKind::Filter => ci == 0,
                 _ => false,
             };
-            let st = cell_style(&lk, rk, oc, flag);
+            let st = cell_style(&lk, rk, oc, flag, &normal_font);
             let id = match cache.get(&st) {
                 Some(id) => *id,
                 None => {

@@ -433,8 +433,8 @@ pub(super) fn look(style: &str) -> Look {
     }
 }
 
-pub(super) fn cell_style(lk: &Look, rk: RowKind, cell: &OutCell, last_header: bool) -> Style {
-    let mut s = Style::default();
+pub(super) fn cell_style(lk: &Look, rk: RowKind, cell: &OutCell, last_header: bool, normal_font: &gridcraft_model::Font) -> Style {
+    let mut s = Style { font: normal_font.clone(), ..Style::default() };
     match rk {
         RowKind::Header => {
             s.font.bold = true;

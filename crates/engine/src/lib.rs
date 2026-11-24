@@ -500,16 +500,33 @@ impl Default for StatusBarStats {
 impl Prefs {
     /// The Normal font a new workbook gets from `default_font` / `default_font_size`, falling back
     /// per part to the model defaults when a stored value is unusable.
-    #[allow(clippy::todo)] // stub: the task replaces it
     pub fn new_workbook_font(&self) -> gridcraft_model::Font {
-        todo!("options.newWorkbooks: see the task spec")
+        let mut font = gridcraft_model::Font::default();
+        if let Some(name) = valid_font_name(&self.default_font) {
+            font.name = name.to_string();
+        }
+        if valid_font_size(f64::from(self.default_font_size)) {
+            font.size = self.default_font_size;
+        }
+        font
     }
 
     /// The number of sheets of a new workbook, clamped to 1..=255.
-    #[allow(clippy::todo)] // stub: the task replaces it
     pub fn new_workbook_sheets(&self) -> usize {
-        todo!("options.newWorkbooks: see the task spec")
+        self.sheets_in_new_workbook.clamp(1, 255)
     }
+}
+
+/// A font name a new workbook can use: trimmed, 1..=31 characters, no control characters.
+pub(crate) fn valid_font_name(name: &str) -> Option<&str> {
+    let t = name.trim();
+    let n = t.chars().count();
+    ((1..=31).contains(&n) && !t.chars().any(char::is_control)).then_some(t)
+}
+
+/// A font size a new workbook can use: finite, 1..=409 points.
+pub(crate) fn valid_font_size(size: f64) -> bool {
+    size.is_finite() && (1.0..=409.0).contains(&size)
 }
 
 impl Default for Prefs {
@@ -711,7 +728,13 @@ impl Session {
         let n = (1..).find(|n| !self.docs.iter().any(|d| d.title == format!("Book{n}") && d.path.is_none())).unwrap_or(1);
         let mut wb = Workbook::new();
         wb.props.author = self.prefs.user_name.clone();
-        for _ in 1..self.prefs.sheets_in_new_workbook.clamp(1, 255) {
+        let font = self.prefs.new_workbook_font();
+        if font != gridcraft_model::Font::default() {
+            // The Normal style (style 0) carries the preferred font; with the default prefs the
+            // style table stays exactly as before.
+            wb.styles = gridcraft_model::StyleTable::with_default(gridcraft_model::Style { font, ..gridcraft_model::Style::default() });
+        }
+        for _ in 1..self.prefs.new_workbook_sheets() {
             let name = wb.next_sheet_name();
             wb.sheets.push(Arc::new(gridcraft_model::Sheet::new(name)));
         }

@@ -591,6 +591,9 @@ fn font_combo(app: &mut SheetApp, ui: &mut Ui, st: &Style) {
     }
 }
 
+/// The standard sizes of the Font Size list.
+pub const FONT_SIZES: &[f32] = &[8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 36.0, 48.0, 72.0];
+
 pub const FONTS: &[&str] = &[
     "Aptos",
     "Aptos Narrow",
@@ -670,8 +673,7 @@ fn size_combo(app: &mut SheetApp, ui: &mut Ui, st: &Style) {
     let stroke = if resp.has_focus() { visuals.selection.stroke } else { looks.bg_stroke };
     ui.painter().set(bg, egui::epaint::RectShape::new(frame, looks.corner_radius, looks.weak_bg_fill, stroke, egui::StrokeKind::Inside));
     arrow.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Font Size"));
-    let sizes = [8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 36.0, 48.0, 72.0];
-    let labels: Vec<String> = sizes.iter().map(|s| format!("{}", *s as i32)).collect();
+    let labels: Vec<String> = FONT_SIZES.iter().map(|s| format!("{}", *s as i32)).collect();
     let items: Vec<(&str, String)> = labels.iter().map(|s| (s.as_str(), s.clone())).collect();
     if let ComboResult::Picked(value) = list_combo(ui, &arrow, frame, "size", &current, &items)
         && let Ok(v) = value.parse::<f32>()

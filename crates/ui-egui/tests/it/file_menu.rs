@@ -837,3 +837,70 @@ fn get_data_keeps_the_import_options_when_the_picker_supplies_the_file() {
     assert_eq!(sheet.value(CellRef::new(1, 1)), Value::Number(36.0), "the delimiter option survives the picker");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Options › General › New workbooks: the default font, its size and the number of sheets apply to
+/// the next new workbook, not the open one (`options.newWorkbooks`).
+#[test]
+fn options_sets_the_font_size_and_sheets_of_new_workbooks() {
+    use egui::accesskit::Role;
+    use gridcraft_engine::model::StyleId;
+    let mut session = Session::new();
+    session.new_workbook();
+    let mut h = crate::common::builder().with_size(egui::vec2(1200.0, 1400.0)).build_ui_state(
+        |ui, app: &mut SheetApp| {
+            let ctx = ui.ctx().clone();
+            app.logic(&ctx);
+            app.ui(ui);
+        },
+        crate::common::prepare(SheetApp::new(session, Services::default())),
+    );
+    h.run_steps(4);
+    h.state_mut().run("file.options", serde_json::json!({})).unwrap();
+    h.run_steps(3);
+    let pick = |h: &mut egui_kittest::Harness<'static, SheetApp>, combo: &str, item: &str| {
+        h.get_by_role_and_label(Role::ComboBox, combo).click();
+        h.run_steps(3);
+        h.get_by_role_and_label(Role::Button, item).click();
+        h.run_steps(3);
+    };
+    pick(&mut h, "Use this as the default font", "Arial");
+    pick(&mut h, "Font size", "10");
+    let retype = |h: &mut egui_kittest::Harness<'static, SheetApp>, text: &str| {
+        let rect = h.get_by_role_and_label(Role::TextInput, "Include this many sheets").rect();
+        h.input_mut().events.push(egui::Event::PointerMoved(rect.center()));
+        h.run_steps(1);
+        h.get_by_role_and_label(Role::TextInput, "Include this many sheets").click();
+        h.run_steps(2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.run_steps(1);
+        for c in text.chars() {
+            h.input_mut().events.push(egui::Event::Text(c.to_string()));
+            h.run_steps(2);
+        }
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+    };
+    retype(&mut h, "3");
+    let prefs = |h: &egui_kittest::Harness<'static, SheetApp>| {
+        let p = &h.state().session.prefs;
+        (p.default_font.clone(), p.default_font_size, p.sheets_in_new_workbook)
+    };
+    assert_eq!(prefs(&h), ("Arial".to_string(), 10.0, 3));
+    assert!(h.state().message.is_none());
+    for bad in ["0", "256", "2.5", "many"] {
+        retype(&mut h, bad);
+        assert_eq!(prefs(&h), ("Arial".to_string(), 10.0, 3), "{bad}");
+        assert!(h.state_mut().message.take().is_some(), "{bad} is reported");
+        h.run_steps(2);
+    }
+    // The open workbook keeps its Calibri 11.
+    let normal = |h: &egui_kittest::Harness<'static, SheetApp>| {
+        let d = h.state().session.active().unwrap();
+        let f = &d.wb.styles.get(StyleId::DEFAULT).font;
+        (f.name.clone(), f.size, d.wb.sheets.len())
+    };
+    assert_eq!(normal(&h), ("Calibri".to_string(), 11.0, 1));
+    h.state_mut().run("file.new", serde_json::json!({})).unwrap();
+    h.run_steps(3);
+    assert_eq!(normal(&h), ("Arial".to_string(), 10.0, 3));
+}

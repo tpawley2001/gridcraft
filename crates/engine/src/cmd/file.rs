@@ -29,6 +29,15 @@ pub fn specs() -> Vec<CommandSpec> {
             }
         ),
         cmd!(
+            query "options.newWorkbooks",
+            "When Creating New Workbooks",
+            [],
+            None,
+            "{font?: string, fontSize?: number, sheets?: 1..255} → {font, fontSize, sheets}: the Normal font, its size (1..409, rounded to half points) and the number of sheets of workbooks created from now on; open workbooks keep theirs. `{}` reports the settings; one bad value changes nothing",
+            always,
+            options_new_workbooks
+        ),
+        cmd!(
             query "file.options",
             "Options",
             ["File"],
@@ -41,6 +50,49 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "window.close", "Close Window", ["Window"], None, "{window?, doc?, force?: bool} → {closed, document}: closes a window (the active one by default); its workbook closes with its last window, asking first when it has unsaved changes unless `force`", has_doc, close_window),
         cmd!(query "window.list", "Windows", ["Window"], None, "{} → [{window, doc, index, title, dirty, active, hidden}]", always, |s, _| Ok(s.window_list())),
     ]
+}
+
+/// `options.newWorkbooks`: an application preference, as Excel's File › Options › General ›
+/// When creating new workbooks. Every value is checked before any is stored.
+fn options_new_workbooks(s: &mut Session, p: &Json) -> Result<Json> {
+    const ID: &str = "options.newWorkbooks";
+    let given = |key: &str| p.get(key).filter(|v| !v.is_null());
+    let font = match given("font") {
+        None => None,
+        Some(v) => {
+            let name = v.as_str().ok_or_else(|| bad(ID, "font must be a font name"))?;
+            Some(crate::valid_font_name(name).ok_or_else(|| bad(ID, "font must be 1 to 31 characters, with no control characters"))?.to_string())
+        }
+    };
+    let size = match given("fontSize") {
+        None => None,
+        Some(v) => {
+            let n = v.as_f64().ok_or_else(|| bad(ID, "fontSize must be a number"))?;
+            let n = (n * 2.0).round() / 2.0;
+            if !crate::valid_font_size(n) {
+                return Err(bad(ID, "fontSize must be between 1 and 409"));
+            }
+            Some(n as f32)
+        }
+    };
+    let sheets = match given("sheets") {
+        None => None,
+        Some(v) => {
+            let n = v.as_u64().filter(|n| (1..=255).contains(n)).ok_or_else(|| bad(ID, "sheets must be a whole number from 1 to 255"))?;
+            Some(usize::try_from(n).map_err(|_| bad(ID, "sheets must be a whole number from 1 to 255"))?)
+        }
+    };
+    if let Some(font) = font {
+        s.prefs.default_font = font;
+    }
+    if let Some(size) = size {
+        s.prefs.default_font_size = size;
+    }
+    if let Some(sheets) = sheets {
+        s.prefs.sheets_in_new_workbook = sheets;
+    }
+    let f = s.prefs.new_workbook_font();
+    Ok(json!({"font": f.name, "fontSize": f64::from(f.size), "sheets": s.prefs.new_workbook_sheets()}))
 }
 
 fn new_workbook(s: &mut Session, p: &Json) -> Result<Json> {
