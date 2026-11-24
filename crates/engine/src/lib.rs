@@ -236,6 +236,9 @@ pub struct DocState {
     /// The references `edit.goTo` with `record: true` went to in this document, newest first,
     /// without names, each area written with its sheet (`Sheet1!B14:C22,Sheet1!F19:G30`).
     pub go_to_recent: Vec<String>,
+    /// The file `path` resolved to (symbolic links followed) when it was opened or last saved:
+    /// Save writes there and refuses when the path has since been pointed elsewhere.
+    pub resolved_path: Option<std::path::PathBuf>,
 }
 
 static NEXT_UID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -355,6 +358,7 @@ impl DocState {
         let scripts_trusted = !cmd::extra::has_scripts(&wb);
         let wb = Arc::new(wb);
         let sel = Selection::at(wb.active().map(|s| s.view_active).unwrap_or_default());
+        let resolved_path = path.as_deref().and_then(io::resolve_path);
         DocState {
             saved: wb.clone(),
             wb,
@@ -376,6 +380,7 @@ impl DocState {
             touched: None,
             edits: None,
             go_to_recent: vec![],
+            resolved_path,
         }
     }
     pub fn is_dirty(&self) -> bool {

@@ -122,6 +122,12 @@ fn open(s: &mut Session, p: &Json) -> Result<Json> {
 }
 
 fn save(s: &mut Session, p: &Json) -> Result<Json> {
+    save_to(s, p, false)
+}
+
+/// Saves the active document. `as_new` (Save As) writes the path as chosen, never comparing it
+/// with where the document's own file was when opened.
+fn save_to(s: &mut Session, p: &Json, as_new: bool) -> Result<Json> {
     let path = match str_param(p, "path").map(str::to_string).or_else(|| s.active().and_then(|d| d.path.clone())) {
         Some(p) => p,
         None => {
@@ -144,7 +150,10 @@ fn save(s: &mut Session, p: &Json) -> Result<Json> {
         Some(kind) => crate::io::save_bytes_as(wb, &path, kind)?,
         None => crate::io::save_bytes(wb, &path)?,
     };
-    crate::io::write_file(&path, &bytes)?;
+    // Save to the document's own file goes through the link it was opened by into the file it
+    // led to then, and refuses if the link has been pointed elsewhere since.
+    let expected = if !as_new && d.path.as_deref() == Some(path.as_str()) { d.resolved_path.clone() } else { None };
+    let written = crate::io::write_file_expecting(&path, &bytes, expected.as_deref())?;
     // Only a full-fidelity format clears the dirty flag and becomes the document's file.
     if matches!(kind, Some(crate::io::FileKind::Xlsx | crate::io::FileKind::Json)) {
         // The new file is the workbook's own now, so `CELL("filename")` reports it (#1489). Set
@@ -156,6 +165,7 @@ fn save(s: &mut Session, p: &Json) -> Result<Json> {
         }
         d.saved = d.wb.clone();
         d.path = Some(path.clone());
+        d.resolved_path = Some(written);
     }
     Ok(json!({"path": path, "bytes": bytes.len()}))
 }
@@ -165,7 +175,7 @@ fn save_as(s: &mut Session, p: &Json) -> Result<Json> {
         s.ui_requests.push(crate::UiRequest::Dialog("saveAs".into(), json!({})));
         return ok();
     }
-    save(s, p)
+    save_to(s, p, true)
 }
 
 fn save_bytes(s: &mut Session, p: &Json) -> Result<Json> {

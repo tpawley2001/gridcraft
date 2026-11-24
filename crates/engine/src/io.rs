@@ -674,9 +674,12 @@ pub fn save_file_bytes(wb: &Workbook, path: &str) -> Result<Vec<u8>> {
     }
 }
 
-/// The folder of the file at `path`, which relative paths to linked workbooks are relative to.
+/// The folder of the file at `path`, which relative paths to linked workbooks are relative to:
+/// the folder of the file really read or written, so through a symbolic link (to the file or to
+/// a folder above it) the folder it leads to.
 pub fn source_dir(path: &str) -> Option<std::path::PathBuf> {
-    std::path::absolute(path).ok()?.parent().map(std::path::Path::to_path_buf)
+    let file = resolve_destination(path).or_else(|| std::path::absolute(path).ok())?;
+    file.parent().map(std::path::Path::to_path_buf)
 }
 
 /// The file at `path` as `CELL("filename")` reports it: absolute, so the folder is the one the
@@ -1232,17 +1235,140 @@ pub fn read_file(path: &str) -> Result<Vec<u8>> {
     Err(EngineError::Other(format!("{path}: no file system in the browser")))
 }
 
+/// The fully resolved path of `path`: every symbolic link along it followed, chains of
+/// relative and absolute links and linked folders included. None when it does not resolve
+/// (missing, a dangling link, a link loop) and in the browser.
+pub fn resolve_path(path: impl AsRef<std::path::Path>) -> Option<std::path::PathBuf> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::fs::canonicalize(path).ok().map(simplified)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// `path` without a Windows verbatim prefix when its plain form names the same file, so a
+/// resolved path reads as the user typed it. Any other path is returned unchanged.
+#[cfg(not(target_arch = "wasm32"))]
+fn simplified(path: std::path::PathBuf) -> std::path::PathBuf {
+    if !cfg!(windows) {
+        return path;
+    }
+    match path.to_str().and_then(strip_verbatim) {
+        Some(plain) => std::path::PathBuf::from(plain),
+        None => path,
+    }
+}
+
+/// The plain form of a verbatim (`\\?\C:\…`, `\\?\UNC\server\share\…`) path, or None when the
+/// path is not verbatim or its plain form could name a different file: after the prefix `/`,
+/// `.` and `..` are taken literally, as are trailing dots and spaces and device names, and a
+/// plain path is limited to 259 characters.
+#[cfg(not(target_arch = "wasm32"))]
+fn strip_verbatim(path: &str) -> Option<String> {
+    let rest = path.strip_prefix(r"\\?\")?;
+    let (plain, tail) = if let Some(unc) = rest.strip_prefix(r"UNC\") {
+        let mut parts = unc.splitn(3, '\\');
+        let (server, share) = (parts.next()?, parts.next()?);
+        if server.is_empty() || share.is_empty() {
+            return None;
+        }
+        (format!(r"\\{unc}"), unc)
+    } else {
+        let mut chars = rest.chars();
+        let (letter, colon, slash) = (chars.next()?, chars.next()?, chars.next()?);
+        if !letter.is_ascii_alphabetic() || colon != ':' || slash != '\\' {
+            return None;
+        }
+        (rest.to_string(), chars.as_str())
+    };
+    if plain.chars().count() >= 260 || tail.contains('/') {
+        return None;
+    }
+    const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+    let literal_only = |c: &str| {
+        let stem = c.split('.').next().unwrap_or(c).trim_end().to_ascii_uppercase();
+        let numbered = (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.ends_with(|d: char| d.is_ascii_digit());
+        c == "." || c == ".." || c.ends_with('.') || c.ends_with(' ') || DEVICES.contains(&stem.as_str()) || numbered
+    };
+    if tail.split('\\').any(literal_only) {
+        return None;
+    }
+    Some(plain)
+}
+
+/// Where a save to `path` lands: for a path that exists, its resolved path; for a new file,
+/// the resolved folder joined with the file name. None when it does not resolve.
+pub fn resolve_destination(path: &str) -> Option<std::path::PathBuf> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let p = std::path::Path::new(path);
+        if std::fs::symlink_metadata(p).is_ok() {
+            return resolve_path(p);
+        }
+        let abs = std::path::absolute(p).ok()?;
+        let name = abs.file_name()?;
+        Some(resolve_path(abs.parent()?)?.join(name))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Writes `bytes` into the file `path` resolves to, so a symbolic link stays a link and its
+/// target is updated. With `expected` (the resolved path recorded when the document was opened
+/// or last saved) a path that now resolves elsewhere, or not at all (a link retargeted or left
+/// dangling since, a link loop), is refused and nothing is written. Without it a path that
+/// doesn't resolve is written as it is (Save As replaces a looping link). Returns the path
+/// actually written.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_file_expecting(path: &str, bytes: &[u8], expected: Option<&std::path::Path>) -> Result<std::path::PathBuf> {
+    script_sandbox_check(path)?;
+    let target = match (resolve_destination(path), expected) {
+        (Some(dest), Some(exp)) if dest != exp => {
+            return Err(EngineError::Other(format!(
+                "{path}: now leads to a different file than the one that was opened; use Save As to choose where to save"
+            )));
+        }
+        (None, Some(_)) => {
+            return Err(EngineError::Other(format!("{path}: no longer leads to the file that was opened; use Save As to choose where to save")));
+        }
+        (Some(dest), _) => dest,
+        (None, None) => std::path::PathBuf::from(path),
+    };
+    write_resolved(path, &target, bytes)?;
+    Ok(target)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn write_file_expecting(path: &str, _bytes: &[u8], _expected: Option<&std::path::Path>) -> Result<std::path::PathBuf> {
+    script_sandbox_check(path)?;
+    Err(EngineError::Other(format!("{path}: no file system in the browser")))
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_file(path: &str, bytes: &[u8]) -> Result<()> {
+    write_file_expecting(path, bytes, None).map(|_| ())
+}
+
+/// Writes `bytes` to `target` (a resolved path; `path` names it in messages).
+#[cfg(not(target_arch = "wasm32"))]
+fn write_resolved(path: &str, target: &std::path::Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
-    script_sandbox_check(path)?;
     // Write to a temporary file, then rename: a crash never leaves a half-written workbook.
     // The temporary file is created exclusively, so an existing file or symlink at that
     // path (planted by another local user) makes the save fail instead of truncating the
     // link's target; and it inherits the destination's access restrictions, so saving a
     // private workbook doesn't widen who can read it.
-    let tmp = format!("{path}.sctmp");
-    let prior_meta = std::fs::metadata(path).ok();
+    let mut tmp = target.as_os_str().to_os_string();
+    tmp.push(".sctmp");
+    let tmp = std::path::PathBuf::from(tmp);
+    let prior_meta = std::fs::metadata(target).ok();
     let prior = prior_meta.as_ref().map(std::fs::Metadata::permissions);
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
@@ -1293,7 +1419,7 @@ pub fn write_file(path: &str, bytes: &[u8]) -> Result<()> {
         EngineError::Other(format!("{path}: {e}"))
     })?;
     drop(f);
-    std::fs::rename(&tmp, path).map_err(|e| {
+    std::fs::rename(&tmp, target).map_err(|e| {
         // A write or rename that fails (full disk, the workbook locked by another app) leaves
         // no temporary file beside the user's workbook.
         let _ = std::fs::remove_file(&tmp);
@@ -1303,7 +1429,7 @@ pub fn write_file(path: &str, bytes: &[u8]) -> Result<()> {
     // directory that can't be opened or synced (some file systems) is not a failed save.
     #[cfg(unix)]
     {
-        let dir = std::path::Path::new(path).parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or_else(|| std::path::Path::new("."));
+        let dir = target.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or_else(|| std::path::Path::new("."));
         if let Ok(d) = std::fs::File::open(dir) {
             let _ = d.sync_all();
         }
