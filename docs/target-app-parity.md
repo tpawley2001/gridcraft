@@ -338,6 +338,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-23 | minor | Sort: sorting part of one column, or a whole column, inside a wider block sorts the whole block by that column (Excel's Sort Warning default, Expand the selection, without the dialog); an explicit `range`, tables and sorts by columns are unchanged (no score change) |
 | 2026-11-23 | minor | PivotTables: Change Data Source repairs a report whose current source is invalid (cleared header, deleted name) instead of refusing; a blank replacement is refused (from storytold/gridcraft#1887 by addibbi) (no score change) |
 | 2026-11-23 | minor | Protect Sheet: on a sheet protected without Format cells, the cell-format commands (font, fill, borders, alignment, number formats, cell styles, Format Cells, Clear Formats, Format Painter, merges) are greyed for locked and unlocked cells alike; a run aimed at another, unprotected sheet still works, and merges refuse on a protected target sheet, as Excel (from storytold/gridcraft#3247 by hectorviov; no score change) |
 | 2026-11-23 | minor | In-cell editor: the typed text sits where the cell draws it once entered (Top, Middle, Bottom, wrapped, justified, right-to-left), so Enter doesn't make it jump, as Excel (from storytold/gridcraft#1383 by DCM4711) |
