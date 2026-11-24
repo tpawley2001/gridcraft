@@ -3049,6 +3049,18 @@ pub struct AutoFilter {
     pub range: RangeRef,
     /// Column offset within `range` → criterion.
     pub criteria: Vec<(u32, FilterCriterion)>,
+    /// Column offsets within `range` whose dropdown arrow is hidden (Excel's
+    /// `VisibleDropDown:=False`), ascending and without duplicates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_buttons: Vec<u32>,
+}
+
+impl AutoFilter {
+    /// Drops hidden-arrow offsets that fall outside `range` (after the range shrank).
+    pub fn clamp_hidden_buttons(&mut self) {
+        let width = self.range.width();
+        self.hidden_buttons.retain(|&c| c < width);
+    }
 }
 
 /// A slicer: an on-sheet filter widget bound to one column of a table. Clicking its value tiles

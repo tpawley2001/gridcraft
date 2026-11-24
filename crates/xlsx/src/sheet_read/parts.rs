@@ -134,59 +134,71 @@ fn date_group_item(x: &El) -> Option<DateGroup> {
 pub fn read_autofilter(cx: &mut Ctx<'_>, e: &El) -> Option<AutoFilter> {
     let range = e.attr("ref").and_then(RangeRef::parse)?;
     let mut criteria = vec![];
+    let mut hidden_buttons = vec![];
     for fc in e.kids("filterColumn") {
         let Some(col) = fc.attr_u32("colId") else { continue };
-        let crit = if let Some(f) = fc.child("filters") {
-            let values = f.kids("filter").filter_map(|x| x.attr("val")).map(str::to_string).collect();
-            let blanks = f.flag("blank", false);
-            let items: Vec<&El> = f.kids("dateGroupItem").collect();
-            if items.is_empty() {
-                FilterCriterion::Values { values, blanks }
-            } else {
-                let groups: Vec<DateGroup> = items.into_iter().filter_map(date_group_item).collect();
-                if groups.len() < f.kids("dateGroupItem").count() {
-                    cx.warn("AutoFilter date-group items with a missing or invalid year, date part or grouping were skipped");
-                }
-                FilterCriterion::DateGroups { values, blanks, groups }
-            }
-        } else if let Some(cf) = fc.child("customFilters") {
-            let mut it = cf.kids("customFilter").map(|c| (filter_op(c.attr("operator")).to_string(), c.attr("val").unwrap_or("").to_string()));
-            let Some(a) = it.next() else { continue };
-            FilterCriterion::Custom { a, b: it.next(), and: cf.flag("and", false) }
-        } else if let Some(t) = fc.child("top10") {
-            FilterCriterion::Top10 {
-                bottom: !t.flag("top", true),
-                percent: t.flag("percent", false),
-                count: t.attr_f64("val").unwrap_or(10.0).clamp(0.0, 1e9) as u32,
-            }
-        } else if let Some(d) = fc.child("dynamicFilter") {
-            match d.attr("type") {
-                Some("aboveAverage") => FilterCriterion::AboveAverage(true),
-                Some("belowAverage") => FilterCriterion::AboveAverage(false),
-                Some(kind) if DYNAMIC_DATE_TYPES.contains(&kind) => FilterCriterion::DynamicDate {
-                    kind: kind.to_string(),
-                    val: d.attr_f64("val").filter(|v| v.is_finite()),
-                    max_val: d.attr_f64("maxVal").filter(|v| v.is_finite()),
-                    val_iso: d.attr("valIso").map(str::to_string),
-                    max_val_iso: d.attr("maxValIso").map(str::to_string),
-                },
-                _ => {
-                    cx.warn("date filters in AutoFilters are not supported");
-                    continue;
-                }
-            }
-        } else if let Some(c) = fc.child("colorFilter") {
-            let Some(dxf) = c.attr_u32("dxfId").and_then(|i| cx.dxfs.get(i as usize)) else { continue };
-            if c.flag("cellColor", true) { FilterCriterion::FillColor(dxf.fill.fg) } else { FilterCriterion::FontColor(dxf.font.color) }
-        } else if let Some(i) = fc.child("iconFilter") {
-            let Some(set) = i.attr("iconSet") else { continue };
-            FilterCriterion::Icon { set: set.to_string(), id: i.attr_u32("iconId") }
-        } else {
-            continue;
-        };
-        criteria.push((col, crit));
+        // A column past the range has no arrow to hide.
+        if fc.flag("hiddenButton", false) && col < range.width() {
+            hidden_buttons.push(col);
+        }
+        if let Some(crit) = filter_criterion(cx, fc) {
+            criteria.push((col, crit));
+        }
     }
-    Some(AutoFilter { range, criteria })
+    hidden_buttons.sort_unstable();
+    hidden_buttons.dedup();
+    Some(AutoFilter { range, criteria, hidden_buttons })
+}
+
+/// The criterion of one `<filterColumn>`, if it has a supported one.
+fn filter_criterion(cx: &mut Ctx<'_>, fc: &El) -> Option<FilterCriterion> {
+    let crit = if let Some(f) = fc.child("filters") {
+        let values = f.kids("filter").filter_map(|x| x.attr("val")).map(str::to_string).collect();
+        let blanks = f.flag("blank", false);
+        let items: Vec<&El> = f.kids("dateGroupItem").collect();
+        if items.is_empty() {
+            FilterCriterion::Values { values, blanks }
+        } else {
+            let groups: Vec<DateGroup> = items.into_iter().filter_map(date_group_item).collect();
+            if groups.len() < f.kids("dateGroupItem").count() {
+                cx.warn("AutoFilter date-group items with a missing or invalid year, date part or grouping were skipped");
+            }
+            FilterCriterion::DateGroups { values, blanks, groups }
+        }
+    } else if let Some(cf) = fc.child("customFilters") {
+        let mut it = cf.kids("customFilter").map(|c| (filter_op(c.attr("operator")).to_string(), c.attr("val").unwrap_or("").to_string()));
+        let a = it.next()?;
+        FilterCriterion::Custom { a, b: it.next(), and: cf.flag("and", false) }
+    } else if let Some(t) = fc.child("top10") {
+        FilterCriterion::Top10 {
+            bottom: !t.flag("top", true),
+            percent: t.flag("percent", false),
+            count: t.attr_f64("val").unwrap_or(10.0).clamp(0.0, 1e9) as u32,
+        }
+    } else if let Some(d) = fc.child("dynamicFilter") {
+        match d.attr("type") {
+            Some("aboveAverage") => FilterCriterion::AboveAverage(true),
+            Some("belowAverage") => FilterCriterion::AboveAverage(false),
+            Some(kind) if DYNAMIC_DATE_TYPES.contains(&kind) => FilterCriterion::DynamicDate {
+                kind: kind.to_string(),
+                val: d.attr_f64("val").filter(|v| v.is_finite()),
+                max_val: d.attr_f64("maxVal").filter(|v| v.is_finite()),
+                val_iso: d.attr("valIso").map(str::to_string),
+                max_val_iso: d.attr("maxValIso").map(str::to_string),
+            },
+            _ => {
+                cx.warn("date filters in AutoFilters are not supported");
+                return None;
+            }
+        }
+    } else if let Some(c) = fc.child("colorFilter") {
+        let dxf = c.attr_u32("dxfId").and_then(|i| cx.dxfs.get(i as usize))?;
+        if c.flag("cellColor", true) { FilterCriterion::FillColor(dxf.fill.fg) } else { FilterCriterion::FontColor(dxf.font.color) }
+    } else {
+        let i = fc.child("iconFilter")?;
+        FilterCriterion::Icon { set: i.attr("iconSet")?.to_string(), id: i.attr_u32("iconId") }
+    };
+    Some(crit)
 }
 
 /// Longest table `comment` Excel accepts, in characters.
