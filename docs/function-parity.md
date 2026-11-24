@@ -120,6 +120,7 @@ FORECAST is Statistical.
 | BINOM.DIST / BINOM.DIST.RANGE | Trial count is truncated, then must be at most 2,147,483,646; larger trials return `#NUM!`. |
 | BETA.DIST | Density mode returns `#NUM!` at the lower or upper interval endpoint when the corresponding shape parameter is less than or equal to 1; cumulative endpoint results remain 0 and 1. |
 | HARMEAN | Returns `#N/A` when arrays and references contain no numeric observations; zero and negative numeric observations still return `#NUM!`. |
+| CELL | Without a reference, describes the active sheet's active cell when the sheet calculates (an edit or Calculate Now; a selection alone recalculates nothing), as Excel; with a reference, that cell. |
 
 **~82% ready.** The library is broad and has 96 test functions in `crates/functions` with many
 assertions each, but there is no conformance suite against Excel-computed results, and user
@@ -167,6 +168,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-24 | minor | CELL without a reference describes the active cell when the sheet calculates (an edit, Calculate Now, or opening the file), not the formula's own cell, as Excel, so the highlight-the-active-row rule `CELL("row")=CELL("row",A1)` works (from storytold/gridcraft#3662 by Morzilla) |
 | 2026-11-24 | minor | INT rounds down the value taken to 15 significant digits, as FLOOR.MATH and Excel: `INT(3-2^-51)` is 3, `INT(-3-2^-51)` is -3, a difference visible in 15 digits still counts (`excel_edge_1124_tests.rs`, from storytold/gridcraft#4378) |
 | 2026-11-24 | minor | EVEN and ODD take the ceiling of the stored value below 2^53, as Excel: `EVEN(4+2^-50)` is 6, `ODD(3+2^-51)` is 5 (from storytold/gridcraft#4343) |
 | 2026-11-24 | minor | MATCH with match_type -1 gives the first of equal descending entries, as Excel: `MATCH(1,{2,1,1},-1)` is 2; ascending searches still give the last (from storytold/gridcraft#4406) |
