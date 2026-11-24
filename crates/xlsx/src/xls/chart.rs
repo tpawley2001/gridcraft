@@ -2223,6 +2223,7 @@ pub(crate) fn chart_sheet_print(p: &PrintSettings) -> PrintSettings {
     PrintSettings {
         orientation: p.orientation,
         paper: p.paper.clone(),
+        paper_set: p.paper_set,
         margins: p.margins,
         header: p.header.clone(),
         footer: p.footer.clone(),
@@ -2247,7 +2248,7 @@ fn chart_sheet_xml(p: &PrintSettings) -> String {
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<chartsheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"{REL}\"><sheetPr/><sheetViews><sheetView workbookViewId=\"0\"/></sheetViews>"
     );
     crate::sheet_write::write_page_margins(&mut s, p);
-    let paper = crate::tables::paper_id(&p.paper).filter(|&id| id != 1);
+    let paper = crate::tables::paper_id(&p.paper).filter(|&id| p.paper_set || id != 1);
     let portrait = p.orientation == Orientation::Portrait;
     if paper.is_some() || portrait {
         s.push_str("<pageSetup");

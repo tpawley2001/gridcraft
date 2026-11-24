@@ -1170,6 +1170,7 @@ pub(crate) fn read_paper(e: &El, pr: &mut gridcraft_model::PrintSettings) {
     }
     if let Some(p) = e.attr_u32("paperSize").and_then(paper_name) {
         pr.paper = p;
+        pr.paper_set = true;
     }
     pr.output = read_print_output(e);
 }

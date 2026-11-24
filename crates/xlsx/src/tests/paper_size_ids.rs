@@ -38,9 +38,11 @@ fn same_sized_papers_keep_distinct_ids() {
     assert_ne!(xlsx_with_paper(17).sheet(0).unwrap().print.paper, xlsx_with_paper(3).sheet(0).unwrap().print.paper);
 }
 
+/// A stated Letter is written back: Excel reads an absent paperSize as the locale's default paper
+/// ([MS-OI29500] §2.1.638 h), not as Letter.
 #[test]
-fn letter_stays_unwritten_and_zero_stays_unstated() {
-    assert!(!written_setup(&xlsx_with_paper(1)).contains("paperSize="));
+fn stated_letter_is_written_and_zero_stays_unstated() {
+    assert!(written_setup(&xlsx_with_paper(1)).contains(r#"paperSize="1""#));
     assert!(!written_setup(&xlsx_with_paper(0)).contains("paperSize="));
 }
 

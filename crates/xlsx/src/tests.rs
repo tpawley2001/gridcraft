@@ -91,6 +91,7 @@ mod ods_page_setup_tests;
 mod ods_repeat_edge_tests;
 mod ods_tests;
 mod page_order;
+mod page_setup_letter_stated;
 mod page_setup_scale_zero;
 mod pane_frozen_split_kept_tests;
 mod paper_size_ids;

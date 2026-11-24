@@ -695,7 +695,7 @@ fn write_sheet_printing<'a>(s: &mut String, sheet: &'a Sheet, part: &str, rels: 
     write_page_margins(s, p);
     s.push_str("<pageSetup");
     if let Some(id) = paper_id(&p.paper)
-        && id != 1
+        && (p.paper_set || id != 1)
     {
         let _ = write!(s, " paperSize=\"{id}\"");
     }

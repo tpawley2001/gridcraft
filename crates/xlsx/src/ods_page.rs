@@ -499,6 +499,7 @@ fn fill(p: &mut PrintSettings, master: &El, layouts: &HashMap<&str, &El>) {
         && let Some(name) = paper(w, h)
     {
         p.paper = name.to_string();
+        p.paper_set = true;
     }
 }
 

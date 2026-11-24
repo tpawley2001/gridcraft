@@ -346,7 +346,9 @@ fn paper(s: &mut Session, p: &Json) -> Result<Json> {
     let paper = str_param(p, "paper").unwrap_or("Letter").to_string();
     edit(s, |cx| {
         let si = cx.sheet_index();
-        cx.sheet_mut(si)?.print.paper = paper.clone();
+        let pr = &mut cx.sheet_mut(si)?.print;
+        pr.paper = paper.clone();
+        pr.paper_set = true;
         Ok(Json::Null)
     })
 }
