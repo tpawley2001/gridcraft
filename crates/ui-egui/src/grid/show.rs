@@ -150,7 +150,10 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
         let z = g.z.max(f32::EPSILON);
         let visible_w = (g.cells.width() - g.frozen_w).max(0.0) / z;
         let visible_h = (g.cells.height() - g.frozen_h).max(0.0) / z;
-        ((lines.ci.start(MAX_COLS) as f32 - visible_w).max(0.0), (lines.ri.start(MAX_ROWS) as f32 - visible_h).max(0.0))
+        // The scroll position counts from the first unfrozen line (see `Geo::x`).
+        let end_x = (lines.ci.start(MAX_COLS) - lines.ci.start(g.fc)) as f32;
+        let end_y = (lines.ri.start(MAX_ROWS) - lines.ri.start(g.fr)) as f32;
+        ((end_x - visible_w).max(0.0), (end_y - visible_h).max(0.0))
     };
     if paper {
         // Page layout units run past sheet units (margins and gaps); the end is known once the
