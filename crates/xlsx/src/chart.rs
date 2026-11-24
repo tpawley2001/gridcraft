@@ -1904,6 +1904,30 @@ fn chart_space_head(wb: &Workbook, ch: &Chart) -> String {
 }
 
 /// Chart part XML for a model chart on sheet `si`.
+/// The plot groups of a single-kind chart. Secondary-axis series of a 2-D axis chart go to a
+/// second group of the same kind on axes 3/4 (then the kind is returned as the secondary group);
+/// otherwise every series is in one group (`c:*3DChart` when `three_d` writes one).
+fn single_kind_groups_xml(
+    g: G,
+    three_d: Option<&Chart3d>,
+    all: &[(usize, &Series)],
+    ch: &Chart,
+    axes: (u32, u32),
+    wb: &Workbook,
+    si: usize,
+) -> (String, Option<G>) {
+    let axis_g = matches!(g, G::Bar { three_d: false, .. } | G::Line { .. } | G::Area { .. });
+    let sec: Vec<(usize, &Series)> = all.iter().filter(|(_, x)| x.secondary).copied().collect();
+    if three_d.is_none() && axis_g && !sec.is_empty() && sec.len() < all.len() {
+        let prim: Vec<(usize, &Series)> = all.iter().filter(|(_, x)| !x.secondary).copied().collect();
+        let mut s = group_xml(g, &prim, ch, axes, ch.vary_colors_on(), wb, si);
+        s.push_str(&group_xml(g, &sec, ch, (3, 4), false, wb, si));
+        return (s, Some(g));
+    }
+    let x = three_d.and_then(|v| group_3d_xml(g, v, all, ch, ch.vary_colors_on(), wb, si));
+    (x.unwrap_or_else(|| group_xml(g, all, ch, axes, ch.vary_colors_on(), wb, si)), None)
+}
+
 pub fn write_chart(wb: &Workbook, si: usize, ch: &Chart, book_name: &str) -> String {
     let mut s = chart_space_head(wb, ch);
     if (1..=48).contains(&ch.style) {
@@ -2009,21 +2033,9 @@ pub fn write_chart(wb: &Workbook, si: usize, ch: &Chart, book_name: &str) -> Str
             G::Stock if !(3..=4).contains(&ch.series.len()) => G::Line { stacked: false, markers: false },
             g => g,
         };
-        // Secondary-axis series of a single-kind chart go to a second group of the same kind on
-        // their own axes (2-D axis charts only).
-        let axis_g = matches!(primary_g, G::Bar { three_d: false, .. } | G::Line { .. } | G::Area { .. });
-        let sec: Vec<(usize, &Series)> = all.iter().filter(|(_, x)| x.secondary).copied().collect();
-        if three_d.is_none() && axis_g && !sec.is_empty() && sec.len() < all.len() {
-            let prim: Vec<(usize, &Series)> = all.iter().filter(|(_, x)| !x.secondary).copied().collect();
-            s.push_str(&group_xml(primary_g, &prim, ch, (p1, p2), ch.vary_colors_on(), wb, si));
-            s.push_str(&group_xml(primary_g, &sec, ch, (3, 4), false, wb, si));
-            secondary = Some(primary_g);
-        } else {
-            match three_d.and_then(|v| group_3d_xml(primary_g, v, &all, ch, ch.vary_colors_on(), wb, si)) {
-                Some(x) => s.push_str(&x),
-                None => s.push_str(&group_xml(primary_g, &all, ch, (p1, p2), ch.vary_colors_on(), wb, si)),
-            }
-        }
+        let (x, sec) = single_kind_groups_xml(primary_g, three_d, &all, ch, (p1, p2), wb, si);
+        s.push_str(&x);
+        secondary = sec;
     }
     match primary_g {
         G::Pie | G::OfPie { .. } | G::Doughnut => {}
