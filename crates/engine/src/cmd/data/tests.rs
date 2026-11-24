@@ -1143,3 +1143,153 @@ fn ignore_blank_skips_bracketed_range_ends_and_let_names() {
     s.execute("data.validation", json!({"range": "B3", "type": "custom", "formula1": "=B3<=Limit"})).unwrap();
     assert!(ok(&mut s, "B3", "99"));
 }
+
+/// Filter by Color: `fillColor` / `fontColor` keep the rows whose cell shows that colour; a theme
+/// colour matches the RGB it resolves to, and "none" keeps the cells without a fill.
+#[test]
+fn filter_by_fill_and_font_color() {
+    let mut s = Session::new();
+    s.new_workbook();
+    s.execute("range.setValues", json!({"range": "A1", "values": [["k"], ["red"], ["plain"], ["red2"], ["blue"]]})).unwrap();
+    s.execute("home.fillColor", json!({"range": "A2", "color": "#FF0000"})).unwrap();
+    s.execute("home.fillColor", json!({"range": "A4", "color": "#FF0000"})).unwrap();
+    s.execute("home.fontColor", json!({"range": "A5", "color": "#0000FF"})).unwrap();
+    s.execute("data.filter", json!({"range": "A1:A5"})).unwrap();
+    let hidden = |s: &Session| -> Vec<u32> { (1..=4).filter(|r| s.doc().unwrap().wb.sheet(0).unwrap().is_row_hidden(*r)).collect() };
+    let r = s.execute("data.filterBy", json!({"column": "A", "fillColor": "#FF0000"})).unwrap();
+    assert_eq!(r["hiddenRows"], json!(2));
+    assert_eq!(hidden(&s), vec![2, 4], "the red rows (A2, A4) stay");
+    s.execute("data.filterBy", json!({"column": "A", "fillColor": "none"})).unwrap();
+    assert_eq!(hidden(&s), vec![1, 3], "no fill: A3 and A5 stay");
+    s.execute("data.filterBy", json!({"column": "A", "fontColor": "#0000FF"})).unwrap();
+    assert_eq!(hidden(&s), vec![1, 2, 3]);
+    assert!(s.execute("data.filterBy", json!({"column": "A", "fillColor": "not a colour"})).is_err());
+    // A theme colour matches the RGB it stands for.
+    let theme_rgb = s.doc().unwrap().wb.theme.clone();
+    s.execute("home.fillColor", json!({"range": "A3", "color": {"theme": 4}})).unwrap();
+    let hex = gridcraft_model::Color::Theme(4, 0).hex(&theme_rgb).unwrap();
+    s.execute("data.filterBy", json!({"column": "A", "fillColor": hex})).unwrap();
+    assert_eq!(hidden(&s), vec![1, 3, 4], "only A3 (theme accent 1) shows the accent's RGB");
+}
+
+/// Sort by Color with a colour named puts the cells showing it on top and keeps the rest in order.
+#[test]
+fn sort_by_a_named_color_puts_it_on_top() {
+    let mut s = Session::new();
+    s.new_workbook();
+    s.execute("range.setValues", json!({"range": "A1", "values": [["k"], ["a"], ["b"], ["c"], ["d"]]})).unwrap();
+    s.execute("home.fillColor", json!({"range": "A4", "color": "#FFFF00"})).unwrap();
+    s.execute("home.fillColor", json!({"range": "A5", "color": "#00FF00"})).unwrap();
+    s.execute("data.sort", json!({"range": "A1:A5", "header": true, "keys": [{"column": "A", "by": "cellColor", "color": "#00FF00"}]})).unwrap();
+    let col = |s: &mut Session| -> Vec<Json> {
+        (2..=5).map(|r| s.execute("cell.get", json!({"cell": format!("A{r}")})).unwrap()["value"].clone()).collect()
+    };
+    assert_eq!(col(&mut s), vec![json!("d"), json!("a"), json!("b"), json!("c")]);
+    s.execute("data.sort", json!({"range": "A1:A5", "header": true, "keys": [{"column": "A", "by": "cellColor", "color": "#FFFF00"}]})).unwrap();
+    assert_eq!(col(&mut s), vec![json!("c"), json!("d"), json!("a"), json!("b")]);
+}
+
+/// `period` filters the dates of that period as of today.
+#[test]
+fn filter_by_period_keeps_todays_rows() {
+    let mut s = Session::new();
+    s.new_workbook();
+    s.execute("range.setValues", json!({"range": "A1", "values": [["When"], ["=TODAY()"], ["=TODAY()-400"], ["=TODAY()+1"]]})).unwrap();
+    s.execute("data.filter", json!({"range": "A1:A4"})).unwrap();
+    let r = s.execute("data.filterBy", json!({"column": "A", "period": "today"})).unwrap();
+    assert_eq!(r["hiddenRows"], json!(2), "only today's row stays");
+    assert!(!s.doc().unwrap().wb.sheet(0).unwrap().is_row_hidden(1));
+    assert!(s.execute("data.filterBy", json!({"column": "A", "period": "someday"})).is_err());
+}
+
+/// A table with no filter yet: `data.filterBy` filters the table, even with the active cell on a
+/// title above it. It used to set up a one-cell filter around that title, so ">1010" hid nothing
+/// and other columns were "outside the filter range".
+#[test]
+fn filter_by_uses_the_table_when_the_active_cell_is_outside_it() {
+    let mut s = Session::new();
+    s.new_workbook();
+    s.execute("range.setValues", json!({"range": "A1", "values": [["Monthly orders"]]})).unwrap();
+    s.execute("range.setValues", json!({"range": "A3", "values": [["OrderID", "Customer"], [1009, "a"], [1010, "b"], [1011, "c"], [1012, "d"]]}))
+        .unwrap();
+    s.execute("insert.table", json!({"range": "A3:B7"})).unwrap();
+    s.execute("selection.set", json!({"range": "A1"})).unwrap();
+    let r = s.execute("data.filterBy", json!({"column": "A", "custom": {"op": ">", "value": "1010"}})).unwrap();
+    assert_eq!(r["hiddenRows"], json!(2), "1009 and 1010 hide");
+    assert_eq!(s.doc().unwrap().wb.sheet(0).unwrap().autofilter.as_ref().map(|a| a.range.a1()), Some("A3:B7".to_string()));
+    s.execute("data.filterBy", json!({"column": "B", "values": ["c"]})).expect("B is in the table's filter");
+}
+
+/// The sheet's only table is not the filter when the active cell sits in a separate data region
+/// beside it: that region is filtered, and the table gets no filter of its own.
+#[test]
+fn filter_by_keeps_to_the_active_region_beside_an_unrelated_table() {
+    let mut s = Session::new();
+    s.new_workbook();
+    s.execute("range.setValues", json!({"range": "A1", "values": [["ID", "Name"], [1, "a"], [2, "b"]]})).unwrap();
+    s.execute("insert.table", json!({"range": "A1:B3"})).unwrap();
+    s.execute("range.setValues", json!({"range": "D1", "values": [["Qty", "Item"], [5, "x"], [9, "y"], [7, "z"]]})).unwrap();
+    s.execute("selection.set", json!({"range": "D2"})).unwrap();
+    let r = s.execute("data.filterBy", json!({"column": "D", "custom": {"op": ">", "value": "6"}})).unwrap();
+    assert_eq!(r["hiddenRows"], json!(1), "the 5 hides");
+    let sh = s.doc().unwrap().wb.sheet(0).unwrap();
+    assert_eq!(sh.autofilter.as_ref().map(|a| a.range.a1()), Some("D1:E4".to_string()));
+}
+
+/// A sort key's `color` that isn't a colour is refused instead of sorting by RGB.
+#[test]
+fn sort_refuses_an_invalid_key_color() {
+    let mut s = Session::new();
+    s.new_workbook();
+    s.execute("range.setValues", json!({"range": "A1", "values": [["k"], ["b"], ["a"]]})).unwrap();
+    s.execute("home.fillColor", json!({"range": "A3", "color": "#000000"})).unwrap();
+    let e = s.execute("data.sort", json!({"range": "A1:A3", "header": true, "keys": [{"column": "A", "by": "cellColor", "color": "#GGGGGG"}]}));
+    assert!(e.is_err(), "{e:?}");
+    assert_eq!(s.execute("cell.get", json!({"cell": "A2"})).unwrap()["value"], json!("b"), "nothing moved");
+}
+
+/// Sort by Color, colour at the bottom: an empty cell showing the colour goes down with the other
+/// cells showing it, rather than staying on top.
+#[test]
+fn a_blank_cell_moves_with_its_color_in_a_descending_color_sort() {
+    let mut s = Session::new();
+    s.new_workbook();
+    s.execute("range.setValues", json!({"range": "A1", "values": [["k", "tag"], [null, "blank"], ["a", "a"], ["b", "b"]]})).unwrap();
+    s.execute("home.fillColor", json!({"range": "A2:A3", "color": "#FFFF00"})).unwrap();
+    s.execute(
+        "data.sort",
+        json!({"range": "A1:B4", "header": true, "keys": [{"column": "A", "by": "cellColor", "color": "#FFFF00", "order": "desc"}]}),
+    )
+    .unwrap();
+    let tags: Vec<Json> = (2..=4).map(|r| s.execute("cell.get", json!({"cell": format!("B{r}")})).unwrap()["value"].clone()).collect();
+    assert_eq!(tags, vec![json!("b"), json!("blank"), json!("a")]);
+}
+
+/// A custom filter's whole-day value on a cell shown as a date compares the cell's day, so a
+/// time of day still counts as that day, also next to a second condition. Numbers that aren't
+/// dates still compare exactly.
+#[test]
+fn custom_filter_compares_dates_by_day() {
+    let mut s = Session::new();
+    s.new_workbook();
+    // 31 March 2026 is serial 46112.
+    s.execute("range.setValues", json!({"range": "A1", "values": [["When", "Qty"], [46112.6, 5.5], [46111.5, 5], [46112, 7], [46113.25, 6]]}))
+        .unwrap();
+    s.execute("home.numberFormat", json!({"range": "A2:A5", "code": "yyyy-mm-dd hh:mm"})).unwrap();
+    s.execute("data.filter", json!({"range": "A1:B5"})).unwrap();
+    let hidden = |s: &Session| -> Vec<u32> { (1..=4).filter(|r| s.doc().unwrap().wb.sheet(0).unwrap().is_row_hidden(*r)).collect() };
+    let by = |s: &mut Session, col: &str, custom: Json| {
+        s.execute("data.filterBy", json!({"column": col, "custom": custom})).unwrap();
+    };
+    by(&mut s, "A", json!({"op": "=", "value": "46112", "op2": ">=", "value2": "46000", "and": true}));
+    assert_eq!(hidden(&s), vec![2, 4], "both cells on 31 March stay, the one at 14:24 too");
+    by(&mut s, "A", json!({"op": "<=", "value": "46112", "op2": "=", "value2": "46113", "and": false}));
+    assert_eq!(hidden(&s), Vec::<u32>::new(), "on or before the 31st, or on 1 April at 06:00");
+    by(&mut s, "A", json!({"op": ">", "value": "46112"}));
+    assert_eq!(hidden(&s), vec![1, 2, 3], "after the 31st: only 1 April");
+    by(&mut s, "A", json!({"op": "<", "value": "46112.5"}));
+    assert_eq!(hidden(&s), vec![1, 4], "a time typed is exact");
+    s.execute("data.filterBy", json!({"column": "A", "clear": true})).unwrap();
+    by(&mut s, "B", json!({"op": "=", "value": "5"}));
+    assert_eq!(hidden(&s), vec![1, 3, 4], "5.5 is not 5 when it isn't a date");
+}
