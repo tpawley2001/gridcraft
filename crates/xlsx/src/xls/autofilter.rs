@@ -245,7 +245,7 @@ impl State {
             .chain(self.criteria12)
             .filter(|(entry, _)| *entry < range.width())
             .collect();
-        Some(AutoFilter { range, criteria })
+        Some(AutoFilter { range, criteria, hidden_buttons: vec![] })
     }
 }
 

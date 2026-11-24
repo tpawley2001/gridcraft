@@ -62,98 +62,117 @@ fn filter_operator(op: &str) -> &'static str {
     }
 }
 
-pub(super) fn autofilter_xml(range: RangeRef, criteria: &[(u32, FilterCriterion)], out: &mut Out) -> String {
+/// An `<autoFilter>`: one `<filterColumn>` per column with a criterion or a hidden arrow
+/// (`hidden` offsets within `range`), in column order.
+pub(super) fn autofilter_xml(range: RangeRef, criteria: &[(u32, FilterCriterion)], hidden: &[u32], out: &mut Out) -> String {
     let mut s = format!("<autoFilter ref=\"{}\"", range.a1());
-    if criteria.is_empty() {
+    let width = range.width();
+    let mut cols: Vec<u32> = criteria.iter().map(|(c, _)| *c).chain(hidden.iter().copied().filter(|&c| c < width)).collect();
+    cols.sort_unstable();
+    cols.dedup();
+    if cols.is_empty() {
         s.push_str("/>");
         return s;
     }
     s.push('>');
-    for (col, c) in criteria {
-        let _ = write!(s, "<filterColumn colId=\"{col}\">");
-        match c {
-            FilterCriterion::Values { values, blanks } => {
-                let _ = write!(s, "<filters{}>", if *blanks { " blank=\"1\"" } else { "" });
-                for v in values {
-                    let _ = write!(s, "<filter val=\"{}\"/>", esc_attr(v));
-                }
-                s.push_str("</filters>");
-            }
-            FilterCriterion::Custom { a, b, and } => {
-                let _ = write!(s, "<customFilters{}>", if *and { " and=\"1\"" } else { "" });
-                for (op, v) in std::iter::once(a).chain(b.iter()) {
-                    let _ = write!(s, "<customFilter{} val=\"{}\"/>", filter_operator(op), esc_attr(v));
-                }
-                s.push_str("</customFilters>");
-            }
-            FilterCriterion::Top10 { bottom, percent, count } => {
-                let _ =
-                    write!(s, "<top10{}{} val=\"{count}\"/>", if *bottom { " top=\"0\"" } else { "" }, if *percent { " percent=\"1\"" } else { "" });
-            }
-            FilterCriterion::AboveAverage(above) => {
-                let _ = write!(s, "<dynamicFilter type=\"{}\"/>", if *above { "aboveAverage" } else { "belowAverage" });
-            }
-            FilterCriterion::FillColor(c) => {
-                let st = Style { fill: gridcraft_model::Fill::solid(*c), ..Default::default() };
-                let _ = write!(s, "<colorFilter dxfId=\"{}\"/>", dxf_id(&mut out.dxfs, &st));
-            }
-            FilterCriterion::FontColor(c) => {
-                let mut st = Style::default();
-                st.font.color = *c;
-                let _ = write!(s, "<colorFilter dxfId=\"{}\" cellColor=\"0\"/>", dxf_id(&mut out.dxfs, &st));
-            }
-            FilterCriterion::DateGroups { values, blanks, groups } => {
-                let _ = write!(s, "<filters{}>", if *blanks { " blank=\"1\"" } else { "" });
-                for v in values {
-                    let _ = write!(s, "<filter val=\"{}\"/>", esc_attr(v));
-                }
-                for g in groups {
-                    let _ = write!(s, "<dateGroupItem year=\"{}\"", g.year);
-                    for (k, v) in [("month", g.month), ("day", g.day), ("hour", g.hour), ("minute", g.minute), ("second", g.second)] {
-                        if let Some(v) = v {
-                            let _ = write!(s, " {k}=\"{v}\"");
-                        }
-                    }
-                    let grouping = match g.grouping {
-                        DateGrouping::Year => "year",
-                        DateGrouping::Month => "month",
-                        DateGrouping::Day => "day",
-                        DateGrouping::Hour => "hour",
-                        DateGrouping::Minute => "minute",
-                        DateGrouping::Second => "second",
-                    };
-                    let _ = write!(s, " dateTimeGrouping=\"{grouping}\"/>");
-                }
-                s.push_str("</filters>");
-            }
-            FilterCriterion::DynamicDate { kind, val, max_val, val_iso, max_val_iso } => {
-                let _ = write!(s, "<dynamicFilter type=\"{}\"", esc_attr(kind));
-                if let Some(v) = val {
-                    let _ = write!(s, " val=\"{v}\"");
-                }
-                if let Some(v) = val_iso {
-                    let _ = write!(s, " valIso=\"{}\"", esc_attr(v));
-                }
-                if let Some(v) = max_val {
-                    let _ = write!(s, " maxVal=\"{v}\"");
-                }
-                if let Some(v) = max_val_iso {
-                    let _ = write!(s, " maxValIso=\"{}\"", esc_attr(v));
-                }
-                s.push_str("/>");
-            }
-            FilterCriterion::Icon { set, id } => {
-                let _ = write!(s, "<iconFilter iconSet=\"{}\"", esc_attr(set));
-                if let Some(id) = id {
-                    let _ = write!(s, " iconId=\"{id}\"");
-                }
-                s.push_str("/>");
-            }
+    for col in cols {
+        let _ = write!(s, "<filterColumn colId=\"{col}\"");
+        if hidden.contains(&col) {
+            s.push_str(" hiddenButton=\"1\"");
         }
-        s.push_str("</filterColumn>");
+        match criteria.iter().find(|(c, _)| *c == col) {
+            Some((_, c)) => {
+                s.push('>');
+                criterion_xml(&mut s, c, out);
+                s.push_str("</filterColumn>");
+            }
+            None => s.push_str("/>"),
+        }
     }
     s.push_str("</autoFilter>");
     s
+}
+
+/// The criterion element inside a `<filterColumn>`.
+fn criterion_xml(s: &mut String, c: &FilterCriterion, out: &mut Out) {
+    match c {
+        FilterCriterion::Values { values, blanks } => {
+            let _ = write!(s, "<filters{}>", if *blanks { " blank=\"1\"" } else { "" });
+            for v in values {
+                let _ = write!(s, "<filter val=\"{}\"/>", esc_attr(v));
+            }
+            s.push_str("</filters>");
+        }
+        FilterCriterion::Custom { a, b, and } => {
+            let _ = write!(s, "<customFilters{}>", if *and { " and=\"1\"" } else { "" });
+            for (op, v) in std::iter::once(a).chain(b.iter()) {
+                let _ = write!(s, "<customFilter{} val=\"{}\"/>", filter_operator(op), esc_attr(v));
+            }
+            s.push_str("</customFilters>");
+        }
+        FilterCriterion::Top10 { bottom, percent, count } => {
+            let _ = write!(s, "<top10{}{} val=\"{count}\"/>", if *bottom { " top=\"0\"" } else { "" }, if *percent { " percent=\"1\"" } else { "" });
+        }
+        FilterCriterion::AboveAverage(above) => {
+            let _ = write!(s, "<dynamicFilter type=\"{}\"/>", if *above { "aboveAverage" } else { "belowAverage" });
+        }
+        FilterCriterion::FillColor(c) => {
+            let st = Style { fill: gridcraft_model::Fill::solid(*c), ..Default::default() };
+            let _ = write!(s, "<colorFilter dxfId=\"{}\"/>", dxf_id(&mut out.dxfs, &st));
+        }
+        FilterCriterion::FontColor(c) => {
+            let mut st = Style::default();
+            st.font.color = *c;
+            let _ = write!(s, "<colorFilter dxfId=\"{}\" cellColor=\"0\"/>", dxf_id(&mut out.dxfs, &st));
+        }
+        FilterCriterion::DateGroups { values, blanks, groups } => {
+            let _ = write!(s, "<filters{}>", if *blanks { " blank=\"1\"" } else { "" });
+            for v in values {
+                let _ = write!(s, "<filter val=\"{}\"/>", esc_attr(v));
+            }
+            for g in groups {
+                let _ = write!(s, "<dateGroupItem year=\"{}\"", g.year);
+                for (k, v) in [("month", g.month), ("day", g.day), ("hour", g.hour), ("minute", g.minute), ("second", g.second)] {
+                    if let Some(v) = v {
+                        let _ = write!(s, " {k}=\"{v}\"");
+                    }
+                }
+                let grouping = match g.grouping {
+                    DateGrouping::Year => "year",
+                    DateGrouping::Month => "month",
+                    DateGrouping::Day => "day",
+                    DateGrouping::Hour => "hour",
+                    DateGrouping::Minute => "minute",
+                    DateGrouping::Second => "second",
+                };
+                let _ = write!(s, " dateTimeGrouping=\"{grouping}\"/>");
+            }
+            s.push_str("</filters>");
+        }
+        FilterCriterion::DynamicDate { kind, val, max_val, val_iso, max_val_iso } => {
+            let _ = write!(s, "<dynamicFilter type=\"{}\"", esc_attr(kind));
+            if let Some(v) = val {
+                let _ = write!(s, " val=\"{v}\"");
+            }
+            if let Some(v) = val_iso {
+                let _ = write!(s, " valIso=\"{}\"", esc_attr(v));
+            }
+            if let Some(v) = max_val {
+                let _ = write!(s, " maxVal=\"{v}\"");
+            }
+            if let Some(v) = max_val_iso {
+                let _ = write!(s, " maxValIso=\"{}\"", esc_attr(v));
+            }
+            s.push_str("/>");
+        }
+        FilterCriterion::Icon { set, id } => {
+            let _ = write!(s, "<iconFilter iconSet=\"{}\"", esc_attr(set));
+            if let Some(id) = id {
+                let _ = write!(s, " iconId=\"{id}\"");
+            }
+            s.push_str("/>");
+        }
+    }
 }
 
 /// Rewrites a retained query table part for the columns as saved. Each `queryTableField` takes its
@@ -293,7 +312,7 @@ pub(super) fn table_xml(t: &Table, cols: &[String], name: &str, id: u32, cell_st
     if t.header_row && t.filter_button {
         let end_row = if t.totals_row { t.range.end.row.saturating_sub(1).max(t.range.start.row) } else { t.range.end.row };
         let r = RangeRef::new(t.range.start, CellRef::new(end_row, t.range.end.col));
-        let af = autofilter_xml(r, &t.filter, out);
+        let af = autofilter_xml(r, &t.filter, &[], out);
         match sort.take_if(|(nested, _)| *nested) {
             Some((_, x)) => s.push_str(&crate::table_sort::nest_in_autofilter(&af, &x)),
             None => s.push_str(&af),

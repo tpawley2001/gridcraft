@@ -269,7 +269,7 @@ pub(super) fn autofilter(records: &mut Records<'_>, begin: &[u8], dxfs: &[Style]
     };
     let width = range.width();
     filter.criteria.retain(|(c, _)| *c < width);
-    Ok(Some(AutoFilter { range, criteria: filter.criteria }))
+    Ok(Some(AutoFilter { range, criteria: filter.criteria, hidden_buttons: vec![] }))
 }
 
 fn totals_fn(ilta: u32) -> TotalsFn {

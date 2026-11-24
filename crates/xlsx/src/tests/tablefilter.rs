@@ -82,6 +82,7 @@ fn filtered(af_range: &str, af_col: u32) -> Workbook {
     s.autofilter = Some(AutoFilter {
         range: rr(af_range),
         criteria: vec![(af_col, FilterCriterion::Values { values: vec!["a".into(), "c".into()], blanks: false })],
+        hidden_buttons: vec![],
     });
     for row in [3, 5] {
         s.rows.entry(row).or_default().hidden = true;

@@ -2,6 +2,7 @@
 
 mod app_props_manager_tests;
 mod array_export;
+mod autofilter_buttons;
 mod autofilter_date_tests;
 mod axis_reverse_roundtrip;
 mod axis_scale_roundtrip;

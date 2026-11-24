@@ -120,9 +120,9 @@ fn install_filter(s: &mut Session, p: &Json) -> Result<Json> {
             Some(t) => {
                 t.filter_button = true;
                 // Both ranges start at the table's first column, so the column offsets carry over.
-                AutoFilter { range: table_filter_range(t), criteria: std::mem::take(&mut t.filter) }
+                AutoFilter { range: table_filter_range(t), criteria: std::mem::take(&mut t.filter), hidden_buttons: vec![] }
             }
-            None => AutoFilter { range: r, criteria: vec![] },
+            None => AutoFilter { range: r, criteria: vec![], hidden_buttons: vec![] },
         };
         let range = af.range;
         sh.autofilter = Some(af);
@@ -294,7 +294,11 @@ pub(crate) fn apply_filter(wb: &mut Workbook, sheet: usize) {
 /// and each table's own.
 fn hidden_by_other_filters(wb: &Workbook, sheet: usize, except: RangeRef) -> std::collections::HashSet<u32> {
     let Some(sh) = wb.sheet(sheet) else { return Default::default() };
-    let tables = sh.tables.iter().filter(|t| !t.filter.is_empty()).map(|t| AutoFilter { range: table_filter_range(t), criteria: t.filter.clone() });
+    let tables = sh.tables.iter().filter(|t| !t.filter.is_empty()).map(|t| AutoFilter {
+        range: table_filter_range(t),
+        criteria: t.filter.clone(),
+        hidden_buttons: vec![],
+    });
     sh.autofilter
         .iter()
         .cloned()

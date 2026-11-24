@@ -380,7 +380,10 @@ fn shift_sheet_features(sh: &mut Sheet, axis: Axis, at: u32, count: u32, insert:
     sh.tables.retain(|t| t.range != RangeRef::default() && !t.columns.is_empty());
     if let Some(af) = sh.autofilter.as_mut() {
         match map_range(af.range) {
-            Some(r) => af.range = r,
+            Some(r) => {
+                af.range = r;
+                af.clamp_hidden_buttons();
+            }
             None => sh.autofilter = None,
         }
     }
@@ -1255,7 +1258,10 @@ pub(super) fn shift_cell_features(sh: &mut Sheet, e: &Edit) {
     sh.tables.retain(|t| t.range != RangeRef::default() && !t.columns.is_empty());
     if let Some(af) = sh.autofilter.as_mut() {
         match map_range(af.range, e) {
-            Some(r) => af.range = r,
+            Some(r) => {
+                af.range = r;
+                af.clamp_hidden_buttons();
+            }
             None => sh.autofilter = None,
         }
     }
