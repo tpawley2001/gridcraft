@@ -365,7 +365,13 @@ impl<'h> Evaluator<'h> {
         };
         let area = match args.get(1).map(|a| self.eval(a)) {
             Some(Ev::R(a)) => a.first().copied(),
-            None => Some(Area { sheet: self.sheet, range: RangeRef::cell(self.at) }),
+            // Without a reference, the active sheet's active cell when the sheet calculates, as
+            // Excel: what makes the "highlight the active row" rule `CELL("row")=CELL("row",A1)` work.
+            None => {
+                let wb = self.host.workbook();
+                let sheet = wb.active_sheet();
+                Some(Area { sheet, range: RangeRef::cell(wb.sheet(sheet).map_or(self.at, |s| s.view_active)) })
+            }
             _ => return err(CellError::Value),
         };
         let Some(a) = area else { return err(CellError::Ref) };

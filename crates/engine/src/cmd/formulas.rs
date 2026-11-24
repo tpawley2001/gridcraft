@@ -1023,6 +1023,7 @@ fn evaluate(s: &mut Session, p: &Json) -> Result<Json> {
 
 fn calc_now(s: &mut Session, _: &Json) -> Result<Json> {
     let d = s.doc_mut()?;
+    crate::cmd::sync_active_cell(d);
     let mut wb = (*d.wb).clone();
     d.calc.recalc_all(&mut wb);
     let cells = d.calc.last_recalc_cells;

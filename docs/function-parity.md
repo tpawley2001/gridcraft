@@ -120,6 +120,7 @@ FORECAST is Statistical.
 | BINOM.DIST / BINOM.DIST.RANGE | Trial count is truncated, then must be at most 2,147,483,646; larger trials return `#NUM!`. |
 | BETA.DIST | Density mode returns `#NUM!` at the lower or upper interval endpoint when the corresponding shape parameter is less than or equal to 1; cumulative endpoint results remain 0 and 1. |
 | HARMEAN | Returns `#N/A` when arrays and references contain no numeric observations; zero and negative numeric observations still return `#NUM!`. |
+| CELL | Without a reference, describes the active sheet's active cell when the sheet calculates (an edit or Calculate Now; a selection alone recalculates nothing), as Excel; with a reference, that cell. |
 
 **~82% ready.** The library is broad and has 96 test functions in `crates/functions` with many
 assertions each, but there is no conformance suite against Excel-computed results, and user
@@ -167,6 +168,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-24 | minor | CELL without a reference describes the active cell when the sheet calculates (an edit, Calculate Now, or opening the file), not the formula's own cell, as Excel, so the highlight-the-active-row rule `CELL("row")=CELL("row",A1)` works (from storytold/gridcraft#3662 by Morzilla) |
 | 2026-11-24 | minor | Statistical edge cases measured in Excel: SKEW.P of fewer than three numbers is #DIV/0!; NEGBINOM.DIST probability 1, BINOM.INV probability or alpha of 0 or 1, and BETA.INV probability 0 or 1 are #NUM!; PERCENTRANK.EXC of one number is 1 (from storytold/gridcraft#4035, #4036, #4037, #4061, #4064 by Hamza0101) |
 | 2026-11-23 | minor | Text sorts and compares with Excel's collation in SORT, SORTBY, MATCH/XMATCH/LOOKUP and `< = >`: symbols before digits before letters, hyphens, dashes and apostrophes only break ties (`ab` < `ac` < `a-c`), `ß` = `ss`, `æ` = `ae`, accented letters right after their base letter (`e` < `é` < `f`); measured in Excel (`text_collation_excel.rs`, from storytold/gridcraft#3458 by haisondb35-blip) |
 | 2026-11-23 | minor | Recalculate workbook before saving (on by default): in manual calculation mode every save, copy and CSV/HTML export recalculates the workbook first, so the file holds current results; `formulas.calculationOptions` takes `recalculateBeforeSave` (from storytold/gridcraft#3553 by iluebbe) |
