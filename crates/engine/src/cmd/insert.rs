@@ -245,7 +245,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Symbol",
             ["Insert", "Symbols"],
             None,
-            "{char: \"€\"} (inserted at the end of the active cell's text)",
+            "{char: \"€\", caret?, anchor?} (character indexes: inserted at caret, replacing anchor..caret; at the end without them)",
             has_doc,
             insert_symbol
         ),
@@ -436,7 +436,16 @@ fn insert_symbol(s: &mut Session, p: &Json) -> Result<Json> {
     let d = s.doc()?;
     let at = d.selection.active;
     let cur = d.wb.active().and_then(|sh| sh.cell(at)).map(|c| c.input_text()).unwrap_or_default();
-    s.execute("cell.set", json!({"cell": at.a1(), "input": format!("{cur}{ch}")}))
+    // `caret` and `anchor` count characters and stop at the end of the text; without them the
+    // symbol goes at the end, as when no cell is being edited.
+    let len = cur.chars().count();
+    let pos = |k: &str| p.get(k).and_then(Json::as_u64).map(|n| usize::try_from(n).unwrap_or(usize::MAX).min(len));
+    let caret = pos("caret").unwrap_or(len);
+    let anchor = pos("anchor").unwrap_or(caret);
+    let (from, to) = (caret.min(anchor), caret.max(anchor));
+    let byte = |c: usize| cur.char_indices().nth(c).map_or(cur.len(), |(i, _)| i);
+    let (before, after) = (cur.get(..byte(from)).unwrap_or(&cur), cur.get(byte(to)..).unwrap_or(""));
+    s.execute("cell.set", json!({"cell": at.a1(), "input": format!("{before}{ch}{after}")}))
 }
 
 #[cfg(test)]
