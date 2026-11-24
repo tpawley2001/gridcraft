@@ -496,6 +496,12 @@ fn pick_axis<'a>(plot: &'a El, by_id: &std::collections::HashMap<&str, &'a El>, 
     own.filter(|a| !axis_deleted(a)).or_else(|| of_tags().find(|a| !axis_deleted(a))).or(own).or_else(|| of_tags().next())
 }
 
+/// Whether every kind is a pie or a doughnut (and there is one): a combination of such
+/// groups has no axes, so each keeps its own group instead of the combo's columns.
+fn is_round_only(kinds: &[ChartKind]) -> bool {
+    !kinds.is_empty() && kinds.iter().all(|k| matches!(k, ChartKind::Pie | ChartKind::Doughnut))
+}
+
 pub fn read_chart(root: &El) -> Option<Chart> {
     let chart = root.child("chart")?;
     let plot = chart.child("plotArea")?;
@@ -624,6 +630,12 @@ pub fn read_chart(root: &El) -> Option<Chart> {
         vary_colors: group_vary_colors(first).filter(|v| *v != Chart::default_vary_colors(first_kind)),
     };
     ch.set_drawn_kinds(&drawn, empty_kind);
+    // Pie and doughnut groups drawn over each other (no axes) keep their own kinds.
+    if ch.kind == ChartKind::Combo && is_round_only(&drawn) {
+        for (s, k) in ch.series.iter_mut().zip(&drawn) {
+            s.kind = Some(*k);
+        }
+    }
     if ch.kind == ChartKind::Combo {
         // Every series of a combo chart keeps its group's varyColors.
         for (s, v) in ch.series.iter_mut().zip(varies) {
@@ -2101,6 +2113,28 @@ fn combo_groups_xml(all: &[Ser<'_>], ch: &Chart, (p1, p2): (u32, u32), wb: &Work
     (s, secondary)
 }
 
+/// The plot groups of a combo chart whose series are all pies and doughnuts: one group per
+/// kind in the order the series first use it, without axes.
+fn round_groups_xml(ch: &Chart, wb: &Workbook, si: usize) -> String {
+    let mut groups: Vec<(G, Vec<Ser<'_>>)> = Vec::new();
+    for (i, x) in ch.series.iter().enumerate() {
+        let k = x.kind.unwrap_or(ChartKind::Pie);
+        let g = group_for(k);
+        match groups.iter_mut().find(|(gg, _)| std::mem::discriminant(gg) == std::mem::discriminant(&g)) {
+            Some((_, v)) => v.push((i, x, k)),
+            None => groups.push((g, vec![(i, x, k)])),
+        }
+    }
+    let vary = ch.vary_colors_on();
+    groups
+        .iter()
+        .map(|(g, group)| {
+            let own = group.first().and_then(|(_, x, _)| x.group_vary_colors);
+            group_xml(*g, group, ch, (1, 2), own.unwrap_or(vary), wb, si)
+        })
+        .collect()
+}
+
 pub fn write_chart(wb: &Workbook, si: usize, ch: &Chart, book_name: &str) -> String {
     let mut s = chart_space_head(wb, ch);
     if (1..=48).contains(&ch.style) {
@@ -2149,7 +2183,11 @@ pub fn write_chart(wb: &Workbook, si: usize, ch: &Chart, book_name: &str) -> Str
     s.push_str("<c:plotArea><c:layout/>");
     let kinds = ch.series_kinds();
     let all: Vec<Ser<'_>> = ch.series.iter().enumerate().zip(kinds).map(|((i, x), k)| (i, x, k)).collect();
-    let (primary_g, (groups, secondary)) = if ch.kind == ChartKind::Combo {
+    let own: Vec<ChartKind> = ch.series.iter().filter_map(|x| x.kind).collect();
+    let round_combo = ch.kind == ChartKind::Combo && own.len() == ch.series.len() && is_round_only(&own);
+    let (primary_g, (groups, secondary)) = if round_combo {
+        (G::Pie, (round_groups_xml(ch, wb, si), None))
+    } else if ch.kind == ChartKind::Combo {
         (G::Bar { bar: false, grouping: "clustered", three_d: false }, combo_groups_xml(&all, ch, (p1, p2), wb, si))
     } else {
         let g = match group_for(ch.kind) {
