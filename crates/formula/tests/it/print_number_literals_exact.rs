@@ -17,10 +17,11 @@ fn long_literals_print_back_to_the_same_value() {
         "=9007199254740993+0.1234567890123456789",
     ] {
         let expr = parse(input).unwrap();
-        for printed in [print(&expr), print_r1c1(&expr, at)] {
-            let back = parse(&printed).unwrap_or_else(|e| panic!("{input} printed as {printed}: {e:?}"));
-            assert_eq!(back, expr, "{input} printed as {printed}");
-        }
+        let printed = print(&expr);
+        let back = parse(&printed).unwrap_or_else(|e| panic!("{input} printed as {printed}: {e:?}"));
+        assert_eq!(back, expr, "{input} printed as {printed}");
+        // R1C1 spells the literals the same way (A1 seen from A1 is RC); `parse` reads A1 only.
+        assert_eq!(print_r1c1(&expr, at), printed.replace("A1", "RC"), "{input} in R1C1");
     }
 }
 
