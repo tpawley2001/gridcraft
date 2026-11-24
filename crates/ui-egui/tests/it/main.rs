@@ -154,6 +154,7 @@ mod undo_while_grouping;
 mod unhide_sheet_dialog;
 mod validation_alert;
 mod validation_input_message;
+mod validation_list_search;
 mod wheel_zoom;
 mod whole_line_shortcuts;
 mod widgets;

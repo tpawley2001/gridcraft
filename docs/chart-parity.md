@@ -1,6 +1,6 @@
 # Chart parity
 
-> **Last reviewed:** 2026-10-18 · **Last updated:** 2026-11-23 · **Change:** minor (per-point formats, Invert if Negative and vary colors kept on save and drawn; earlier: error bars kept on open and save, drawn, and added through `chart.addElement`; earlier: a selected chart outlines its series names, category labels and values in Excel's colours, and dragging a corner of the values outline changes the plotted block, #4389, #4390; earlier: chart-data-table keys pass the series index to the shared combo plot-kind rule, restoring compilation after #1150; earlier: doughnut charts: every series is a concentric ring, the first series innermost; hole size and first slice angle kept; rotated slices cover their own sweep; legend names categories; earlier: charts resize from eight handles, chart data tables, legend keys and borders, native XLSX round-trip and print/PDF; earlier: selected chart source outlines stay beneath floating objects) · **Target:** Microsoft Excel (Microsoft 365), Excel for Mac 16.113.4
+> **Last reviewed:** 2026-10-18 · **Last updated:** 2026-11-23 · **Change:** minor (per-point formats, Invert if Negative and vary colors kept on save and drawn; earlier: combo series drawn and saved by their own kind; earlier: error bars kept on open and save, drawn, and added through `chart.addElement`; earlier: a selected chart outlines its series names, category labels and values in Excel's colours, and dragging a corner of the values outline changes the plotted block, #4389, #4390; earlier: chart-data-table keys pass the series index to the shared combo plot-kind rule, restoring compilation after #1150; earlier: doughnut charts: every series is a concentric ring, the first series innermost; hole size and first slice angle kept; rotated slices cover their own sweep; legend names categories; earlier: charts resize from eight handles, chart data tables, legend keys and borders, native XLSX round-trip and print/PDF; earlier: selected chart source outlines stay beneath floating objects) · **Target:** Microsoft Excel (Microsoft 365), Excel for Mac 16.113.4
 
 Excel's chart types and chart elements against GridCraft. Part of
 [target-app-parity.md](target-app-parity.md). **Breadth ~50%, ready ~30%, 40–60 h** (estimated).
@@ -33,7 +33,7 @@ Sources: `crates/model/src/features.rs` (`ChartKind`, `Chart`, `Series`), `crate
 | Box & Whisker | 1 | 1 of 1 | |
 | Waterfall, Funnel | 2 | 2 of 2 | |
 | Filled map | 1 | 0 | needs geographic boundary data (licensing decision) |
-| Combo | custom combinations, secondary axis | yes (line on secondary axis) | |
+| Combo | custom combinations, secondary axis | yes: each series drawn as its own kind (column, stacked column, line, line with markers, area; bars stand upright as columns, pies, doughnuts, bubbles and chartex kinds are clustered columns, scatter series lines with markers, scatter-with-lines and radar series lines), secondary axis | |
 | **Total** | ~60 subtypes | **30 (~50%)**, + 12 3-D subtypes opened, drawn and saved | usage-weighted breadth higher (~65%): column, bar, line, pie and scatter dominate |
 
 ## Chart elements and formatting
@@ -50,7 +50,7 @@ Sources: `crates/model/src/features.rs` (`ChartKind`, `Chart`, `Series`), `crate
 | Axis options | min/max/units, log scale, reverse order, crossing point, display units, date axis, number format | reverse order ("Categories/Values in reverse order", `c:orientation maxMin`) kept on open and save for value and category (`c:catAx`/`c:dateAx`, also `.xls` CatSerRange) axes and drawn mirrored on 2-D column, bar, line, area, combo, scatter, bubble and stock charts, the crossing axis moving with it as Excel; display units (built-in and custom, with their label) and crossing points (automatic, minimum, maximum, a value or category) read, written and drawn: labels divided by the unit, axes and their labels moved to where they cross, columns and bars grow from the category axis; automatic value-axis bounds of column, bar, area and line charts follow Excel's rule (0 left off when every value is at least 5/6 of the largest, the axis then starting half the data range below the smallest, scaled on stacked positions, bars drawn from the axis bound), though steps allow at most 8 intervals (95..100 gets 92-102 by 2, Excel 92-101 by 1); date axis (`c:dateAx`: auto, base/major/minor time units, major/minor units, bounds) read and written, not yet drawn as a time scale; others **missing**; category axis label and tick-mark intervals (`c:tickLblSkip`, `c:tickMarkSkip`) kept on open and save, every n-th category label drawn |
 | Multi-level category axis (a category range two or more columns wide beside the values: year beside month) | the outer levels grouped under the labels with separators | read (`multiLvlStrRef`), drawn (rows under the labels; columns beside them in bar charts; up to three outer levels), written back with Excel's level caches |
 | Doughnut hole size, first slice angle | 10–90% hole (Excel default 75%), 0–359° first slice | Format Chart pane sliders; read from and written to `c:holeSize` / `c:firstSliceAng`; documents saved before the setting existed keep their old 50% hole |
-| Secondary axis | any series | line series in combo charts |
+| Secondary axis | any series | any combo series; a one-kind chart's secondary series keep their axis in XLSX |
 | Trendlines | linear, exponential, logarithmic, polynomial, power, moving average, equation and R² | all six types, several per series, name, forward/backward forecast, set intercept, equation and R² label, line colour/width/dash; read, written and drawn on 2-D column, bar, line, area, scatter and bubble series; `chart.addElement` `trendline` adds/removes them. No Format Trendline pane, label position/number format not kept |
 | Error bars | fixed, %, standard deviation/error, custom | fixed value, percentage, standard deviation (centred on the series mean, as Excel draws it), standard error (sample deviation / √n at each point) and custom plus/minus references or arrays; X and Y, plus/minus/both, cap or no cap, line colour/width/dash; read and written as `c:errBars`, drawn on 2-D column, bar, line, area (stacked too), scatter and bubble series, the value axis grows to hold them; `chart.addElement` `errorBars` adds, replaces and removes them. No Format Error Bars pane; 100% stacked series keep theirs in the file but don't draw them |
 | Up/down bars, high-low lines, drop lines, series lines | yes | **missing** |
@@ -130,6 +130,37 @@ Observed in Excel 365 on synthetic charts built through COM (exported pictures s
   inserted, and Select Data or Switch Row/Column, which rebuild the series, drop them. A combo
   chart keeps vary colors on its first group only, the one it is read from.
 
+Each series is drawn and saved as the kind `Chart::series_kind` gives it: in a combo chart its
+own kind (by default the first a column and the rest lines), elsewhere the chart's kind, with a
+line's own markers or a scatter's own lines kept. A combo chart is drawn on category axes: its
+bars as columns, its pies, doughnuts, bubbles and chartex kinds (histogram, waterfall, funnel,
+treemap, sunburst, box & whisker) as clustered columns, its scatter and radar series as lines (a
+markers-only scatter with markers). In
+a combo chart the series of one type on one pair of axes share the first one's grouping, as Excel
+keeps them: a stacked column after a clustered one is drawn clustered, and a stacked line after
+an unstacked one unstacked. Changing the chart type (to any type but a combo) applies it to every
+series, dropping their own kinds; setting the type a chart already has keeps them.
+
+The XLSX writer writes one chart group per type on each pair of axes, with axes of the kind those
+groups need (category axes for a combo; category, horizontal-bar or value axes otherwise), a secondary pair whenever a series is on it, and a stock group only for 3
+or 4 series. A pie or doughnut chart has no axes, so its series are one group whatever their
+secondary flags. A chart without series is written with one empty group of its kind, so it
+reopens as that kind (an empty combo as clustered columns, an empty stock chart as a line chart)
+rather than vanishing; chartex charts (histogram, waterfall and the rest) without series are
+still not kept. The reader takes the primary axes from the value axis on the left or bottom, and
+orders series by `c:order`, then sets the chart's kind and each series' own kind with
+`Chart::set_drawn_kinds`, the rule any reader of per-series kinds shares. A combo whose series all draw as one type reopens as a chart of
+that type (it draws the same).
+
+Known gaps: a one-kind bar chart's secondary series get secondary axes in XLSX, which the
+renderer does not yet draw for horizontal charts; a stock series in a combo
+beside stacked lines is saved in the stacked line group but drawn unstacked; a stock series
+beside columns (other than a 3- or 4-series stock group) is saved as a line and reopens as one;
+a per-series line or scatter kind left in an older GridCraft JSON workbook by a type change is
+honoured (markers gained or lines lost) rather than migrated, since it can't be told from a
+file's own per-series kind; the Forecast Sheet's
+column chart draws and saves its forecast series as columns, not lines.
+
 ## Work (40–60 h)
 
 1. Chart resizing (#190): 1–2 h.
@@ -159,6 +190,7 @@ Observed in Excel 365 on synthetic charts built through COM (exported pictures s
 | 2026-11-22 | minor | G0507: error bars (`c:errBars`, from storytold/gridcraft#2623): fixed value, percentage, standard deviation, standard error and custom amounts, X and Y, sides, end caps and line format are kept on XLSX open and save in every series type that has them (bar/line: one Y set; area, scatter, bubble: one per direction), drawn on 2-D column, bar, line, area, scatter and bubble charts on screen and in print, and kept through PivotChart refresh; `chart.addElement` `errorBars` adds and removes them. No readiness score change. |
 | 2026-11-22 | minor | Series through defined names (names of names, `OFFSET` names) are saved with Excel's `numCache`/`strCache` and drawn with their cells' number formats; caches carry the source cell's `formatCode`, and number categories are written as `numRef` (#1689, #1690). No readiness score change. |
 | 2026-11-16 | minor | A selected chart outlines its series names (red), category labels (purple) and values (one blue block), and the values outline has corner handles: dragging one changes the block the series plot through the new `chart.setValuesRange` command, keeping each series' formatting (#4389, #4390). Engine and real-input UI tests cover growing, shrinking, adding series, undo and Esc. No readiness score change. |
+| 2026-11-14 | minor | Combo series drawn and saved by their own kind (`Chart::series_kind`): areas, stacked columns and marker lines in combos round-trip XLSX; the series of one type on one pair of axes share the first one's grouping on screen and in the file (as Excel keeps them); combo charts are drawn and saved on category axes (pies, doughnuts, bubbles and chartex kinds as columns, scatter and radar as lines); one-kind charts keep secondary-axis series (pie and doughnut charts stay one group); changing the type applies it to every series; charts without series survive XLSX. No readiness score change. |
 | 2026-11-12 | minor | G0335: sparklines draw their group settings on screen and in print: High / Low / First / Last / Negative points and the markers colour (circles on lines, bar fills on columns and win/loss), the axis line at zero when values go below zero, empty cells as gap / zero / span, Individual / Group / Custom axis limits, right-to-left and line weight. Negative columns use the series colour unless Negative points is on; a new Win/Loss sparkline has it on. No readiness score change. |
 | 2026-11-11 | minor | G0293: chart parts keep rounded chart-area corners (`c:roundedCorners`, absent = rounded, §21.2.2.156) and the editing language (`c:lang`) on open and save, and write `c:date1904` from the workbook's date system, in CT_ChartSpace order; new charts stay square-cornered. Corners not drawn yet (`chart_space_settings.rs`). |
 | 2026-11-11 | minor | G0291: radar with markers (`radarStyle val="marker"`, series without `c:marker`) opens as radar with markers, draws a marker on every data point and saves back unchanged; a plain radar (`symbol none` on every series, or `radarStyle val="standard"`) draws lines only and is saved with `<c:marker><c:symbol val="none"/></c:marker>` on every series, so Excel no longer shows markers on it; `insert.chart` takes `{"type":"radarMarkers"}`. Radar 3 of 3 subtypes. |

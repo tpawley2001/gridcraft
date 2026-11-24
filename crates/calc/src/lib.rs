@@ -13,7 +13,7 @@ mod trimrange;
 
 pub use eval::{Area, SPECIAL_FUNCTIONS, is_known_function};
 pub use precision::DisplayedPrecision;
-pub use recalc::{Calc, Key, evaluate, evaluate_area, evaluate_areas, now_serial};
+pub use recalc::{Bounded, Calc, Key, evaluate, evaluate_area, evaluate_areas, evaluate_bounded, now_serial};
 
 #[cfg(test)]
 mod criteria_ref_error_tests;

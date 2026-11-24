@@ -287,10 +287,15 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
                                         for (func, l) in [
                                             ("sum", "Summarize by Sum"),
                                             ("count", "Summarize by Count"),
+                                            ("distinctCount", "Summarize by Distinct Count"),
                                             ("average", "Summarize by Average"),
                                             ("max", "Summarize by Max"),
                                             ("min", "Summarize by Min"),
                                         ] {
+                                            // A calculated field is evaluated on the summed fields, so it has no Distinct Count.
+                                            if calculated && func == "distinctCount" {
+                                                continue;
+                                            }
                                             if ui.button(lang.tr(l)).clicked() {
                                                 app.run_or_alert("pivot.valueSettings", json!({"pivot": name, "field": f.name, "func": func}));
                                             }

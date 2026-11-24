@@ -369,7 +369,7 @@ fn find_chart(s: &Session, p: &Json) -> Result<(usize, usize)> {
 /// After a chart type change, drops error bars the new kind can't show or save: all of them on
 /// pie, radar and the other kinds without error bars, X bars on column, bar, line and area.
 fn keep_supported_error_bars(c: &mut Chart) {
-    let kinds: Vec<ChartKind> = (0..c.series.len()).map(|i| gridcraft_chart::series_plot_kind(c, i)).collect();
+    let kinds = c.series_kinds();
     for (se, k) in c.series.iter_mut().zip(kinds) {
         let xy = matches!(k, ChartKind::Scatter | ChartKind::ScatterLines | ChartKind::Bubble);
         // 100% stacked and stock series keep theirs in the file, though they aren't drawn.
@@ -396,7 +396,15 @@ pub(super) fn chart_set(s: &mut Session, p: &Json) -> Result<Json> {
         let horizontal = !moved_cell && (p.get("dx").is_some() || p.get("width").is_some());
         let vertical = !moved_cell && (p.get("dy").is_some() || p.get("height").is_some());
         if let Some(t) = str_param(p, "type") {
-            c.kind = chart_kind(t, str_param(p, "subtype").unwrap_or(""));
+            let kind = chart_kind(t, str_param(p, "subtype").unwrap_or(""));
+            // A new type (other than a combo) applies to every series, as choosing it did before
+            // series kept their own: their markers or lines from a file go with the old type.
+            if kind != c.kind && kind != ChartKind::Combo {
+                for series in &mut c.series {
+                    series.kind = None;
+                }
+            }
+            c.kind = kind;
             keep_supported_error_bars(c);
             if matches!(c.kind, ChartKind::PieOfPie | ChartKind::BarOfPie) && c.of_pie.is_none() {
                 c.of_pie = Some(gridcraft_model::OfPie::default());

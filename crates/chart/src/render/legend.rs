@@ -1,8 +1,8 @@
 use super::frame::Bx;
 use super::trend::supports_trendline;
 use super::{
-    Chart, ChartData, ChartKind, Ctx, DOWN, HAlign, LABEL_SIZE, MAX_CATS, MAX_SERIES, MAX_TRENDLINES, Prim, Rgba, SeriesData, TEXT, Theme, UP,
-    VAlign, auto_name, series_color,
+    Chart, ChartData, ChartKind, Ctx, DOWN, HAlign, LABEL_SIZE, MAX_CATS, MAX_SERIES, MAX_TRENDLINES, Prim, Rgba, TEXT, Theme, UP, VAlign, auto_name,
+    series_color,
 };
 use crate::points;
 use gridcraft_model::LegendPos;
@@ -14,12 +14,6 @@ pub enum Swatch {
     Line,
     LineMarker,
     Marker,
-}
-
-/// The kind series `i` is drawn as (per-series kinds only apply to combo charts); the same rule
-/// as `series_plot_kind`, applied to the already resolved series kind.
-pub(super) fn plot_kind(chart: &Chart, s: &SeriesData, i: usize) -> ChartKind {
-    crate::resolve::plot_kind(chart.kind, Some(s.kind), i)
 }
 
 /// Colour of point `j` for charts that colour by point (pie, doughnut, treemap, sunburst).
@@ -70,7 +64,7 @@ pub fn legend_entries(chart: &Chart, data: &ChartData) -> Vec<(String, Rgba, Swa
         // of their own: one entry per point, as Excel lists them.
         _ if data.legend_by_point && data.series.len() == 1 => {
             let Some(s) = data.series.first() else { return vec![] };
-            let sw = swatch_of(plot_kind(chart, s, 0));
+            let sw = swatch_of(s.kind);
             let n = s.values.len().max(data.categories.len()).min(MAX_CATS);
             (0..n)
                 .map(|j| {
@@ -85,10 +79,9 @@ pub fn legend_entries(chart: &Chart, data: &ChartData) -> Vec<(String, Rgba, Swa
         }
         _ => {
             let series = data.series.iter().take(MAX_SERIES);
-            let mut out: Vec<(String, Rgba, Swatch)> =
-                series.clone().enumerate().map(|(i, s)| (s.name.clone(), s.color, swatch_of(plot_kind(chart, s, i)))).collect();
+            let mut out: Vec<(String, Rgba, Swatch)> = series.clone().map(|s| (s.name.clone(), s.color, swatch_of(s.kind))).collect();
             // Trendlines follow the series, named "Linear (Sales)" unless given a name.
-            for (_, s) in series.enumerate().filter(|(i, s)| supports_trendline(plot_kind(chart, s, *i))) {
+            for s in series.filter(|s| supports_trendline(s.kind)) {
                 for t in s.trendlines.iter().take(MAX_TRENDLINES) {
                     out.push((t.spec.name.clone().unwrap_or_else(|| auto_name(t.spec.kind, &s.name)), t.color, Swatch::Line));
                 }

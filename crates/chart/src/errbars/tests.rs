@@ -287,9 +287,12 @@ fn stacked_bars_start_at_the_stack_top() {
     let st = stems(&prims);
     assert_eq!(st.len(), 1);
     assert!(((st[0].1 + st[0].2) / 2.0 - top).abs() < 0.01);
-    // 100% stacked charts draw none (their values are shares, not data units).
-    assert!(lines(&draw(ChartKind::ColumnStacked100, &d), EB).is_empty());
-    assert!(lines(&draw(ChartKind::AreaStacked100, &d), EB).is_empty());
+    // 100% stacked charts draw none (their values are shares, not data units). Each series is
+    // drawn as its own resolved kind, so the data says the kind too.
+    for k in [ChartKind::ColumnStacked100, ChartKind::AreaStacked100] {
+        let d = data(vec![series(&[3.0], a, k, vec![]), series(&[5.0], b, k, vec![bars(ErrorAmount::Fixed(1.0))])]);
+        assert!(lines(&draw(k, &d), EB).is_empty());
+    }
 }
 
 #[test]
