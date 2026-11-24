@@ -3067,37 +3067,26 @@ fn tables_and_structured_refs() {
 /// label or function (it always became "Total").
 #[test]
 fn total_row_turned_on_again_restores_custom_totals_and_labels() {
-    use gridcraft_model::{Table, TableColumn, TotalsFn};
-    let col = |name: &str, totals: TotalsFn, label: Option<&str>| TableColumn {
-        name: name.into(),
-        totals,
-        totals_label: label.map(str::to_string),
-        formula: None,
-        unique_name: None,
-        xml: None,
-    };
-    let table = |columns: Vec<TableColumn>| Table {
-        id: 1,
-        name: "Table1".into(),
-        range: gridcraft_core::RangeRef::parse("A1:C3").unwrap(),
-        header_row: true,
-        totals_row: false,
-        columns,
-        style: "TableStyleMedium2".into(),
-        banded_rows: true,
-        banded_cols: false,
-        first_col: false,
-        last_col: false,
-        filter_button: true,
-        filter: vec![],
-        table_type: None,
-        connection_id: None,
-    };
-    // The table as a file holds it with its Total Row turned off, then the row turned on.
-    let opened = |t: Table| {
+    use gridcraft_model::TotalsFn;
+    let col = |name: &'static str, totals: TotalsFn, label: Option<&'static str>| (name, totals, label);
+    let table = |columns: Vec<(&'static str, TotalsFn, Option<&'static str>)>| columns;
+    // The table as a file holds it with its Total Row turned off (stored totals and labels
+    // kept on its columns), then the row turned on.
+    let opened = |cols: Vec<(&'static str, TotalsFn, Option<&'static str>)>| {
         let mut s = self::s();
         s.execute("range.setValues", json!({"range": "A1", "values": [["Group", "Amount", "Mean"], ["x", 7, 1], ["y", 8, 2]]})).unwrap();
-        std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().wb).sheet_mut(0).unwrap().tables.push(t);
+        s.execute("insert.table", json!({"range": "A1:C3"})).unwrap();
+        {
+            let wb = std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().wb);
+            let t = &mut wb.sheet_mut(0).unwrap().tables[0];
+            assert_eq!(t.name, "Table1");
+            assert!(!t.totals_row);
+            for (c, (name, totals, label)) in t.columns.iter_mut().zip(cols) {
+                assert_eq!(c.name, name);
+                c.totals = totals;
+                c.totals_label = label.map(str::to_string);
+            }
+        }
         s.execute("table.totalRow", json!({"on": true, "table": "Table1"})).unwrap();
         s
     };
