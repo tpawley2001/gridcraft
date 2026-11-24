@@ -231,7 +231,10 @@ fn number(n: f64) -> String {
     let text = number_to_short_text(n);
     // 15 significant digits can round up to 1E+308 or past f64::MAX, which a formula literal can't be,
     // or down below the smallest normal number, which a literal reads as 0: those print every digit.
-    let reads_back = |t: f64| t.is_finite() && t.abs() < 1E+308 && (n == 0.0 || t.abs() >= f64::MIN_POSITIVE);
+    // A literal read from a file can carry more than 15 digits (`1234567890123456`, `0.30000000000000004`):
+    // the short spelling is kept only when it reads back as exactly the same number, so saving or rewriting
+    // the formula never changes its value.
+    let reads_back = |t: f64| t == n && t.is_finite() && t.abs() < 1E+308 && (n == 0.0 || t.abs() >= f64::MIN_POSITIVE);
     if text.parse::<f64>().is_ok_and(reads_back) {
         return text;
     }
