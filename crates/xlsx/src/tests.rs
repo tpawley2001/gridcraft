@@ -59,6 +59,7 @@ mod fixtures;
 mod form_check_option_controls_tests;
 mod form_list_controls_tests;
 mod google_sheets_dummy;
+mod gridline_color;
 mod group_passthrough;
 mod hidden_drawings;
 mod hyperlink_display_kept_tests;

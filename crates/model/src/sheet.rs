@@ -204,6 +204,10 @@ pub struct Sheet {
     pub code_name: Option<String>,
     pub visibility: Visibility,
     pub show_gridlines: bool,
+    /// The sheet's gridline colour: an Excel ColorIndex 1..=56, `None` = Automatic
+    /// (`sheetView defaultGridColor="0" colorId` = index + 7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gridline_color: Option<u8>,
     pub show_headings: bool,
     pub show_formulas: bool,
     pub show_zeros: bool,
@@ -401,6 +405,12 @@ pub fn widest_col_width(dw: f64) -> f32 {
 }
 
 impl Sheet {
+    /// The colour of the sheet's gridlines when it has one (`gridline_color`, ColorIndex 1..=56);
+    /// `None` = Automatic, also for an index outside the palette.
+    pub fn gridline_rgb(&self) -> Option<[u8; 3]> {
+        self.gridline_color.and_then(gridcraft_core::color::indexed_color)
+    }
+
     /// The file identity of a chart, picture or shape (`kind` Chart, Image or Shape; equations are
     /// shapes here), when it was read from a drawing part.
     pub fn drawing_identity_of(&self, obj: ObjRef) -> Option<&DrawingIdentity> {
@@ -499,6 +509,7 @@ impl Sheet {
             code_name: None,
             visibility: Visibility::Visible,
             show_gridlines: true,
+            gridline_color: None,
             show_outline_symbols: true,
             summary_below: true,
             summary_right: true,
