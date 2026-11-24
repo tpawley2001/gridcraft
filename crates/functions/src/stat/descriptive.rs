@@ -414,7 +414,10 @@ pub(super) fn percentrank_impl(a: &[Arg], exc: bool) -> R<Value> {
     let n = s.len() as f64;
     let rank_of = |v: f64| -> f64 {
         let less = s.iter().filter(|&&y| y < v).count() as f64;
-        if exc {
+        if exc && n <= 1.0 {
+            // Excel: a single value ranks 1, not 1/(n+1).
+            1.0
+        } else if exc {
             (less + 1.0) / (n + 1.0)
         } else if n <= 1.0 {
             1.0
@@ -483,6 +486,10 @@ pub(super) fn skew(v: &[f64]) -> R<f64> {
 }
 
 pub(super) fn skew_p(v: &[f64]) -> R<f64> {
+    // Excel: fewer than three numbers is #DIV/0!.
+    if v.len() < 3 {
+        return Err(CellError::Div0);
+    }
     let m = mean(v)?;
     let s = var_p(v)?.sqrt();
     if s == 0.0 {
