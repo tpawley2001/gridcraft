@@ -328,6 +328,10 @@ pub fn win_ansi(c: char) -> u8 {
 
 /// Index of the CID font in a page's font flags (after the [`Font::ALL`] faces).
 const CID_FONT: usize = Font::ALL.len();
+/// TEMPORARY stub so the P04-124 acceptance tests compile: replace with the real
+/// Latin Extended-A face index (see the task spec).
+#[allow(dead_code)]
+const EXT_FONT: usize = CID_FONT + 1;
 /// Number of font resources a page can use.
 const FONT_SLOTS: usize = CID_FONT + 1;
 /// Base font of the CID font used for characters WinAnsiEncoding lacks.
