@@ -10,6 +10,35 @@ enum Cond {
     Computed(gridcraft_formula::Expr, CellRef),
 }
 
+/// Moves a computed criterion to list record `dr` rows below the first one. Excel evaluates it
+/// against the list's sheet: an unqualified reference with a relative row reads the list's sheet
+/// and follows the record, as does an explicit reference to the list's sheet. Every other
+/// reference stays put, and an unqualified one with an absolute row stays on the criteria sheet.
+fn shift_computed(e: gridcraft_formula::Expr, list_sheet: &str, dr: i64) -> gridcraft_formula::Expr {
+    use gridcraft_formula::{Expr, RefKind, SheetSel};
+    e.map(&mut |x| match x {
+        Expr::Ref(mut r) => {
+            let row_relative = match &r.kind {
+                RefKind::Cell(a) => !a.row_abs,
+                RefKind::Range(a, b) => !a.row_abs || !b.row_abs,
+                RefKind::Rows(_, a0, _, a1) => !a0 || !a1,
+                RefKind::Cols(..) => false,
+            };
+            let follows = match &r.sheet {
+                SheetSel::Current => row_relative,
+                SheetSel::Named(n) => n.to_lowercase() == list_sheet.to_lowercase(),
+                SheetSel::Span(..) => false,
+            };
+            if !follows {
+                return Expr::Ref(r);
+            }
+            r.sheet = SheetSel::Named(list_sheet.to_string());
+            gridcraft_formula::adjust::shift_relative(Expr::Ref(r), dr, 0)
+        }
+        other => other,
+    })
+}
+
 /// Splits `">=10"` into (`">="`, `"10"`); text without an operator means "begins with".
 fn split_op(t: &str) -> (&str, &str) {
     for op in ["<>", ">=", "<=", "=", ">", "<"] {
@@ -153,7 +182,7 @@ pub(super) fn advanced_filter(s: &mut Session, p: &Json) -> Result<Json> {
                     criterion_matches(&v, &text, crit)
                 }
                 Cond::Computed(e, at) => {
-                    let shifted = gridcraft_formula::adjust::shift_relative(e.clone(), row as i64 - first_data as i64, 0);
+                    let shifted = shift_computed(e.clone(), &sh.name, row as i64 - first_data as i64);
                     let v = gridcraft_calc::recalc::evaluate_expr(wb, criteria.map(|(si, _)| si).unwrap_or(si), *at, &shifted);
                     matches!(v.scalar().to_bool(), Ok(true))
                 }
