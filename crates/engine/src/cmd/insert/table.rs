@@ -74,6 +74,14 @@ pub(super) fn insert_table(s: &mut Session, p: &Json) -> Result<Json> {
             RangeRef::new(r.start, CellRef::new((r.end.row + 1).min(MAX_ROWS - 1), r.end.col))
         };
         let sh = cx.sheet_mut(sheet)?;
+        // A table never holds merged cells (Excel removes such a table when it opens the file):
+        // unmerge what the table covers.
+        let merges = sh.merges.len();
+        sh.merges.retain(|m| !m.intersects(&r));
+        if sh.merges.len() != merges {
+            cx.structural = true;
+        }
+        let sh = cx.sheet_mut(sheet)?;
         let mut names: Vec<String> = Vec::new();
         // Lower-case names taken, and the next suffix for each header, so that thousands of equal
         // headers don't take cubic time.

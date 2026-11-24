@@ -338,6 +338,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-23 | minor | Tables never hold merged cells, as Excel (which removes such a table on open): merging in a table is refused (unmerging is allowed); Insert Table, Format as Table and Resize Table unmerge the cells the table covers; pasted merges that would land in a table arrive unmerged (from storytold/gridcraft#2331); no score change |
 | 2026-11-23 | minor | PivotTables: Change Data Source repairs a report whose current source is invalid (cleared header, deleted name) instead of refusing; a blank replacement is refused (from storytold/gridcraft#1887 by addibbi) (no score change) |
 | 2026-11-23 | minor | Protect Sheet: on a sheet protected without Format cells, the cell-format commands (font, fill, borders, alignment, number formats, cell styles, Format Cells, Clear Formats, Format Painter, merges) are greyed for locked and unlocked cells alike; a run aimed at another, unprotected sheet still works, and merges refuse on a protected target sheet, as Excel (from storytold/gridcraft#3247 by hectorviov; no score change) |
 | 2026-11-23 | minor | In-cell editor: the typed text sits where the cell draws it once entered (Top, Middle, Bottom, wrapped, justified, right-to-left), so Enter doesn't make it jump, as Excel (from storytold/gridcraft#1383 by DCM4711) |
