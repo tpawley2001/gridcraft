@@ -5,7 +5,7 @@ use super::{Dialog, Json, Key, SheetApp, json};
 
 /// The fixed id of the "Find what" field, so a shortcut can put the cursor back in it.
 fn find_what_id() -> egui::Id {
-    egui::Id::new("find.what")
+    egui::Id::unique("gridcraft.find_what")
 }
 
 /// Draws the Find/Replace form with case, whole-cell and workbook options, requests field focus once, and runs find/replace with the current parameters.
