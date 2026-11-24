@@ -277,33 +277,66 @@ fn close_tag_from(x: &str, from: usize, local: &str) -> Option<usize> {
 // ---------------------------------------------------------------- linked workbooks
 
 /// `wb` as it is saved into the folder `to` (absolute): the relative paths of its linked
-/// workbooks, relative to the folder it was read from, are rewritten relative to `to`, as Excel
-/// does on Save As, or made absolute when no relative path exists (another drive). `None` when
-/// nothing changes.
+/// workbooks and of its cells' links to files, relative to the folder it was read from, are
+/// rewritten relative to `to`, as Excel does on Save As, or made absolute when no relative path
+/// exists (another drive). `None` when nothing changes; the document's own links are left as they
+/// are.
 pub fn rebase_links(wb: &Workbook, to: &Path) -> Option<Workbook> {
-    let p = wb.preserved.as_deref()?;
     let from = Folder::of(wb.source_dir.as_deref()?)?;
     let to = Folder::of(to)?;
     if from == to {
         return None;
     }
-    let mut parts = p.parts.clone();
-    let mut changed = false;
-    for r in parts.iter_mut().flat_map(|part| part.rels.iter_mut()) {
-        if r.external
-            && is_kind(r, &["externalLinkPath"])
-            && let Some(target) = rebase(&r.target, &from, &to)
-        {
-            r.target = target;
-            changed = true;
+    let mut out: Option<Workbook> = None;
+    if let Some(p) = wb.preserved.as_deref() {
+        let mut parts = p.parts.clone();
+        let mut changed = false;
+        for r in parts.iter_mut().flat_map(|part| part.rels.iter_mut()) {
+            if r.external
+                && is_kind(r, &["externalLinkPath"])
+                && let Some(target) = rebase(&r.target, &from, &to)
+            {
+                r.target = target;
+                changed = true;
+            }
+        }
+        if changed {
+            let mut copy = wb.clone();
+            copy.preserved = Some(Arc::new(Preserved { parts, ..p.clone() }));
+            out = Some(copy);
         }
     }
-    if !changed {
+    for (i, sheet) in wb.sheets.iter().enumerate() {
+        let moved: Vec<(gridcraft_core::CellRef, String)> =
+            sheet.hyperlinks.iter().filter(|(_, l)| l.external).filter_map(|(at, l)| Some((*at, rebase_file_link(&l.target, &from, &to)?))).collect();
+        if moved.is_empty() {
+            continue;
+        }
+        let copy = out.get_or_insert_with(|| wb.clone());
+        let Some(s) = copy.sheets.get_mut(i) else { continue };
+        let s = Arc::make_mut(s);
+        for (at, target) in moved {
+            if let Some(l) = s.hyperlinks.get_mut(&at) {
+                l.target = target;
+            }
+        }
+    }
+    out
+}
+
+/// A cell's link to a file by a relative path, rewritten for `to`, its `#location` kept. `None`
+/// keeps it: a location in this workbook, a URL or absolute path, or a path that climbs above
+/// the root.
+fn rebase_file_link(target: &str, from: &Folder, to: &Folder) -> Option<String> {
+    let (path, location) = match target.find('#') {
+        Some(i) => (target.get(..i)?, target.get(i..)?),
+        None => (target, ""),
+    };
+    if path.is_empty() {
         return None;
     }
-    let mut out = wb.clone();
-    out.preserved = Some(Arc::new(Preserved { parts, ..p.clone() }));
-    Some(out)
+    let path = rebase(path, from, to)?;
+    Some(format!("{path}{location}"))
 }
 
 /// An absolute folder, lexically normalized.

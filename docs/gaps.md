@@ -312,6 +312,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-24 | minor | G0640: Save As into another folder rewrites a cell's link to a file by a relative path (`target%20note.txt`, `sub/Book.xlsx#Sheet1!B2`) so it still names the same file, as Excel; the document keeps its own links (from storytold/gridcraft#4381 by Hamza0101). |
 | 2026-11-24 | minor | G0639: Save as Web Page keeps cell hyperlinks (web links, and same-sheet places as `#RANGE!A5` anchors) and writes in-cell line breaks as `<br style="mso-data-placement:same-cell">`, as Excel (from storytold/gridcraft#4366, #4369). |
 | 2026-11-24 | minor | G0621: a page setup that states Letter (`paperSize="1"`, from `.xlsx`, `.xlsb`, `.xls`, `.ods` or chosen in Page Setup) keeps `paperSize="1"` on save, since Excel reads an absent paperSize as the locale's default paper ([MS-OI29500] §2.1.638 h); a sheet with no stated paper still omits it. |
 | 2026-11-23 | minor | G0596: a sheet's gridline colour (`sheetView defaultGridColor="0" colorId`, ColorIndex 1..56) is kept on open and save and drawn on the grid; `view.gridlineColor` sets it (from storytold/gridcraft#3548). No File › Options control yet. |
