@@ -219,6 +219,9 @@ pub(super) fn pricemat(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
 
 pub(super) fn yieldmat(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let (dim, dsm, ai, rate, pr) = mat_terms(a, c.date_system())?;
+    // Under US 30/360 Excel takes settlement to maturity as DIM - A rather than its own 30/360 count, which
+    // differs when settlement is the end of February (2025-02-28 to 2025-03-01: 3 days, not 1).
+    let dsm = if basis_arg(a, 5)? == 0 { dim - ai } else { dsm };
     if pr <= 0.0 {
         return Err(CellError::Num);
     }

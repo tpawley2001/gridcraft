@@ -123,6 +123,10 @@ pub(super) fn ppmt(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 /// balance use the fractional `nper`.
 pub(crate) fn cumulative_args(a: &[Arg]) -> R<(f64, f64, f64, f64, f64, f64)> {
     let (rate, np, pv) = (num(a, 0)?, num(a, 1)?, num(a, 2)?);
+    // Excel answers #VALUE! for a logical type (TRUE/FALSE); only the numbers 0 and 1 are accepted.
+    if matches!(a.get(5).map(|x| &x.value), Some(Value::Bool(_))) {
+        return Err(CellError::Value);
+    }
     let (start, end, typ) = (num(a, 3)?, num(a, 4)?, num(a, 5)?);
     if rate <= 0.0 || np <= 0.0 || pv <= 0.0 || start < 1.0 || end < start || end > np || (typ != 0.0 && typ != 1.0) {
         return Err(CellError::Num);
@@ -329,6 +333,8 @@ fn dated_flows(values: &Value, dates: &Value) -> R<(Vec<f64>, Vec<f64>)> {
         match x {
             Value::Number(n) => v.push(*n),
             Value::Error(e) => return Err(*e),
+            // Text that reads as a number counts as that number; other text is #VALUE!.
+            Value::Text(_) => v.push(x.to_number()?),
             _ => return Err(CellError::Value),
         }
         match y {
