@@ -204,7 +204,9 @@ fn the_preview_stays_while_the_drag_scrolls_the_chart_away() {
     // Column A stays in a frozen pane while the chart in D:H scrolls off to the left.
     h.state_mut().run("view.freezePanes", json!({"cell": "B1"})).unwrap();
     h.run_steps(2);
-    let (corner, target) = (rect(&h, "A1:A5").right_bottom(), rect(&h, "A8").right_bottom());
+    // A8's right edge is the freeze line; the pointer stays just inside the frozen column, so it
+    // is still over A8 once the pane to its right scrolls.
+    let (corner, target) = (rect(&h, "A1:A5").right_bottom(), rect(&h, "A8").right_bottom() - vec2(0.5, 0.0));
     press_and_move(&mut h, corner, target);
     assert!(values_outline_at(&h, "A1:A8"));
     h.state_mut().view_mut().unwrap().scroll.x = 3000.0;
