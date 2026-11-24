@@ -8,11 +8,11 @@ use gridcraft_formula::{Expr, SheetSel};
 use gridcraft_model::{
     AxisCrosses, AxisScale, Chart, Chart3d, ChartKind, ChartScale, Color, DataPoint, DateAxis, DefinedName, DisplayUnit, DisplayUnits, ErrorAmount,
     ErrorBarDirection, ErrorBarSides, ErrorBars, LegendPos, LineDash, MarkerFormat, MarkerSymbol, OfPie, OfPieSplit, Series, TimeUnit, Trendline,
-    TrendlineKind, Workbook,
+    TrendlineKind, TrendlineLabelFormat, Workbook,
 };
 
 use crate::drawing::{dml_color, srgb};
-use crate::xml::{El, esc, num};
+use crate::xml::{El, esc, esc_attr, num};
 
 // ---------------------------------------------------------------- reading
 
@@ -344,6 +344,11 @@ fn read_trendline(t: &El) -> Option<Trendline> {
         color,
         width,
         dash,
+        label_format: t.path(&["trendlineLbl", "numFmt"]).and_then(|f| {
+            let code = f.attr("formatCode")?;
+            let source_linked = f.attr_bool("sourceLinked").unwrap_or(false);
+            (source_linked || !code.eq_ignore_ascii_case("General")).then(|| TrendlineLabelFormat { code: code.to_string(), source_linked })
+        }),
     })
 }
 
@@ -1521,8 +1526,9 @@ fn trendline_xml(t: &Trendline, wb: &Workbook) -> String {
         let _ = write!(x, "<c:intercept val=\"{}\"/>", num(i));
     }
     let _ = write!(x, "<c:dispRSqr val=\"{}\"/><c:dispEq val=\"{}\"/>", t.display_r_squared as u8, t.display_equation as u8);
-    if t.display_r_squared || t.display_equation {
-        x.push_str("<c:trendlineLbl><c:numFmt formatCode=\"General\" sourceLinked=\"0\"/></c:trendlineLbl>");
+    if t.display_r_squared || t.display_equation || t.label_format.is_some() {
+        let (code, linked) = t.label_format.as_ref().map_or(("General", false), |f| (f.code.as_str(), f.source_linked));
+        let _ = write!(x, "<c:trendlineLbl><c:numFmt formatCode=\"{}\" sourceLinked=\"{}\"/></c:trendlineLbl>", esc_attr(code), u8::from(linked));
     }
     x.push_str("</c:trendline>");
     x

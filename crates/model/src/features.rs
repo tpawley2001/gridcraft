@@ -1192,6 +1192,18 @@ pub struct Trendline {
     pub width: Option<f32>,
     /// Line dash; `None` = default.
     pub dash: Option<LineDash>,
+    /// Number format of the equation / R-squared label; `None` = General.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_format: Option<TrendlineLabelFormat>,
+}
+
+/// Number format of a trendline's equation / R-squared label (`c:trendlineLbl/c:numFmt`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TrendlineLabelFormat {
+    /// Format code, e.g. `0.000` or `General`.
+    pub code: String,
+    /// Linked to the source data's format.
+    pub source_linked: bool,
 }
 
 impl Trendline {
