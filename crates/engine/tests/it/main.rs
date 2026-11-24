@@ -95,6 +95,7 @@ mod print_multi_area;
 mod print_nonvisual_only_sheets;
 mod print_overflow_past_last_col;
 mod protected_format_unavailable;
+mod protected_legacy_array;
 mod protection_delete_lines;
 mod range_fill_formats;
 mod recalculate_before_save;
