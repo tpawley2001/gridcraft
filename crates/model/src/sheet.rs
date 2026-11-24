@@ -205,7 +205,7 @@ pub struct Sheet {
     pub visibility: Visibility,
     pub show_gridlines: bool,
     /// The sheet's gridline colour: an Excel ColorIndex 1..=56, `None` = Automatic
-    /// (`sheetView defaultGridColor="0" colorId` = index + 7). Stub for the acceptance tests.
+    /// (`sheetView defaultGridColor="0" colorId` = index + 7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gridline_color: Option<u8>,
     pub show_headings: bool,
@@ -348,6 +348,12 @@ pub fn points_to_chars(px: f64) -> f64 {
 }
 
 impl Sheet {
+    /// The colour of the sheet's gridlines when it has one (`gridline_color`, ColorIndex 1..=56);
+    /// `None` = Automatic, also for an index outside the palette.
+    pub fn gridline_rgb(&self) -> Option<[u8; 3]> {
+        self.gridline_color.and_then(gridcraft_core::color::indexed_color)
+    }
+
     /// The file identity of a chart, picture or shape (`kind` Chart, Image or Shape; equations are
     /// shapes here), when it was read from a drawing part.
     pub fn drawing_identity_of(&self, obj: ObjRef) -> Option<&DrawingIdentity> {

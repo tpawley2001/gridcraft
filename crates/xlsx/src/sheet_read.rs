@@ -512,6 +512,12 @@ fn read_ignored_errors(e: &El, sheet: &mut Sheet) {
 fn read_views(e: &El, sheet: &mut Sheet) {
     let Some(v) = e.child("sheetView") else { return };
     sheet.show_gridlines = v.flag("showGridLines", true);
+    // `defaultGridColor="0"` + `colorId` = ColorIndex + 7 (§18.3.1.87); anything else is Automatic.
+    sheet.gridline_color = if v.flag("defaultGridColor", true) {
+        None
+    } else {
+        v.attr("colorId").and_then(|c| c.trim().parse::<u8>().ok()).filter(|c| (8..=63).contains(c)).map(|c| c - 7)
+    };
     sheet.show_headings = v.flag("showRowColHeaders", true);
     sheet.show_formulas = v.flag("showFormulas", false);
     sheet.show_zeros = v.flag("showZeros", true);

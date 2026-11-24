@@ -1211,6 +1211,9 @@ fn write_sheet_views(s: &mut String, sheet: &Sheet, selected: bool) {
     if sheet.window_protection {
         s.push_str(" windowProtection=\"1\"");
     }
+    if let Some(i) = sheet.gridline_color.filter(|i| (1..=56).contains(i)) {
+        let _ = write!(s, " defaultGridColor=\"0\" colorId=\"{}\"", u16::from(i) + 7);
+    }
     if sheet.view != gridcraft_model::SheetViewMode::Normal {
         let _ = write!(s, " view=\"{}\"", sheet.view.as_str());
     }

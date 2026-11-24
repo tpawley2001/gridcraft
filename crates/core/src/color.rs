@@ -18,3 +18,23 @@ pub fn indexed_color(index: u8) -> Option<[u8; 3]> {
     let rgb = *INDEXED.get(slot as usize)?;
     Some([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8])
 }
+
+/// The Excel ColorIndex (1..=56) nearest to `rgb` (squared RGB distance; the lowest index on a tie).
+pub fn nearest_indexed(rgb: [u8; 3]) -> u8 {
+    let dist = |c: [u8; 3]| -> u32 { (0..3).map(|k| (i32::from(c[k]) - i32::from(rgb[k])).unsigned_abs().pow(2)).sum() };
+    (1..=56u8).filter_map(|i| indexed_color(i).map(|c| (dist(c), i))).min().map_or(1, |(_, i)| i)
+}
+
+#[cfg(test)]
+mod nearest_tests {
+    use super::*;
+
+    #[test]
+    fn a_colour_snaps_to_the_nearest_palette_entry_lowest_index_first() {
+        assert_eq!(nearest_indexed([255, 0, 0]), 3);
+        assert_eq!(nearest_indexed([0, 0, 255]), 5);
+        // Off-palette colours land on a near entry, never outside 1..=56.
+        let near = nearest_indexed([250, 10, 5]);
+        assert_eq!(indexed_color(near), Some([255, 0, 0]));
+    }
+}

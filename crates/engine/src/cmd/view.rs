@@ -36,6 +36,15 @@ pub fn specs() -> Vec<CommandSpec> {
             None
         )),
         cmd!("view.gridlines", "Gridlines", ["View", "Show"], None, "{on?}", has_doc, |s, p| sheet_flag(s, p, "gridlines")),
+        cmd!(
+            "view.gridlineColor",
+            "Gridline Color",
+            [],
+            None,
+            "{index?: 1..56 (ColorIndex) | null (Automatic), color?: \"#RRGGBB\" (snaps to the nearest palette colour)} (File › Options › Advanced, this worksheet)",
+            has_doc,
+            gridline_color
+        ),
         cmd!("view.headings", "Headings", ["View", "Show"], None, "{on?}", has_doc, |s, p| sheet_flag(s, p, "headings")),
         cmd!("view.showZeros", "Show Zeros", [], None, "{on?}", has_doc, |s, p| sheet_flag(s, p, "zeros")),
         cmd!("view.showOutlineSymbols", "Show Outline Symbols", [], Some("Ctrl+8"), "{on?}", has_doc, |s, p| sheet_flag(s, p, "outlineSymbols")),
@@ -215,6 +224,36 @@ fn sheet_flag(s: &mut Session, p: &Json, which: &str) -> Result<Json> {
         };
         *slot = bool_param(p, "on").unwrap_or(!*slot);
         Ok(json!({"on": *slot}))
+    })
+}
+
+/// File › Options › Advanced › Display options for this worksheet › Gridline color: an Excel
+/// ColorIndex 1..=56 for the active sheet, or Automatic (`index` null or absent). A `color`
+/// (`#RRGGBB`, from a picker) snaps to the nearest palette colour.
+fn gridline_color(s: &mut Session, p: &Json) -> Result<Json> {
+    const ID: &str = "view.gridlineColor";
+    let index = if let Some(c) = str_param(p, "color") {
+        let hex = c.trim().trim_start_matches('#');
+        let rgb = (hex.len() == 6 && hex.is_ascii())
+            .then(|| u32::from_str_radix(hex, 16).ok())
+            .flatten()
+            .ok_or_else(|| bad(ID, format!("color must be #RRGGBB, not {c:?}")))?;
+        Some(gridcraft_core::color::nearest_indexed([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]))
+    } else {
+        match p.get("index") {
+            None | Some(Json::Null) => None,
+            Some(v) => Some(
+                v.as_u64()
+                    .and_then(|i| u8::try_from(i).ok())
+                    .filter(|i| (1..=56).contains(i))
+                    .ok_or_else(|| bad(ID, format!("index must be 1..56 or null, not {v}")))?,
+            ),
+        }
+    };
+    edit(s, |cx| {
+        let si = cx.sheet_index();
+        cx.sheet_mut(si)?.gridline_color = index;
+        Ok(json!({"index": index}))
     })
 }
 
