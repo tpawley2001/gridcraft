@@ -210,6 +210,18 @@ impl SheetApp {
         }
     }
 
+    /// Runs a command for a field that stays open when it is refused (the inline sheet-tab rename):
+    /// an error goes through the usual alert, and the result says whether the command succeeded.
+    pub(crate) fn run_or_alert_ok(&mut self, id: &str, params: Json) -> bool {
+        match self.run(id, params) {
+            Ok(_) => true,
+            Err(e) => {
+                self.alert(e);
+                false
+            }
+        }
+    }
+
     /// Shows a command error: a toast for an unavailable command, else a message box.
     pub(super) fn alert(&mut self, e: String) {
         // Shown in the window the user ends up in, also after a command that switched windows.

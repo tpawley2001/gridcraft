@@ -284,14 +284,22 @@ pub fn sheet_tabs(app: &mut SheetApp, ui: &mut Ui) {
                                             .add(egui::TextEdit::singleline(&mut text).font(theme::ui_font(13.0)).desired_width(r.width() - 12.0))
                                             .accessible_name(app.ui.language.tr("Sheet Name"));
                                         app.grid.rename_text = text.clone();
-                                        if rename_needs_focus(ed.has_focus(), ed.lost_focus()) {
+                                        // While a rename error shows, the message owns the keyboard; once it is
+                                        // dismissed the field takes focus back so the name can be corrected.
+                                        if app.message.is_none() && rename_needs_focus(ed.has_focus(), ed.lost_focus()) {
                                             ed.request_focus();
                                         }
                                         if ed.lost_focus() {
-                                            if !ui.input(|i| i.key_pressed(egui::Key::Escape)) && text != name {
-                                                app.run_or_alert("sheet.rename", json!({"sheet": i, "name": text}));
+                                            let cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                                            let kept =
+                                                !cancelled && text != name && !app.run_or_alert_ok("sheet.rename", json!({"sheet": i, "name": text}));
+                                            if kept {
+                                                // A rejected name stays in the field, and the Enter that submitted
+                                                // it must not also dismiss the error it raised.
+                                                ui.input_mut(|inp| inp.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+                                            } else {
+                                                app.grid.renaming_tab = None;
                                             }
-                                            app.grid.renaming_tab = None;
                                         }
                                     } else {
                                         ui.painter().text(
