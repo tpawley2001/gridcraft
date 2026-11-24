@@ -8592,6 +8592,7 @@ mod define_name_r1c1_prefix;
 mod page_setup_letter_stated;
 mod seams;
 mod shape_text_links;
+mod sheet_opening_selection;
 mod sort_expand_selection;
 mod table_merges;
 
