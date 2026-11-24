@@ -7,7 +7,7 @@ use crate::special::{
     erf, gamma, invert, ln_beta, ln_gamma, norm_cdf, norm_inv, norm_pdf, reg_gamma_p, reg_gamma_q, reg_gamma_q_front, reg_inc_beta,
     reg_inc_beta_front,
 };
-use crate::util::{A, R, S, arg, array_numbers, array_val, as_array, boolean, has, num, num_val, numbers, numbers_a, opt_num};
+use crate::util::{A, R, S, arg, array_numbers, array_val, as_array, boolean, has, num, num_val, numbers, numbers_a, numbers_averagea, opt_num};
 use crate::{Arg, Ctx, FnSpec, VAR};
 
 mod descriptive;
@@ -56,7 +56,7 @@ pub(crate) fn specs() -> Vec<FnSpec> {
             A,
             "AVERAGEA(value1, [value2], ...)",
             "Mean counting text as 0 and logical values as 1 or 0.",
-            |a: &[Arg], _c: C| num_val(mean(&numbers_a(a)?)?)
+            |a: &[Arg], _c: C| num_val(mean(&numbers_averagea(a)?)?)
         ),
         f!("MEDIAN", 1, VAR, Statistical, A, "MEDIAN(number1, [number2], ...)", "Middle value of the numbers.", |a: &[Arg], _c: C| num_val(median(
             numbers(a)?

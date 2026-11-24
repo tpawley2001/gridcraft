@@ -172,10 +172,21 @@ pub(crate) fn numbers(args: &[Arg]) -> R<Vec<f64>> {
     Ok(out)
 }
 
-/// Numbers for the "A" aggregates (AVERAGEA, MAXA, STDEVA…): inside references and arrays text
-/// counts as 0 and booleans as 1/0, blanks are skipped; direct arguments coerce as in
+/// Numbers for the "A" aggregates (MAXA, MINA, STDEVA, VARA…): inside references text counts as
+/// 0 and booleans as 1/0, blanks are skipped; inside an array constant (or other array value
+/// that is not a reference) only numbers count, as Excel; direct arguments coerce as in
 /// [`numbers`].
 pub(crate) fn numbers_a(args: &[Arg]) -> R<Vec<f64>> {
+    collect_a(args, false)
+}
+
+/// Numbers for AVERAGEA: as [`numbers_a`], except that text inside an array constant counts as an
+/// item worth 0 (logicals there are still skipped), as Excel.
+pub(crate) fn numbers_averagea(args: &[Arg]) -> R<Vec<f64>> {
+    collect_a(args, true)
+}
+
+fn collect_a(args: &[Arg], array_text_is_zero: bool) -> R<Vec<f64>> {
     let mut out = Vec::new();
     for a in args {
         match &a.value {
@@ -183,8 +194,8 @@ pub(crate) fn numbers_a(args: &[Arg]) -> R<Vec<f64>> {
                 for v in arr.iter() {
                     match v {
                         Value::Number(n) => out.push(*n),
-                        Value::Bool(b) => out.push(if *b { 1.0 } else { 0.0 }),
-                        Value::Text(_) => out.push(0.0),
+                        Value::Bool(b) if a.from_ref => out.push(if *b { 1.0 } else { 0.0 }),
+                        Value::Text(_) if a.from_ref || array_text_is_zero => out.push(0.0),
                         Value::Error(e) => return Err(*e),
                         _ => {}
                     }
