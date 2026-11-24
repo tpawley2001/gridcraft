@@ -497,6 +497,21 @@ impl Default for StatusBarStats {
     }
 }
 
+impl Prefs {
+    /// The Normal font a new workbook gets from `default_font` / `default_font_size`, falling back
+    /// per part to the model defaults when a stored value is unusable.
+    #[allow(clippy::todo)] // stub: the task replaces it
+    pub fn new_workbook_font(&self) -> gridcraft_model::Font {
+        todo!("options.newWorkbooks: see the task spec")
+    }
+
+    /// The number of sheets of a new workbook, clamped to 1..=255.
+    #[allow(clippy::todo)] // stub: the task replaces it
+    pub fn new_workbook_sheets(&self) -> usize {
+        todo!("options.newWorkbooks: see the task spec")
+    }
+}
+
 impl Default for Prefs {
     fn default() -> Self {
         Prefs {
