@@ -167,6 +167,7 @@ mod relative_name_structural_edit;
 mod sheet_copy_self_reference;
 mod sort_cross_sheet_references;
 mod sort_exact_numbers;
+mod text_collation_excel;
 mod three_d_sheet_move;
 mod unhide_sheets;
 mod whole_axis_pivot_sources;
