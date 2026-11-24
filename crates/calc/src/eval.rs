@@ -977,6 +977,17 @@ mod fuel_tests {
         matches!(v, Value::Error(CellError::Calc))
     }
 
+    #[test]
+    fn ifs_over_arrays_is_charged_per_cell_and_pair() {
+        let wb = Workbook::default();
+        // A 100 x 100 result from a row and a column, read against 3 pairs: 30,000 units.
+        let src = "=ROWS(IFS(SEQUENCE(1,100)>SEQUENCE(100),1,SEQUENCE(1,100)<SEQUENCE(100),2,TRUE,3))";
+        let (v, _) = eval_work(wb.clone(), EVAL_WORK, src);
+        assert_eq!(v, Value::number(100.0));
+        let (v, _) = eval_work(wb, 20_000, src);
+        assert!(is_calc(&v), "{v:?}");
+    }
+
     /// Serves the workbook's stored values, for database functions to read.
     struct Stored {
         wb: Workbook,
