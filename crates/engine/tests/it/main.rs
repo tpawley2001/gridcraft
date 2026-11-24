@@ -116,6 +116,7 @@ mod snap_to_zero;
 mod solver_population_report;
 mod sparse_clear_invalidation;
 mod spill_operator_single_value_excel;
+mod stack_error_elements_excel;
 mod stat_one_cell_ref;
 mod stored_list_shape;
 mod structural_edit_rewrite;
