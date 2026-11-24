@@ -425,13 +425,21 @@ fn header_text(v: &Value) -> String {
     }
 }
 
-fn cache_fields(sh: &gridcraft_model::Sheet, r: RangeRef) -> Vec<CField> {
+/// The cache's database fields, one per source column. `cached` holds the field names as of the
+/// last refresh or load: while it still matches the source's width, its names are written (the
+/// cache keeps its names until a refresh, ECMA-376 Part 1 §18.10.1.3), not the current headers.
+fn cache_fields(sh: &gridcraft_model::Sheet, r: RangeRef, cached: &[String]) -> Vec<CField> {
+    let width = (r.end.col as usize).saturating_sub(r.start.col as usize) + 1;
+    let cached = if cached.len() == width { cached } else { &[] };
     let mut fields: Vec<CField> = Vec::new();
     // Lower-case names taken, and the next suffix for each header (linear for repeated headers).
     let mut taken = std::collections::HashSet::new();
     let mut next_suffix: HashMap<String, usize> = HashMap::new();
     for (k, c) in (r.start.col..=r.end.col).enumerate() {
-        let mut h = header_text(&sh.value(CellRef::new(r.start.row, c)).scalar());
+        let mut h = match cached.get(k) {
+            Some(name) => name.trim().to_string(),
+            None => header_text(&sh.value(CellRef::new(r.start.row, c)).scalar()),
+        };
         if h.is_empty() {
             h = format!("Column{}", k + 1);
         }
@@ -536,7 +544,7 @@ fn build_cache(wb: &Workbook, pt: &PivotTable, pivot_sheet: usize) -> Option<Cac
         return None;
     }
     let sh = wb.sheet(si)?;
-    let mut fields = cache_fields(sh, r);
+    let mut fields = cache_fields(sh, r, &pt.cache_fields);
     let find = |fields: &[CField], name: &str| fields.iter().position(|f| f.col.is_some() && same(&f.name, name));
 
     // Records: every data row of the source, blank ones included (a blank row is a record whose

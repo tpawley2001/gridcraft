@@ -158,6 +158,7 @@ fn workbook() -> Workbook {
         // The writer asks other readers for a refresh on open; GridCraft reading its own file
         // back keeps the report it wrote, so the pivot reads back without it.
         refresh_on_load: false,
+        cache_fields: vec![],
     };
     // Pivot 2: table source, date grouping on two levels, show-values-as, multi-select page
     // filter and a hidden-items filter on a column field.
@@ -227,6 +228,7 @@ fn workbook() -> Workbook {
         // The writer asks other readers for a refresh on open; GridCraft reading its own file
         // back keeps the report it wrote, so the pivot reads back without it.
         refresh_on_load: false,
+        cache_fields: vec![],
     };
     // Pivot 3: defaults, defined-name source, compact.
     let p3 = PivotTable {
