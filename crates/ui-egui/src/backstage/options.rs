@@ -3,7 +3,7 @@ use super::{Key, Language, Modifiers, SheetApp, Ui, dim, i18n, json, section, ve
 /// Excel's File › Options page: General (display theme, interface language and Show formula bar),
 /// Editing (AutoComplete, calculated columns in tables) and Save (the autosave checkbox toggling `app.ui.autosave`), plus Formulas
 /// (calculation mode, iterative calculation and Generate GetPivotData) and the display options for this workbook (sheet
-/// tabs and scroll bars) when a document is active. Theme, language, formula
+/// tabs and scroll bars) when a document is active, and last the defaults for new workbooks. Theme, language, formula
 /// bar, AutoComplete and calculation changes run their commands through `run_or_alert`; calculation
 /// settings are saved with the workbook.
 pub(super) fn options(app: &mut SheetApp, ui: &mut Ui) {
@@ -57,6 +57,14 @@ pub(super) fn options(app: &mut SheetApp, ui: &mut Ui) {
     ui.add_space(18.0);
     section(ui, lang, "Custom Lists");
     custom_lists(app, ui, lang);
+    workbook_options(app, ui, lang);
+    // Last on the page so the per-workbook sections above keep their place.
+    ui.add_space(18.0);
+    new_workbook_options(app, ui, lang);
+}
+
+/// The sections that apply to the active workbook (display options and Formulas); nothing without one.
+fn workbook_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
     let Some((calc, view, date1904)) =
         app.session.active().map(|d| (d.wb.calc.clone(), d.wb.view, d.wb.date_system == gridcraft_engine::core::DateSystem::D1904))
     else {
@@ -127,6 +135,66 @@ fn general_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
             .labelled_by(label.id);
         ui.end_row();
     });
+}
+
+/// General › When creating new workbooks: the Normal font, its size and the number of sheets of
+/// workbooks created from now on (`options.newWorkbooks`, an application preference).
+fn new_workbook_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
+    ui.label(egui::RichText::new(lang.tr("New workbooks")).strong());
+    let font = app.session.prefs.new_workbook_font();
+    let sheets = app.session.prefs.new_workbook_sheets();
+    egui::Grid::new("backstage_options_new_workbooks").num_columns(2).spacing(vec2(18.0, 10.0)).show(ui, |ui| {
+        let label = ui.label(lang.tr("Use this as the default font"));
+        craft_ui::ComboBox::from_id_salt("backstage_default_font")
+            .width(200.0)
+            .selected_text(font.name.clone())
+            .show_ui(ui, |ui| {
+                for f in crate::fonts::families() {
+                    if ui.selectable_label(f == font.name, &f).clicked() && f != font.name {
+                        app.run_or_alert("options.newWorkbooks", json!({"font": f}));
+                    }
+                }
+            })
+            .response
+            .labelled_by(label.id);
+        ui.end_row();
+        let label = ui.label(lang.tr("Font size"));
+        let size_text = |v: f32| if v.fract() == 0.0 { format!("{}", v as i32) } else { format!("{v}") };
+        craft_ui::ComboBox::from_id_salt("backstage_default_font_size")
+            .width(80.0)
+            .selected_text(size_text(font.size))
+            .show_ui(ui, |ui| {
+                for &v in crate::ribbon::FONT_SIZES {
+                    if ui.selectable_label(v == font.size, size_text(v)).clicked() && v != font.size {
+                        app.run_or_alert("options.newWorkbooks", json!({"fontSize": v}));
+                    }
+                }
+            })
+            .response
+            .labelled_by(label.id);
+        ui.end_row();
+        let label = ui.label(lang.tr("Include this many sheets"));
+        let id = ui.make_persistent_id("backstage_new_workbook_sheets");
+        let committed = crate::widgets::committed_text(ui, id, &sheets.to_string(), Some(80.0));
+        if let Some(response) = ui.ctx().read_response(id) {
+            response.labelled_by(label.id);
+        }
+        if let Some(text) = committed {
+            match parse_sheet_count(&text) {
+                Some(n) if n != sheets => app.run_or_alert("options.newWorkbooks", json!({"sheets": n})),
+                Some(_) => {}
+                None => refuse(app, ui, "The number of sheets must be a whole number from 1 to 255."),
+            }
+        }
+        ui.end_row();
+    });
+    dim(ui, lang.tr("These settings apply to workbooks created from now on."));
+}
+
+/// The number of sheets as typed: a whole number from 1 to 255, or `None`.
+fn parse_sheet_count(text: &str) -> Option<usize> {
+    let n = text.trim().parse::<usize>().ok()?;
+    (1..=255).contains(&n).then_some(n)
 }
 
 /// The calculation mode, iterative calculation and date system of the active workbook.

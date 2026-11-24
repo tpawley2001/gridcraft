@@ -1,14 +1,15 @@
 use super::{
-    ACCOUNTING, BorderLine, BorderStyle, Borders, COMMA, Color, Fill, Json, NumFmt, Result, Session, Style, Theme, apply_style_and, bad, str_param,
+    ACCOUNTING, BorderLine, BorderStyle, Borders, COMMA, Color, Fill, Json, NumFmt, Result, Session, Style, apply_style_and, bad, str_param,
 };
 
-/// Built-in cell styles (our own palette).
-pub fn builtin_cell_style(name: &str, theme: &Theme) -> Option<Style> {
-    let _ = theme;
+/// Built-in cell styles (our own palette). Normal is the workbook's own Normal style, whatever
+/// font a new workbook was given or a file brought.
+pub fn builtin_cell_style(name: &str, wb: &gridcraft_model::Workbook) -> Option<Style> {
+    let theme = &wb.theme;
     let mut s = Style::default();
     let accent = |i: u8, tint: i16| Color::Theme(i, tint);
     match name {
-        "Normal" => {}
+        "Normal" => return Some(wb.styles.get(gridcraft_model::StyleId::DEFAULT).clone()),
         "Good" => {
             s.fill = Fill::solid(Color::rgb(0xC6, 0xEF, 0xCE));
             s.font.color = Color::rgb(0x00, 0x61, 0x00);
@@ -178,7 +179,7 @@ pub(super) fn cell_style(s: &mut Session, p: &Json) -> Result<Json> {
     let d = s.doc()?;
     let listed = d.wb.cell_styles.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)).map(|(n, s)| (n.clone(), s.clone()));
     let is_listed = listed.is_some();
-    let Some((canonical, style)) = listed.or_else(|| builtin_cell_style(&name, &d.wb.theme).map(|st| (name.clone(), st))) else {
+    let Some((canonical, style)) = listed.or_else(|| builtin_cell_style(&name, &d.wb).map(|st| (name.clone(), st))) else {
         return Err(bad("home.cellStyle", format!("unknown cell style `{name}`")));
     };
     // The cell is now based on that style (Normal is no link).
