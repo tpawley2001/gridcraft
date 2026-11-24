@@ -364,6 +364,25 @@ enum RunKind {
     Cid,
 }
 
+/// Font dictionary of standard-face resource `slot`: a [`Font::ALL`] face in WinAnsiEncoding
+/// (Symbol in its own encoding), or its Latin Extended-A twin with a `/Differences` encoding.
+fn type1_font_dict(slot: usize) -> String {
+    if let Some(face) = slot.checked_sub(EXT_FONT).and_then(|f| Font::ALL.get(f)) {
+        let mut differences = String::from("128");
+        for (glyph, _) in metrics::LATIN_EXT_A {
+            differences.push_str(" /");
+            differences.push_str(glyph);
+        }
+        return format!(
+            "<< /Type /Font /Subtype /Type1 /BaseFont /{} /Encoding << /Type /Encoding /Differences [{differences}] >> >>",
+            face.base_name()
+        );
+    }
+    let name = Font::ALL.get(slot).copied().unwrap_or_default().base_name();
+    let enc = if name.starts_with("Symbol") { "" } else { " /Encoding /WinAnsiEncoding" };
+    format!("<< /Type /Font /Subtype /Type1 /BaseFont /{name}{enc} >>")
+}
+
 /// A PDF hex string `< … >` of `text` in a Latin Extended-A twin's encoding.
 fn pdf_ext_string(text: &str) -> String {
     let mut s = String::with_capacity(text.len() + 2);
@@ -1384,24 +1403,7 @@ impl PdfDoc {
                     )?;
                     continue;
                 }
-                if let Some(face) = i.checked_sub(EXT_FONT).and_then(|f| Font::ALL.get(f)) {
-                    let mut differences = String::from("128");
-                    for (glyph, _) in metrics::LATIN_EXT_A {
-                        differences.push_str(" /");
-                        differences.push_str(glyph);
-                    }
-                    out.object(
-                        *id,
-                        &format!(
-                            "<< /Type /Font /Subtype /Type1 /BaseFont /{} /Encoding << /Type /Encoding /Differences [{differences}] >> >>",
-                            face.base_name()
-                        ),
-                    )?;
-                    continue;
-                }
-                let name = Font::ALL.get(i).copied().unwrap_or_default().base_name();
-                let enc = if name.starts_with("Symbol") { "" } else { " /Encoding /WinAnsiEncoding" };
-                out.object(*id, &format!("<< /Type /Font /Subtype /Type1 /BaseFont /{name}{enc} >>"))?;
+                out.object(*id, &type1_font_dict(i))?;
             }
         }
         // Shared images some page draws, once each; object numbers by index (0: no page draws it).
