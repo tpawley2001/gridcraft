@@ -957,10 +957,25 @@ fn valid_name(n: &str) -> bool {
     if !(first.is_alphabetic() || first == '_' || first == '\\') {
         return false;
     }
-    if n.chars().count() > 255 || CellRef::parse(n).is_some() || is_r1c1(n) {
+    if n.chars().count() > 255 || CellRef::parse(n).is_some() || is_r1c1(n) || r1c1_prefix_with_non_ascii(n) {
         return false;
     }
     n.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '\\' | '?'))
+}
+
+/// Starts with an R1C1-style reference that holds a digit (`R2`, `C3`, `R1C1`, `RC3`, any case)
+/// and holds a non-ASCII character anywhere (`C1244ä`): Excel can't open an `.xlsx` with such a
+/// name without repairing it. `R`, `C` or `RC` without a digit don't count.
+fn r1c1_prefix_with_non_ascii(n: &str) -> bool {
+    if n.is_ascii() {
+        return false;
+    }
+    let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
+    let after_r = n.strip_prefix(['R', 'r']);
+    if after_r.is_some_and(|r| digits(r) > 0) {
+        return true;
+    }
+    after_r.unwrap_or(n).strip_prefix(['C', 'c']).is_some_and(|c| digits(c) > 0)
 }
 
 /// Looks like an R1C1 reference (`R`, `C`, `RC`, `R2`, `C3`, `R1C1`), which Excel doesn't accept
@@ -978,7 +993,7 @@ fn is_r1c1(n: &str) -> bool {
 }
 
 /// Renames the defined names that aren't legal in an `.xlsx` workbook (a space, a leading `?` or
-/// digit, a `-`): other office suites write such NAME records, and Excel refuses the saved file
+/// digit, a `-`, an R1C1-style start with a non-ASCII character): other office suites write such NAME records, and Excel refuses the saved file
 /// until it repairs it. Every character that can't be in a name becomes `_`, a bad first character
 /// gets a `_` in front, and a clash with another name of the same scope gets more `_` in front.
 /// Valid names never move; formulas refer to names by index, so they follow. A name that is still
@@ -1008,7 +1023,7 @@ fn rename_invalid_names(g: &mut Globals, report: &mut ReadReport) {
         if !matches!(first, Some(c) if c.is_alphabetic() || c == '_' || c == '\\') {
             name.insert(0, '_');
         }
-        if CellRef::parse(&name).is_some() || is_r1c1(&name) {
+        if CellRef::parse(&name).is_some() || is_r1c1(&name) || r1c1_prefix_with_non_ascii(&name) {
             name.insert(0, '_');
         }
         let used = taken.entry(lbl.scope).or_default();
