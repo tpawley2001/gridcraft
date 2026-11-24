@@ -36,6 +36,10 @@ pub struct PrintSettings {
     #[serde(default = "yes")]
     pub auto_page_breaks: bool,
     pub gridlines: bool,
+    /// The paper size was stated by the file or chosen by the user. When false the sheet has no stated
+    /// paper: `paper` is only our layout default and the writer omits `paperSize`.
+    #[serde(default)]
+    pub paper_set: bool,
     /// `printOptions gridLinesSet` (on unless a file turned it off), kept for the round trip.
     #[serde(default = "yes")]
     pub gridlines_set: bool,
@@ -303,6 +307,7 @@ impl Default for PrintSettings {
             fit_to_stored: None,
             auto_page_breaks: true,
             gridlines: false,
+            paper_set: false,
             gridlines_set: true,
             headings: false,
             center_h: false,
