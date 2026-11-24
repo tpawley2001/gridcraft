@@ -8532,6 +8532,7 @@ fn a_rule_comparing_cell_row_marks_only_the_active_row() {
         rule: CfRule::Expression { formula: "CELL(\"row\")=CELL(\"row\",A1)".into(), style: Box::new(Style::default()) },
         priority: 1,
         stop_if_true: false,
+        pivot: false,
     });
     let mut cf = crate::cf::CfCache::new();
     let marked: Vec<u32> = (0..20).filter(|r| cf.look(&wb, 0, CellRef::new(*r, 2)).is_some()).collect();
