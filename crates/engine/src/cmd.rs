@@ -412,6 +412,10 @@ pub struct Ctx<'a> {
     /// The structural edits the command made, in order (the sheet's name, the edit), as
     /// references were rewritten for them.
     pub edits: Vec<(String, gridcraft_formula::adjust::Edit)>,
+    /// Ranges (sheet, range) the command wrote as a whole, blanks included, beyond the cells it
+    /// touched: a clear writes its ranges, though only stored cells are touched. A legacy array
+    /// whose every cell was written or touched may be replaced or removed (`check_arrays`).
+    pub written: Vec<(usize, RangeRef)>,
 }
 
 pub(crate) fn edit<R>(s: &mut Session, f: impl FnOnce(&mut Ctx) -> Result<R>) -> Result<R> {
@@ -492,6 +496,7 @@ pub(crate) fn commit<R>(d: &mut DocState, f: impl FnOnce(&mut Ctx) -> Result<R>)
         moved_names: Vec::new(),
         changed_names: Vec::new(),
         edits: Vec::new(),
+        written: Vec::new(),
     };
     let r = f(&mut ctx)?;
     let Ctx {
@@ -505,6 +510,7 @@ pub(crate) fn commit<R>(d: &mut DocState, f: impl FnOnce(&mut Ctx) -> Result<R>)
         moved_names,
         changed_names: rewrite_changed_names,
         edits,
+        written,
         ..
     } = ctx;
     // Equations whose source changed (or that arrived without a layout, as from a paste) are
@@ -514,7 +520,7 @@ pub(crate) fn commit<R>(d: &mut DocState, f: impl FnOnce(&mut Ctx) -> Result<R>)
         check_protection(&d.wb, &wb, &d.unlocked_ranges)?;
     }
     if !structural {
-        check_arrays(&d.wb, &wb)?;
+        check_arrays(&d.wb, &wb, &written, &changed)?;
         if !data_tables_checked {
             check_data_tables(&d.wb, &mut wb)?;
         }
@@ -766,20 +772,83 @@ pub(crate) fn locked_cell_error(sh: &gridcraft_model::Sheet, c: CellRef, unlocke
     })
 }
 
-/// Refuses an edit that put something into a cell of a multi-cell legacy array other than its
-/// formula cell, while the array stays (Excel: "You can't change part of an array."). The array
-/// would show its value there while the file kept the new content. Cells shifted by row and
-/// column edits aren't edits of their content, so structural commits aren't checked.
-fn check_arrays(old: &Workbook, new: &Workbook) -> Result<()> {
+/// Excel's message for an edit of part of a multi-cell legacy (Ctrl+Shift+Enter) array.
+pub(crate) const PART_OF_ARRAY: &str = "You can't change part of an array.";
+
+/// The multi-cell legacy array whose formula cell is `anchor`, if there is one.
+pub(crate) fn legacy_array_at(sh: &gridcraft_model::Sheet, anchor: CellRef) -> Option<RangeRef> {
+    sh.cell(anchor).and_then(|x| x.formula.as_ref()).and_then(|f| f.array).filter(|a| a.start == anchor && !a.is_single())
+}
+
+/// Whether `ranges` together cover every cell of `array`.
+pub(crate) fn ranges_cover(ranges: &[RangeRef], array: RangeRef) -> bool {
+    if ranges.iter().any(|r| r.contains_range(&array)) {
+        return true;
+    }
+    let parts: Vec<RangeRef> = ranges.iter().filter_map(|r| r.intersection(&array)).collect();
+    // A row of the array is covered when the parts crossing it span all of its columns.
+    (array.start.row..=array.end.row).all(|row| {
+        let mut spans: Vec<(u32, u32)> = parts.iter().filter(|p| p.start.row <= row && row <= p.end.row).map(|p| (p.start.col, p.end.col)).collect();
+        spans.sort_unstable();
+        let mut next = array.start.col;
+        for (first, last) in spans {
+            if first > next {
+                return false;
+            }
+            next = next.max(last.saturating_add(1));
+        }
+        next > array.end.col
+    })
+}
+
+/// Whether an edit from `old` to `new` changed the formula cell of the multi-cell legacy array
+/// `array` on sheet `si` without replacing the whole array: replacing it means entering an
+/// array over at least the same range, or writing every one of its cells.
+fn replaced_part_of_array(
+    old: &gridcraft_model::Sheet,
+    new: &gridcraft_model::Sheet,
+    si: usize,
+    array: RangeRef,
+    written: &[(usize, RangeRef)],
+    touched: &[Key],
+) -> bool {
+    if same_content(old.cell(array.start), new.cell(array.start)) {
+        return false;
+    }
+    let reentered = new.spill_ranges.keys().chain(std::iter::once(&array.start)).any(|&anchor| {
+        new.cell(anchor).and_then(|x| x.formula.as_ref()).and_then(|f| f.array).is_some_and(|a| a.start == anchor && a.contains_range(&array))
+    });
+    if reentered {
+        return false;
+    }
+    let ranges = written.iter().filter(|(s, r)| *s == si && r.intersects(&array)).map(|(_, r)| *r);
+    let cells = touched.iter().filter(|(s, c)| *s == si && array.contains(*c)).map(|(_, c)| RangeRef::cell(*c));
+    let on_sheet: Vec<RangeRef> = ranges.chain(cells).collect();
+    !ranges_cover(&on_sheet, array)
+}
+
+/// Refuses an edit of part of a multi-cell legacy array (Excel: "You can't change part of an
+/// array."): new content in a cell other than its formula cell while the array stays (the array
+/// would show its value there while the file kept the new content), or a change of the formula
+/// cell alone, which would remove the whole array. `written` holds the ranges the command wrote
+/// and `touched` the cells, so a write over the whole array, blanks included, replaces it. Cells shifted by row and column
+/// edits aren't edits of their content, so structural commits aren't checked.
+fn check_arrays(old: &Workbook, new: &Workbook, written: &[(usize, RangeRef)], touched: &[Key]) -> Result<()> {
     for sh in &old.sheets {
-        if sh.spill.is_empty() {
+        if sh.spill.is_empty() && sh.spill_ranges.is_empty() {
             continue;
         }
-        let Some(after) = new.sheet_index(&sh.name).and_then(|i| new.sheets.get(i)) else { continue };
+        let Some(si) = new.sheet_index(&sh.name) else { continue };
+        let Some(after) = new.sheets.get(si) else { continue };
         if std::sync::Arc::ptr_eq(sh, after) {
             continue;
         }
         for c in sh.cells.diff(&after.cells) {
+            if let Some(array) = legacy_array_at(sh, c)
+                && replaced_part_of_array(sh, after, si, array, written, touched)
+            {
+                return Err(EngineError::Other(PART_OF_ARRAY.into()));
+            }
             let filled = after.cell(c).is_some_and(gridcraft_model::Cell::has_content);
             if !filled || !sh.spill.contains_key(&c) || same_content(sh.cell(c), after.cell(c)) {
                 continue;
@@ -789,7 +858,7 @@ fn check_arrays(old: &Workbook, new: &Workbook) -> Result<()> {
                     && after.cell(anchor).and_then(|x| x.formula.as_ref()).and_then(|f| f.array).is_some_and(|a| a.start == anchor && a.contains(c))
             });
             if in_array {
-                return Err(EngineError::Other("You can't change part of an array.".into()));
+                return Err(EngineError::Other(PART_OF_ARRAY.into()));
             }
         }
     }
