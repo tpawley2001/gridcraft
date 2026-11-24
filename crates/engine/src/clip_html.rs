@@ -16,6 +16,9 @@ const MAX_ROW_SPAN: usize = gridcraft_core::MAX_ROWS as usize;
 /// Most cells, span placeholders included, one paste reads from the HTML. Past it the rest of the
 /// table is ignored: the HTML only refines cells of the tab-separated text, which stays the source.
 const MAX_HTML_CELLS: usize = 1_000_000;
+/// Stands for a `<br>` in a cell's raw text until [`decode`] turns it into a line feed: a
+/// noncharacter, which pages don't contain (and which a numeric entity can't smuggle in).
+const BREAK: char = '\u{FFFF}';
 
 /// One table cell: its visible text, the number the source recorded for it, if any, and whether
 /// it is a header cell (`<th>`).
@@ -63,6 +66,14 @@ pub(crate) fn table_cells(html: &str, max_rows: usize, max_cols: usize) -> Vec<V
         let name = body.get(..name_end).unwrap_or_default().to_ascii_lowercase();
         let attrs = body.get(name_end..).unwrap_or_default();
         match (name.as_str(), closing) {
+            ("thead" | "tbody" | "tfoot", false) if in_table => {
+                grid.finish(&mut cell);
+                grid.start_group(&name);
+            }
+            ("thead" | "tbody" | "tfoot", true) if in_table => {
+                grid.finish(&mut cell);
+                grid.end_group(&name);
+            }
             ("style" | "script", false) => {
                 // Raw text: skip to the closing tag.
                 let end = format!("</{name}");
@@ -76,6 +87,7 @@ pub(crate) fn table_cells(html: &str, max_rows: usize, max_cols: usize) -> Vec<V
             }
             ("table", true) => {
                 grid.finish(&mut cell);
+                grid.end_row();
                 if !grid.rows.is_empty() {
                     break;
                 }
@@ -83,26 +95,53 @@ pub(crate) fn table_cells(html: &str, max_rows: usize, max_cols: usize) -> Vec<V
             }
             ("tr", false) if in_table => {
                 grid.finish(&mut cell);
+                grid.end_row();
                 grid.start_row();
+                grid.extra_rows = attr(attrs, "style").and_then(excel_row_span).map_or(0, |n| n - 1);
             }
             ("td" | "th", false) if in_table => {
                 grid.finish(&mut cell);
                 let num = attr(attrs, "x:num").or_else(|| attr(attrs, "sdval")).and_then(|v| v.trim().parse::<f64>().ok()).filter(|n| n.is_finite());
                 let colspan = span(attrs, "colspan", MAX_SPAN);
-                let rowspan = span(attrs, "rowspan", MAX_ROW_SPAN);
+                let rowspan = row_span(attrs);
                 cell = Some(OpenCell { cell: HtmlCell { text: String::new(), num, header: name == "th" }, colspan, rowspan });
             }
             ("td" | "th", true) | ("tr", true) => grid.finish(&mut cell),
             ("br", _) => {
                 if let Some(c) = cell.as_mut() {
-                    c.cell.text.push(' ');
+                    c.cell.text.push(BREAK);
                 }
             }
             _ => {}
         }
     }
     grid.finish(&mut cell);
+    grid.end_row();
     grid.rows
+}
+
+/// A `rowspan` attribute: 1 when missing or not a count, `usize::MAX` for `0` (the rest of the
+/// row group, per the HTML table model), otherwise clamped to the sheet's row count.
+fn row_span(attrs: &str) -> usize {
+    match attr(attrs, "rowspan").and_then(|v| v.trim().parse::<usize>().ok()) {
+        Some(0) => usize::MAX,
+        n => n.unwrap_or(1).clamp(1, MAX_ROW_SPAN),
+    }
+}
+
+/// The `mso-xlrowspan` count in a `<tr>`'s `style`: Excel writes a run of N blank rows as one
+/// row styled `mso-xlrowspan:N`. Only a whole positive decimal count is read; one past `usize`
+/// saturates (the row limit stops it).
+fn excel_row_span(style: &str) -> Option<usize> {
+    let value = style.split(';').find_map(|decl| {
+        let (key, value) = decl.split_once(':')?;
+        key.trim().eq_ignore_ascii_case("mso-xlrowspan").then(|| value.trim())
+    })?;
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let n = value.parse::<usize>().unwrap_or(usize::MAX);
+    (n > 0).then_some(n)
 }
 
 /// A `colspan`/`rowspan` attribute: at least 1, at most `max` (the sheet's extent), so a hostile
@@ -129,6 +168,10 @@ struct Grid {
     covered_until: Vec<usize>,
     /// The row or cell budget ran out: nothing more is read.
     full: bool,
+    /// Empty rows still to add after the current one (its `mso-xlrowspan` count less one).
+    extra_rows: usize,
+    /// The open row group (`thead`, `tbody`, `tfoot`); rows outside any are an implicit `tbody`.
+    group: Option<&'static str>,
 }
 
 impl Grid {
@@ -136,11 +179,37 @@ impl Grid {
         let max_rows = max_rows.min(MAX_ROW_SPAN);
         let max_cols = max_cols.min(MAX_SPAN);
         let budget = MAX_HTML_CELLS.min(max_rows.saturating_mul(max_cols));
-        Grid { rows: Vec::new(), max_rows, max_cols, budget, covered_until: Vec::new(), full: false }
+        Grid { rows: Vec::new(), max_rows, max_cols, budget, covered_until: Vec::new(), full: false, extra_rows: 0, group: None }
+    }
+
+    /// Ends the current row: adds the empty rows its `mso-xlrowspan` stands for, up to the row limit.
+    fn end_row(&mut self) {
+        let extra = std::mem::take(&mut self.extra_rows);
+        let room = self.max_rows.saturating_sub(self.rows.len());
+        for _ in 0..extra.min(room) {
+            self.rows.push(Vec::new());
+        }
+    }
+
+    /// A `<thead>`, `<tbody>` or `<tfoot>` start tag: the open group ends and `kind` opens.
+    fn start_group(&mut self, kind: &str) {
+        self.covered_until.clear();
+        self.group = group_kind(kind);
+    }
+
+    /// A group's closing tag ends the open group only when it is of that kind.
+    fn end_group(&mut self, kind: &str) {
+        if self.group.is_some() && self.group == group_kind(kind) {
+            self.covered_until.clear();
+            self.group = None;
+        }
     }
 
     /// Opens a new row, or marks the grid full when the pasted text has no more rows.
     fn start_row(&mut self) {
+        if self.group.is_none() {
+            self.group = Some("tbody");
+        }
         if self.rows.len() >= self.max_rows {
             self.full = true;
         } else {
@@ -201,6 +270,11 @@ impl Grid {
     fn col(&self) -> usize {
         self.rows.last().map_or(0, Vec::len)
     }
+}
+
+/// The static name of a row group tag.
+fn group_kind(name: &str) -> Option<&'static str> {
+    ["thead", "tbody", "tfoot"].into_iter().find(|k| *k == name)
 }
 
 /// Byte index of the `>` that closes the tag `rest` starts with; a `>` inside a quoted attribute
@@ -275,8 +349,8 @@ fn attr<'a>(attrs: &'a str, name: &str) -> Option<&'a str> {
 /// when a paste holds many bare `&`).
 const ENTITY_WINDOW: usize = 12;
 
-/// HTML text to plain text: entities decoded, whitespace runs (and `<br>`) collapsed to one
-/// space, trimmed. The text only serves to match a cell with the tab-separated text.
+/// HTML text to plain text: entities decoded, whitespace runs collapsed to one space, each
+/// `<br>` a line feed (the layout whitespace around it dropped), trimmed. The text only serves to match a cell with the tab-separated text.
 fn decode(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
@@ -300,7 +374,7 @@ fn decode(raw: &str) -> String {
                     .or_else(|| e.strip_prefix("#X"))
                     .map(|h| u32::from_str_radix(h, 16))
                     .or_else(|| e.strip_prefix('#').map(str::parse::<u32>));
-                n.and_then(Result::ok).and_then(char::from_u32)
+                n.and_then(Result::ok).and_then(char::from_u32).filter(|&c| c != BREAK)
             }
         });
         match (ch, semi) {
@@ -316,22 +390,30 @@ fn decode(raw: &str) -> String {
     }
     out.push_str(rest);
     let mut text = String::with_capacity(out.len());
-    let mut space = false;
+    let (mut space, mut breaks) = (false, 0usize);
     for c in out.chars() {
+        if c == BREAK {
+            breaks += 1;
+            continue;
+        }
         if c.is_whitespace() && c != '\u{a0}' {
             space = true;
             continue;
         }
-        if space && !text.is_empty() {
-            text.push(' ');
+        if !text.is_empty() {
+            if breaks > 0 {
+                text.extend(std::iter::repeat_n('\n', breaks));
+            } else if space {
+                text.push(' ');
+            }
         }
-        space = false;
+        (space, breaks) = (false, 0);
         text.push(c);
     }
     text
 }
 
-/// Same-looking text: non-breaking spaces as spaces, whitespace runs collapsed, trimmed.
+/// Same-looking text: non-breaking spaces and line feeds as spaces, whitespace runs collapsed, trimmed.
 pub(crate) fn normalized(s: &str) -> String {
     s.replace('\u{a0}', " ").split_whitespace().collect::<Vec<_>>().join(" ")
 }
