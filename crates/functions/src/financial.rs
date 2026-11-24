@@ -487,4 +487,7 @@ mod amor_basis_tests;
 #[cfg(test)]
 mod bond_dsc_tests;
 #[cfg(test)]
+#[allow(clippy::excessive_precision)] // Excel's values as it prints them (17 digits)
+mod excel_edge_1123_tests;
+#[cfg(test)]
 mod tests;
