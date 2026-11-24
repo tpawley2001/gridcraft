@@ -256,6 +256,13 @@ pub struct CalcSettings {
     /// GridCraft itself shows and takes A1 references.
     #[serde(default)]
     pub r1c1: bool,
+    /// Stub for the acceptance tests (task fills in the behaviour).
+    #[serde(default = "default_true_calc_on_save")]
+    pub recalculate_before_save: bool,
+}
+
+fn default_true_calc_on_save() -> bool {
+    true
 }
 
 impl Default for CalcSettings {
@@ -267,6 +274,7 @@ impl Default for CalcSettings {
             max_change: Self::DEFAULT_CHANGE,
             precision_as_displayed: false,
             r1c1: false,
+            recalculate_before_save: true,
         }
     }
 }

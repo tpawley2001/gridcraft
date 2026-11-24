@@ -97,6 +97,7 @@ mod print_overflow_past_last_col;
 mod protected_format_unavailable;
 mod protection_delete_lines;
 mod range_fill_formats;
+mod recalculate_before_save;
 mod recently_used;
 mod regression_one_cell_y_excel;
 mod regression_plots;
