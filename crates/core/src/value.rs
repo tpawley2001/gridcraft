@@ -346,24 +346,21 @@ pub fn compare_numbers(a: f64, b: f64) -> Ordering {
     round15(a).partial_cmp(&round15(b)).unwrap_or(Ordering::Equal)
 }
 
-/// Case-insensitive text order in three levels, as Excel's collation sorts: first by letters and
-/// digits alone (Arabic marks, tatweel and invisible format characters skipped, Arabic-Indic digits
-/// read as digits); then, letter by letter, by the marks on each letter (none first, then in
-/// Excel's mark order) and the digit script (ASCII, Arabic-Indic, Extended Arabic-Indic); then, to
-/// break a remaining tie, by every character (Unicode lowercase). Only text that is equal at the
-/// last level compares equal.
+/// Case-insensitive text order in levels, as Excel's ("word sort") collation compares text:
+/// 1. letters, digits and symbols alone: symbols first, then digits, then letters; case folded,
+///    accents removed (`é` reads as `e`), `ß` as `ss`, `æ` as `ae`, `œ` as `oe`; hyphens, dashes,
+///    apostrophes, Arabic marks, tatweel and invisible format characters skipped; Arabic-Indic
+///    digits read as digits;
+/// 2. letter by letter, the marks on each letter (none first, then acute, grave, circumflex,
+///    diaeresis, ring… and Excel's Arabic mark order) and the digit script (ASCII, Arabic-Indic,
+///    Extended Arabic-Indic);
+/// 3. the skipped hyphens, dashes, apostrophes and format characters (`ab` < `a-b` < `a–b`).
+///
+/// Case never orders and only text equal at every level compares equal, so `"ß"="ss"` and
+/// `"a"="A"` hold but `"a-c"="ac"` does not. Measured in Microsoft 365 Excel.
 pub fn compare_text(a: &str, b: &str) -> Ordering {
-    if !(a.is_ascii() && b.is_ascii()) {
-        let primary = primary_chars(a).cmp(primary_chars(b));
-        if primary != Ordering::Equal {
-            return primary;
-        }
-        let secondary = secondary_weights(a).cmp(secondary_weights(b));
-        if secondary != Ordering::Equal {
-            return secondary;
-        }
-    }
-    lowercase_chars(a).cmp(lowercase_chars(b))
+    let primary = |s| units(s).filter_map(|u| if let Unit::Base(w, _, _) = u { Some(w) } else { None });
+    primary(a).cmp(primary(b)).then_with(|| secondary_weights(a).cmp(secondary_weights(b))).then_with(|| tie_breaks(a).cmp(tie_breaks(b)))
 }
 
 fn lowercase_chars(s: &str) -> impl Iterator<Item = char> + '_ {
@@ -414,23 +411,243 @@ fn digit(c: char) -> Option<(u16, char)> {
     char::from_u32(u32::from(c) - zero + u32::from('0')).map(|d| (script, d))
 }
 
-/// The characters that decide text order before any tie-break.
-fn primary_chars(s: &str) -> impl Iterator<Item = char> + '_ {
-    lowercase_chars(s).filter_map(|c| if ignorable(c) || arabic_mark_rank(c).is_some() { None } else { Some(digit(c).map_or(c, |(_, d)| d)) })
+/// One collation element of a text: a base character with its primary weight, digit script and
+/// accent; a mark that only weighs at the second level; or a character that only breaks ties.
+#[derive(Clone, Copy)]
+enum Unit {
+    Base(u32, u16, u16),
+    Mark(u16),
+    Tie(u32),
 }
 
-/// The second level, for text whose primary characters are equal: per letter, its digit script and
-/// then its marks, the letters' lists closed by 0 so that an unmarked letter sorts first. Marks
-/// before the first letter form a list of their own.
-fn secondary_weights(s: &str) -> impl Iterator<Item = u16> + '_ {
+/// Primary weight classes: symbols, then digits, then letters.
+const DIGIT_CLASS: u32 = 0x0020_0000;
+const LETTER_CLASS: u32 = 0x0030_0000;
+
+/// ASCII symbols in Excel's order (hyphen and apostrophe only break ties, so they are not here).
+const ASCII_SYMBOLS: &str = " !\"#$%&()*,./:;?@[\\]^_`{|}~+<=>";
+
+/// Accents on a letter, in the order Excel sorts letters that carry them (an unaccented letter
+/// first). Arabic marks rank before all of these.
+const ACUTE: u16 = 0x100;
+const GRAVE: u16 = 0x101;
+const CIRCUMFLEX: u16 = 0x102;
+const DIAERESIS: u16 = 0x103;
+const RING: u16 = 0x104;
+const TILDE: u16 = 0x105;
+const CEDILLA: u16 = 0x106;
+const CARON: u16 = 0x107;
+const MACRON: u16 = 0x108;
+const BREVE: u16 = 0x109;
+const OGONEK: u16 = 0x10A;
+const DOT: u16 = 0x10B;
+const DOUBLE_ACUTE: u16 = 0x10C;
+const STROKE: u16 = 0x10D;
+
+/// Base letter and accent of an accented lowercase Latin-1 or Latin Extended-A letter.
+fn latin_base(c: char) -> Option<(char, u16)> {
+    Some(match c {
+        'à' => ('a', GRAVE),
+        'á' => ('a', ACUTE),
+        'â' => ('a', CIRCUMFLEX),
+        'ã' => ('a', TILDE),
+        'ä' => ('a', DIAERESIS),
+        'å' => ('a', RING),
+        'ā' => ('a', MACRON),
+        'ă' => ('a', BREVE),
+        'ą' => ('a', OGONEK),
+        'ç' => ('c', CEDILLA),
+        'ć' => ('c', ACUTE),
+        'ĉ' => ('c', CIRCUMFLEX),
+        'ċ' => ('c', DOT),
+        'č' => ('c', CARON),
+        'ď' => ('d', CARON),
+        'đ' => ('d', STROKE),
+        'è' => ('e', GRAVE),
+        'é' => ('e', ACUTE),
+        'ê' => ('e', CIRCUMFLEX),
+        'ë' => ('e', DIAERESIS),
+        'ē' => ('e', MACRON),
+        'ĕ' => ('e', BREVE),
+        'ė' => ('e', DOT),
+        'ę' => ('e', OGONEK),
+        'ě' => ('e', CARON),
+        'ĝ' => ('g', CIRCUMFLEX),
+        'ğ' => ('g', BREVE),
+        'ġ' => ('g', DOT),
+        'ģ' => ('g', CEDILLA),
+        'ĥ' => ('h', CIRCUMFLEX),
+        'ħ' => ('h', STROKE),
+        'ì' => ('i', GRAVE),
+        'í' => ('i', ACUTE),
+        'î' => ('i', CIRCUMFLEX),
+        'ï' => ('i', DIAERESIS),
+        'ĩ' => ('i', TILDE),
+        'ī' => ('i', MACRON),
+        'ĭ' => ('i', BREVE),
+        'į' => ('i', OGONEK),
+        'ĵ' => ('j', CIRCUMFLEX),
+        'ķ' => ('k', CEDILLA),
+        'ĺ' => ('l', ACUTE),
+        'ļ' => ('l', CEDILLA),
+        'ľ' => ('l', CARON),
+        'ŀ' => ('l', DOT),
+        'ł' => ('l', STROKE),
+        'ñ' => ('n', TILDE),
+        'ń' => ('n', ACUTE),
+        'ņ' => ('n', CEDILLA),
+        'ň' => ('n', CARON),
+        'ò' => ('o', GRAVE),
+        'ó' => ('o', ACUTE),
+        'ô' => ('o', CIRCUMFLEX),
+        'õ' => ('o', TILDE),
+        'ö' => ('o', DIAERESIS),
+        'ø' => ('o', STROKE),
+        'ō' => ('o', MACRON),
+        'ŏ' => ('o', BREVE),
+        'ő' => ('o', DOUBLE_ACUTE),
+        'ŕ' => ('r', ACUTE),
+        'ŗ' => ('r', CEDILLA),
+        'ř' => ('r', CARON),
+        'ś' => ('s', ACUTE),
+        'ŝ' => ('s', CIRCUMFLEX),
+        'ş' => ('s', CEDILLA),
+        'š' => ('s', CARON),
+        'ſ' => ('s', 0),
+        'ţ' => ('t', CEDILLA),
+        'ť' => ('t', CARON),
+        'ŧ' => ('t', STROKE),
+        'ù' => ('u', GRAVE),
+        'ú' => ('u', ACUTE),
+        'û' => ('u', CIRCUMFLEX),
+        'ü' => ('u', DIAERESIS),
+        'ũ' => ('u', TILDE),
+        'ū' => ('u', MACRON),
+        'ŭ' => ('u', BREVE),
+        'ů' => ('u', RING),
+        'ű' => ('u', DOUBLE_ACUTE),
+        'ų' => ('u', OGONEK),
+        'ŵ' => ('w', CIRCUMFLEX),
+        'ý' => ('y', ACUTE),
+        'ÿ' => ('y', DIAERESIS),
+        'ŷ' => ('y', CIRCUMFLEX),
+        'ź' => ('z', ACUTE),
+        'ż' => ('z', DOT),
+        'ž' => ('z', CARON),
+        _ => return None,
+    })
+}
+
+/// Lowercase letters that sort as two letters, with no accent: `ß` = `ss`, `æ` = `ae`.
+fn expansion(c: char) -> Option<[char; 2]> {
+    match c {
+        'ß' => Some(['s', 's']),
+        'æ' => Some(['a', 'e']),
+        'œ' => Some(['o', 'e']),
+        'ĳ' => Some(['i', 'j']),
+        _ => None,
+    }
+}
+
+/// Accent of a combining diacritical mark (U+0300–U+036F), so `e` + U+0301 sorts as `é`.
+fn combining_accent(c: char) -> Option<u16> {
+    Some(match c {
+        '\u{0300}' => GRAVE,
+        '\u{0301}' => ACUTE,
+        '\u{0302}' => CIRCUMFLEX,
+        '\u{0303}' => TILDE,
+        '\u{0304}' => MACRON,
+        '\u{0306}' => BREVE,
+        '\u{0307}' => DOT,
+        '\u{0308}' => DIAERESIS,
+        '\u{030A}' => RING,
+        '\u{030B}' => DOUBLE_ACUTE,
+        '\u{030C}' => CARON,
+        '\u{0327}' => CEDILLA,
+        '\u{0328}' => OGONEK,
+        '\u{0300}'..='\u{036F}' => 0x200 + u16::try_from(u32::from(c) - 0x0300).unwrap_or(0),
+        _ => return None,
+    })
+}
+
+/// Tie-break weight of a character the first two levels skip.
+fn tie_weight(c: char) -> Option<u32> {
+    match c {
+        '\'' => Some(1),
+        '-' => Some(2),
+        '\u{2013}' => Some(3),
+        '\u{2014}' => Some(4),
+        _ if ignorable(c) => Some(0x100 + u32::from(c)),
+        _ => None,
+    }
+}
+
+/// Primary weight of a symbol (neither letter nor digit): ASCII symbols in Excel's order, then the
+/// rest by code point.
+fn symbol_weight(c: char) -> u32 {
+    match ASCII_SYMBOLS.find(c) {
+        Some(i) => 0x80 + u32::try_from(i).unwrap_or(0),
+        None if u32::from(c) < 0x80 => u32::from(c),
+        None => 0x100 + u32::from(c),
+    }
+}
+
+/// The collation elements of `s`, one or two per character.
+fn units(s: &str) -> impl Iterator<Item = Unit> + '_ {
+    let letter = |c: char, accent| Unit::Base(LETTER_CLASS + u32::from(c), 0, accent);
     lowercase_chars(s)
-        .filter(|&c| !ignorable(c))
-        .flat_map(|c| match arabic_mark_rank(c) {
-            Some(rank) => [Some(rank.saturating_add(1)), None],
-            None => [Some(0), Some(digit(c).map_or(0, |(script, _)| script))],
+        .flat_map(move |c| {
+            let one = |u| [Some(u), None];
+            if let Some(w) = tie_weight(c) {
+                one(Unit::Tie(w))
+            } else if let Some(rank) = arabic_mark_rank(c) {
+                one(Unit::Mark(rank.saturating_add(1)))
+            } else if let Some(accent) = combining_accent(c) {
+                one(Unit::Mark(accent))
+            } else if let Some((script, d)) = digit(c) {
+                one(Unit::Base(DIGIT_CLASS + u32::from(d), script, 0))
+            } else if let Some([x, y]) = expansion(c) {
+                [Some(letter(x, 0)), Some(letter(y, 0))]
+            } else if let Some((base, accent)) = latin_base(c) {
+                one(letter(base, accent))
+            } else if c.is_alphanumeric() {
+                one(letter(c, 0))
+            } else {
+                one(Unit::Base(symbol_weight(c), 0, 0))
+            }
+        })
+        .flatten()
+}
+
+/// The second level, for text whose primary weights are equal: per base character, its digit
+/// script and then its marks, the lists closed by 0 so that an unmarked character sorts first.
+/// Marks before the first base character form a list of their own.
+fn secondary_weights(s: &str) -> impl Iterator<Item = u16> + '_ {
+    units(s)
+        .flat_map(|u| match u {
+            Unit::Base(_, script, 0) => [Some(0), Some(script), None],
+            Unit::Base(_, script, accent) => [Some(0), Some(script), Some(accent)],
+            Unit::Mark(rank) => [Some(rank), None, None],
+            Unit::Tie(_) => [None, None, None],
         })
         .flatten()
         .chain(std::iter::once(0))
+}
+
+/// The last level: each skipped character's weight, a later one sorting first (`1-` < `-1`).
+fn tie_breaks(s: &str) -> impl Iterator<Item = (std::cmp::Reverse<usize>, u32)> + '_ {
+    units(s)
+        .scan(0usize, |bases, u| {
+            Some(match u {
+                Unit::Base(..) => {
+                    *bases += 1;
+                    None
+                }
+                Unit::Mark(_) => None,
+                Unit::Tie(w) => Some((std::cmp::Reverse(*bases), w)),
+            })
+        })
+        .flatten()
 }
 
 /// Sorting order used by Sort (ascending): numbers, text, booleans, errors, then blanks last.
@@ -755,7 +972,8 @@ mod tests {
             "İ",
             "i̇",
         ];
-        let lowered = |s: &str| s.chars().flat_map(char::to_lowercase).collect::<String>();
+        // Excel reads ß as ss, so "Straße" = "STRASSE".
+        let lowered = |s: &str| s.chars().flat_map(char::to_lowercase).collect::<String>().replace('ß', "ss");
         for a in samples {
             for b in samples {
                 let order = compare_text(a, b);

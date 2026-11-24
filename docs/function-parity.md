@@ -166,6 +166,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-23 | minor | Text sorts and compares with Excel's collation in SORT, SORTBY, MATCH/XMATCH/LOOKUP and `< = >`: symbols before digits before letters, hyphens, dashes and apostrophes only break ties (`ab` < `ac` < `a-c`), `ß` = `ss`, `æ` = `ae`, accented letters right after their base letter (`e` < `é` < `f`); measured in Excel (`text_collation_excel.rs`, from storytold/gridcraft#3458 by haisondb35-blip) |
 | 2026-11-23 | minor | HYPGEOM.DIST and HYPGEOMDIST give 0 (or 1 cumulative above the support) for a sample count the draw can't produce, instead of #NUM!; only k < 0, n > N or K > N stay #NUM!, as Excel (from storytold/gridcraft#3004) |
 | 2026-11-22 | minor | BESSELI and BESSELK return Excel's values: orders 0 and 1 use the Abramowitz & Stegun 9.8.1-9.8.8 approximations with their printed coefficients, BESSELK higher orders recur upward from those, and BESSELI higher orders use Miller's downward recurrence normalised by that I0 (from storytold/gridcraft#2835 by Harrison-Booth) |
 | 2026-11-22 | minor | SORT, SORTBY and Data > Sort order numbers by their exact value, as Excel does: 0.3 sorts before `=0.1+0.2` ascending; `=` and criteria still compare at 15 significant digits (#2503) |
