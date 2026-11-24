@@ -193,6 +193,10 @@ pub(super) fn validation(s: &mut Session, p: &Json) -> Result<Json> {
         s.ui_requests.push(crate::UiRequest::Dialog("dataValidation".into(), json!({})));
         return ok();
     };
+    // Excel greys Data Validation on a protected sheet; clearing a rule (above) stays allowed.
+    if s.doc()?.wb.sheet(sheet).is_some_and(|sh| sh.is_protected()) {
+        return Err(crate::EngineError::Other("You can't change data validation on a protected sheet. Unprotect it first.".into()));
+    }
     let kind = match kind {
         "whole" => ValidationKind::Whole,
         "decimal" => ValidationKind::Decimal,
