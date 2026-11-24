@@ -181,6 +181,7 @@ column chart draws and saves its forecast series as columns, not lines.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-24 | minor | G0630: XLSX save writes one chart group per drawn type on each pair of axes (primary groups first, a stock group only for 3 or 4 series, an empty group for a chart without series), and open reads each series' own kind in `c:order` order, the primary axes from the left or bottom value axis, ignoring empty groups, so combos survive save and reopen (from storytold/gridcraft#4142). No readiness score change. |
 | 2026-11-23 | minor | G0600: Long category labels wrap at spaces under a column, line or area chart's category axis (up to three lines) and in a data table's header row (up to five), as Excel, instead of being thinned out or cut short (from storytold/gridcraft#3701 by Morzilla). No readiness score change. |
 | 2026-11-23 | minor | Column, bar, area and line charts leave 0 off an automatic value axis when the data sit far from 0, so a stacked-bar Gantt chart of dates shows its bars, as Excel (from storytold/gridcraft#2277). No readiness score change. |
 | 2026-11-23 | minor | G0565: Select Data: the chart data range and category labels boxes take a range selected on the grid, as Excel (from storytold/gridcraft#3236). No readiness score change. |
