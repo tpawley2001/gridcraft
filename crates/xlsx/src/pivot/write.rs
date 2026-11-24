@@ -425,13 +425,28 @@ fn header_text(v: &Value) -> String {
     }
 }
 
-fn cache_fields(sh: &gridcraft_model::Sheet, r: RangeRef) -> Vec<CField> {
+/// The cache's database fields, one per source column. `cached` holds the field names as of the
+/// last refresh or load: while it still lines up with the source columns, its names are written
+/// (the cache keeps its names until a refresh, ECMA-376 Part 1 §18.10.1.3), not the current
+/// headers. It doesn't line up when its length differs from the source's width, or when one of
+/// its names is now the header of another column (the columns moved since).
+fn cache_fields(sh: &gridcraft_model::Sheet, r: RangeRef, cached: &[String]) -> Vec<CField> {
+    let width = (r.end.col as usize).saturating_sub(r.start.col as usize) + 1;
+    let current: Vec<String> = (r.start.col..=r.end.col).map(|c| header_text(&sh.value(CellRef::new(r.start.row, c)).scalar())).collect();
+    let moved = cached.iter().enumerate().any(|(k, name)| {
+        let name = name.trim();
+        current.iter().enumerate().any(|(j, h)| j != k && !name.is_empty() && same(h, name)) && current.get(k).is_none_or(|h| !same(h, name))
+    });
+    let cached = if cached.len() == width && !moved { cached } else { &[] };
     let mut fields: Vec<CField> = Vec::new();
     // Lower-case names taken, and the next suffix for each header (linear for repeated headers).
     let mut taken = std::collections::HashSet::new();
     let mut next_suffix: HashMap<String, usize> = HashMap::new();
-    for (k, c) in (r.start.col..=r.end.col).enumerate() {
-        let mut h = header_text(&sh.value(CellRef::new(r.start.row, c)).scalar());
+    for k in 0..width {
+        let mut h = match cached.get(k) {
+            Some(name) => name.trim().to_string(),
+            None => current.get(k).cloned().unwrap_or_default(),
+        };
         if h.is_empty() {
             h = format!("Column{}", k + 1);
         }
@@ -536,7 +551,7 @@ fn build_cache(wb: &Workbook, pt: &PivotTable, pivot_sheet: usize) -> Option<Cac
         return None;
     }
     let sh = wb.sheet(si)?;
-    let mut fields = cache_fields(sh, r);
+    let mut fields = cache_fields(sh, r, &pt.cache_fields);
     let find = |fields: &[CField], name: &str| fields.iter().position(|f| f.col.is_some() && same(&f.name, name));
 
     // Records: every data row of the source, blank ones included (a blank row is a record whose

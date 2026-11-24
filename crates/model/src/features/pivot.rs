@@ -104,7 +104,7 @@ pub struct PivotFilter {
 
 /// A PivotTable: its definition plus where its output was last written. The output itself is
 /// static cell values and styles on the sheet, rewritten on every refresh.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PivotTable {
     pub id: u32,
@@ -161,6 +161,72 @@ pub struct PivotTable {
     /// §18.10.1.67): set by the reader, acted on (and cleared) once the workbook is open. Not
     /// saved separately: the writer always asks other readers for a refresh.
     pub refresh_on_load: bool,
+    /// The source header names as of the last refresh or file load: the pivot cache's field
+    /// names (ECMA-376 Part 1 §18.10.1.3), which stay as they were until the next refresh even
+    /// when a source header cell is edited.
+    pub cache_fields: Vec<String>,
+}
+
+/// Compares the pivot's definition and report state; the cache snapshot (`cache_fields`) is
+/// not part of the definition, so it is left out.
+impl PartialEq for PivotTable {
+    fn eq(&self, other: &Self) -> bool {
+        let PivotTable {
+            id,
+            name,
+            source,
+            anchor,
+            rows,
+            columns,
+            values,
+            filters,
+            layout,
+            enable_show_details,
+            grand_totals_rows,
+            grand_totals_cols,
+            subtotals,
+            subtotals_top,
+            style,
+            show_headers,
+            last_range,
+            calculated_fields,
+            data_index,
+            values_on_rows,
+            values_position,
+            formats,
+            conditional_formats,
+            row_header_caption,
+            col_header_caption,
+            refresh_on_load,
+            cache_fields: _,
+        } = self;
+        *id == other.id
+            && *name == other.name
+            && *source == other.source
+            && *anchor == other.anchor
+            && *rows == other.rows
+            && *columns == other.columns
+            && *values == other.values
+            && *filters == other.filters
+            && *layout == other.layout
+            && *enable_show_details == other.enable_show_details
+            && *grand_totals_rows == other.grand_totals_rows
+            && *grand_totals_cols == other.grand_totals_cols
+            && *subtotals == other.subtotals
+            && *subtotals_top == other.subtotals_top
+            && *style == other.style
+            && *show_headers == other.show_headers
+            && *last_range == other.last_range
+            && *calculated_fields == other.calculated_fields
+            && *data_index == other.data_index
+            && *values_on_rows == other.values_on_rows
+            && *values_position == other.values_position
+            && *formats == other.formats
+            && *conditional_formats == other.conditional_formats
+            && *row_header_caption == other.row_header_caption
+            && *col_header_caption == other.col_header_caption
+            && *refresh_on_load == other.refresh_on_load
+    }
 }
 
 /// A PivotTable conditional format: the pivot areas a sheet `pivot` rule follows.
@@ -457,6 +523,7 @@ impl Default for PivotTable {
             row_header_caption: None,
             col_header_caption: None,
             refresh_on_load: false,
+            cache_fields: vec![],
         }
     }
 }
