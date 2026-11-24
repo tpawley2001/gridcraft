@@ -23,7 +23,7 @@ mod sort;
 mod tools;
 mod validation;
 
-pub use filter::filter_values;
+pub use filter::{DATE_PERIODS, FilterColumn, FilterKind, date_period, filter_column, filter_values};
 pub(crate) use filter::{apply_filter, grow_autofilter};
 use filter::{clear_filter, filter_by, reapply, toggle_filter};
 use grouping::{auto_outline, clear_outline, detail, group, outline_settings, show_levels, subtotal};
@@ -58,7 +58,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Sort…",
             ["Data", "Sort & Filter"],
             None,
-            "{range?, header?: bool, keys: [{column: \"B\", order: asc|desc, by?: values|cellColor|fontColor, customList?: [..]}], orientation?: rows|columns, matchCase?, textAsNumbers?: bool (per key or for all keys)}",
+            "{range?, header?: bool, keys: [{column: \"B\", order: asc|desc, by?: values|cellColor|fontColor, color?: \"#FFFF00\" | \"none\" | {theme, tint} (with by cellColor/fontColor: that colour on top, or at the bottom with order desc), customList?: [..]}], orientation?: rows|columns, matchCase?, textAsNumbers?: bool (per key or for all keys)}",
             has_doc,
             sort
         ),
@@ -76,7 +76,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Filter Column",
             [],
             None,
-            "{column: \"B\" (or 0-based offset), values?: [..], blanks?: bool, custom?: {op: \">\", value: \"10\", op2?, value2?, and?}, top?: {count, bottom?, percent?}, aboveAverage?: bool, clear?: bool}",
+            "{column: \"B\" (or 0-based offset), values?: [..], blanks?: bool, custom?: {op: \">\", value: \"10\", op2?, value2?, and?}, top?: {count, bottom?, percent?}, aboveAverage?: bool (false: below average), period?: today|yesterday|tomorrow|thisWeek|lastWeek|nextWeek|thisMonth|lastMonth|nextMonth|thisQuarter|lastQuarter|nextQuarter|thisYear|lastYear|nextYear|yearToDate (dates in that period as of today; saved as a dynamic date filter and re-evaluated on reapply), fillColor?: \"#FFC7CE\" | \"none\" | {theme, tint}, fontColor?: \"#9C0006\" | \"auto\" | {theme, tint}, clear?: bool}",
             has_doc,
             filter_by
         ),
@@ -298,6 +298,8 @@ fn shifted_range(a: RangeRef, dr: i64, dc: i64) -> RangeRef {
     }
 }
 
+#[cfg(test)]
+mod filter_menu_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

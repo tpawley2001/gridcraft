@@ -49,6 +49,7 @@ mod fill_options_button;
 mod filter_header_wrap;
 mod filter_list_scroll;
 mod filter_menu_enter;
+mod filter_menu_kinds;
 mod find_dialog_focus;
 mod floating_pictures;
 mod font_box_filter;
