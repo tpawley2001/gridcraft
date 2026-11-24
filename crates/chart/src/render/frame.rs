@@ -128,7 +128,7 @@ impl<'a> ValAxis<'a> {
     fn factor(&self) -> f64 {
         self.units.map_or(1.0, |u| u.unit.factor())
     }
-    fn labels(&self) -> Vec<(f64, String)> {
+    pub(super) fn labels(&self) -> Vec<(f64, String)> {
         let f = self.factor();
         self.scale.ticks().into_iter().map(|v| (v, self.fmt.format(v / f, Some(self.scale.step / f)))).collect()
     }
@@ -196,6 +196,54 @@ fn label_step(skip: u32, n: usize) -> usize {
     usize::try_from(skip).unwrap_or(usize::MAX).clamp(1, n.max(1))
 }
 
+/// Most lines a wrapped category label takes under the axis, and most categories wrapped (more
+/// are rarely readable and are thinned out instead).
+const MAX_LABEL_LINES: usize = 3;
+const MAX_WRAPPED_CATEGORIES: usize = 200;
+
+/// Each label as the lines it wraps to at spaces within `maxw`; `None` when every label fits on
+/// one line already, or when one can't wrap into `max_lines` (a word wider than the slot).
+pub(super) fn wrap_labels(ctx: &Ctx, labels: &[String], size: f32, maxw: f32, max_lines: usize) -> Option<Vec<Vec<String>>> {
+    if labels.is_empty() || labels.len() > MAX_WRAPPED_CATEGORIES || maxw <= 0.0 || labels.iter().all(|t| ctx.tw(t, size) <= maxw) {
+        return None;
+    }
+    labels
+        .iter()
+        .map(|t| {
+            let mut lines: Vec<String> = Vec::new();
+            for word in t.split_whitespace() {
+                if ctx.tw(word, size) > maxw {
+                    return None;
+                }
+                match lines.last_mut() {
+                    Some(line) if ctx.tw(&format!("{line} {word}"), size) <= maxw => {
+                        line.push(' ');
+                        line.push_str(word);
+                    }
+                    _ => lines.push(word.to_string()),
+                }
+            }
+            (lines.len() <= max_lines).then_some(lines)
+        })
+        .collect()
+}
+
+/// How category names are drawn under a vertical plot.
+#[derive(Clone, Copy)]
+enum CatText<'a> {
+    /// On one line each, every `k`th one when they don't all fit.
+    OneLine,
+    /// Wrapped onto these lines.
+    Wrapped(&'a [Vec<String>]),
+    /// Left out: the chart is too short for them.
+    Hidden,
+}
+
+/// The most lines any wrapped label takes (1 when not wrapped).
+pub(super) fn wrapped_rows(wrapped: Option<&[Vec<String>]>) -> usize {
+    wrapped.and_then(|w| w.iter().map(Vec::len).max()).unwrap_or(1).max(1)
+}
+
 /// Draws gridlines, axis labels and the category axis line; returns the plot rectangle.
 pub(super) fn frame(ctx: &mut Ctx, area: Bx, cat: CatAxis, y: &ValAxis, y2: Option<&ValAxis>, horizontal: bool, grid: bool) -> Bx {
     if horizontal { frame_horizontal(ctx, area, cat, y, grid) } else { frame_vertical(ctx, area, cat, y, y2, grid) }
@@ -255,9 +303,34 @@ fn frame_vertical(ctx: &mut Ctx, area: Bx, cat: CatAxis, y: &ValAxis, y2: Option
         CatAxis::Labels(_, o, _) => o.len() as f32,
         CatAxis::Numeric(..) | CatAxis::Table(..) => 0.0,
     };
-    let below = lh + 4.0 + lh * levels;
-    let top = if cat_far { below } else { lh * 0.5 };
-    let plot = Bx { x: area.x + left, y: area.y + top, w: area.w - left - right, h: area.h - lh * 1.5 - 4.0 - lh * levels };
+    // Category labels too wide for their slot wrap at spaces, as in Excel, when every one fits
+    // in a few lines; otherwise some are left out.
+    let width = area.w - left - right;
+    let mut wrapped = match &cat {
+        CatAxis::Labels(l, _, None) => wrap_labels(ctx, l, ls, width / l.len().max(1) as f32 - 2.0, MAX_LABEL_LINES),
+        _ => None,
+    };
+    // The plot above (below, at the far end) `rows` rows of category text.
+    let place = |rows: f32| {
+        let below = lh * rows + 4.0;
+        let top = if cat_far { below } else { lh * 0.5 };
+        Bx { x: area.x + left, y: area.y + top, w: width, h: area.h - lh * (0.5 + rows) - 4.0 }
+    };
+    let mut plot = place(wrapped_rows(wrapped.as_deref()) as f32 + levels);
+    // A chart too short for the wrapped rows keeps one row and thins its labels instead.
+    if wrapped.is_some() && !plot.ok() {
+        wrapped = None;
+        plot = place(1.0 + levels);
+    }
+    let mut text = match wrapped.as_deref() {
+        Some(w) => CatText::Wrapped(w),
+        None => CatText::OneLine,
+    };
+    // One too short even for a row of category names keeps its plot and leaves the names out.
+    if !plot.ok() && matches!(cat, CatAxis::Labels(..)) && place(0.0).ok() {
+        plot = place(0.0);
+        text = CatText::Hidden;
+    }
     if !plot.ok() {
         return plot;
     }
@@ -279,7 +352,7 @@ fn frame_vertical(ctx: &mut Ctx, area: Bx, cat: CatAxis, y: &ValAxis, y2: Option
         (false, true) => plot.y,
         (false, false) => plot.bottom(),
     };
-    vertical_cat_labels(ctx, cat, plot, (base, cat_far), vx, y.cat_reverse);
+    vertical_cat_labels(ctx, cat, plot, (base, cat_far), vx, y.cat_reverse, text);
     plot
 }
 
@@ -315,20 +388,30 @@ fn vertical_value_labels(ctx: &mut Ctx, plot: Bx, y: &ValAxis, ylabels: &[(f64, 
     }
 }
 
-/// Category labels (and outer levels) beside the category axis line at `base`: below it, above it
-/// when the axis is at the far end; right to left when `reverse`. A numeric (scatter) X axis also
-/// draws the Y axis line.
-fn vertical_cat_labels(ctx: &mut Ctx, cat: CatAxis, plot: Bx, (base, far): (f32, bool), vx: Option<f32>, reverse: bool) {
+/// Category names beside the category axis line at `base` (`dir` -1 above it, at the far end):
+/// on their wrapped lines, centred on the category; else on one line each, every `k`th one when
+/// they don't all fit.
+fn draw_category_labels(ctx: &mut Ctx, (l, skip): (&[String], Option<u32>), plot: Bx, (base, dir): (f32, f32), reverse: bool, text: CatText) {
     let ls = LABEL_SIZE;
     let lh = ls * 1.4;
-    let (dir, cvalign) = if far { (-1.0, VAlign::Bottom) } else { (1.0, VAlign::Top) };
-    // `d` pixels from the start of the category axis.
+    let n = l.len().max(1);
+    let cw = plot.w / n as f32;
+    let valign = if dir < 0.0 { VAlign::Bottom } else { VAlign::Top };
     let at = |d: f32| if reverse { plot.right() - d } else { plot.x + d };
-    match cat {
-        CatAxis::Table(..) => {}
-        CatAxis::Labels(l, outer, skip) => {
-            let n = l.len().max(1);
-            let cw = plot.w / n as f32;
+    match text {
+        CatText::Hidden => {}
+        CatText::Wrapped(wrapped) => {
+            for (j, lines) in wrapped.iter().enumerate() {
+                let count = lines.len();
+                for (r, line) in lines.iter().enumerate() {
+                    // Above the axis the last line sits next to it.
+                    let row = if dir < 0.0 { count - 1 - r } else { r };
+                    let y = base + dir * (3.0 + lh * row as f32);
+                    ctx.text(at((j as f32 + 0.5) * cw), y, line, ls, TEXT, (HAlign::Center, valign));
+                }
+            }
+        }
+        CatText::OneLine => {
             let k = match skip {
                 Some(s) => label_step(s, n),
                 None => {
@@ -338,12 +421,36 @@ fn vertical_cat_labels(ctx: &mut Ctx, cat: CatAxis, plot: Bx, (base, far): (f32,
             };
             for (j, t) in l.iter().enumerate().step_by(k) {
                 let t = ctx.fit(t, ls, cw * k as f32 - 2.0);
-                ctx.text(at((j as f32 + 0.5) * cw), base + dir * 3.0, &t, ls, TEXT, (HAlign::Center, cvalign));
+                ctx.text(at((j as f32 + 0.5) * cw), base + dir * 3.0, &t, ls, TEXT, (HAlign::Center, valign));
             }
+        }
+    }
+}
+
+/// Category labels (and outer levels) beside the category axis line at `base`: below it, above it
+/// when the axis is at the far end; right to left when `reverse`. A numeric (scatter) X axis also
+/// draws the Y axis line.
+fn vertical_cat_labels(ctx: &mut Ctx, cat: CatAxis, plot: Bx, (base, far): (f32, bool), vx: Option<f32>, reverse: bool, text: CatText) {
+    let ls = LABEL_SIZE;
+    let lh = ls * 1.4;
+    let (dir, cvalign) = if far { (-1.0, VAlign::Bottom) } else { (1.0, VAlign::Top) };
+    // `d` pixels from the start of the category axis.
+    let at = |d: f32| if reverse { plot.right() - d } else { plot.x + d };
+    match cat {
+        CatAxis::Table(..) => {}
+        CatAxis::Labels(_, _, _) if matches!(text, CatText::Hidden) => {}
+        CatAxis::Labels(l, outer, skip) => {
+            let n = l.len().max(1);
+            let cw = plot.w / n as f32;
+            let rows = match text {
+                CatText::Wrapped(w) => wrapped_rows(Some(w)),
+                CatText::OneLine | CatText::Hidden => 1,
+            };
+            draw_category_labels(ctx, (l, skip), plot, (base, dir), reverse, text);
             // Outer levels, one row each beyond the labels: a group's name centred under its
             // categories, and a separator at each group boundary down through the rows.
             for (i, level) in outer.iter().enumerate() {
-                let row = base + dir * (3.0 + lh * (i as f32 + 1.0));
+                let row = base + dir * (3.0 + lh * (i as f32 + rows as f32));
                 let end = row + dir * (lh - 2.0);
                 for (first, last) in level_groups(level, n) {
                     let (x0, x1) = (at(first as f32 * cw), at(last as f32 * cw));
