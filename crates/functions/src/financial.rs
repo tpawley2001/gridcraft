@@ -487,4 +487,6 @@ mod amor_basis_tests;
 #[cfg(test)]
 mod bond_dsc_tests;
 #[cfg(test)]
+mod excel_edge_1123_tests;
+#[cfg(test)]
 mod tests;
