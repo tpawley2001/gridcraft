@@ -57,6 +57,66 @@ fn subtotal_honours_header_false() {
     assert_eq!(get(&mut s, "B7")["value"], json!(100.0), "the grand total counts every data row");
 }
 
+/// #4268: the grand total's range ends at the last data row, as Excel writes it, so a value
+/// typed over the last group's total doesn't change the grand total, as one typed over any other
+/// group's total doesn't.
+#[test]
+fn subtotal_grand_total_ends_at_the_last_data_row() {
+    // (function, SUBTOTAL code, label, grand total, after B6 = 100, after B6 = =50+50, after B4 = 100)
+    for (function, code, label, steps) in
+        [("sum", 9, "Total", [60.0, 60.0, 60.0, 160.0]), ("count", 3, "Count", [3.0, 3.0, 3.0, 4.0]), ("max", 4, "Max", [30.0, 30.0, 30.0, 100.0])]
+    {
+        let mut s = Session::new();
+        s.new_workbook();
+        s.execute("range.setValues", json!({"range": "A1", "values": [["Group", "Amount"], ["A", 10], ["A", 20], ["B", 30]]})).unwrap();
+        s.execute("data.subtotal", json!({"range": "A1:B4", "groupBy": "A", "columns": ["B"], "function": function})).unwrap();
+        let get = |s: &mut Session, a: &str| s.execute("cell.get", json!({"cell": a})).unwrap();
+        assert_eq!(get(&mut s, "A7")["text"], json!(format!("Grand {label}")));
+        assert_eq!(get(&mut s, "B4")["formula"], json!(format!("=SUBTOTAL({code},B2:B3)")), "{function}");
+        assert_eq!(get(&mut s, "B6")["formula"], json!(format!("=SUBTOTAL({code},B5)")), "{function}");
+        assert_eq!(get(&mut s, "B7")["formula"], json!(format!("=SUBTOTAL({code},B2:B5)")), "{function}");
+        assert_eq!(get(&mut s, "B7")["value"], json!(steps[0]), "{function}");
+        // A value over the last group's total doesn't reach the grand total, as one over the
+        // first group's total does (it isn't a nested SUBTOTAL any more), in both apps.
+        for ((cell, input), want) in [("B6", "100"), ("B6", "=50+50"), ("B4", "100")].into_iter().zip(&steps[1..]) {
+            s.execute("cell.set", json!({"cell": cell, "input": input})).unwrap();
+            assert_eq!(get(&mut s, "B7")["value"], json!(want), "{function}: {cell} = {input}");
+        }
+    }
+}
+
+#[test]
+fn subtotal_of_a_header_alone_changes_nothing() {
+    // #4263: a header row with no data under it was subtotalled as one group: two rows inserted,
+    // a SUBTOTAL that took in its own cell, and every formula below moved down.
+    let mut s = Session::new();
+    s.new_workbook();
+    s.execute("range.setValues", json!({"range": "A1", "values": [["Group", "Amount"]]})).unwrap();
+    s.execute("cell.set", json!({"cell": "H9", "input": "=2+3"})).unwrap();
+    let before = s.doc().unwrap().wb.active().unwrap().clone();
+    let undo = s.doc().unwrap().undo.len();
+    let e = s.execute("data.subtotal", json!({"range": "A1:B1", "groupBy": "A", "columns": ["B"], "function": "sum", "header": true}));
+    assert!(e.is_err(), "{e:?}");
+    let sh = s.doc().unwrap().wb.active().unwrap();
+    assert_eq!(sh.cells, before.cells, "no cell changed or moved");
+    assert_eq!(sh.value(CellRef::new(8, 7)), Value::Number(5.0), "H9 stays where it was");
+    assert_eq!(sh.summary_below, before.summary_below);
+    assert_eq!(s.doc().unwrap().undo.len(), undo, "nothing to undo");
+    // One data row is enough: one group and a grand total, as in Excel.
+    s.execute("range.setValues", json!({"range": "A2", "values": [["A", 10]]})).unwrap();
+    let r = s.execute("data.subtotal", json!({"range": "A1:B2", "groupBy": "A", "columns": ["B"], "function": "sum", "header": true})).unwrap();
+    assert_eq!(r["groups"], json!(1));
+    let get = |s: &mut Session, a: &str| s.execute("cell.get", json!({"cell": a})).unwrap();
+    assert_eq!(get(&mut s, "B3")["value"], json!(10.0));
+    assert_eq!(get(&mut s, "B4")["value"], json!(10.0));
+    // Without a header, a single row is data, not a header.
+    let mut s = Session::new();
+    s.new_workbook();
+    s.execute("range.setValues", json!({"range": "A1", "values": [["A", 10]]})).unwrap();
+    let r = s.execute("data.subtotal", json!({"range": "A1:B1", "groupBy": "A", "columns": ["B"], "header": false})).unwrap();
+    assert_eq!(r["groups"], json!(1));
+}
+
 #[test]
 fn subtotal_puts_summary_rows_below_their_detail() {
     let mut s = Session::new();
@@ -501,6 +561,32 @@ fn remove_duplicates_without_a_valid_column_is_refused() {
     let sh = s.doc().unwrap().wb.active().unwrap();
     assert_eq!(sh.value(CellRef::new(0, 0)), Value::text("a"));
     assert_eq!(sh.value(CellRef::new(2, 0)), Value::text("c"));
+}
+
+/// #3734: a kept row that moves up takes its formulas' relative references with it, as in
+/// Excel: `=B4*2` on the row moved to row 3 reads `=B3*2`, so it still doubles its own amount.
+#[test]
+fn remove_duplicates_moves_relative_references_with_their_rows() {
+    let mut s = Session::new();
+    s.new_workbook();
+    let rows = json!([
+        ["Key", "Amount", "Double", "Fixed"],
+        ["a", 10, "=B2*2", "=$B$2"],
+        ["a", 99, "=B3*2", "=$B$2"],
+        ["b", 20, "=B4*2", "=$B$2"],
+        ["c", 30, "=B5*2", "=$B$2"]
+    ]);
+    s.execute("range.setValues", json!({"range": "A1", "values": rows})).unwrap();
+    s.execute("data.removeDuplicates", json!({"range": "A1:D5", "columns": ["A"], "header": true})).unwrap();
+    let sh = s.doc().unwrap().wb.active().unwrap();
+    let formula = |r: u32, c: u32| sh.cell(CellRef::new(r, c)).and_then(|cell| cell.formula.as_ref()).map(|f| f.text.clone());
+    for (row, text, value) in [(1, "B2*2", 20.0), (2, "B3*2", 40.0), (3, "B4*2", 60.0)] {
+        assert_eq!(formula(row, 2).as_deref(), Some(text), "row {}", row + 1);
+        assert_eq!(sh.value(CellRef::new(row, 2)), Value::Number(value), "row {}", row + 1);
+        // An absolute reference stays where it points.
+        assert_eq!(formula(row, 3).as_deref(), Some("$B$2"), "row {}", row + 1);
+    }
+    assert_eq!(sh.value(CellRef::new(4, 2)), Value::Empty, "the freed last row is cleared");
 }
 
 #[test]

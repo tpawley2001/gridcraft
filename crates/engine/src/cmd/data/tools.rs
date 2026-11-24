@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use super::{
-    Cell, CellRef, EngineError, Json, RangeRef, Result, Session, bad, bool_param, cell_param_on, col_param, data_target, edit, guess_header, json,
-    ok, refuse_split_arrays, shifted_range, str_param, target_range, target_sheet,
+    Cell, CellRef, EngineError, Formula, Json, RangeRef, Result, Session, bad, bool_param, cell_param_on, col_param, data_target, edit, guess_header,
+    json, ok, refuse_split_arrays, shifted_range, str_param, target_range, target_sheet,
 };
 
 // ---------------------------------------------------------------- tools
@@ -87,8 +87,9 @@ pub(super) fn remove_duplicates(s: &mut Session, p: &Json) -> Result<Json> {
                     .filter_map(move |col| sh.hyperlinks.get(&CellRef::new(*row, col)).map(|h| (CellRef::new(start + i as u32, col), h.clone())))
             })
             .collect();
-        // A legacy array moves with its row (only one-row arrays inside the range get here), so
-        // its recorded range moves too. Formulas themselves aren't re-pointed, as in Excel.
+        // A kept row moves up like a cut-and-paste, as in Excel: its formulas' relative
+        // references shift by the rows it moved (absolute ones stay), and a legacy array (only
+        // one-row arrays inside the range get here) has its recorded range moved too.
         let rows: Vec<Vec<Option<Cell>>> = keep
             .iter()
             .enumerate()
@@ -97,11 +98,14 @@ pub(super) fn remove_duplicates(s: &mut Session, p: &Json) -> Result<Json> {
                 (r.start.col..=r.end.col)
                     .map(|c| {
                         let mut cell = sh.cell(CellRef::new(*row, c)).cloned();
-                        if let Some(x) = cell.as_mut()
-                            && let Some(f) = x.formula.as_mut()
-                            && let Some(a) = f.array
+                        if down != 0
+                            && let Some(x) = cell.as_mut()
+                            && let Some(f) = x.formula.as_ref()
+                            && let Some(e) = f.expr()
                         {
-                            Arc::make_mut(f).array = Some(shifted_range(a, down, 0));
+                            let shifted = gridcraft_formula::adjust::shift_relative(e, down, 0);
+                            let array = f.array.map(|a| shifted_range(a, down, 0));
+                            x.formula = Some(Arc::new(Formula { array, ..f.rewritten(shifted) }));
                         }
                         cell
                     })

@@ -272,6 +272,10 @@ pub(super) fn subtotal(s: &mut Session, p: &Json) -> Result<Json> {
     let sh = d.wb.sheet(sheet).ok_or(EngineError::NoDocument)?;
     let mut groups: Vec<(u32, u32, String)> = Vec::new();
     let first = r.start.row + u32::from(header);
+    // A header with nothing under it has no data to subtotal: Excel refuses and changes nothing.
+    if first > r.end.row {
+        return Err(bad("data.subtotal", "there are no rows of data below the header row to subtotal; nothing was changed"));
+    }
     let mut start = first;
     for row in first..=r.end.row + 1 {
         let cur = sh.value(CellRef::new(row, group_col)).display();
@@ -308,8 +312,11 @@ pub(super) fn subtotal(s: &mut Session, p: &Json) -> Result<Json> {
     s.execute("home.insertRows", json!({"sheet": sheet, "rows": format!("{}:{}", last + 1, last + 1)}))?;
     s.execute("cell.set", json!({"sheet": sheet, "cell": lbl, "input": format!("Grand {label}")}))?;
     s.execute("home.bold", json!({"sheet": sheet, "range": lbl, "on": true}))?;
+    // The grand total runs to the last group's last data row, not over its total row, as Excel
+    // writes it: a value typed over that total then stays out of the grand total.
+    let last_data = (r.end.row + inserted).saturating_sub(1).max(first);
     for c in &cols {
-        let range = RangeRef::new(CellRef::new(first, *c), CellRef::new(last - 1, *c)).a1();
+        let range = RangeRef::new(CellRef::new(first, *c), CellRef::new(last_data, *c)).a1();
         s.execute("cell.set", json!({"sheet": sheet, "cell": CellRef::new(last, *c).a1(), "input": format!("=SUBTOTAL({code},{range})")}))?;
     }
     // One outer group over every data and subtotal row, summarised by the grand total, as in
