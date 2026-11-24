@@ -846,7 +846,7 @@ fn options_sets_the_font_size_and_sheets_of_new_workbooks() {
     use gridcraft_engine::model::StyleId;
     let mut session = Session::new();
     session.new_workbook();
-    let mut h = crate::common::builder().with_size(egui::vec2(1200.0, 1400.0)).build_ui_state(
+    let mut h = crate::common::builder().with_size(egui::vec2(1200.0, 2000.0)).build_ui_state(
         |ui, app: &mut SheetApp| {
             let ctx = ui.ctx().clone();
             app.logic(&ctx);

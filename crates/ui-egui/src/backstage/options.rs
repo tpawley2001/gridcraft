@@ -3,7 +3,7 @@ use super::{Key, Language, Modifiers, SheetApp, Ui, dim, i18n, json, section, ve
 /// Excel's File › Options page: General (display theme, interface language and Show formula bar),
 /// Editing (AutoComplete, calculated columns in tables) and Save (the autosave checkbox toggling `app.ui.autosave`), plus Formulas
 /// (calculation mode, iterative calculation and Generate GetPivotData) and the display options for this workbook (sheet
-/// tabs and scroll bars) when a document is active. Theme, language, formula
+/// tabs and scroll bars) when a document is active, and last the defaults for new workbooks. Theme, language, formula
 /// bar, AutoComplete and calculation changes run their commands through `run_or_alert`; calculation
 /// settings are saved with the workbook.
 pub(super) fn options(app: &mut SheetApp, ui: &mut Ui) {
@@ -23,8 +23,6 @@ pub(super) fn options(app: &mut SheetApp, ui: &mut Ui) {
     if ui.checkbox(&mut highlight_row, lang.tr("Highlight the active cell's row")).changed() {
         app.run_or_alert("options.highlightActiveRow", json!({"on": highlight_row}));
     }
-    ui.add_space(10.0);
-    new_workbook_options(app, ui, lang);
     ui.add_space(18.0);
     section(ui, lang, "Options|Editing");
     let mut autocomplete = app.ui.autocomplete;
@@ -59,6 +57,14 @@ pub(super) fn options(app: &mut SheetApp, ui: &mut Ui) {
     ui.add_space(18.0);
     section(ui, lang, "Custom Lists");
     custom_lists(app, ui, lang);
+    workbook_options(app, ui, lang);
+    // Last on the page so the per-workbook sections above keep their place.
+    ui.add_space(18.0);
+    new_workbook_options(app, ui, lang);
+}
+
+/// The sections that apply to the active workbook (display options and Formulas); nothing without one.
+fn workbook_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
     let Some((calc, view, date1904)) =
         app.session.active().map(|d| (d.wb.calc.clone(), d.wb.view, d.wb.date_system == gridcraft_engine::core::DateSystem::D1904))
     else {
