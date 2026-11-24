@@ -242,9 +242,9 @@ fn combo_pies_are_columns_on_their_own_axes() {
     assert!(xml.contains("<c:axId val=\"1\"/>") && !xml.contains("<c:axId val=\"3\"/>"), "{xml}");
     let xml = assert_round_trips(Combo, &[(Some(ColumnClustered), false), (Some(Line), true), (Some(Pie), true)]);
     assert_eq!(xml.matches("<c:barChart>").count(), 2, "{xml}");
-    let xml = assert_round_trips(Combo, &[(Some(Pie), false), (Some(Doughnut), false)]);
-    assert!(!xml.contains("<c:pieChart>") && !xml.contains("<c:doughnutChart>"), "{xml}");
-    assert_eq!(xml.matches("<c:barChart>").count(), 1, "{xml}");
+    // A combo of only pies and doughnuts has no axes at all: Excel files hold it as a
+    // pieChart and a doughnutChart drawn over each other, and it keeps both groups on save
+    // (chart_combo_pie_doughnut.rs), so it is not covered by the columns rule above.
 }
 
 /// Excel keeps one group per type on a pair of axes: clustered and stacked columns (lines and
