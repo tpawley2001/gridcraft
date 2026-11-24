@@ -469,6 +469,11 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
                 }
             }
         }
+        // Pasting cells and their formats over a merged area that the pasted block fully covers
+        // unmerges it, as each cell takes its own pasted value (a copied merge is added back below).
+        if !link && matches!(what, What::All | What::AllExceptBorders | What::Formats) {
+            cx.sheet_mut(dest_sheet)?.merges.retain(|m| !pasted.contains_range(m));
+        }
         // Merged areas inside the copied block travel with it, into every tile.
         if matches!(what, What::All | What::Formats) && !transpose {
             let mut new_merges = Vec::new();
