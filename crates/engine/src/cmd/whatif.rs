@@ -382,6 +382,10 @@ fn data_table(s: &mut Session, p: &Json) -> Result<Json> {
     }
     let d = s.doc()?;
     let sh = d.wb.sheet(si).ok_or(EngineError::NoDocument)?;
+    // Excel never writes part of a merged range: refuse before anything changes.
+    if sh.merges.iter().any(|m| !m.is_single() && m.intersects(&body)) {
+        return Err(EngineError::Other("Cannot change part of a merged cell.".into()));
+    }
     let mut trial = Trial::new(d);
     let (out, mode) = table_results(&mut trial, si, sh, r, row_in, col_in).ok_or_else(|| bad(CMD, "give `rowInput`, `columnInput` or both"))?;
     // The table is live (a `{=TABLE()}`) when its input cells are on its own sheet, as Excel
