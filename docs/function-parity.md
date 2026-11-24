@@ -106,6 +106,7 @@ FORECAST is Statistical.
 | MOD quotient limit | done: Excel 16.0 returns `#NUM!` when `ABS(number/divisor) >= 1.1259E12`; lower quotients retain the remainder |
 | PERCENTRANK significance and precision | done: Excel 16.0 returns `#DIV/0!` from significance 309, and rounds to 15 significant digits for significance 15–308 |
 | PERCENTRANK between data values; TIMEVALUE seconds of 60 or more | done: between two values the rank interpolates from the last occurrence of the lower value; a seconds field of 60 or more carries over ("0:0:90" is 90 seconds) |
+| PERCENTRANK.EXC of a single value | done: with one number equal to x the rank is 1, as PERCENTRANK.INC, not 1/(n+1) |
 | External workbook references (`[Book.xlsx]Sheet1!A1`) | parsed; links dropped on open, no update |
 | Localized function names and `;` separators | **missing** (#45); en-US only |
 | Long flat operator chains (`=A1+A2+…`, `-`, `*`, `/`, `^`, `&`, comparisons) | done: no operand limit below Excel's 8,192-character formula limit (Excel, observed: `=1+1+…` with 4,096 operands is exactly 8,192 characters with the `=` and calculates; one more character is refused). Evaluated (#484), printed (#628), stored, copied, adjusted, saved and reopened without recursing once per operand, on a 1 MiB stack (#916); written to XLSX as plain formulas, not dynamic arrays; Spanish entry accepts them |
@@ -166,6 +167,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-24 | minor | Statistical edge cases measured in Excel: SKEW.P of fewer than three numbers is #DIV/0!; NEGBINOM.DIST probability 1, BINOM.INV probability or alpha of 0 or 1, and BETA.INV probability 0 or 1 are #NUM!; PERCENTRANK.EXC of one number is 1 (from storytold/gridcraft#4035, #4036, #4037, #4061, #4064 by Hamza0101) |
 | 2026-11-23 | minor | Text sorts and compares with Excel's collation in SORT, SORTBY, MATCH/XMATCH/LOOKUP and `< = >`: symbols before digits before letters, hyphens, dashes and apostrophes only break ties (`ab` < `ac` < `a-c`), `ß` = `ss`, `æ` = `ae`, accented letters right after their base letter (`e` < `é` < `f`); measured in Excel (`text_collation_excel.rs`, from storytold/gridcraft#3458 by haisondb35-blip) |
 | 2026-11-23 | minor | HYPGEOM.DIST and HYPGEOMDIST give 0 (or 1 cumulative above the support) for a sample count the draw can't produce, instead of #NUM!; only k < 0, n > N or K > N stay #NUM!, as Excel (from storytold/gridcraft#3004) |
 | 2026-11-22 | minor | BESSELI and BESSELK return Excel's values: orders 0 and 1 use the Abramowitz & Stegun 9.8.1-9.8.8 approximations with their printed coefficients, BESSELK higher orders recur upward from those, and BESSELI higher orders use Miller's downward recurrence normalised by that I0 (from storytold/gridcraft#2835 by Harrison-Booth) |
