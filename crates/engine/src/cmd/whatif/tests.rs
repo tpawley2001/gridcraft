@@ -113,6 +113,28 @@ fn scenario_show_restores_a_percentage_cells_stored_number() {
 }
 
 #[test]
+fn scenario_show_refuses_changing_cells_merged_after_capture() {
+    for (changing, merge) in [("A2", "A1:A2"), ("A1", "A1:A2"), ("B1", "A1:B1")] {
+        let mut s = s();
+        s.execute("range.setValues", json!({"range": "A1", "values": [[2], [10]]})).unwrap();
+        s.execute("data.scenarioAdd", json!({"name": "Captured", "changing": changing})).unwrap();
+        s.execute("home.mergeCells", json!({"range": merge})).unwrap();
+        s.execute("cell.set", json!({"cell": "C1", "input": "=A2*2"})).unwrap();
+        let (a1, a2, b1, c1) = (v(&s, "A1"), v(&s, "A2"), v(&s, "B1"), v(&s, "C1"));
+        assert!(s.execute("data.scenarioShow", json!({"name": "Captured"})).is_err(), "{changing} in {merge}");
+        assert_eq!((v(&s, "A1"), v(&s, "A2"), v(&s, "B1"), v(&s, "C1")), (a1, a2, b1, c1), "{changing} in {merge}");
+    }
+    // A merge elsewhere does not block the scenario.
+    let mut s = s();
+    s.execute("range.setValues", json!({"range": "A1", "values": [[2], [10]]})).unwrap();
+    s.execute("data.scenarioAdd", json!({"name": "Captured", "changing": "A2"})).unwrap();
+    s.execute("cell.set", json!({"cell": "A2", "input": "3"})).unwrap();
+    s.execute("home.mergeCells", json!({"range": "D1:E1"})).unwrap();
+    s.execute("data.scenarioShow", json!({"name": "Captured"})).unwrap();
+    assert_eq!(n(&s, "A2"), 10.0);
+}
+
+#[test]
 fn scenarios() {
     let mut s = s();
     s.execute("range.setValues", json!({"range": "B2", "values": [[10], [20]]})).unwrap();
@@ -212,6 +234,25 @@ fn clearing_a_whole_data_table_removes_it() {
     assert_eq!(tables(&s), 0);
     s.execute("cell.set", json!({"cell": "B1", "input": "0.1"})).unwrap();
     assert_eq!(v(&s, "E3"), Value::Empty);
+}
+
+#[test]
+fn data_table_refuses_merged_result_cells() {
+    for merge in ["D4:E4", "E4:F4"] {
+        let mut s = s();
+        s.execute("range.setValues", json!({"range": "A1", "values": [[10, 20]]})).unwrap();
+        s.execute("range.setValues", json!({"range": "C3", "values": [["=$A$1+10*$B$1", 1, 2], [3, 777, null], [4, 999, 111]]})).unwrap();
+        s.execute("home.mergeCells", json!({"range": merge})).unwrap();
+        let before = s.execute("sheet.read", json!({"range": "C3:F5"})).unwrap();
+        assert!(s.execute("data.dataTable", json!({"range": "C3:E5", "rowInput": "A1", "columnInput": "B1"})).is_err(), "{merge}");
+        assert_eq!(s.execute("sheet.read", json!({"range": "C3:F5"})).unwrap(), before, "{merge}");
+    }
+    // A merge outside the table is fine.
+    let mut s = s();
+    s.execute("range.setValues", json!({"range": "A1", "values": [[10, 20]]})).unwrap();
+    s.execute("range.setValues", json!({"range": "C3", "values": [["=$A$1+10*$B$1", 1, 2], [3, 0, 0], [4, 0, 0]]})).unwrap();
+    s.execute("home.mergeCells", json!({"range": "G4:H4"})).unwrap();
+    s.execute("data.dataTable", json!({"range": "C3:E5", "rowInput": "A1", "columnInput": "B1"})).unwrap();
 }
 
 #[test]
@@ -413,4 +454,26 @@ fn advanced_filter_computed_criteria_on_separate_sheet_matches_excel() {
         let got: Vec<f64> = (0..expected.len()).map(|i| n(&s, &format!("'Input Data'!F{}", i + 2))).collect();
         assert_eq!(got, expected, "formula {formula}");
     }
+}
+
+#[test]
+fn a_protected_sheet_refuses_replacing_or_deleting_its_scenarios() {
+    let mut s = s();
+    s.execute("cell.set", json!({"cell": "A1", "input": "10"})).unwrap();
+    s.execute("home.lockCell", json!({"range": "A1", "on": false})).unwrap();
+    s.execute("data.scenarioAdd", json!({"name": "High", "changing": "A1", "values": [30]})).unwrap();
+    s.execute("data.scenarioAdd", json!({"name": "Low", "changing": "A1", "values": [5]})).unwrap();
+    s.execute("review.protectSheet", json!({})).unwrap();
+    let e = s.execute("data.scenarioAdd", json!({"name": "High", "changing": "A1", "values": [10], "replace": true})).unwrap_err();
+    assert!(e.to_string().contains("protected"), "{e}");
+    assert!(s.execute("data.scenarioDelete", json!({"name": "Low"})).is_err());
+    let list = s.execute("data.scenarioManager", json!({})).unwrap();
+    assert_eq!(list["scenarios"][0]["values"], json!([30]), "{list}");
+    assert_eq!(list["scenarios"][1]["name"], "Low", "{list}");
+    // Unprotected, both go through.
+    s.execute("review.unprotectSheet", json!({})).unwrap();
+    s.execute("data.scenarioAdd", json!({"name": "High", "changing": "A1", "values": [10], "replace": true})).unwrap();
+    s.execute("data.scenarioDelete", json!({"name": "Low"})).unwrap();
+    let list = s.execute("data.scenarioManager", json!({})).unwrap();
+    assert_eq!(list["scenarios"].as_array().unwrap().len(), 1, "{list}");
 }
