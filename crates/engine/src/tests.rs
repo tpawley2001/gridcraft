@@ -8273,6 +8273,7 @@ fn text_to_columns_keeps_a_mid_field_quote() {
     assert_eq!(v(&s, "B1"), Value::text("abc"));
 }
 
+mod define_name_r1c1_prefix;
 mod seams;
 mod shape_text_links;
 
