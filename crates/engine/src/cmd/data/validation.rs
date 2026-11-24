@@ -644,7 +644,6 @@ pub fn check_validation(wb: &Workbook, sheet: usize, at: CellRef, input: &str) -
         Value::Array(a) => a.data.first().cloned().unwrap_or(Value::Empty),
         x => x.clone(),
     };
-    let eval = |f: &str| gridcraft_calc::evaluate(wb, sheet, at, &formula_at(f, first, at));
     // The minimum and, for between / not between, the maximum of a compared rule, each evaluated
     // once; `None` when Ignore blank is on and one is a blank cell, which makes any value valid
     // (Excel's `Validation.IgnoreBlank`). Other operators don't read formula2.
