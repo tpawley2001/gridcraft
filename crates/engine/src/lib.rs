@@ -355,6 +355,11 @@ impl DocState {
         // Equations arrive without a layout (files never store one); painting reads only the cache.
         wb.refresh_equations();
         display::refresh_text_links(&mut wb);
+        // A file saved on a hidden sheet opens on a visible one, as Excel; the active sheet is
+        // view state, so the document stays clean.
+        if let Some(i) = wb.visible_sheet_from(wb.active_sheet()) {
+            wb.set_active_sheet(i);
+        }
         let scripts_trusted = !cmd::extra::has_scripts(&wb);
         let wb = Arc::new(wb);
         let sel = Selection::at(wb.active().map(|s| s.view_active).unwrap_or_default());

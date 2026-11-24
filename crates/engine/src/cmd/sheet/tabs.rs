@@ -58,6 +58,10 @@ pub(super) fn delete_sheet(s: &mut Session, p: &Json) -> Result<Json> {
     let order: Vec<String> = d.wb.sheets.iter().map(|s| s.name.clone()).collect();
     let d = s.doc_mut()?;
     edit_doc(d, |cx| {
+        // The active sheet stays the same sheet; if it is the one deleted, the nearest visible
+        // sheet after it takes over, else the nearest before it.
+        let active = cx.wb.active_sheet();
+        let keep = if active == i { cx.wb.next_visible_sheet(i, 1).or_else(|| cx.wb.next_visible_sheet(i, -1)) } else { Some(active) };
         cx.wb.sheets.remove(i);
         let new_order: Vec<String> = cx.wb.sheets.iter().map(|s| s.name.clone()).collect();
         for si in 0..cx.wb.sheets.len() {
@@ -105,9 +109,13 @@ pub(super) fn delete_sheet(s: &mut Session, p: &Json) -> Result<Json> {
             }
         }
         mark_changed_name_spans(cx, &order, &new_order);
-        if cx.wb.active_sheet() >= cx.wb.sheets.len() || cx.wb.active_sheet() > i {
-            cx.wb.set_active_sheet(cx.wb.active_sheet().saturating_sub(1).min(cx.wb.sheets.len().saturating_sub(1)));
-        }
+        let last = cx.wb.sheets.len().saturating_sub(1);
+        let to = match keep {
+            Some(k) if k > i => k - 1,
+            Some(k) => k,
+            None => active,
+        };
+        cx.wb.set_active_sheet(to.min(last));
         *cx.sel = crate::Selection::default();
         cx.structural = true;
         Ok(())
@@ -175,6 +183,9 @@ pub(super) fn move_sheet(s: &mut Session, p: &Json) -> Result<Json> {
     edit(s, |cx| {
         let n = cx.wb.sheets.len();
         let Some(src) = cx.wb.sheets.get(i).cloned() else { return Err(bad("sheet.move", "no such sheet")) };
+        // A visible sheet moved or copied becomes active; a hidden one leaves the active sheet as it is.
+        let hidden = src.visibility != Visibility::Visible;
+        let active = cx.wb.active_sheet();
         if copy {
             let mut sh = (*src).clone();
             // The copy is a sheet of its own, not the one it was copied from.
@@ -242,12 +253,24 @@ pub(super) fn move_sheet(s: &mut Session, p: &Json) -> Result<Json> {
             }
             cx.wb.names.extend(copies);
             cx.wb.sheets.insert(at, Arc::new(sh));
-            cx.wb.set_active_sheet(at);
+            cx.wb.set_active_sheet(if !hidden {
+                at
+            } else if active >= at {
+                active + 1
+            } else {
+                active
+            });
         } else {
             let sh = cx.wb.sheets.remove(i);
             let at = to.min(n - 1);
             cx.wb.sheets.insert(at, sh);
-            cx.wb.set_active_sheet(at);
+            cx.wb.set_active_sheet(match active {
+                _ if !hidden => at,
+                x if x == i => at,
+                x if i < x && x <= at => x - 1,
+                x if at <= x && x < i => x + 1,
+                x => x,
+            });
             // Sheet-level names follow their sheet.
             for nm in cx.wb.names.iter_mut() {
                 if let Some(sc) = nm.scope.as_mut() {
@@ -324,8 +347,11 @@ pub(super) fn hide_sheet(s: &mut Session, p: &Json) -> Result<Json> {
     }
     edit(s, |cx| {
         cx.sheet_mut(i)?.visibility = Visibility::Hidden;
-        if cx.wb.active_sheet() == i {
-            cx.wb.set_active_sheet(cx.wb.sheets.iter().position(|s| s.visibility == Visibility::Visible).unwrap_or(0));
+        // The nearest visible sheet after it takes over, else the one before it.
+        if cx.wb.active_sheet() == i
+            && let Some(to) = cx.wb.visible_sheet_from(i)
+        {
+            cx.wb.set_active_sheet(to);
         }
         Ok(Json::Null)
     })
@@ -378,15 +404,9 @@ pub(super) fn activate(s: &mut Session, p: &Json) -> Result<Json> {
 
 pub(super) fn step_sheet(s: &mut Session, dir: isize) -> Result<Json> {
     let d = s.doc()?;
-    let mut i = d.wb.active_sheet();
-    while let Some(next) = i.checked_add_signed(dir) {
-        let Some(sheet) = d.wb.sheet(next) else { break };
-        if sheet.visibility == Visibility::Visible {
-            s.doc_mut()?.wb_switch_sheet(next);
-            return ok();
-        }
-        i = next;
-    }
     // No visible sheet in this direction: keep the current sheet and its selection.
+    if let Some(next) = d.wb.next_visible_sheet(d.wb.active_sheet(), dir) {
+        s.doc_mut()?.wb_switch_sheet(next);
+    }
     ok()
 }

@@ -754,6 +754,29 @@ impl Workbook {
     pub fn active(&self) -> Option<&Sheet> {
         self.sheet(self.active_sheet())
     }
+    /// The nearest visible sheet strictly beyond `from` in the direction `dir` (+1 after, -1
+    /// before), skipping hidden and very hidden sheets.
+    pub fn next_visible_sheet(&self, from: usize, dir: isize) -> Option<usize> {
+        let mut i = from;
+        while let Some(next) = i.checked_add_signed(dir) {
+            let sheet = self.sheets.get(next)?;
+            if sheet.visibility == crate::Visibility::Visible {
+                return Some(next);
+            }
+            i = next;
+        }
+        None
+    }
+    /// The sheet to show in place of sheet `i`: `i` itself if it is visible, else the nearest
+    /// visible sheet after it, else the nearest before it. Past the last sheet: the first
+    /// visible sheet. `None` when no sheet is visible.
+    pub fn visible_sheet_from(&self, i: usize) -> Option<usize> {
+        match self.sheets.get(i) {
+            Some(sh) if sh.visibility == crate::Visibility::Visible => Some(i),
+            Some(_) => self.next_visible_sheet(i, 1).or_else(|| self.next_visible_sheet(i, -1)),
+            None => self.sheets.iter().position(|sh| sh.visibility == crate::Visibility::Visible),
+        }
+    }
     /// A fresh sheet name `SheetN` not in use.
     pub fn next_sheet_name(&self) -> String {
         (1..).map(|n| format!("Sheet{n}")).find(|n| self.sheet_index(n).is_none()).unwrap_or_else(|| "Sheet".into())
@@ -940,6 +963,33 @@ fn spell_calls(e: Expr, lambdas: &[String]) -> Expr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visible_sheet_lookups_skip_hidden_sheets() {
+        let mut wb = Workbook::new();
+        wb.sheets = "VHXV"
+            .chars()
+            .enumerate()
+            .map(|(i, k)| {
+                let mut sh = Sheet::new(format!("{k}{i}"));
+                sh.visibility = match k {
+                    'H' => crate::Visibility::Hidden,
+                    'X' => crate::Visibility::VeryHidden,
+                    _ => crate::Visibility::Visible,
+                };
+                Arc::new(sh)
+            })
+            .collect();
+        assert_eq!(wb.next_visible_sheet(0, 1), Some(3));
+        assert_eq!(wb.next_visible_sheet(3, -1), Some(0));
+        assert_eq!(wb.next_visible_sheet(3, 1), None);
+        assert_eq!(wb.next_visible_sheet(0, -1), None);
+        assert_eq!(wb.visible_sheet_from(0), Some(0));
+        assert_eq!(wb.visible_sheet_from(1), Some(3), "after it first");
+        Arc::make_mut(&mut wb.sheets[3]).visibility = crate::Visibility::Hidden;
+        assert_eq!(wb.visible_sheet_from(2), Some(0), "else before it");
+        assert_eq!(wb.visible_sheet_from(9), Some(0), "out of range: the first visible sheet");
+    }
 
     #[test]
     fn workbook_locks_are_additive_in_json() -> Result<(), Box<dyn std::error::Error>> {
