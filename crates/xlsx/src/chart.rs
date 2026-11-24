@@ -465,12 +465,15 @@ pub fn read_chart(root: &El) -> Option<Chart> {
     let groups: Vec<(&El, ChartKind)> = plot.children.iter().filter_map(|g| group_kind(g).map(|k| (g, k))).collect();
     let (first, first_kind) = *groups.first()?;
     let first_axes = axis_ids(first);
+    // Groups that all draw the same kind (e.g. two column groups on different axes) are one
+    // chart of that kind with secondary-axis series, not a combo.
+    let mixed = groups.iter().any(|(_, k)| *k != first_kind);
     let mut series = vec![];
     for (gi, (g, k)) in groups.iter().enumerate() {
         let vary = group_vary_colors(g);
         for s in g.kids("ser") {
             let mut ser = read_series(s);
-            if groups.len() > 1 {
+            if mixed {
                 // Every series of a combo chart keeps its own group's kind, the first group's
                 // included, and its group's varyColors.
                 ser.kind = Some(*k);
@@ -482,7 +485,7 @@ pub fn read_chart(root: &El) -> Option<Chart> {
             series.push(ser);
         }
     }
-    let kind = if groups.len() > 1 { ChartKind::Combo } else { first_kind };
+    let kind = if mixed { ChartKind::Combo } else { first_kind };
     let show_val = |e: &El| e.child("dLbls").is_some_and(|d| bool_val(d, "showVal"));
     let data_labels = groups.iter().any(|(g, _)| show_val(g) || g.kids("ser").any(show_val));
     let val_axes: Vec<&El> = plot.kids("valAx").collect();
@@ -2006,9 +2009,20 @@ pub fn write_chart(wb: &Workbook, si: usize, ch: &Chart, book_name: &str) -> Str
             G::Stock if !(3..=4).contains(&ch.series.len()) => G::Line { stacked: false, markers: false },
             g => g,
         };
-        match three_d.and_then(|v| group_3d_xml(primary_g, v, &all, ch, ch.vary_colors_on(), wb, si)) {
-            Some(x) => s.push_str(&x),
-            None => s.push_str(&group_xml(primary_g, &all, ch, (p1, p2), ch.vary_colors_on(), wb, si)),
+        // Secondary-axis series of a single-kind chart go to a second group of the same kind on
+        // their own axes (2-D axis charts only).
+        let axis_g = matches!(primary_g, G::Bar { three_d: false, .. } | G::Line { .. } | G::Area { .. });
+        let sec: Vec<(usize, &Series)> = all.iter().filter(|(_, x)| x.secondary).copied().collect();
+        if three_d.is_none() && axis_g && !sec.is_empty() && sec.len() < all.len() {
+            let prim: Vec<(usize, &Series)> = all.iter().filter(|(_, x)| !x.secondary).copied().collect();
+            s.push_str(&group_xml(primary_g, &prim, ch, (p1, p2), ch.vary_colors_on(), wb, si));
+            s.push_str(&group_xml(primary_g, &sec, ch, (3, 4), false, wb, si));
+            secondary = Some(primary_g);
+        } else {
+            match three_d.and_then(|v| group_3d_xml(primary_g, v, &all, ch, ch.vary_colors_on(), wb, si)) {
+                Some(x) => s.push_str(&x),
+                None => s.push_str(&group_xml(primary_g, &all, ch, (p1, p2), ch.vary_colors_on(), wb, si)),
+            }
         }
     }
     match primary_g {
