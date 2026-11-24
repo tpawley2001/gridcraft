@@ -466,7 +466,8 @@
     "max_iterations": 100,
     "max_change": 0.001,
     "precision_as_displayed": false,
-    "r1c1": false
+    "r1c1": false,
+    "recalculate_before_save": true
   },
   "options": {},
   "active_sheet": 0,

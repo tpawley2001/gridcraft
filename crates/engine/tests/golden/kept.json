@@ -6,7 +6,8 @@
     "max_iterations": 100,
     "mode": "Automatic",
     "precision_as_displayed": false,
-    "r1c1": false
+    "r1c1": false,
+    "recalculate_before_save": true
   },
   "cell_styles": [],
   "custom_lists": [],
