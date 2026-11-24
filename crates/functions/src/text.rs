@@ -1232,6 +1232,9 @@ pub(crate) fn specs() -> Vec<FnSpec> {
 }
 
 #[cfg(test)]
+mod excel_edge_1123_tests;
+
+#[cfg(test)]
 mod tests {
     use gridcraft_core::{CellError, Value};
 
