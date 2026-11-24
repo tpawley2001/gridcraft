@@ -175,6 +175,21 @@ pub(crate) fn galley_baseline_bounds(galley: &egui::Galley) -> (f32, f32) {
     first.zip(last).unwrap_or((0.0, galley.size().y))
 }
 
+/// Placeholders for the acceptance tests (P06-208); replace with the real inset and slack placement.
+#[cfg(test)]
+pub(crate) const GLYPH_EDGE_INSET: f32 = 0.0;
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(crate) struct GlyphSlack {
+    pub above: f32,
+    pub below: f32,
+}
+#[cfg(test)]
+pub(crate) fn cell_text_y_slack(valign: VAlign, rect: Rect, gh: f32, z: f32, slack: GlyphSlack) -> f32 {
+    let _ = (slack.above, slack.below);
+    cell_text_y(valign, rect, gh, z)
+}
+
 pub(crate) fn cell_text_y(valign: VAlign, rect: Rect, gh: f32, z: f32) -> f32 {
     let y_top = wrapped_cell_text_y(VAlign::Top, rect, gh, z);
     wrapped_cell_text_y(valign, rect, gh, z).max(y_top)
