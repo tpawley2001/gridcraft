@@ -90,6 +90,7 @@ mod ods_no_mimetype_tests;
 mod ods_page_setup_tests;
 mod ods_repeat_edge_tests;
 mod ods_tests;
+mod page_breaks;
 mod page_order;
 mod page_setup_scale_zero;
 mod pane_frozen_split_kept_tests;
