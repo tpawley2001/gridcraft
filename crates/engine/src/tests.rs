@@ -8358,6 +8358,7 @@ fn text_to_columns_keeps_a_mid_field_quote() {
 
 mod seams;
 mod shape_text_links;
+mod sort_expand_selection;
 mod table_merges;
 
 #[test]
