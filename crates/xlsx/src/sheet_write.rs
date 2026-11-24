@@ -1184,32 +1184,21 @@ fn write_sheet_views(s: &mut String, sheet: &Sheet, selected: bool) {
     if selected {
         s.push_str(" tabSelected=\"1\"");
     }
-    if !sheet.show_gridlines {
-        s.push_str(" showGridLines=\"0\"");
-    }
-    if !sheet.show_headings {
-        s.push_str(" showRowColHeaders=\"0\"");
-    }
-    if sheet.show_formulas {
-        s.push_str(" showFormulas=\"1\"");
-    }
-    if !sheet.show_zeros {
-        s.push_str(" showZeros=\"0\"");
-    }
-    if !sheet.show_outline_symbols {
-        s.push_str(" showOutlineSymbols=\"0\"");
-    }
-    if sheet.right_to_left {
-        s.push_str(" rightToLeft=\"1\"");
-    }
-    if !sheet.show_ruler {
-        s.push_str(" showRuler=\"0\"");
-    }
-    if !sheet.show_white_space {
-        s.push_str(" showWhiteSpace=\"0\"");
-    }
-    if sheet.window_protection {
-        s.push_str(" windowProtection=\"1\"");
+    // The view's on/off attributes, each written only when it differs from the default.
+    for (attr, value, default) in [
+        ("showGridLines", sheet.show_gridlines, true),
+        ("showRowColHeaders", sheet.show_headings, true),
+        ("showFormulas", sheet.show_formulas, false),
+        ("showZeros", sheet.show_zeros, true),
+        ("showOutlineSymbols", sheet.show_outline_symbols, true),
+        ("rightToLeft", sheet.right_to_left, false),
+        ("showRuler", sheet.show_ruler, true),
+        ("showWhiteSpace", sheet.show_white_space, true),
+        ("windowProtection", sheet.window_protection, false),
+    ] {
+        if value != default {
+            let _ = write!(s, " {attr}=\"{}\"", u8::from(value));
+        }
     }
     if let Some(i) = sheet.gridline_color.filter(|i| (1..=56).contains(i)) {
         let _ = write!(s, " defaultGridColor=\"0\" colorId=\"{}\"", u16::from(i) + 7);
