@@ -35,6 +35,18 @@ pub(crate) use find::wildcard;
 use find::{find, replace};
 pub(super) use go_to::go_to;
 pub use go_to::go_to_names;
+
+/// The text a typed entry becomes under "Automatically insert a decimal point", or `None` to
+/// enter it as typed. (Stub: the task implements it.)
+pub fn fixed_decimal_entry(
+    _prefs: &crate::Prefs,
+    _wb: &gridcraft_model::Workbook,
+    _sheet: usize,
+    _cell: gridcraft_core::CellRef,
+    _input: &str,
+) -> Option<String> {
+    None
+}
 use go_to::go_to_special;
 #[cfg(test)]
 use go_to::{GO_TO_MAX_AREAS, GO_TO_RECENT, reference_parts};

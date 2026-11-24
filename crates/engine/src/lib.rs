@@ -455,6 +455,10 @@ pub struct Prefs {
     /// After pressing Enter, move the selection: "down", "right", "up", "left", "none".
     pub enter_direction: String,
     pub autocomplete: bool,
+    /// File > Options > Advanced > "Automatically insert a decimal point" (off by default).
+    pub fixed_decimal: bool,
+    /// Its Places (2 by default; -100..=100).
+    pub fixed_decimal_places: i32,
     pub user_name: String,
     pub default_font: String,
     pub default_font_size: f32,
@@ -534,6 +538,8 @@ impl Default for Prefs {
         Prefs {
             enter_direction: "down".into(),
             autocomplete: true,
+            fixed_decimal: false,
+            fixed_decimal_places: 2,
             user_name: gridcraft_core::brand::DEFAULT_USER.into(),
             default_font: gridcraft_model::DEFAULT_FONT.into(),
             default_font_size: gridcraft_model::DEFAULT_FONT_SIZE,
