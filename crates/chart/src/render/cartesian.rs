@@ -5,7 +5,7 @@ use super::trend::{draw_trend_labels, draw_trendlines, max_backward, max_forward
 use super::{
     Chart, ChartData, ChartKind, Ctx, ErrSeg, ErrorBarData, ErrorBarDirection, Fmt, HAlign, LABEL_SIZE, MAX_CATS, MAX_ERR_BARS, MAX_LABELS,
     MAX_LINE_PTS, MAX_MARKERS, MIN_BAR_PX, Prim, Rgba, Scale, SeriesData, TEXT, VAlign, WHITE, clean, draw_error_bar, error_segments, nice_scale,
-    with_fixed,
+    value_axis_scale, with_fixed,
 };
 use crate::errbars::supports_error_bars;
 
@@ -272,6 +272,7 @@ pub(super) fn axis_scales(
     sec: &[bool],
     spans: &[Vec<Option<(f64, f64)>>],
     err_segs: &ErrSegs<'_>,
+    tops_only: bool,
 ) -> Vec<(Scale, Fmt)> {
     // Axis scales.
     let mut axes: Vec<(Scale, Fmt)> = Vec::new();
@@ -286,9 +287,19 @@ pub(super) fn axis_scales(
             members
                 .iter()
                 .flat_map(|i| {
-                    let line = fams.get(*i).is_some_and(|f| is_line(*f));
-                    // Lines contribute only their top value, bars both ends (no per-point `Vec`).
-                    spans.get(*i).into_iter().flatten().flatten().flat_map(move |(b, t)| [*b, *t].into_iter().skip(usize::from(line)))
+                    // 2-D charts scale on the plotted positions (point, bar and stack-segment
+                    // tops) of values that are there, not on the 0 a bar starts from; 3-D charts
+                    // count lines' tops and bars' both ends (no per-point `Vec`).
+                    let skip = usize::from(tops_only || fams.get(*i).is_some_and(|f| is_line(*f)));
+                    let values = data.series.get(*i).map(|s| s.values.as_slice()).unwrap_or(&[]);
+                    spans
+                        .get(*i)
+                        .into_iter()
+                        .flatten()
+                        .enumerate()
+                        .filter(move |(j, _)| !tops_only || values.get(*j).copied().flatten().is_some())
+                        .filter_map(|(_, sp)| *sp)
+                        .flat_map(move |(b, t)| [b, t].into_iter().skip(skip))
                 })
                 // Error bars widen the axis to their ends.
                 .chain(members.iter().filter_map(|i| err_segs.get(*i)?.as_ref()).flat_map(|(_, segs)| segs.iter().flat_map(|e| [e.lo, e.hi]))),
@@ -299,7 +310,7 @@ pub(super) fn axis_scales(
         } else {
             let code = members.first().and_then(|i| data.series.get(*i)).map(|s| s.number_format.as_str()).unwrap_or("General");
             // The primary axis takes the chart's fixed bounds and units.
-            let auto = nice_scale(lo, hi, force_zero);
+            let auto = if tops_only { value_axis_scale(lo, hi) } else { nice_scale(lo, hi, force_zero) };
             (if axis { auto } else { with_fixed(auto, &chart.scale.y) }, Fmt::new(code))
         };
         axes.push((scale, fmt));
@@ -356,7 +367,7 @@ pub(super) fn cartesian(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx
     let spans = series_spans(data, &fams, &sec, ncat);
     let err_segs = cartesian_error_segments(data, &kinds, &fams, &spans, ncat);
 
-    let axes = axis_scales(chart, data, &fams, &sec, &spans, &err_segs);
+    let axes = axis_scales(chart, data, &fams, &sec, &spans, &err_segs, true);
     let Some((s1, f1)) = axes.first() else { return };
     let cat_rev = chart.scale.cat_reverse;
     let y1 = ValAxis {
@@ -413,8 +424,8 @@ pub(super) fn cartesian(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx
         let f = mirror(sc.frac(v), rev);
         if horizontal { plot.x + f * plot.w } else { plot.bottom() - f * plot.h }
     };
-    // Bars and areas stop at the plot edge when fixed bounds cut through them (Excel clips them
-    // there); automatic scales always cover the data, so this changes nothing for them.
+    // Bars and areas stop at the plot edge: where fixed bounds cut through them (Excel clips them
+    // there), and at an automatic axis that leaves 0 off, where they start from the axis bound.
     let inside = |v: f64, sc: &Scale| if sc.max > sc.min { v.clamp(sc.min, sc.max) } else { v };
 
     let (slot_of, nslots) = column_slots(&fams, &sec);

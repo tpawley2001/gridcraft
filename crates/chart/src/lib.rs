@@ -31,7 +31,7 @@ pub use gridcraft_model::{
 };
 use serde::{Deserialize, Serialize};
 
-pub use axis::{Scale, format_number, nice_scale, radar_scale, with_fixed};
+pub use axis::{Scale, format_number, nice_scale, radar_scale, value_axis_scale, with_fixed};
 pub use errbars::{ErrorSpan, error_spans, supports_error_bars};
 pub use raster::rasterize;
 pub use render::{Swatch, legend_entries, render, supports_trendline};

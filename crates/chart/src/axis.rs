@@ -74,6 +74,12 @@ pub fn nice_scale(lo: f64, hi: f64, force_zero: bool) -> Scale {
     if lo < 0.0 {
         lo -= range * 0.05;
     }
+    nice_steps(lo, hi)
+}
+
+/// The 1-2-5 step (at most 8 intervals) and the step-aligned bounds covering `lo..=hi`, with no
+/// headroom or 0 added.
+fn nice_steps(lo: f64, hi: f64) -> Scale {
     let range = hi - lo;
     if !range.is_finite() || range <= 0.0 {
         return Scale { min: 0.0, max: 1.0, step: 0.2 };
@@ -243,4 +249,37 @@ fn general_text(v: f64, step: Option<f64>) -> String {
 /// Formats a number with a format code (General shows up to the precision implied by `step`).
 pub fn format_number(v: f64, code: &str, step: Option<f64>) -> String {
     Fmt::new(code).format(v, step)
+}
+
+/// Automatic bounds of a column, bar, area or line chart's value axis, as Excel picks them.
+///
+/// 0 is on the axis unless every value is at least 5/6 of the largest (or, all negative, at most
+/// 5/6 of the smallest). Without 0, the axis starts half the data range below the smallest value
+/// (rounded down to a major step) and ends a little past the largest; all-negative data mirrors
+/// this at the top. Otherwise this is [`nice_scale`] without forcing 0.
+pub fn value_axis_scale(lo: f64, hi: f64) -> Scale {
+    let (mut lo, mut hi) = (clean(lo), clean(hi));
+    if lo > hi {
+        std::mem::swap(&mut lo, &mut hi);
+    }
+    if lo < hi && lo > 0.0 && lo >= hi * 5.0 / 6.0 {
+        return far_from_zero(lo, hi);
+    }
+    if lo < hi && hi < 0.0 && hi <= lo * 5.0 / 6.0 {
+        let s = far_from_zero(-hi, -lo);
+        return Scale { min: -s.max, max: -s.min, step: s.step };
+    }
+    nice_scale(lo, hi, false)
+}
+
+/// The axis of positive data `lo..hi` (`0 < lo < hi`) that leaves 0 off.
+fn far_from_zero(lo: f64, hi: f64) -> Scale {
+    let min = lo - (hi - lo) / 2.0;
+    let max = hi + (hi - min) * 0.05;
+    let s = nice_steps(min, max);
+    if s.min.is_finite() && s.max.is_finite() && s.max > s.min && s.step > 0.0 && (s.max - s.min) / s.step <= 50.0 {
+        s
+    } else {
+        nice_scale(lo, hi, false)
+    }
 }
