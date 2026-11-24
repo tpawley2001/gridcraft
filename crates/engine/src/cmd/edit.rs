@@ -262,6 +262,22 @@ fn filtered_rows(sh: &gridcraft_model::Sheet, range: RangeRef) -> std::collectio
     sh.rows.range(range.start.row..=range.end.row).filter(|(r, info)| info.hidden && filtered(**r)).map(|(r, _)| *r).collect()
 }
 
+/// `range` split into the row bands left when `rows` (sorted) are taken out of it.
+fn without_rows(range: RangeRef, rows: &std::collections::BTreeSet<u32>) -> Vec<RangeRef> {
+    let mut out = Vec::new();
+    let mut first = range.start.row;
+    for &row in rows.range(range.start.row..=range.end.row) {
+        if row > first {
+            out.push(RangeRef::new(CellRef::new(first, range.start.col), CellRef::new(row - 1, range.end.col)));
+        }
+        first = row.saturating_add(1);
+    }
+    if first <= range.end.row {
+        out.push(RangeRef::new(CellRef::new(first, range.start.col), CellRef::new(range.end.row, range.end.col)));
+    }
+    out
+}
+
 /// The Clear commands (Delete is Clear Contents). As in Excel, the rows an applied filter hides
 /// are left as they are; rows hidden by hand are cleared.
 fn clear(s: &mut Session, p: &Json, what: &str) -> Result<Json> {
@@ -301,7 +317,32 @@ fn clear(s: &mut Session, p: &Json, what: &str) -> Result<Json> {
             }
         }
     }
+    // What the clear reaches: each range without the rows an applied filter hides.
+    let cleared_parts: Vec<RangeRef> = {
+        let d = s.doc()?;
+        match d.wb.sheet(sheet) {
+            Some(sh) => ranges.iter().flat_map(|&r| without_rows(r, &filtered_rows(sh, r))).collect(),
+            None => Vec::new(),
+        }
+    };
+    // Clearing a multi-cell legacy array's formula cell removes the whole array, so a clear that
+    // holds it but doesn't reach every cell of the array is refused, as Excel does. The commit
+    // can't tell this from the result: clearing C1 alone and clearing C1:C3 leave the same cells.
+    if matches!(what, "contents" | "all") {
+        let d = s.doc()?;
+        if let Some(sh) = d.wb.sheet(sheet) {
+            for &anchor in sh.spill_ranges.keys() {
+                if let Some(array) = super::legacy_array_at(sh, anchor)
+                    && cleared_parts.iter().any(|r| r.contains(anchor))
+                    && !super::ranges_cover(&cleared_parts, array)
+                {
+                    return Err(EngineError::Other(super::PART_OF_ARRAY.into()));
+                }
+            }
+        }
+    }
     edit(s, |cx| {
+        cx.written.extend(cleared_parts.iter().map(|&r| (sheet, r)));
         // Clearing a whole PivotTable report (its page fields too) deletes the PivotTable, as
         // Excel does; clearing part of one is refused by the commit (`check_pivots`).
         if matches!(what, "contents" | "all") {
