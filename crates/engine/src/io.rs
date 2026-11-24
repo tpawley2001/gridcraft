@@ -738,6 +738,13 @@ pub(crate) fn esc(s: &str) -> String {
 }
 
 /// [`esc`], or `None` once the escaped text would pass `limit` bytes (nothing larger is built).
+/// Placeholder for the acceptance tests (P03-257): cell text escaped with each line feed as an
+/// in-cell `<br>`. Replace with the real implementation.
+#[cfg(test)]
+fn esc_cell_within(s: &str, limit: usize) -> Option<String> {
+    esc_within(s, limit)
+}
+
 fn esc_within(s: &str, limit: usize) -> Option<String> {
     let mut out = String::with_capacity(s.len().min(limit));
     for c in s.chars() {
