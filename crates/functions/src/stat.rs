@@ -712,6 +712,8 @@ pub(crate) fn specs() -> Vec<FnSpec> {
 
 // The acceptance table's row tuple trips type_complexity; the file is a fixed Excel table.
 #[cfg(test)]
+mod excel_edge_1124_tests;
+#[cfg(test)]
 #[allow(clippy::type_complexity)]
 mod hypgeom_support_tests;
 #[cfg(test)]
