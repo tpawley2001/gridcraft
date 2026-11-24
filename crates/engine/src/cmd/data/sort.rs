@@ -171,9 +171,9 @@ fn do_sort(s: &mut Session, sheet: usize, r: RangeRef, header: bool, keys: Vec<S
                 let (vb, cb) = &keyed[b as usize][ki];
                 let plain = || {
                     if case && va.is_text() && vb.is_text() {
-                        sort_compare(va, vb).then_with(|| case_order(va.as_text().unwrap_or(""), vb.as_text().unwrap_or("")))
+                        range_sort_compare(va, vb).then_with(|| case_order(va.as_text().unwrap_or(""), vb.as_text().unwrap_or("")))
                     } else {
-                        sort_compare(va, vb)
+                        range_sort_compare(va, vb)
                     }
                 };
                 let o = if k.by != "values" {
@@ -408,5 +408,16 @@ pub(super) fn sort_key(v: &Value) -> (u8, i64, String) {
         Value::Bool(b) => (2, *b as i64, String::new()),
         Value::Empty => (9, 0, String::new()),
         _ => (3, 0, v.display()),
+    }
+}
+
+/// Data > Sort's order. It keeps its own order for ASCII text (case-insensitive, character by
+/// character: `-2` before `10`) and otherwise follows [`sort_compare`], the order SORT uses.
+fn range_sort_compare(a: &Value, b: &Value) -> Ordering {
+    match (a, b) {
+        (Value::Text(x), Value::Text(y)) if x.is_ascii() && y.is_ascii() => {
+            x.bytes().map(|c| c.to_ascii_lowercase()).cmp(y.bytes().map(|c| c.to_ascii_lowercase()))
+        }
+        _ => sort_compare(a, b),
     }
 }
