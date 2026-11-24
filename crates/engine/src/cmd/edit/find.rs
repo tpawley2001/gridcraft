@@ -13,14 +13,9 @@ fn matches(hay: &str, what: &str, case: bool, whole: bool) -> bool {
     if whole { h == w } else { h.contains(&w) }
 }
 
-/// `*`/`?` wildcard match with `~` escapes.
-///
-/// The pattern runs as a bit-parallel automaton over the text: one pass, each character costing
-/// one step per 64 pattern positions. Backtracking to the last `*` after a mismatch rescans the
-/// text and costs text × pattern comparisons on a long, repetitive cell, for every cell a
-/// filter or Find visits.
-pub(crate) fn wildcard(text: &str, pat: &str) -> bool {
-    // The pattern as (character, escaped) items, runs of `*` folded into one.
+/// A wildcard pattern as (character, escaped) items: `~` escapes the character after it, and
+/// runs of unescaped `*` fold into one.
+fn wildcard_tokens(pat: &str) -> Vec<(char, bool)> {
     let mut p: Vec<(char, bool)> = Vec::new();
     let mut it = pat.chars();
     while let Some(c) = it.next() {
@@ -32,6 +27,17 @@ pub(crate) fn wildcard(text: &str, pat: &str) -> bool {
             p.push((c, false));
         }
     }
+    p
+}
+
+/// `*`/`?` wildcard match with `~` escapes.
+///
+/// The pattern runs as a bit-parallel automaton over the text: one pass, each character costing
+/// one step per 64 pattern positions. Backtracking to the last `*` after a mismatch rescans the
+/// text and costs text × pattern comparisons on a long, repetitive cell, for every cell a
+/// filter or Find visits.
+pub(crate) fn wildcard(text: &str, pat: &str) -> bool {
+    let p = wildcard_tokens(pat);
     let words = (p.len() + 1).div_ceil(64);
     let bit = |set: &mut [u64], i: usize| set[i / 64] |= 1 << (i % 64);
     // Positions holding a `*` and a `?`, and where each literal character sits in the pattern.
@@ -231,6 +237,12 @@ pub(super) fn replace(s: &mut Session, p: &Json) -> Result<Json> {
                 }
                 let new = if whole {
                     (with.len() <= REPLACE_CELL_MAX_BYTES).then(|| with.to_string())
+                } else if what.contains(['*', '?']) {
+                    match replace_wildcard_within(&text, &what, with, case, REPLACE_CELL_MAX_BYTES) {
+                        Some(Some(new)) => Some(new),
+                        Some(None) => continue,
+                        None => None,
+                    }
                 } else if case {
                     replace_cs_within(&text, &what, with, REPLACE_CELL_MAX_BYTES)
                 } else {
@@ -354,4 +366,98 @@ pub(super) fn replace_ci_within(text: &str, what: &str, with: &str, limit: usize
     }
     out.push_str(rest);
     Some(out)
+}
+
+/// `text` with every match of the wildcard pattern `what` replaced by `with`, as Excel: matches
+/// are taken left to right without overlapping, `?` reads one character, `*` as few as it can,
+/// except a trailing `*`, which takes the rest of the text. `Some(None)` when nothing matches,
+/// `None` once the result passes `limit` bytes (checked before each copy of `with`).
+pub(super) fn replace_wildcard_within(text: &str, what: &str, with: &str, case: bool, limit: usize) -> Option<Option<String>> {
+    // Folded as Find folds (the whole text at once, so a final capital sigma becomes ς), unless
+    // that changes the number of characters; then each character on its own, so positions stay
+    // those of `text`.
+    let chars: Vec<char> = if case {
+        text.chars().collect()
+    } else {
+        let lower: Vec<char> = text.to_lowercase().chars().collect();
+        if lower.len() == text.chars().count() { lower } else { text.chars().map(|c| c.to_lowercase().next().unwrap_or(c)).collect() }
+    };
+    // Byte offset of each character of `text`, and of its end.
+    let offsets: Vec<usize> = text.char_indices().map(|(i, _)| i).chain(std::iter::once(text.len())).collect();
+    let mut p = wildcard_tokens(&if case { what.to_string() } else { what.to_lowercase() });
+    let to_end = p.last() == Some(&('*', false));
+    if to_end {
+        p.pop();
+    }
+    let n = chars.len();
+    let reads = |t: usize, j: usize| -> bool {
+        match (p.get(j), chars.get(t)) {
+            (Some(('?', false)), Some(_)) => true,
+            (Some((c, _)), Some(ch)) => c == ch,
+            _ => false,
+        }
+    };
+    // The end of the shortest match starting at `start`; `Err(true)` when no later start can
+    // match either.
+    let shortest = |start: usize| -> std::result::Result<usize, bool> {
+        let (mut t, mut j) = (start, 0);
+        let mut star: Option<(usize, usize)> = None;
+        loop {
+            if j == p.len() {
+                return Ok(t);
+            }
+            if p.get(j) == Some(&('*', false)) {
+                star = Some((j, t));
+                j += 1;
+            } else if reads(t, j) {
+                t += 1;
+                j += 1;
+            } else if let Some((sj, st)) = star {
+                // A `*` takes one more character. When it has taken all the rest, every later
+                // start fails too: its text before that `*` ends later, leaving less to match.
+                if st >= n {
+                    return Err(true);
+                }
+                star = Some((sj, st + 1));
+                t = st + 1;
+                j = sj + 1;
+            } else {
+                return Err(false);
+            }
+        }
+    };
+    let mut out = String::new();
+    let mut copied = 0; // characters of `text` already in `out`
+    let mut found = false;
+    let mut i = 0;
+    while i < n || (p.is_empty() && i == 0) {
+        let end = match shortest(i) {
+            Ok(end) => end,
+            Err(true) => break,
+            Err(false) => {
+                i += 1;
+                continue;
+            }
+        };
+        let end = if to_end { n } else { end };
+        let before = text.get(offsets.get(copied).copied().unwrap_or(0)..offsets.get(i).copied().unwrap_or(0)).unwrap_or("");
+        if out.len() + before.len() + with.len() > limit {
+            return None;
+        }
+        out.push_str(before);
+        out.push_str(with);
+        found = true;
+        copied = end;
+        // A match reads at least one character unless the pattern is only `*`, which took it all.
+        i = end.max(i + 1);
+    }
+    if !found {
+        return Some(None);
+    }
+    let rest = text.get(offsets.get(copied).copied().unwrap_or(text.len())..).unwrap_or("");
+    if out.len() + rest.len() > limit {
+        return None;
+    }
+    out.push_str(rest);
+    Some(Some(out))
 }
