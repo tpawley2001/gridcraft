@@ -591,6 +591,9 @@ pub struct SeriesOptions<'a> {
 /// Home › Fill › Series.
 pub fn series(cx: &mut Ctx, sheet: usize, options: SeriesOptions<'_>) -> Result<()> {
     let SeriesOptions { range: r, rows, kind, step, stop, unit } = options;
+    if kind == "autofill" {
+        return autofill_series(cx, sheet, r, rows);
+    }
     let sys = cx.wb.date_system;
     let Some(sh) = cx.wb.sheet(sheet) else { return Ok(()) };
     let lanes: Vec<u32> = if rows { (r.start.row..=r.end.row).collect() } else { (r.start.col..=r.end.col).collect() };
@@ -634,6 +637,30 @@ pub fn series(cx: &mut Ctx, sheet: usize, options: SeriesOptions<'_>) -> Result<
     }
     for (c, _) in writes {
         cx.touch(sheet, c);
+    }
+    Ok(())
+}
+
+/// Fill Series with type AutoFill: each lane (a row of `r` when `rows`, else a column) fills
+/// from its seed, the run of non-empty cells at its start, as dragging the fill handle over the
+/// lane would. Step and stop don't apply. A lane with no seed, or with no empty cell after it,
+/// is left as it is.
+fn autofill_series(cx: &mut Ctx, sheet: usize, r: RangeRef, rows: bool) -> Result<()> {
+    let Some(sh) = cx.wb.sheet(sheet) else { return Ok(()) };
+    let len = if rows { r.width() } else { r.height() };
+    let lanes = if rows { r.start.row..=r.end.row } else { r.start.col..=r.end.col };
+    let at = |lane: u32, i: u32| if rows { CellRef::new(lane, r.start.col + i) } else { CellRef::new(r.start.row + i, lane) };
+    let mut jobs = Vec::new();
+    for lane in lanes {
+        let seed = (0..len).take_while(|&i| sh.cell(at(lane, i)).is_some_and(|c| !c.value.is_empty() || c.formula.is_some())).count();
+        let Ok(seed) = u32::try_from(seed) else { continue };
+        if seed == 0 || seed >= len {
+            continue;
+        }
+        jobs.push((RangeRef::new(at(lane, 0), at(lane, seed - 1)), RangeRef::new(at(lane, 0), at(lane, len - 1))));
+    }
+    for (src, target) in jobs {
+        fill(cx, sheet, src, target, FillMode::Series)?;
     }
     Ok(())
 }

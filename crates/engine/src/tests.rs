@@ -8247,6 +8247,7 @@ mod controls;
 mod cube_links;
 mod date_system;
 mod equation;
+mod fill_series_autofill;
 mod filter_date_tests;
 mod form_check_option;
 mod form_list;
