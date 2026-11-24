@@ -327,6 +327,9 @@ pub fn call(spec: &FnSpec, args: &[Arg], ctx: &mut dyn Ctx) -> Value {
 }
 
 #[cfg(test)]
+#[allow(clippy::excessive_precision)] // Excel's values as it prints them
+mod excel_edge_1124_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
 
