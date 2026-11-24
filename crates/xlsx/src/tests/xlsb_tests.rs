@@ -1006,7 +1006,8 @@ fn xlsb_formats_fills_are_imported() {
     assert_eq!(style_at(&wb, "A1").fill, Fill::default());
     assert_eq!(style_at(&wb, "B1").fill, Fill::solid(Color::Rgb(0xFFFF00)));
     assert_eq!(style_at(&wb, "C1").fill, Fill { pattern: PatternType::DarkGrid, fg: Color::Theme(5, -250), bg: Color::Rgb(0x00FF00) });
-    assert_eq!(style_at(&wb, "D1").fill, Fill { pattern: PatternType::Gray125, fg: Color::Auto, bg: Color::Auto });
+    // Excel stores the default gray125 fill with the system background (index 65): white.
+    assert_eq!(style_at(&wb, "D1").fill, Fill { pattern: PatternType::Gray125, fg: Color::Auto, bg: Color::Rgb(0xFFFFFF) });
 }
 
 #[test]

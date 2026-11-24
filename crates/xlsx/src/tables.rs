@@ -74,6 +74,21 @@ pub fn builtin_id(code: &str) -> Option<u32> {
 
 pub use gridcraft_core::color::INDEXED;
 
+/// The legacy colour index of the system background (ECMA-376 Part 1 §18.8.27; [MS-XLS] icv
+/// 0x41), which Excel draws with the default window background, white.
+pub const SYSTEM_BACKGROUND: usize = 65;
+
+/// A legacy colour index as a colour: 0-63 from `palette`, the system background as white, and
+/// the system foreground (64) and anything else as automatic.
+pub fn indexed_color(palette: &[u32], index: usize) -> gridcraft_model::Color {
+    use gridcraft_model::Color;
+    match palette.get(index) {
+        Some(&rgb) => Color::Rgb(rgb),
+        None if index == SYSTEM_BACKGROUND => Color::Rgb(0xFF_FFFF),
+        None => Color::Auto,
+    }
+}
+
 /// Paper sizes (`pageSetup paperSize`, ECMA-376 Part 1 §18.3.1.63) we name. ID 12/13 are the JIS
 /// B4/B5 that `pageLayout.pageSetup` calls `B4`/`B5`; 42 is ISO B4, and 43–88 are the Japanese
 /// postcards, envelopes and B6. Same-sized papers (10 and 9, 17 and 3) keep distinct names so
