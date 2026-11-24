@@ -714,6 +714,8 @@ pub(crate) fn specs() -> Vec<FnSpec> {
 #[cfg(test)]
 mod excel_edge_1123_tests;
 #[cfg(test)]
+mod excel_edge_1124_tests;
+#[cfg(test)]
 #[allow(clippy::type_complexity)]
 mod hypgeom_support_tests;
 #[cfg(test)]
