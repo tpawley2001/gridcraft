@@ -511,7 +511,7 @@ pub(super) fn right_overflow_end(
     // Columns print wider than they draw on screen (Excel's printed column width, see
     // `layout::print_col_scale`) while text prints at its font size, so the reach is measured
     // against the printed column widths.
-    let cs = super::layout::print_col_scale(wb);
+    let cs = super::layout::printed_col_scale(wb);
     let w = sh.col_width(c.col) * k * cs;
     let over = need - w;
     if over <= 0.0 || merges.iter().any(|m| m.contains(c) || m.contains(right)) {

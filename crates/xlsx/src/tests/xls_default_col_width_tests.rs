@@ -6,9 +6,9 @@
 use super::xls_tests::{bof, cat, cell, compound, eof, rec, u16s};
 use crate::read_xls;
 
-/// A BIFF8 FONT record (8-bit name): Arial 10, not bold, automatic colour.
-fn font() -> Vec<u8> {
-    let head = u16s(&[200, 0, 0x7FFF, 400, 0]);
+/// A BIFF8 FONT record (8-bit name): Arial at `twips` (1/20 pt), not bold, automatic colour.
+fn sized_font(twips: u16) -> Vec<u8> {
+    let head = u16s(&[twips, 0, 0x7FFF, 400, 0]);
     rec(0x0031, &cat(&[&head, &[0, 0, 0, 0], &[5, 0], b"Arial"]))
 }
 
@@ -24,7 +24,12 @@ fn colinfo(col: u16, coldx: u16, flags: u16) -> Vec<u8> {
 
 /// One worksheet "Sheet1" whose substream holds `records` (in order) before a number in A1.
 fn book(records: &[Vec<u8>]) -> Vec<u8> {
-    let fonts: Vec<u8> = (0..4).flat_map(|_| font()).collect();
+    book_in(200, records)
+}
+
+/// [`book`] with an Arial Normal font of `twips` (1/20 pt).
+fn book_in(twips: u16, records: &[Vec<u8>]) -> Vec<u8> {
+    let fonts: Vec<u8> = (0..4).flat_map(|_| sized_font(twips)).collect();
     let xfs = cat(&[&xf(0xFFF5), &xf(0x0000)]);
     let boundsheet = |pos: u32| rec(0x0085, &cat(&[&pos.to_le_bytes(), &[0, 0, 6, 0], b"Sheet1"]));
     let globals = |pos: u32| cat(&[&bof(0x0005), &fonts, &xfs, &boundsheet(pos), &eof()]);
@@ -107,4 +112,23 @@ fn user_set_colinfo_keeps_its_width_on_a_wide_default() {
     let b = book(&[def_col_width(10), colinfo(3, 0x11B6, 0x0002)]);
     assert_px(&b, 3, 124.0);
     assert_px(&b, 4, 80.0);
+}
+
+/// Widths count digits of the Normal font, as in .xlsx: with Arial 12 (9 px digits) a ColInfo of
+/// 20.7109375 characters is 186 px, not the 145 px of Arial 10's 7 px digits, and DefColWidth 8 is
+/// 80 px. Printing divides by the same digit width, so the column prints as wide as before (186 x
+/// 7 / 9 is within a pixel of 145), and a save to .xlsx stores the same characters.
+#[test]
+fn widths_follow_an_arial_12_normal_font() {
+    let records = [def_col_width(8), colinfo(2, 5302, 0x0002)];
+    let (wb10, _) = read_xls(&book_in(200, &records)).unwrap();
+    let (wb, _) = read_xls(&book_in(240, &records)).unwrap();
+    assert_eq!((wb10.digit_width(), wb.digit_width()), (7.0, 9.0));
+    let (s10, s) = (&wb10.sheets[0], &wb.sheets[0]);
+    assert_eq!((s10.col_width(2), s10.default_col_width), (145.0, 64.0));
+    assert_eq!((s.col_width(2), s.default_col_width), (186.0, 80.0));
+    let printed = s.col_width(2) * 7.0 / 9.0;
+    assert!((printed - s10.col_width(2)).abs() <= 1.0, "prints as {printed} px of 7 px digits");
+    let (back, _) = crate::read_xlsx(&crate::write_xlsx(&wb).unwrap()).unwrap();
+    assert_eq!((back.sheets[0].col_width(2), back.sheets[0].default_col_width), (186.0, 80.0));
 }

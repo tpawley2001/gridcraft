@@ -152,7 +152,7 @@ fn open(head: &[u8], data: &[u8]) -> (Sheet, ReadReport) {
 #[test]
 fn xlsb_column_widths_hidden_and_outline() {
     let (s, _) = open(&col_infos(&[col_info(1, 3, 20 * 256, 0x0002), col_info(5, 5, 9 * 256, 0x0001), col_info(6, 6, 9 * 256, 0x0200)]), &[]);
-    let wide = Some(col_width_to_px(20.0));
+    let wide = Some(col_width_to_px(20.0, 7.0));
     for c in 1..=3 {
         assert_eq!(s.cols[&c].size, wide, "column {c}");
         assert!(!s.cols[&c].hidden);
@@ -181,7 +181,7 @@ fn xlsb_row_heights_hidden_and_outline() {
 fn xlsb_default_row_height_and_column_width() {
     let (s, _) = open(&fmt_info(12 * 256, 8, 360), &[]);
     assert_eq!(s.default_row_height, pt_to_px(18.0));
-    assert_eq!(s.default_col_width, col_width_to_px(12.0));
+    assert_eq!(s.default_col_width, col_width_to_px(12.0, 7.0));
     // dxGCol unset: the base width in characters gives the default.
     let (s, _) = open(&fmt_info(u32::MAX, 10, 300), &[]);
     let (x, _) = read_xlsx(&minimal(r#"<sheetFormatPr baseColWidth="10" defaultRowHeight="15"/><sheetData/>"#, &[], "", "")).expect("xlsx opens");
@@ -237,7 +237,7 @@ fn xlsb_truncated_column_info_is_skipped_with_a_warning() {
     truncated.truncate(10);
     let (s, report) = open(&col_infos(&[col_info(1, 1, 20 * 256, 0x0002), truncated.clone(), truncated, col_info(2, 2, 0, 0x0001)]), &[]);
     assert!(!s.cols.contains_key(&0));
-    assert_eq!(s.cols[&1].size, Some(col_width_to_px(20.0)));
+    assert_eq!(s.cols[&1].size, Some(col_width_to_px(20.0, 7.0)));
     assert!(s.cols[&2].hidden);
     let warnings = report.warnings.iter().filter(|w| w.contains("column information")).count();
     assert_eq!(warnings, 1, "{:?}", report.warnings);

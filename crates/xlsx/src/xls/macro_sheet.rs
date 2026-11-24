@@ -101,7 +101,7 @@ pub(crate) fn macro_sheet_xml(sheet: &Sheet) -> String {
             let _ = write!(
                 s,
                 "<col min=\"{n}\" max=\"{n}\" width=\"{}\" customWidth=\"1\"{}/>",
-                num(px_to_col_width(w)),
+                num(px_to_col_width(w, gridcraft_model::DEFAULT_DIGIT_WIDTH)),
                 if hidden { " hidden=\"1\"" } else { "" }
             );
         }

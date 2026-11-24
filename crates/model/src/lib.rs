@@ -31,8 +31,8 @@ pub use preserved::{
 pub use python::{PyCode, PyOutput};
 pub use runs::{MAX_RUNS_PER_CELL, MAX_RUNS_PER_WORKBOOK, Run, RunColor, RunFont, RunsError, all_covered, format_bytes, split_runs};
 pub use sheet::{
-    DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, DataTable, LineIndex, MAX_SCRIPT_RUN_FONTS, ScriptRunFont, Sheet, SheetSplit, SheetUid, SheetViewMode,
-    Visibility, points_to_chars,
+    DEFAULT_COL_WIDTH, DEFAULT_DIGIT_WIDTH, DEFAULT_ROW_HEIGHT, DataTable, LineIndex, MAX_SCRIPT_RUN_FONTS, ScriptRunFont, Sheet, SheetSplit,
+    SheetUid, SheetViewMode, Visibility, base_col_width, chars_to_points, digit_width, points_to_chars, widest_col_width,
 };
 pub use store::CellStore;
 pub use style::{

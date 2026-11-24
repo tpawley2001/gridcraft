@@ -59,7 +59,7 @@ fn sylk_number_formats_and_column_widths_apply() {
     assert_eq!(wb.styles.get(sh.style_id(at("B2"))).num_fmt.as_str(), "0.00");
     assert_eq!(wb.styles.get(sh.style_id(at("B3"))).num_fmt.as_str(), "General");
     let a = sh.cols.get(&0).and_then(|c| c.size).expect("column A has a width");
-    assert!((points_to_chars(f64::from(a)) - 20.0).abs() < 1.0, "column A is about 20 characters wide: {}", points_to_chars(f64::from(a)));
+    assert!((points_to_chars(f64::from(a), 7.0) - 20.0).abs() < 1.0, "column A is about 20 characters wide: {}", points_to_chars(f64::from(a), 7.0));
 }
 
 #[test]

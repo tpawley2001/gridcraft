@@ -655,6 +655,18 @@ pub(crate) fn print_col_scale(wb: &Workbook) -> f32 {
     (dots * 72.0 / DPI) / (7.0 * PX_TO_PT)
 }
 
+/// [`print_col_scale`] per sheet pixel of this workbook: a column's model width counts digits of
+/// the Normal font's screen digit width ([`Workbook::digit_width`]), 7 px for Calibri 11, so a
+/// column of N characters prints N printed characters whatever that digit width is. Equal to
+/// [`print_col_scale`] for a 7 px digit.
+pub(crate) fn printed_col_scale(wb: &Workbook) -> f32 {
+    let dw = wb.digit_width();
+    if dw == gridcraft_model::DEFAULT_DIGIT_WIDTH {
+        return print_col_scale(wb);
+    }
+    print_col_scale(wb) * (gridcraft_model::DEFAULT_DIGIT_WIDTH / dw) as f32
+}
+
 /// Page width and height and the margins (left, right, top, bottom, header, footer), in points,
 /// of a page setup.
 fn page_geometry(st: &PrintSettings) -> (f32, f32, [f32; 6]) {
@@ -766,7 +778,7 @@ fn layout_of(wb: &Workbook, sh: &Sheet, at: (usize, Option<usize>), opts: &Print
         chart_sheet: None,
         macro_sheet,
         dialog_sheet: None,
-        col_scale: print_col_scale(wb),
+        col_scale: printed_col_scale(wb),
     };
     // Without a print area the pages below and to the right of everything on the sheet are left
     // out (Excel prints each band of columns down to its last cell); a print area prints its grid.

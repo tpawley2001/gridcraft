@@ -421,6 +421,7 @@ mod codex_day_text_body;
 mod drawing_identity_order_tests;
 mod frozen_view_top_left_tests;
 mod locale_builtin_numfmt_tests;
+mod normal_font_col_width_tests;
 mod sheet_ref_error_roundtrip;
 mod split_panes_kept_tests;
 mod vba_signature_kept_tests;
