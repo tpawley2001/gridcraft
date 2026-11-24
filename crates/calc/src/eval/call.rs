@@ -10,21 +10,7 @@ impl<'h> Evaluator<'h> {
     pub(super) fn call(&mut self, name: &str, args: &[Expr]) -> Ev {
         match name {
             "IF" => self.if_call(args),
-            "IFS" => {
-                if args.len() < 2 || !args.len().is_multiple_of(2) {
-                    return err(CellError::Value);
-                }
-                for pair in args.chunks(2) {
-                    let [c, v] = pair else { break };
-                    let cv = self.value(c);
-                    match cv.scalar().to_bool() {
-                        Ok(true) => return self.chosen_result(v),
-                        Ok(false) => {}
-                        Err(e) => return err(e),
-                    }
-                }
-                err(CellError::NA)
-            }
+            "IFS" => self.ifs_call(args),
             "IFERROR" | "IFNA" => self.if_error_call(name, args),
             "CHOOSE" => self.choose_call(args),
             "SWITCH" => self.switch_call(args),
@@ -177,6 +163,83 @@ impl<'h> Evaluator<'h> {
                 None => Ev::V(Value::Bool(false)),
             },
             Err(error) => err(error),
+        }
+    }
+
+    /// `IFS`: the value of the first TRUE condition, `#N/A` when none is. Once a condition is an
+    /// array, the rest is evaluated element by element, as `IF` is: each element takes the value
+    /// of the first pair whose condition is TRUE there, or that condition's error.
+    fn ifs_call(&mut self, args: &[Expr]) -> Ev {
+        if args.len() < 2 || !args.len().is_multiple_of(2) {
+            return err(CellError::Value);
+        }
+        let pairs = args.as_chunks::<2>().0;
+        for (i, [c, v]) in pairs.iter().enumerate() {
+            match self.value(c) {
+                Value::Array(a) if a.data.len() > 1 => {
+                    let first = (Value::Array(a), self.chosen_value(v));
+                    return self.ifs_elementwise(first, pairs.get(i + 1..).unwrap_or_default());
+                }
+                cv => match cv.scalar().to_bool() {
+                    Ok(true) => return self.chosen_result(v),
+                    Ok(false) => {}
+                    Err(e) => return err(e),
+                },
+            }
+        }
+        err(CellError::NA)
+    }
+
+    /// The array path of [`Self::ifs_call`], from the first array condition (with its value) on.
+    fn ifs_elementwise(&mut self, first: (Value, Value), rest: &[[Expr; 2]]) -> Ev {
+        let mut pairs = vec![first];
+        for [c, v] in rest {
+            let c = self.value(c);
+            let v = self.chosen_value(v);
+            pairs.push((c, v));
+        }
+        let dims = |v: &Value| if let Value::Array(a) = v { (a.rows, a.cols) } else { (1, 1) };
+        let (mut rows, mut cols) = (1, 1);
+        for (c, v) in &pairs {
+            for (r, k) in [dims(c), dims(v)] {
+                rows = broadcast_dim(rows, r);
+                cols = broadcast_dim(cols, k);
+            }
+        }
+        let Some(n) = broadcast_len(rows, cols) else { return err(CellError::Num) };
+        // Each result cell may read every pair.
+        if !self.spend((n as u64).saturating_mul(pairs.len() as u64)) {
+            return err(CellError::Calc);
+        }
+        let get = |v: &Value, r: usize, c: usize| if let Value::Array(a) = v { a.get_broadcast(r, c) } else { v.clone() };
+        let mut data = Vec::with_capacity(n);
+        for r in 0..rows {
+            for c in 0..cols {
+                let mut out = Value::Error(CellError::NA);
+                for (cond, value) in &pairs {
+                    match get(cond, r, c).to_bool() {
+                        Ok(true) => {
+                            out = get(value, r, c);
+                            break;
+                        }
+                        Ok(false) => {}
+                        Err(e) => {
+                            out = Value::Error(e);
+                            break;
+                        }
+                    }
+                }
+                data.push(out);
+            }
+        }
+        Ev::V(Value::from(Array { rows, cols, data }))
+    }
+
+    /// The value of a chosen result, for an element-wise pick: an omitted one is 0.
+    fn chosen_value(&mut self, result: &Expr) -> Value {
+        match result {
+            Expr::Missing => Value::Number(0.0),
+            result => self.value(result),
         }
     }
 
