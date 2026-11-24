@@ -162,11 +162,15 @@ fn word_is_cell(w: &str) -> Option<Anchor> {
 /// `_xlfn.XLOOKUP` → `XLOOKUP`. `_xludf.` is kept (`_xludf.SUM`): it marks a user-defined
 /// function, never the built-in of the same name, and files need it back.
 pub fn normalize_function_name(name: &str) -> String {
-    let u = name.to_ascii_uppercase();
-    for p in ["_XLFN._XLWS.", "_XLFN.", "_XLWS."] {
-        if let Some(r) = u.strip_prefix(p) {
-            return r.to_string();
-        }
+    let mut u = name.to_ascii_uppercase();
+    // Files may stack the prefixes in either order (`_xlws._xlfn.RAND`); strip them all.
+    let mut stripped = false;
+    while let Some(r) = u.strip_prefix("_XLFN.").or_else(|| u.strip_prefix("_XLWS.")) {
+        u = r.to_string();
+        stripped = true;
+    }
+    if stripped {
+        return u;
     }
     match u.strip_prefix("_XLUDF.") {
         Some(r) => format!("_xludf.{r}"),
