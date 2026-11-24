@@ -72,6 +72,7 @@ fn wildcard_replace_refuses_text_that_would_grow_past_a_cell() {
 }
 
 #[test]
+#[allow(clippy::disallowed_methods)] // native-only test: timing the replace
 fn wildcard_replace_over_a_long_cell_with_no_match_is_fast() {
     let mut s = s();
     s.execute("range.setValues", json!({"range": "A1", "values": [["a".repeat(32_767)]]})).unwrap();
