@@ -157,12 +157,19 @@ pub(super) fn scenario_show(s: &mut Session, p: &Json) -> Result<Json> {
         for (c, v) in cells.iter().zip(sc.values.iter()) {
             // Stored numbers are values, not typed text: entering them through the parser would
             // apply percent entry (9 -> 9%) to a Percentage-formatted cell.
+            // Captured text stays text: "=1+1" must not become a formula, nor "TRUE" a Boolean.
+            let style = cx.wb.sheet(si).map(|sh| sh.style_id(*c)).unwrap_or_default();
             let cell = match v.as_f64() {
-                Some(n) => {
-                    let style = cx.wb.sheet(si).map(|sh| sh.style_id(*c)).unwrap_or_default();
-                    Some(Cell { value: Value::Number(n), formula: None, style, py: None })
+                Some(n) => Some(Cell { value: Value::Number(n), formula: None, style, py: None }),
+                None => {
+                    let typed = crate::cmd::edit::input_to_cell(&crate::cmd::edit::json_to_input(v), si, *c, &mut cx.wb)?;
+                    match (v.as_str(), &typed) {
+                        (Some(t), Some(cell)) if cell.formula.is_some() || matches!(cell.value, Value::Bool(_)) => {
+                            Some(Cell { value: Value::text(t), formula: None, style, py: None })
+                        }
+                        _ => typed,
+                    }
                 }
-                None => crate::cmd::edit::input_to_cell(&crate::cmd::edit::json_to_input(v), si, *c, &mut cx.wb)?,
             };
             let sh = cx.sheet_mut(si)?;
             match cell {
