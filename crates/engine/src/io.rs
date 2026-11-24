@@ -738,7 +738,18 @@ pub(crate) fn esc(s: &str) -> String {
 }
 
 /// [`esc`], or `None` once the escaped text would pass `limit` bytes (nothing larger is built).
+/// For attribute values: a line feed stays a character.
 fn esc_within(s: &str, limit: usize) -> Option<String> {
+    esc_text_within(s, limit, false)
+}
+
+/// A cell's text for a web page: [`esc_within`], with each line feed written as a break that
+/// stays inside the cell (Excel's own form; a bare `<br>` may start a new row when read back).
+fn esc_cell_within(s: &str, limit: usize) -> Option<String> {
+    esc_text_within(s, limit, true)
+}
+
+fn esc_text_within(s: &str, limit: usize, line_breaks: bool) -> Option<String> {
     let mut out = String::with_capacity(s.len().min(limit));
     for c in s.chars() {
         match c {
@@ -746,6 +757,7 @@ fn esc_within(s: &str, limit: usize) -> Option<String> {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
+            '\n' if line_breaks => out.push_str("<br style=\"mso-data-placement:same-cell\">"),
             c => out.push(c),
         }
         if out.len() > limit {
@@ -753,6 +765,26 @@ fn esc_within(s: &str, limit: usize) -> Option<String> {
         }
     }
     Some(out)
+}
+
+/// Where a cell's link points on a web page: a web address, or `#RANGE!A5` and the cell for a
+/// place on this sheet (the anchor name Excel's web page export uses). `None` for anything the
+/// page can't link to: another sheet, a defined name, a file, or a refused target.
+fn html_link(sh: &Sheet, link: &gridcraft_model::Hyperlink) -> Option<(String, Option<CellRef>)> {
+    match crate::links::classify(&link.target) {
+        crate::links::LinkKind::External(url) => Some((url, None)),
+        crate::links::LinkKind::Internal(place) if !link.external => {
+            let place = place.strip_prefix('#').unwrap_or(&place);
+            let (sheet, body) = gridcraft_core::addr::split_sheet(place);
+            if sheet.is_some_and(|name| !name.eq_ignore_ascii_case(&sh.name)) {
+                return None;
+            }
+            let r = RangeRef::parse(body)?;
+            let at = CellRef::new(r.start.row.min(r.end.row), r.start.col.min(r.end.col));
+            Some((format!("#RANGE!{}", at.a1()), Some(at)))
+        }
+        _ => None,
+    }
 }
 
 fn html_cell_css(wb: &Workbook, sh: &Sheet, c: CellRef, dir: CellDir) -> String {
@@ -1072,6 +1104,28 @@ pub fn to_html(wb: &Workbook, sheet: usize) -> Result<String> {
             let at = |line: u32| before.get((line - from) as usize).copied().unwrap_or(0);
             at(b + 1) - at(a)
         };
+        // A cell the page draws: inside the table, on a shown row (and column, when hidden columns
+        // are left out), and not covered by a merge.
+        let drawn = |c: CellRef| {
+            r.contains(c) && !sh.is_row_hidden(c.row) && !(fixed && sh.is_col_hidden(c.col)) && merges.get(&c).is_none_or(|m| m.start == c)
+        };
+        // Each drawn link's address, and the cells those links jump to (they get the anchor's id).
+        // A link to a place on this sheet that the page doesn't draw stays text.
+        let mut hrefs = std::collections::HashMap::new();
+        let mut anchors = std::collections::HashSet::new();
+        for (&c, link) in &sh.hyperlinks {
+            if !drawn(c) {
+                continue;
+            }
+            let Some((href, target)) = html_link(sh, link) else { continue };
+            if let Some(at) = target {
+                if !drawn(at) {
+                    continue;
+                }
+                anchors.insert(at);
+            }
+            hrefs.insert(c, href);
+        }
         if fixed {
             out.push_str("<colgroup>");
             for col in (r.start.col..=r.end.col).filter(|&c| !sh.is_col_hidden(c)) {
@@ -1110,8 +1164,23 @@ pub fn to_html(wb: &Workbook, sheet: usize) -> Result<String> {
                     })
                     .unwrap_or_default();
                 // The text is escaped only as far as the page still has room for it.
-                let Some(escaped) = esc_within(&text, HTML_EXPORT_MAX_BYTES.saturating_sub(out.len())) else { return Err(html_too_big()) };
-                let _ = write!(out, "<td style=\"{css}\"{}{span}>{escaped}</td>", dir.attr());
+                let Some(escaped) = esc_cell_within(&text, HTML_EXPORT_MAX_BYTES.saturating_sub(out.len())) else { return Err(html_too_big()) };
+                let id = if anchors.contains(&c) { format!(" id=\"RANGE!{}\"", c.a1()) } else { String::new() };
+                let _ = write!(out, "<td style=\"{css}\"{}{span}{id}>", dir.attr());
+                if let Some(href) = hrefs.get(&c) {
+                    // The address and tooltip are escaped only as far as the page has room for them.
+                    let room = HTML_EXPORT_MAX_BYTES.saturating_sub(out.len().saturating_add(escaped.len()));
+                    let Some(href) = esc_within(href, room) else { return Err(html_too_big()) };
+                    let _ = write!(out, "<a href=\"{href}\"");
+                    if let Some(tip) = sh.hyperlinks.get(&c).and_then(|l| l.tooltip.as_deref()) {
+                        let room = HTML_EXPORT_MAX_BYTES.saturating_sub(out.len().saturating_add(escaped.len()));
+                        let Some(tip) = esc_within(tip, room) else { return Err(html_too_big()) };
+                        let _ = write!(out, " title=\"{tip}\"");
+                    }
+                    let _ = write!(out, ">{escaped}</a></td>");
+                } else {
+                    let _ = write!(out, "{escaped}</td>");
+                }
                 if out.len() > HTML_EXPORT_MAX_BYTES {
                     return Err(html_too_big());
                 }
