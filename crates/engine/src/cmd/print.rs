@@ -646,6 +646,7 @@ fn page_setup(s: &mut Session, p: &Json) -> Result<Json> {
         }
         if let Some(pp) = &paper {
             pr.paper = pp.clone();
+            pr.paper_set = true;
         }
         for (i, m) in margins.iter().enumerate() {
             if let (Some(v), Some(slot)) = (m, pr.margins.get_mut(i)) {

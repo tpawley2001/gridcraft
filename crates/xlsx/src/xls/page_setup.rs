@@ -127,6 +127,7 @@ fn setup(c: &mut Cursor<'_, '_>, pr: &mut PrintSettings, page: &mut PageState) -
     if !on(0x0004) {
         if let Some(p) = paper_name(u32::from(paper)) {
             pr.paper = p;
+            pr.paper_set = true;
         }
         // Like `<pageSetup scale="0">`, a zero scale is unstated.
         if scale != 0 {

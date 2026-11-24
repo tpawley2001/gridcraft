@@ -38,7 +38,7 @@ pub struct PrintSettings {
     pub gridlines: bool,
     /// The paper size was stated by the file or chosen by the user. When false the sheet has no stated
     /// paper: `paper` is only our layout default and the writer omits `paperSize`.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paper_set: bool,
     /// `printOptions gridLinesSet` (on unless a file turned it off), kept for the round trip.
     #[serde(default = "yes")]

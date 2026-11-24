@@ -710,6 +710,7 @@ fn chart_sheet_drawing(
                 if let Some((paper, orientation)) = page.read(report, "BrtCsPageSetup", || read_cs_page_setup(payload)) {
                     if let Some(paper) = paper {
                         print.paper = paper;
+                        print.paper_set = true;
                     }
                     print.orientation = orientation;
                 }
@@ -1550,6 +1551,7 @@ impl PageSetup {
     fn store(self, print: &mut PrintSettings) -> (u16, u16) {
         if let Some(paper) = self.paper {
             print.paper = paper;
+            print.paper_set = true;
         }
         if let Some(scale) = self.scale {
             print.scale = scale;
