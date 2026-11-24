@@ -39,6 +39,64 @@ pub fn parse_input(s: &str, sys: DateSystem) -> Parsed {
     Parsed { value: Value::text(s), format: None }
 }
 
+/// The most places "Automatically insert a decimal point" takes, either way.
+pub const MAX_FIXED_DECIMAL_PLACES: i32 = 100;
+
+/// The entry text for a typed whole number under "Automatically insert a decimal point" with
+/// `places` places: `2834` with 2 places is `28.34`, with -2 places `283400`. Only a plain whole
+/// number qualifies (ASCII digits after an optional sign, optionally with thousands separators in
+/// groups of three, which are dropped); anything else, 0 places, more than
+/// [`MAX_FIXED_DECIMAL_PLACES`] either way, or a result too large for a number gives `None`, and
+/// the entry is read as typed.
+pub fn fixed_decimal(text: &str, places: i32) -> Option<String> {
+    if places == 0 || places.unsigned_abs() > MAX_FIXED_DECIMAL_PLACES.unsigned_abs() {
+        return None;
+    }
+    let t = text.trim();
+    let (neg, body) = match t.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, t.strip_prefix('+').unwrap_or(t)),
+    };
+    let digits: String = if body.contains(',') {
+        let groups: Vec<&str> = body.split(',').collect();
+        let first = groups.first()?;
+        if first.is_empty() || first.len() > 3 || groups.iter().skip(1).any(|g| g.len() != 3) {
+            return None;
+        }
+        groups.concat()
+    } else {
+        body.to_string()
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let digits = digits.trim_start_matches('0');
+    let shift = usize::try_from(places.unsigned_abs()).ok()?;
+    let mut out = String::new();
+    if neg {
+        out.push('-');
+    }
+    if places < 0 {
+        out.push_str(if digits.is_empty() { "0" } else { digits });
+        if !digits.is_empty() {
+            out.extend(std::iter::repeat_n('0', shift));
+        }
+    } else {
+        let len = digits.len();
+        if len > shift {
+            out.push_str(digits.get(..len - shift)?);
+            out.push('.');
+            out.push_str(digits.get(len - shift..)?);
+        } else {
+            out.push_str("0.");
+            out.extend(std::iter::repeat_n('0', shift - len));
+            out.push_str(digits);
+        }
+    }
+    out.parse::<f64>().ok().filter(|n| n.is_finite())?;
+    Some(out)
+}
+
 /// Number text as Excel stores a number the user types: only the first 15 significant digits are kept,
 /// the rest are cut (not rounded). Whole-number digits past the 15th become `0`, fraction digits past
 /// it are dropped; leading zeros don't count, and the exponent after `e`/`E` is kept as typed. Other
@@ -546,6 +604,43 @@ mod tests {
 
     fn p(s: &str) -> Parsed {
         parse_input(s, DateSystem::D1900)
+    }
+
+    /// "Automatically insert a decimal point" shifts only plain whole numbers, and the shifted text
+    /// reads as the number typing it would give.
+    #[test]
+    fn fixed_decimal_shifts_whole_numbers_only() {
+        for (entry, places, want) in
+            [("2834", 2, "28.34"), ("-5", 2, "-0.05"), ("1,234", 2, "12.34"), ("2834", -2, "283400"), ("+7", 1, "0.7"), ("007", 2, "0.07")]
+        {
+            let got = fixed_decimal(entry, places);
+            assert_eq!(got.as_deref(), Some(want), "{entry} {places}");
+            assert_eq!(p(want).value, p(got.as_deref().unwrap_or_default()).value);
+            assert_eq!(p(want).format, None, "{want}: no automatic format");
+        }
+        for (entry, places) in [
+            ("28.5", 2),
+            ("1e3", 2),
+            ("50%", 2),
+            ("$5", 2),
+            ("(5)", 2),
+            ("=A1", 2),
+            ("1/2", 2),
+            ("3/4/2026", 2),
+            ("10:30", 2),
+            ("abc", 2),
+            ("", 2),
+            ("-", 2),
+            ("12,34", 2),
+            ("2834", 0),
+            ("2834", 101),
+            ("2834", -101),
+            ("2834", i32::MIN),
+        ] {
+            assert_eq!(fixed_decimal(entry, places), None, "{entry} {places}");
+        }
+        assert_eq!(fixed_decimal(&"9".repeat(300), -100), None, "too large for a number");
+        assert!(fixed_decimal("1", 100).is_some_and(|t| p(&t).value == Value::Number(1e-100)));
     }
 
     /// Typed numbers keep 15 significant digits; a fraction left with no digits loses its point too.

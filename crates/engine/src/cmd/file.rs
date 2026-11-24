@@ -32,6 +32,24 @@ pub fn specs() -> Vec<CommandSpec> {
             }
         ),
         cmd!(
+            query "options.userName",
+            "User Name",
+            ["File", "Options"],
+            None,
+            "{name?: string} → {name}: the name that signs new notes and comments and is the author of new workbooks (an application preference). `{}` or `name: null` reports it; control characters become spaces, the ends are trimmed and at most 200 characters are kept; a blank name is refused",
+            always,
+            options_user_name
+        ),
+        cmd!(
+            query "options.fixedDecimal",
+            "Automatically Insert a Decimal Point",
+            ["File", "Options"],
+            None,
+            "{on?: bool, places?: -100..100} → {on, places}: whole numbers typed into a cell get a decimal point `places` digits from the right (2834 with 2 places is 28.34; negative places add zeros). An application preference; `{}` reports it; one bad value changes nothing. Commands such as cell.set enter what they are given",
+            always,
+            options_fixed_decimal
+        ),
+        cmd!(
             query "options.newWorkbooks",
             "When Creating New Workbooks",
             [],
@@ -53,6 +71,64 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "window.close", "Close Window", ["Window"], None, "{window?, doc?, force?: bool} → {closed, document}: closes a window (the active one by default); its workbook closes with its last window, asking first when it has unsaved changes unless `force`", has_doc, close_window),
         cmd!(query "window.list", "Windows", ["Window"], None, "{} → [{window, doc, index, title, dirty, active, hidden}]", always, |s, _| Ok(s.window_list())),
     ]
+}
+
+/// A user name as it is kept: control characters (tab, line breaks and the rest) become spaces,
+/// the ends are trimmed and at most [`MAX_USER_NAME_CHARS`] characters are kept, with no space
+/// left at the end by the cut. `None` when nothing is left.
+pub fn clean_user_name(name: &str) -> Option<String> {
+    let spaced: String = name.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let cut: String = spaced.trim().chars().take(MAX_USER_NAME_CHARS).collect();
+    let cut = cut.trim_end();
+    (!cut.is_empty()).then(|| cut.to_string())
+}
+
+/// `options.userName`: File › Options › General › User name, an application preference.
+fn options_user_name(s: &mut Session, p: &Json) -> Result<Json> {
+    const ID: &str = "options.userName";
+    match p.get("name").filter(|v| !v.is_null()) {
+        None => {}
+        Some(v) => {
+            let name = v.as_str().ok_or_else(|| bad(ID, "`name` must be text"))?;
+            s.prefs.user_name = clean_user_name(name).ok_or_else(|| bad(ID, "`name` can't be blank"))?;
+        }
+    }
+    Ok(json!({"name": s.prefs.user_name}))
+}
+
+/// Places for "Automatically insert a decimal point": a whole number in -100..=100 (`4.0` is 4).
+pub(crate) fn fixed_decimal_places(v: &Json) -> Option<i32> {
+    let max = i64::from(gridcraft_core::parse::MAX_FIXED_DECIMAL_PLACES);
+    let n = match v.as_i64() {
+        Some(n) => n,
+        None => {
+            let f = v.as_f64().filter(|f| f.fract() == 0.0 && f.abs() <= max as f64)?;
+            f as i64
+        }
+    };
+    if (-max..=max).contains(&n) { i32::try_from(n).ok() } else { None }
+}
+
+/// `options.fixedDecimal`: File › Options › Advanced › Automatically insert a decimal point. Both
+/// values are checked before either is stored.
+fn options_fixed_decimal(s: &mut Session, p: &Json) -> Result<Json> {
+    const ID: &str = "options.fixedDecimal";
+    let given = |key: &str| p.get(key).filter(|v| !v.is_null());
+    let on = match given("on") {
+        None => None,
+        Some(v) => Some(v.as_bool().ok_or_else(|| bad(ID, "`on` must be true or false"))?),
+    };
+    let places = match given("places") {
+        None => None,
+        Some(v) => Some(fixed_decimal_places(v).ok_or_else(|| bad(ID, "`places` must be a whole number from -100 to 100"))?),
+    };
+    if let Some(on) = on {
+        s.prefs.fixed_decimal = on;
+    }
+    if let Some(places) = places {
+        s.prefs.fixed_decimal_places = places;
+    }
+    Ok(json!({"on": s.prefs.fixed_decimal, "places": s.prefs.fixed_decimal_places}))
 }
 
 /// `options.newWorkbooks`: an application preference, as Excel's File › Options › General ›

@@ -536,6 +536,12 @@ pub(super) fn range_fill(s: &mut Session, p: &Json) -> Result<Json> {
     let sheet = target_sheet(s, p)?;
     let ranges = target_ranges(s, p)?;
     let input = str_param(p, "input").unwrap_or("").to_string();
+    let places = match p.get("fixedDecimal").filter(|v| !v.is_null()) {
+        None => None,
+        Some(v) => Some(
+            crate::cmd::file::fixed_decimal_places(v).ok_or_else(|| bad("range.fill", "`fixedDecimal` must be a whole number from -100 to 100"))?,
+        ),
+    };
     let origin = s.doc()?.selection.active;
     edit(s, |cx| {
         // Each cell gets what typing the input there gives: the automatic number format where
@@ -555,7 +561,8 @@ pub(super) fn range_fill(s: &mut Session, p: &Json) -> Result<Json> {
                 let base = match by_style.get(&style) {
                     Some(c) => c.clone(),
                     None => {
-                        let c = typed_input_to_cell(&input, sheet, at, &mut cx.wb)?;
+                        let shifted = places.and_then(|n| super::fixed_decimal_in(&cx.wb, sheet, at, &input, n));
+                        let c = typed_input_to_cell(shifted.as_deref().unwrap_or(&input), sheet, at, &mut cx.wb)?;
                         by_style.insert(style, c.clone());
                         c
                     }

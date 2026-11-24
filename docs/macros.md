@@ -107,7 +107,8 @@ reference text of at most 1,024 characters, or that names no cell (a bad referen
 doesn't exist, a cell outside the grid), is refused before anything runs:
 
 1. **Policy.** File commands other than Properties, exports and printing (such as Open, Save
-   and Close), app, application preference (`options.*`, such as `options.newWorkbooks`), window
+   and Close), app, application preference (`options.*`, such as `options.newWorkbooks`, `options.userName`
+   and `options.fixedDecimal`), window
    (including New Window, Hide and Unhide), automate and macro commands,
    Undo and Redo, and pressing a form control (`control.press`), never run in a macro. File ›
    Properties runs, and so do exports and printing (`file.exportPdf`, `exportCsv`, `exportHtml`, `print`, `printPreview`, `saveBytes`)

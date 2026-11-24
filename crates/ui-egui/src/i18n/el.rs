@@ -335,6 +335,14 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Font size" => "Font size",
         "Include this many sheets" => "Include this many sheets",
         "These settings apply to workbooks created from now on." => "These settings apply to workbooks created from now on.",
+        "User name" => "Όνομα χρήστη",
+        "Your name signs new notes and comments and is the author of new workbooks." => {
+            "Το όνομά σας υπογράφει τις νέες σημειώσεις και τα σχόλια και είναι ο συντάκτης των νέων βιβλίων εργασίας."
+        }
+        "Automatically insert a decimal point" => "Αυτόματη εισαγωγή υποδιαστολής",
+        "Places:" => "Θέσεις:",
+        "Places must be a whole number from -100 to 100." => "Οι θέσεις πρέπει να είναι ακέραιος αριθμός από -100 έως 100.",
+        "Fixed Decimal" => "Σταθερή υποδιαστολή",
         "The number of sheets must be a whole number from 1 to 255." => "The number of sheets must be a whole number from 1 to 255.",
         "Enable AutoComplete for cell values" => "Ενεργοποίηση αυτόματης συμπλήρωσης τιμών κελιών",
         "Save .xlsx workbooks automatically after every change" => "Αυτόματη αποθήκευση βιβλίων .xlsx μετά από κάθε αλλαγή",

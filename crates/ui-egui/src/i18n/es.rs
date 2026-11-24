@@ -362,6 +362,14 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Font size" => "Tamaño de fuente",
         "Include this many sheets" => "Incluir este número de hojas",
         "These settings apply to workbooks created from now on." => "Esta configuración se aplica a los libros que se creen a partir de ahora.",
+        "User name" => "Nombre de usuario",
+        "Your name signs new notes and comments and is the author of new workbooks." => {
+            "Su nombre firma las notas y comentarios nuevos y es el autor de los libros nuevos."
+        }
+        "Automatically insert a decimal point" => "Insertar automáticamente un separador decimal",
+        "Places:" => "Posiciones:",
+        "Places must be a whole number from -100 to 100." => "Las posiciones deben ser un número entero entre -100 y 100.",
+        "Fixed Decimal" => "Decimal fijo",
         "The number of sheets must be a whole number from 1 to 255." => "El número de hojas debe ser un número entero entre 1 y 255.",
         "Highlight the active cell's row" => "Resaltar la fila de la celda activa",
         "Display options for this workbook" => "Opciones de presentación para este libro",

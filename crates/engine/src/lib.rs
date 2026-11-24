@@ -457,7 +457,9 @@ pub struct Prefs {
     pub autocomplete: bool,
     /// File > Options > Advanced > "Automatically insert a decimal point" (off by default).
     pub fixed_decimal: bool,
-    /// Its Places (2 by default; -100..=100).
+    /// Its Places (2 by default; -100..=100). A stored value out of range or not a whole number
+    /// reads as 2.
+    #[serde(deserialize_with = "lenient_fixed_decimal_places")]
     pub fixed_decimal_places: i32,
     pub user_name: String,
     pub default_font: String,
@@ -519,6 +521,13 @@ impl Prefs {
     pub fn new_workbook_sheets(&self) -> usize {
         self.sheets_in_new_workbook.clamp(1, 255)
     }
+}
+
+/// `fixedDecimalPlaces` from prefs.json: a whole number in -100..=100, else the default 2, so a
+/// hand-edited value loses only itself.
+fn lenient_fixed_decimal_places<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<i32, D::Error> {
+    let v = <Json as serde::Deserialize>::deserialize(d)?;
+    Ok(cmd::file::fixed_decimal_places(&v).unwrap_or(2))
 }
 
 /// A font name a new workbook can use: trimmed, 1..=31 characters, no control characters.

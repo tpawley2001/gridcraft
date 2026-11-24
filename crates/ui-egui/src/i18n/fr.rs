@@ -451,6 +451,14 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Font size" => "Taille de police",
         "Include this many sheets" => "Inclure ce nombre de feuilles",
         "These settings apply to workbooks created from now on." => "Ces paramètres s'appliquent aux classeurs créés à partir de maintenant.",
+        "User name" => "Nom d'utilisateur",
+        "Your name signs new notes and comments and is the author of new workbooks." => {
+            "Votre nom signe les nouvelles notes et les nouveaux commentaires et devient l'auteur des nouveaux classeurs."
+        }
+        "Automatically insert a decimal point" => "Insérer automatiquement une virgule décimale",
+        "Places:" => "Décimales :",
+        "Places must be a whole number from -100 to 100." => "Le nombre de décimales doit être un nombre entier compris entre -100 et 100.",
+        "Fixed Decimal" => "Décimale fixe",
         "The number of sheets must be a whole number from 1 to 255." => "Le nombre de feuilles doit être un nombre entier compris entre 1 et 255.",
         "Enable AutoComplete for cell values" => "Activer la saisie semi-automatique des valeurs de cellule",
         "Save .xlsx workbooks automatically after every change" => "Enregistrer automatiquement les classeurs .xlsx après chaque modification",

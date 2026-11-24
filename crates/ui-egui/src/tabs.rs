@@ -452,6 +452,23 @@ fn click_tab(app: &mut SheetApp, i: usize, m: egui::Modifiers, visible: &[usize]
 }
 
 /// Draws status mode/messages, zoom controls/view-mode buttons and selection statistics.
+/// The status bar's left end, translated: the mode (Ready, Enter, Edit, Point), then "Fixed
+/// Decimal" while File › Options › Automatically insert a decimal point is on.
+pub fn status_modes(app: &SheetApp) -> Vec<String> {
+    let lang = app.ui.language;
+    let mode = match app.session.mode {
+        gridcraft_engine::Mode::Ready => "Ready",
+        gridcraft_engine::Mode::Enter => "Enter",
+        gridcraft_engine::Mode::Edit => "Edit",
+        gridcraft_engine::Mode::Point => "Point",
+    };
+    let mut parts = vec![lang.tr(mode).to_string()];
+    if app.session.prefs.fixed_decimal {
+        parts.push(lang.tr("Fixed Decimal").to_string());
+    }
+    parts
+}
+
 pub fn status_bar(app: &mut SheetApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     egui::Panel::bottom("status_bar").exact_size(26.0).frame(egui::Frame::NONE.fill(t.status_bar).inner_margin(egui::Margin::symmetric(12, 0))).show(
@@ -465,13 +482,12 @@ pub fn status_bar(app: &mut SheetApp, ui: &mut Ui) {
                 ui.add(egui::Label::new(rich).selectable(false));
             };
             ui.horizontal_centered(|ui| {
-                let mode = match app.session.mode {
-                    gridcraft_engine::Mode::Ready => "Ready",
-                    gridcraft_engine::Mode::Enter => "Enter",
-                    gridcraft_engine::Mode::Edit => "Edit",
-                    gridcraft_engine::Mode::Point => "Point",
-                };
-                text(ui, egui::RichText::new(app.ui.language.tr(mode)).font(theme::ui_font(12.5)).color(t.text_dim));
+                for (i, part) in status_modes(app).into_iter().enumerate() {
+                    if i > 0 {
+                        ui.add_space(12.0);
+                    }
+                    text(ui, egui::RichText::new(part).font(theme::ui_font(12.5)).color(t.text_dim));
+                }
                 crate::macro_ui::status(app, ui);
                 if let Some(d) = app.session.active() {
                     if d.wb.vba_project.is_some() {

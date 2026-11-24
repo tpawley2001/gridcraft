@@ -356,6 +356,14 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Font size" => "Font size",
         "Include this many sheets" => "Include this many sheets",
         "These settings apply to workbooks created from now on." => "These settings apply to workbooks created from now on.",
+        "User name" => "Uživatelské jméno",
+        "Your name signs new notes and comments and is the author of new workbooks." => {
+            "Vaše jméno podepisuje nové poznámky a komentáře a je autorem nových sešitů."
+        }
+        "Automatically insert a decimal point" => "Automaticky vložit desetinnou čárku",
+        "Places:" => "Místa:",
+        "Places must be a whole number from -100 to 100." => "Počet míst musí být celé číslo od -100 do 100.",
+        "Fixed Decimal" => "Pevná desetinná čárka",
         "The number of sheets must be a whole number from 1 to 255." => "The number of sheets must be a whole number from 1 to 255.",
         "Highlight the active cell's row" => "Zvýraznit řádek aktivní buňky",
         "Display options for this workbook" => "Možnosti zobrazení pro tento sešit",

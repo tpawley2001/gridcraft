@@ -437,6 +437,14 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Font size" => "Dimensione carattere",
         "Include this many sheets" => "Includi questo numero di fogli",
         "These settings apply to workbooks created from now on." => "Queste impostazioni si applicano alle cartelle di lavoro create da ora in poi.",
+        "User name" => "Nome utente",
+        "Your name signs new notes and comments and is the author of new workbooks." => {
+            "Il tuo nome firma le nuove note e i nuovi commenti ed è l'autore delle nuove cartelle di lavoro."
+        }
+        "Automatically insert a decimal point" => "Inserisci automaticamente il separatore decimale",
+        "Places:" => "Posizioni:",
+        "Places must be a whole number from -100 to 100." => "Le posizioni devono essere un numero intero compreso tra -100 e 100.",
+        "Fixed Decimal" => "Decimale fisso",
         "The number of sheets must be a whole number from 1 to 255." => "Il numero di fogli deve essere un numero intero compreso tra 1 e 255.",
         "Highlight the active cell's row" => "Evidenzia la riga della cella attiva",
         "Enable AutoComplete for cell values" => "Abilita Completamento automatico per i valori delle celle",
