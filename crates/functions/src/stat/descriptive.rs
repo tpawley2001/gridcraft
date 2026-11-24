@@ -566,8 +566,9 @@ pub(super) fn prob(a: &[Arg], _: C) -> R<Value> {
     if ps.iter().any(|&p| p <= 0.0 || p > 1.0) {
         return Err(CellError::Num);
     }
+    // Excel compares the total with 1 as it compares numbers, to 15 significant digits.
     let total: f64 = ps.iter().sum();
-    if (total - 1.0).abs() > 1e-7 {
+    if gridcraft_core::compare_numbers(total, 1.0) != std::cmp::Ordering::Equal {
         return Err(CellError::Num);
     }
     num_val(xs.iter().zip(&ps).filter(|(x, _)| **x >= lo && **x <= hi).map(|(_, p)| p).sum())

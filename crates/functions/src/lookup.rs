@@ -67,6 +67,9 @@ fn find_exact(x: &Value, hay: &[Value], wild: bool, reverse: bool) -> Option<usi
 /// search ends there. On sorted data this changes nothing; on other data it is what Excel
 /// answers (observed: `MATCH(1, {1..10}, -1)` is 1, `MATCH(5, {1..10}, -1)` and
 /// `MATCH(6, {5;1;9;3;7;2;8;4;10;6}, -1)` are #N/A).
+///
+/// On an entry equal to the needle, ascending searches answer the last entry of the equal run
+/// and descending ones the first (Excel: `MATCH(1, {2,1,1}, -1)` is 2).
 fn bsearch_last(x: &Value, hay: &[Value], desc: bool) -> Option<usize> {
     let mut hi = hay.len().checked_sub(1)?;
     let mut lo = 0usize;
@@ -78,11 +81,21 @@ fn bsearch_last(x: &Value, hay: &[Value], desc: bool) -> Option<usize> {
         }
         k
     };
+    let start_of_run = |j: usize| {
+        let mut k = j;
+        while let Some(prev) = k.checked_sub(1)
+            && hay.get(prev).is_some_and(|w| same_type(x, w) && lookup_order(w, x) == Ordering::Equal)
+        {
+            k = prev;
+        }
+        k
+    };
+    let run = |j: usize| if desc { start_of_run(j) } else { end_of_run(j) };
     if desc {
         let j = hay.iter().position(|v| same_type(x, v))?;
         match hay.get(j).map(|v| lookup_order(v, x))? {
             Ordering::Less => return None,
-            Ordering::Equal => return Some(end_of_run(j)),
+            Ordering::Equal => return Some(start_of_run(j)),
             Ordering::Greater => {}
         }
     }
@@ -95,7 +108,7 @@ fn bsearch_last(x: &Value, hay: &[Value], desc: bool) -> Option<usize> {
         let v = hay.get(j)?;
         let o = lookup_order(v, x);
         if o == Ordering::Equal {
-            return Some(end_of_run(j));
+            return Some(run(j));
         }
         let before = if desc { o == Ordering::Greater } else { o == Ordering::Less };
         if before {
@@ -705,9 +718,9 @@ mod tests {
         let words = ["STRING", "", "nospaces", "sp ace s", "endsWithSpace ", " beginsWithSpace", "non-numeric", "0", "0.000001", "1"];
         let e_col = arr(words.iter().map(|w| vec![tv(w)]).collect());
         is_text(ev("LOOKUP", vec![n(534.0), rf(arr(keys.into_iter().map(|k| vec![k]).collect())), rf(e_col)]), "endsWithSpace ");
-        // Sorted duplicates give the last one; descending data with MATCH -1 too.
+        // Sorted duplicates give the last one; descending data with MATCH -1 gives the first.
         close(ev("MATCH", vec![n(2.0), av(row(&[1.0, 2.0, 2.0, 2.0, 3.0])), n(1.0)]), 4.0);
-        close(ev("MATCH", vec![n(20.0), av(row(&[40.0, 20.0, 20.0, 10.0])), n(-1.0)]), 3.0);
+        close(ev("MATCH", vec![n(20.0), av(row(&[40.0, 20.0, 20.0, 10.0])), n(-1.0)]), 2.0);
         // Descending search on ascending data: the first entry decides (#N/A when it is smaller).
         let asc = row(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]);
         close(ev("MATCH", vec![n(1.0), av(asc.clone()), n(-1.0)]), 1.0);
