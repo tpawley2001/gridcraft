@@ -205,19 +205,23 @@ fn custom_ok(v: &Value, text: &str, op: &str, crit: &str) -> bool {
         _ => Some(gridcraft_core::compare_text(text, crit)),
     };
     let wild = || crate::cmd::edit::wildcard(&text.to_lowercase(), &crit.to_lowercase());
+    // With no wildcard, `~~` still stands for one `~`; compare against the unescaped text.
+    let equal = || {
+        if crit.contains("~~") { gridcraft_core::compare_text(text, &unescape_tildes(crit)) == Ordering::Equal } else { cmp == Some(Ordering::Equal) }
+    };
     match op {
         "=" => {
             if crit.contains(['*', '?']) {
                 wild()
             } else {
-                cmp == Some(Ordering::Equal)
+                equal()
             }
         }
         "<>" => {
             if crit.contains(['*', '?']) {
                 !wild()
             } else {
-                cmp != Some(Ordering::Equal)
+                !equal()
             }
         }
         ">" => cmp == Some(Ordering::Greater),
@@ -230,6 +234,22 @@ fn custom_ok(v: &Value, text: &str, op: &str, crit: &str) -> bool {
         "notContains" => !text.to_lowercase().contains(&crit.to_lowercase()),
         _ => true,
     }
+}
+
+/// `~` escapes a following `*`, `?` or `~`; before any other character it is kept as itself.
+fn unescape_tildes(crit: &str) -> String {
+    let mut out = String::with_capacity(crit.len());
+    let mut chars = crit.chars().peekable();
+    while let Some(c) = chars.next() {
+        match chars.peek() {
+            Some(&n) if c == '~' && matches!(n, '*' | '?' | '~') => {
+                out.push(n);
+                chars.next();
+            }
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 /// The filter's "(Blanks)" group: truly empty cells and zero-length text such as a `=""` result.
