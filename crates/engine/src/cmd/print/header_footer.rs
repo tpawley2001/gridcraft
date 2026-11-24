@@ -490,7 +490,7 @@ pub(super) fn draw_header_footer(pg: &mut Page, lay: &SheetLayout, which: gridcr
                 let lw = bw + pic_w + if ln.after.is_empty() { 0.0 } else { gridcraft_pdf::text_width(font, size, &ln.after) };
                 let x = match i {
                     0 => l,
-                    1 => (pw - lw) / 2.0,
+                    1 => l + (pw - l - r - lw) / 2.0,
                     _ => pw - r - lw,
                 };
                 let base = top + lh - descent;

@@ -318,8 +318,8 @@ pub fn read_sheet(cx: &mut Ctx<'_>, part: &str, name: &str) -> Result<(Sheet, cr
                 read_paper(e, &mut sheet.print);
                 // `downThenOver` when absent (ECMA-376's default); an unknown value reads as that too.
                 sheet.print.page_order = e.attr("pageOrder").and_then(PageOrder::parse).unwrap_or_default();
-                // The number counts only when `useFirstPageNumber` says so; otherwise it's Automatic.
-                sheet.print.first_page_number = e.flag("useFirstPageNumber", false).then(|| e.attr_u32("firstPageNumber")).flatten();
+                // The number counts only when `useFirstPageNumber` says so (it defaults to 1); otherwise it's Automatic.
+                sheet.print.first_page_number = e.flag("useFirstPageNumber", false).then(|| e.attr_u32("firstPageNumber").unwrap_or(1));
                 // Excel treats a zero scale as unstated, keeping the default 100%.
                 if let Some(s) = e.attr_u32("scale").filter(|&s| s != 0) {
                     sheet.print.scale = s.clamp(10, 400) as u16;
