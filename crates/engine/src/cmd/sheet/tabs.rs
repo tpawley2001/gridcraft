@@ -72,9 +72,11 @@ pub(super) fn delete_sheet(s: &mut Session, p: &Json) -> Result<Json> {
                         .iter()
                         .filter_map(|(c, x)| {
                             let f = x.formula.as_ref()?;
-                            f.with_expr(|e| spans_changed(e, &order, &new_order) || gridcraft_formula::adjust::delete_sheet(e.clone(), &name, &order) != *e)
-                                .filter(|hit| *hit)
-                                .map(|_| c)
+                            f.with_expr(|e| {
+                                spans_changed(e, &order, &new_order) || gridcraft_formula::adjust::delete_sheet(e.clone(), &name, &order) != *e
+                            })
+                            .filter(|hit| *hit)
+                            .map(|_| c)
                         })
                         .collect()
                 })
