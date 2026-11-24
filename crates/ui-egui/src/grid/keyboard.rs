@@ -1,5 +1,5 @@
 use super::geo::Geo;
-use super::interact::object_key;
+use super::interact::{format_painter_apply, object_key};
 use super::menus::is_checkbox;
 use super::{CellRef, Drag, Sheet, SheetApp, json};
 
@@ -85,9 +85,11 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
             }
             egui::Event::Key { key, physical_key, pressed: true, modifiers: m, .. } => {
                 use egui::Key;
+                let painting = painter_key(app, key, m);
                 let nudged = object_key(app, sh, key, m);
                 if nudged || crate::keymap::dispatch(app, ctx, key, physical_key, m, geo, sh) {
                     shortcut_ran |= !nudged;
+                    paint_after_key(app, painting);
                     continue;
                 }
                 let cmd = m.command;
@@ -171,10 +173,44 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
                     }
                     _ => {}
                 }
+                paint_after_key(app, painting);
             }
             _ => {}
         }
     }
+}
+
+/// Where the selection was before a selection key pressed while the Format Painter is armed:
+/// the sheet and the selected areas. `None` when no painter is armed or the key does not move
+/// or extend the selection.
+type PainterKey = Option<(usize, Vec<super::RangeRef>)>;
+
+fn painter_key(app: &SheetApp, key: egui::Key, m: egui::Modifiers) -> PainterKey {
+    use egui::Key;
+    if app.session.format_painter.is_none() || app.selected_object.is_some() || m.alt {
+        return None;
+    }
+    let selects = match key {
+        Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight => true,
+        Key::PageUp | Key::PageDown | Key::Home | Key::End => true,
+        Key::Space => m.shift || m.command || m.ctrl,
+        _ => false,
+    };
+    let d = app.session.active().filter(|_| selects)?;
+    Some((d.wb.active_sheet(), d.selection.ranges.clone()))
+}
+
+/// Excel: with the Format Painter armed, a key that moves or extends the selection pastes the
+/// format onto the new selection, the way a click does. A key that changed sheets only moves,
+/// and selecting the whole sheet only selects.
+fn paint_after_key(app: &mut SheetApp, before: PainterKey) {
+    let Some((sheet, ranges)) = before else { return };
+    let Some(d) = app.session.active() else { return };
+    let now = d.selection.current();
+    if d.wb.active_sheet() != sheet || d.selection.ranges == ranges || (now.is_full_rows() && now.is_full_cols()) {
+        return;
+    }
+    format_painter_apply(app);
 }
 
 /// Open the in-cell editor with typed or committed text and put the caret after it.
