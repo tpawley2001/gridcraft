@@ -239,6 +239,9 @@ pub struct DocState {
     /// The Distinct Count PivotTable value fields (sheet, pivot, value) an .xlsx save has already
     /// told the user about (#3336), so only a field not yet disclosed raises the notice again.
     pub distinct_disclosed: Vec<(usize, usize, usize)>,
+    /// The file `path` resolved to (symbolic links followed) when it was opened or last saved:
+    /// Save writes there and refuses when the path has since been pointed elsewhere.
+    pub resolved_path: Option<std::path::PathBuf>,
 }
 
 static NEXT_UID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -355,9 +358,15 @@ impl DocState {
         // Equations arrive without a layout (files never store one); painting reads only the cache.
         wb.refresh_equations();
         display::refresh_text_links(&mut wb);
+        // A file saved on a hidden sheet opens on a visible one, as Excel; the active sheet is
+        // view state, so the document stays clean.
+        if let Some(i) = wb.visible_sheet_from(wb.active_sheet()) {
+            wb.set_active_sheet(i);
+        }
         let scripts_trusted = !cmd::extra::has_scripts(&wb);
         let wb = Arc::new(wb);
         let sel = Selection::at(wb.active().map(|s| s.view_active).unwrap_or_default());
+        let resolved_path = path.as_deref().and_then(io::resolve_path);
         DocState {
             saved: wb.clone(),
             wb,
@@ -380,6 +389,7 @@ impl DocState {
             edits: None,
             go_to_recent: vec![],
             distinct_disclosed: vec![],
+            resolved_path,
         }
     }
     pub fn is_dirty(&self) -> bool {

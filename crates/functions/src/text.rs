@@ -342,7 +342,11 @@ fn find_impl(a: &[Arg], wild: bool) -> R<Value> {
             .collect()
     });
     let units = if unit_at.is_some() { hay.encode_utf16().count() } else { hc.len() };
-    if (start.is_nan() || start < 1.0) || start > units.max(1) as f64 {
+    // The start is truncated first; FIND may start one character past the end (an empty
+    // find_text then returns it), SEARCH only on a character of within_text.
+    let start = start.trunc();
+    let last = if wild { units } else { units.max(hc.len() + 1) };
+    if start.is_nan() || start < 1.0 || start > last as f64 {
         return Err(CellError::Value);
     }
     let start = start as usize - 1;
@@ -480,6 +484,10 @@ fn numbervalue(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
         } else {
             out.push(c);
         }
+    }
+    // Only separators and percent signs, no digits: read as 0.
+    if out.is_empty() {
+        return num_val(0.0);
     }
     let mut n = parse_number_text_in(&out, c.date_system()).ok_or(CellError::Value)?;
     for _ in 0..pct {
@@ -794,6 +802,10 @@ fn textsplit(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let col_d = if has(a, 1) { delimiters(&arg(a, 1)?.value)? } else { vec![] };
     let row_d = if has(a, 2) { delimiters(&arg(a, 2)?.value)? } else { vec![] };
     if col_d.iter().all(|d| d.is_empty()) && row_d.iter().all(|d| d.is_empty()) {
+        return Err(CellError::Value);
+    }
+    // An empty string among several delimiters is an error, not a delimiter that is skipped.
+    if [&col_d, &row_d].iter().any(|ds| ds.len() > 1 && ds.iter().any(Vec::is_empty)) {
         return Err(CellError::Value);
     }
     let ignore = opt_bool(a, 3, false)?;
@@ -1232,6 +1244,9 @@ pub(crate) fn specs() -> Vec<FnSpec> {
 }
 
 #[cfg(test)]
+mod excel_edge_1123_tests;
+
+#[cfg(test)]
 mod tests {
     use gridcraft_core::{CellError, Value};
 
@@ -1443,7 +1458,6 @@ mod tests {
         is_err(ev("SEARCH", vec![t("b"), t("a\u{130}bc"), n(4.0)]), CellError::Value);
         for f in ["FIND", "SEARCH"] {
             close(ev(f, vec![t(""), t("abc"), n(3.0)]), 3.0);
-            is_err(ev(f, vec![t(""), t("abc"), n(4.0)]), CellError::Value);
         }
         assert_eq!(ev("EXACT", vec![t("a"), t("A")]), Value::Bool(false));
         assert_eq!(ev("EXACT", vec![t("a"), t("a")]), Value::Bool(true));

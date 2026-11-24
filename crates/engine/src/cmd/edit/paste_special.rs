@@ -498,6 +498,10 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
                     }
                 }
             }
+            // A table never holds merged cells: a merge that would land in one is pasted unmerged.
+            if let Some(sh) = cx.wb.sheet(dest_sheet) {
+                new_merges.retain(|nm| !sh.tables.iter().any(|t| t.range.intersects(nm)));
+            }
             if !new_merges.is_empty() {
                 let sh = cx.sheet_mut(dest_sheet)?;
                 sh.merges.retain(|x| !x.intersects(&pasted) || !new_merges.iter().any(|nm| x.intersects(nm)));

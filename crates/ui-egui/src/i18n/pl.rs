@@ -428,6 +428,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Save .xlsx workbooks automatically after every change" => "Automatycznie zapisuj skoroszyty .xlsx po każdej zmianie",
         "Workbook calculation" => "Obliczenia w skoroszycie",
         "Enable iterative calculation" => "Włącz obliczenia iteracyjne",
+        "Recalculate workbook before saving" => "Przelicz skoroszyt przed zapisaniem",
         "Calculation settings are saved with the workbook." => "Ustawienia obliczeń są zapisywane razem ze skoroszytem.",
         "OK" => "OK",
         "Cancel" => "Anuluj",

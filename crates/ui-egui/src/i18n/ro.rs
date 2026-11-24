@@ -434,6 +434,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Save .xlsx workbooks automatically after every change" => "Salvează automat registrele .xlsx după fiecare modificare",
         "Workbook calculation" => "Calculul registrului",
         "Enable iterative calculation" => "Activare calcul iterativ",
+        "Recalculate workbook before saving" => "Recalculare registru de lucru înainte de salvare",
         "Calculation settings are saved with the workbook." => "Setările de calcul se salvează împreună cu registrul.",
         "OK" => "OK",
         "Cancel" => "Anulare",

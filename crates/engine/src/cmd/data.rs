@@ -287,7 +287,7 @@ fn refuse_split_arrays(sh: &Sheet, block: RangeRef, by_cols: bool) -> Result<()>
         let one_line = if by_cols { a.width() == 1 } else { a.height() == 1 };
         !(one_line && block.contains_range(&a))
     });
-    if split { Err(EngineError::Other("You can't change part of an array.".into())) } else { Ok(()) }
+    if split { Err(EngineError::Other(crate::cmd::PART_OF_ARRAY.into())) } else { Ok(()) }
 }
 
 /// `a` moved `dr` rows and `dc` columns (unchanged if that would leave the sheet).

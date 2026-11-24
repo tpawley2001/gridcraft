@@ -452,6 +452,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Save .xlsx workbooks automatically after every change" => "Salvar pastas de trabalho .xlsx automaticamente após cada alteração",
         "Workbook calculation" => "Cálculo da pasta de trabalho",
         "Enable iterative calculation" => "Habilitar cálculo iterativo",
+        "Recalculate workbook before saving" => "Recalcular pasta de trabalho antes de salvar",
         "Maximum Iterations:" => "Número Máximo de Iterações:",
         "Maximum Change:" => "Alteração Máxima:",
         "Maximum Iterations must be a whole number from 1 to 32767." => "O número máximo de iterações deve ser um número inteiro de 1 a 32767.",
