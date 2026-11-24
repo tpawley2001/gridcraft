@@ -648,8 +648,25 @@ pub fn check_validation(wb: &Workbook, sheet: usize, at: CellRef, input: &str) -
         Value::Array(a) => a.data.first().cloned().unwrap_or(Value::Empty),
         x => x.clone(),
     };
-    let eval = |f: &str| gridcraft_calc::evaluate(wb, sheet, at, &formula_at(f, first, at));
-    let num = |f: &str| eval(f).to_number().ok();
+    // The minimum and, for between / not between, the maximum of a compared rule, each evaluated
+    // once; `None` when Ignore blank is on and one is a blank cell, which makes any value valid
+    // (Excel's `Validation.IgnoreBlank`). Other operators don't read formula2.
+    let bounds = || -> Option<(Option<f64>, Option<f64>)> {
+        let limit = |f: &str| match rule_limit(wb, sheet, at, &formula_at(f, first, at)) {
+            Limit::Blank if dv.allow_blank => None,
+            Limit::Blank => Some(Some(0.0)),
+            Limit::Num(n) => Some(n),
+        };
+        let lo = limit(&dv.f1)?;
+        let hi = match dv.op {
+            CfOperator::Between | CfOperator::NotBetween => match dv.f2.as_deref() {
+                Some(f) => limit(f)?,
+                None => None,
+            },
+            _ => None,
+        };
+        Some((lo, hi))
+    };
     let ok = match dv.kind {
         // The list is the one the dropdown showed before the entry, as in Excel: a source that takes
         // in the cell itself (`=$A1:$A2` on A2:A3 is A2:A3 at A3) doesn't list the value being typed.
@@ -665,21 +682,24 @@ pub fn check_validation(wb: &Workbook, sheet: usize, at: CellRef, input: &str) -
                     && (e.value.display().eq_ignore_ascii_case(input)
                         || (!v.is_empty() && !e.value.is_error() && gridcraft_core::compare(&e.value, &v) == std::cmp::Ordering::Equal)))
         }),
-        ValidationKind::Custom => eval(&dv.f1).to_bool().unwrap_or(false),
-        ValidationKind::TextLength if is_formula && shown.is_error() => false,
-        ValidationKind::TextLength => {
-            let n = if is_formula { shown.display().chars().count() } else { input.chars().count() } as f64;
-            compare_op(dv.op, n, num(&dv.f1), dv.f2.as_deref().and_then(num))
+        ValidationKind::Custom => {
+            let f = formula_at(&dv.f1, first, at);
+            (dv.allow_blank && refers_to_blank_cell(wb, sheet, at, &f)) || gridcraft_calc::evaluate(wb, sheet, at, &f).to_bool().unwrap_or(false)
         }
-        _ => match shown.as_f64() {
-            Some(n) => {
-                if dv.kind == ValidationKind::Whole && n.fract() != 0.0 {
-                    false
-                } else {
-                    compare_op(dv.op, n, num(&dv.f1), dv.f2.as_deref().and_then(num))
+        _ => match bounds() {
+            // A blank limit with Ignore blank: any value is valid.
+            None => true,
+            Some((lo, hi)) => match dv.kind {
+                ValidationKind::TextLength if is_formula && shown.is_error() => false,
+                ValidationKind::TextLength => {
+                    let n = if is_formula { shown.display().chars().count() } else { input.chars().count() } as f64;
+                    compare_op(dv.op, n, lo, hi)
                 }
-            }
-            None => false,
+                _ => match shown.as_f64() {
+                    Some(n) => !(dv.kind == ValidationKind::Whole && n.fract() != 0.0) && compare_op(dv.op, n, lo, hi),
+                    None => false,
+                },
+            },
         },
     };
     if ok {
@@ -691,6 +711,107 @@ pub fn check_validation(wb: &Workbook, sheet: usize, at: CellRef, input: &str) -
         dv.error_message.clone()
     };
     Some((dv.clone(), msg))
+}
+
+/// A limit of a compared validation rule.
+enum Limit {
+    /// The limit is a blank cell (`=$A$1` with A1 empty, or a name for it).
+    Blank,
+    /// The limit as a number, `None` when it isn't one.
+    Num(Option<f64>),
+}
+
+/// The single cell `area` is, unless it is `at` (the cell being checked, which holds the value
+/// being entered).
+fn single_cell(area: &gridcraft_calc::Area, sheet: usize, at: CellRef) -> Option<CellRef> {
+    let c = area.range.start;
+    (area.range.start == area.range.end && !(area.sheet == sheet && c == at)).then_some(c)
+}
+
+/// Whether `area` is one blank cell other than `at`.
+fn blank_cell(wb: &Workbook, area: &gridcraft_calc::Area, sheet: usize, at: CellRef) -> bool {
+    single_cell(area, sheet, at).is_some_and(|c| wb.sheet(area.sheet).is_some_and(|sh| sh.value(c).is_empty()))
+}
+
+/// Evaluates a minimum or maximum formula once at `at`. A formula that is one cell (or a name for
+/// one) reads that cell, so a blank one can be told from 0; a formula that computes from it
+/// (`=$A$1+1`) is a number.
+fn rule_limit(wb: &Workbook, sheet: usize, at: CellRef, f: &str) -> Limit {
+    if f.trim().trim_start_matches('=').trim().is_empty() {
+        return Limit::Num(None);
+    }
+    match gridcraft_calc::evaluate_bounded(wb, sheet, at, f, u64::MAX) {
+        gridcraft_calc::Bounded::Areas(areas) => match areas.as_slice() {
+            [a] if a.range.start == a.range.end => {
+                let v = wb.sheet(a.sheet).map(|sh| sh.value(a.range.start)).unwrap_or(Value::Empty);
+                if v.is_empty() { Limit::Blank } else { Limit::Num(v.to_number().ok()) }
+            }
+            _ => Limit::Num(gridcraft_calc::evaluate(wb, sheet, at, f).to_number().ok()),
+        },
+        gridcraft_calc::Bounded::Value(v) => Limit::Num(v.to_number().ok()),
+        gridcraft_calc::Bounded::Exhausted => Limit::Num(None),
+    }
+}
+
+/// Whether a custom rule's formula (as seen from `at`) refers to a blank single cell, a defined
+/// name for one or a structured reference to one (`[@Limit]`): with Ignore blank, Excel counts
+/// the value as valid then. Cells within a range and the ends of a range (`$D$1:INDEX(…)`) don't
+/// count, nor LET / LAMBDA variables, nor `at` itself.
+fn refers_to_blank_cell(wb: &Workbook, sheet: usize, at: CellRef, f: &str) -> bool {
+    use gridcraft_formula::{BinOp, Expr, RefKind};
+    let Ok(expr) = gridcraft_formula::parse(f.trim_start_matches('=')) else { return false };
+    // Names a LET or LAMBDA binds anywhere in the formula are its own values.
+    let mut bound: Vec<String> = Vec::new();
+    expr.walk(&mut |e| {
+        if let Expr::Call(name, args) = e {
+            let params: Vec<&Expr> = match name.as_str() {
+                "LET" => args.iter().step_by(2).take(args.len() / 2).collect(),
+                "LAMBDA" => args.iter().take(args.len().saturating_sub(1)).collect(),
+                _ => Vec::new(),
+            };
+            bound.extend(params.into_iter().filter_map(|p| match p {
+                Expr::Name(n) => Some(n.to_ascii_lowercase()),
+                _ => None,
+            }));
+        }
+    });
+    // An explicit stack with whether the node is part of a range operand.
+    let mut pending: Vec<(&Expr, bool)> = vec![(&expr, false)];
+    while let Some((e, in_range)) = pending.pop() {
+        let candidate = match e {
+            Expr::Ref(r) => matches!(r.kind, RefKind::Cell(_)),
+            Expr::Name(n) => !bound.contains(&n.to_ascii_lowercase()),
+            Expr::Struct(_) => true,
+            _ => false,
+        };
+        if candidate && !in_range {
+            let text = gridcraft_formula::print(e);
+            if let Some(area) = gridcraft_calc::evaluate_area(wb, sheet, at, &text)
+                && blank_cell(wb, &area, sheet, at)
+            {
+                return true;
+            }
+        }
+        match e {
+            Expr::Binary(BinOp::Range, a, b) => {
+                pending.push((a, true));
+                pending.push((b, true));
+            }
+            Expr::Binary(_, a, b) => {
+                pending.push((a, in_range));
+                pending.push((b, in_range));
+            }
+            Expr::Unary(_, x) | Expr::Paren(x) => pending.push((x, in_range)),
+            Expr::Array(rows) => pending.extend(rows.iter().flatten().map(|x| (x, in_range))),
+            Expr::Call(_, args) => pending.extend(args.iter().map(|x| (x, in_range))),
+            Expr::Invoke(c, args) => {
+                pending.push((c, in_range));
+                pending.extend(args.iter().map(|x| (x, in_range)));
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The result of formula input typed at `at`, entered into `w` (a copy of the workbook) as cell
