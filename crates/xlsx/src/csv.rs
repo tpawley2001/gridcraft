@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gridcraft_core::date::{days_in_month_in, serial_from_ymd};
 use gridcraft_core::parse::{Parsed, parse_input};
 use gridcraft_core::{CellRef, DateSystem, MAX_COLS, MAX_ROWS, Value, col_to_letters};
-use gridcraft_model::{Cell, NumFmt, Sheet, StyleId, Workbook};
+use gridcraft_model::{Cell, NumFmt, Sheet, StyleId, StyleTable, Workbook};
 
 use crate::{CsvOptions, IoError, ReadReport};
 
@@ -305,6 +305,32 @@ fn sample_records(text: &str, delim: char, quote: char) -> Vec<Vec<String>> {
     rows
 }
 
+impl DateEvidence {
+    /// Counts one numeric date toward the column's order.
+    fn add(&mut self, field: &str, date: &NumericDate) {
+        let example = || field.trim().chars().take(40).collect::<String>();
+        match (date.day_first.is_some(), date.month_first.is_some()) {
+            (true, true) => {
+                self.ambiguous += 1;
+                self.ambiguous_example.get_or_insert_with(example);
+            }
+            (true, false) => {
+                self.day_first += 1;
+                self.day_first_example.get_or_insert_with(example);
+            }
+            (false, true) => {
+                self.month_first += 1;
+                self.month_first_example.get_or_insert_with(example);
+            }
+            (false, false) => {}
+        }
+    }
+
+    fn rule(&self) -> DateRule {
+        DateRule::of(self.day_first, self.month_first, self.ambiguous)
+    }
+}
+
 /// The date rule for each column, from the sample.
 fn infer_date_rules(rows: &[Vec<String>], sys: DateSystem) -> Vec<(DateRule, DateEvidence)> {
     let width = rows.iter().map(Vec::len).max().unwrap_or(0).min(MAX_COLS as usize);
@@ -313,25 +339,10 @@ fn infer_date_rules(rows: &[Vec<String>], sys: DateSystem) -> Vec<(DateRule, Dat
         for (col, field) in row.iter().enumerate() {
             let Some(column) = columns.get_mut(col) else { continue };
             let Some(date) = numeric_date(field, sys) else { continue };
-            let example = || field.trim().chars().take(40).collect::<String>();
-            match (date.day_first.is_some(), date.month_first.is_some()) {
-                (true, true) => {
-                    column.ambiguous += 1;
-                    column.ambiguous_example.get_or_insert_with(example);
-                }
-                (true, false) => {
-                    column.day_first += 1;
-                    column.day_first_example.get_or_insert_with(example);
-                }
-                (false, true) => {
-                    column.month_first += 1;
-                    column.month_first_example.get_or_insert_with(example);
-                }
-                (false, false) => {}
-            }
+            column.add(field, &date);
         }
     }
-    columns.into_iter().map(|c| (DateRule::of(c.day_first, c.month_first, c.ambiguous), c)).collect()
+    columns.into_iter().map(|c| (c.rule(), c)).collect()
 }
 
 /// Warns when the sample could not choose a date order: an all-ambiguous column keeps the
@@ -363,6 +374,22 @@ fn read_field(field: &str, sys: DateSystem, rule: DateRule) -> Parsed {
     }
 }
 
+/// A parsed field as a cell, with its number format as a shared style.
+fn parsed_cell(p: Parsed, styles: &mut StyleTable, fmt_cache: &mut Vec<(&'static str, StyleId)>) -> Cell {
+    let style = match p.format {
+        Some(code) => match fmt_cache.iter().find(|(c, _)| *c == code) {
+            Some((_, id)) => *id,
+            None => {
+                let id = styles.derive(StyleId::DEFAULT, |s| s.num_fmt = NumFmt::new(code));
+                fmt_cache.push((code, id));
+                id
+            }
+        },
+        None => StyleId::DEFAULT,
+    };
+    Cell { value: gridcraft_core::cap_value(p.value), formula: None, style, py: None }
+}
+
 pub fn read_csv(bytes: &[u8], opts: &CsvOptions) -> Result<Workbook, IoError> {
     read_csv_with_report(bytes, opts).map(|(wb, _)| wb)
 }
@@ -377,8 +404,11 @@ pub fn read_csv_with_report(bytes: &[u8], opts: &CsvOptions) -> Result<(Workbook
         return Err(IoError::Format("the delimiter and quote character must differ".into()));
     }
     let date_columns = if opts.parse_values { infer_date_rules(&sample_records(&text, delim, quote), opts.date_system) } else { vec![] };
-    let mut report = ReadReport::default();
-    date_warnings(&date_columns, &mut report);
+    let mut date_columns = date_columns;
+    // Numeric dates in columns whose sample held none: their evidence, and the cells to re-read
+    // once the whole file has chosen their order.
+    let mut late_evidence: Vec<DateEvidence> = vec![];
+    let mut late_dates: Vec<(CellRef, NumericDate, String)> = vec![];
     let mut wb = Workbook::new();
     wb.date_system = opts.date_system;
     wb.csv_delimiter = u8::try_from(delim).ok();
@@ -407,18 +437,18 @@ pub fn read_csv_with_report(bytes: &[u8], opts: &CsvOptions) -> Result<(Workbook
             let cell = if opts.parse_values {
                 let rule = date_columns.get(col).map_or(DateRule::NoDates, |(rule, _)| *rule);
                 let p = read_field(&f, opts.date_system, rule);
-                let style = match p.format {
-                    Some(code) => match fmt_cache.iter().find(|(c, _)| *c == code) {
-                        Some((_, id)) => *id,
-                        None => {
-                            let id = styles.derive(StyleId::DEFAULT, |s| s.num_fmt = NumFmt::new(code));
-                            fmt_cache.push((code, id));
-                            id
-                        }
-                    },
-                    None => StyleId::DEFAULT,
-                };
-                Cell { value: gridcraft_core::cap_value(p.value), formula: None, style, py: None }
+                if rule == DateRule::NoDates
+                    && let Some(date) = numeric_date(&f, opts.date_system)
+                {
+                    if late_evidence.len() <= col {
+                        late_evidence.resize_with(col + 1, DateEvidence::default);
+                    }
+                    if let Some(evidence) = late_evidence.get_mut(col) {
+                        evidence.add(&f, &date);
+                    }
+                    late_dates.push((pos, date, f));
+                }
+                parsed_cell(p, &mut styles, &mut fmt_cache)
             } else {
                 Cell::value(Value::Text(Arc::from(gridcraft_core::cap_text(f))))
             };
@@ -437,6 +467,27 @@ pub fn read_csv_with_report(bytes: &[u8], opts: &CsvOptions) -> Result<(Workbook
     if too_many {
         return Err(IoError::TooLarge(format!("the CSV's used range is over the limit of {} cells", opts.max_used_cells.unwrap_or(0))));
     }
+    // Columns whose first dates came after the sample choose their order from those dates, the
+    // same way, and only their dates are read again.
+    if !late_dates.is_empty() {
+        if date_columns.len() < late_evidence.len() {
+            date_columns.resize_with(late_evidence.len(), || (DateRule::NoDates, DateEvidence::default()));
+        }
+        for (column, evidence) in date_columns.iter_mut().zip(late_evidence) {
+            if column.0 == DateRule::NoDates {
+                *column = (evidence.rule(), evidence);
+            }
+        }
+        for (pos, date, field) in late_dates {
+            let rule = date_columns.get(pos.col as usize).map_or(DateRule::NoDates, |(rule, _)| *rule);
+            if rule != DateRule::NoDates {
+                let cell = parsed_cell(date.read(&field, rule), &mut styles, &mut fmt_cache);
+                sheet.cells.set(pos, cell);
+            }
+        }
+    }
+    let mut report = ReadReport::default();
+    date_warnings(&date_columns, &mut report);
     wb.styles = styles;
     wb.sheets = vec![Arc::new(sheet)];
     Ok((wb, report))
