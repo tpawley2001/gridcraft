@@ -312,6 +312,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-24 | minor | §13: Data Table, Solver and Show Scenario refuse to write into part of a merged range, and a protected sheet's scenarios can't be replaced or deleted, as Excel; the workbook is unchanged after the refusal (from storytold/gridcraft#4120, #4123, #4124, #4125). |
 | 2026-11-23 | minor | G0596: a sheet's gridline colour (`sheetView defaultGridColor="0" colorId`, ColorIndex 1..56) is kept on open and save and drawn on the grid; `view.gridlineColor` sets it (from storytold/gridcraft#3548). No File › Options control yet. |
 | 2026-11-23 | minor | G0559: `.xlsx` drawing parts keep each picture, shape and chart frame in its stacking order with its `cNvPr id` and name on save; only a missing, zero or duplicate id gets the next free one. Bring Forward / Send Backward edit the saved order (from storytold/gridcraft#982). |
 | 2026-11-23 | minor | G0549: references to another workbook typed by file name or path (`=[Source.xlsx]Sheet1!A1`, `='C:\links\[Source.xlsx]Sheet1'!A1`, `=Source.xlsx!Rate`) go through a link (a new one is saved as its own `externalLink` part) and show the linked file in the formula bar and the Name Manager (from storytold/gridcraft#829 by Herr-Enklo). |

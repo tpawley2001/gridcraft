@@ -299,6 +299,10 @@ pub(super) fn parse_model(s: &Session, p: &Json) -> Result<Model> {
     if vars.iter().any(|c| sh.cell(*c).is_some_and(|c| c.formula.is_some() || c.py.is_some())) {
         return Err(EngineError::Other("Variable cells must hold constants, not formulas.".into()));
     }
+    // Excel won't write a solution into part of a merged range.
+    if vars.iter().any(|c| sh.merge_at(*c).is_some_and(|m| !m.is_single())) {
+        return Err(EngineError::Other("Variable cells cannot be part of a merged cell.".into()));
+    }
     let mut cons = Vec::new();
     let mut scalar = 0usize;
     if let Some(list) = p.get("constraints") {

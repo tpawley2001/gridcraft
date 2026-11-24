@@ -115,6 +115,7 @@ pub(super) fn scenario_add(s: &mut Session, p: &Json) -> Result<Json> {
     let mut list = load_scenarios(&d.wb);
     match list.iter().position(|x| x.name.eq_ignore_ascii_case(&name) && x.sheet.eq_ignore_ascii_case(&sc.sheet)) {
         Some(i) if replace => {
+            check_scenario_unprotected(&d.wb, &sc)?;
             if let Some(slot) = list.get_mut(i) {
                 *slot = sc.clone();
             }
@@ -132,6 +133,14 @@ pub(super) fn scenario_add(s: &mut Session, p: &Json) -> Result<Json> {
         Ok(())
     })?;
     Ok(scenario_json(&sc))
+}
+
+/// Excel won't replace or delete the scenarios of a protected sheet.
+fn check_scenario_unprotected(wb: &Workbook, sc: &Scenario) -> Result<()> {
+    if wb.sheet_index(&sc.sheet).and_then(|si| wb.sheet(si)).is_some_and(Sheet::is_protected) {
+        return Err(EngineError::Other(crate::cmd::PROTECTED.into()));
+    }
+    Ok(())
 }
 
 fn find_scenario(wb: &Workbook, p: &Json, cmd: &str) -> Result<(Vec<Scenario>, usize)> {
@@ -153,6 +162,12 @@ pub(super) fn scenario_show(s: &mut Session, p: &Json) -> Result<Json> {
     let sc = list.get(i).cloned().ok_or_else(|| bad(CMD, "no such scenario"))?;
     let si = d.wb.sheet_index(&sc.sheet).ok_or_else(|| bad(CMD, format!("the scenario's sheet `{}` no longer exists", sc.sheet)))?;
     let (_, cells) = cell_list(&d.wb, &sc.changing, CMD, MAX_SCENARIO_CELLS)?;
+    // A changing cell merged after the scenario was captured: Excel won't write part of a merge.
+    if let Some(sh) = d.wb.sheet(si)
+        && cells.iter().any(|c| sh.merge_at(*c).is_some_and(|m| !m.is_single()))
+    {
+        return Err(EngineError::Other("Cannot show this scenario: a changing cell is in a merged range.".into()));
+    }
     edit(s, |cx| {
         for (c, v) in cells.iter().zip(sc.values.iter()) {
             // Stored numbers are values, not typed text: entering them through the parser would
@@ -188,6 +203,9 @@ pub(super) fn scenario_show(s: &mut Session, p: &Json) -> Result<Json> {
 pub(super) fn scenario_delete(s: &mut Session, p: &Json) -> Result<Json> {
     let d = s.doc()?;
     let (mut list, i) = find_scenario(&d.wb, p, "data.scenarioDelete")?;
+    if let Some(sc) = list.get(i) {
+        check_scenario_unprotected(&d.wb, sc)?;
+    }
     let removed = list.remove(i);
     edit(s, |cx| {
         store_scenarios(&mut cx.wb, &list);
