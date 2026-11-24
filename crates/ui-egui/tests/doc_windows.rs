@@ -165,7 +165,7 @@ impl Desk {
         self.app.enter_window(window);
         assert_eq!(self.app.ui.formula_bar_expanded, expanded, "window {window}'s expansion");
         assert_eq!(self.app.ui.formula_bar_lines, remembered, "window {window}'s remembered height");
-        let layout = gridcraft_ui_egui::formula_bar::BarLayout::get(&self.ctx, Some(window));
+        let layout = gridcraft_ui_egui::formula_bar::BarLayout::for_window(&self.ctx, Some(window));
         assert_eq!(layout.lines, lines, "window {window}'s cached content lines");
         (layout.height, self.app.grid.rect.unwrap().top())
     }
@@ -228,7 +228,7 @@ impl Desk {
             .iter()
             .map(|state| {
                 self.app.enter_window(state.0);
-                let layout = gridcraft_ui_egui::formula_bar::BarLayout::get(&self.ctx, Some(state.0));
+                let layout = gridcraft_ui_egui::formula_bar::BarLayout::for_window(&self.ctx, Some(state.0));
                 (layout.height, self.app.grid.rect.unwrap().top())
             })
             .collect();
@@ -399,7 +399,7 @@ fn formula_bar_expansion_and_remembered_height_belong_to_each_window() {
     assert!(![first, second, third].contains(&fresh));
     assert!(!desk.app.ui.formula_bar_expanded);
     assert_eq!(desk.app.ui.formula_bar_lines, MAX_LINES);
-    assert_eq!(BarLayout::get(&desk.ctx, Some(fresh)), BarLayout::default(), "a new window inherited a closed window's layout");
+    assert_eq!(BarLayout::for_window(&desk.ctx, Some(fresh)), BarLayout::default(), "a new window inherited a closed window's layout");
     desk.frames(1);
     desk.settle_bars(&[(third, 3, false, 6), (fresh, 1, false, MAX_LINES)]);
 }
