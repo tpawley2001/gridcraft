@@ -234,6 +234,10 @@ pub fn sheet_tabs(app: &mut SheetApp, ui: &mut Ui) {
                         0.0
                     };
 
+                    // Move or Copy is modal, as Excel's: while it is open the tabs don't take
+                    // clicks (they would change the sheet it moves) and leave the accessibility
+                    // tree to the dialog's own list of sheets.
+                    let inert = app.dialog.as_ref().is_some_and(|d| d.name == "moveSheet");
                     egui::ScrollArea::horizontal()
                         .id_salt("worksheet_tabs_horizontal")
                         .auto_shrink([true, false])
@@ -250,7 +254,8 @@ pub fn sheet_tabs(app: &mut SheetApp, ui: &mut Ui) {
                                     let font = if active { theme::ui_bold(13.0) } else { theme::ui_font(13.0) };
                                     let tw = ui.painter().layout_no_wrap(name.clone(), font.clone(), t.text).size().x;
                                     let w = (tw + 32.0).max(72.0);
-                                    let (r, resp) = ui.allocate_exact_size(vec2(w, 30.0), Sense::click_and_drag());
+                                    let sense = if inert { Sense::hover() } else { Sense::click_and_drag() };
+                                    let (r, resp) = ui.allocate_exact_size(vec2(w, 30.0), sense);
                                     if active && reveal_active {
                                         resp.scroll_to_me(None);
                                     }
@@ -312,7 +317,9 @@ pub fn sheet_tabs(app: &mut SheetApp, ui: &mut Ui) {
                                     }
                                     // A right-click activates the tab too, as in Excel, so the menu's sheet commands (Protect
                                     // Sheet, Select All Sheets) act on the sheet that was clicked rather than the one that was active.
-                                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active || in_group, &name));
+                                    if !inert {
+                                        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active || in_group, &name));
+                                    }
                                     if resp.clicked() {
                                         let m = ui.input(|inp| inp.modifiers);
                                         click_tab(app, i, m, &visible, &grouped, active_index);

@@ -80,6 +80,7 @@ pub(crate) fn custom_auto_filter_params(values: &Map<String, Json>) -> Json {
 pub(crate) fn build_params(d: &Dialog) -> Json {
     let mut v = Json::Object(d.values.clone());
     match d.name.as_str() {
+        "moveSheet" => return super::move_sheet::params(d),
         "insertLink" => {
             if d.original_link_text.as_deref().is_some_and(|text| d.values.get("text").and_then(Json::as_str) == Some(text))
                 && let Some(m) = v.as_object_mut()
@@ -263,6 +264,7 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
                 "find" => find(app, ui, &mut d),
                 "goTo" => go_to(app, ui, &mut d, &mut confirm),
                 "zoom" => zoom(ui, &mut d, &mut confirm, &mut open),
+                "moveSheet" => super::move_sheet::move_sheet(app, ui, &mut d, &mut confirm, &mut open),
                 "compareSideBySide" => compare_side_by_side(ui, &mut d, &mut confirm, &mut open),
                 "sort" => sort(app, ui, &mut d, &mut confirm),
                 "nameManager" => name_manager(app, ui, &mut d, &mut open),

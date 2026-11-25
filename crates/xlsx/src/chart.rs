@@ -170,10 +170,78 @@ fn data_ref(e: Option<&El>) -> Option<String> {
     None
 }
 
+/// A series name the file stores as text (`<c:tx><c:v>`): quoted when it reads like a reference
+/// or a name (`Q1!A1`, `Total`). [`settle_literal_names`] takes the quotes off again where the
+/// workbook would read it as written anyway; saving writes the text without them.
+fn literal_series_name(t: &str) -> String {
+    let looks_like_ref = t.trim().starts_with('=') || t.contains('!') || matches!(gridcraft_formula::parse(t.trim()), Ok(Expr::Name(_)));
+    if looks_like_ref { format!("\"{}\"", t.replace('"', "\"\"")) } else { t.to_string() }
+}
+
+/// Whether a chart on sheet `si` would read the series name `t` as a reference or a defined
+/// name, rather than show it as written. Leans to "reference" for a name qualified with a
+/// sheet the workbook has.
+fn reads_as_reference(wb: &Workbook, si: usize, t: &str) -> bool {
+    let t = t.trim();
+    if t.starts_with('=') || is_defined_name(wb, si, t) {
+        return true;
+    }
+    t.contains('!')
+        && match gridcraft_formula::parse(t) {
+            Ok(Expr::Ref(r)) => match &r.sheet {
+                SheetSel::Named(n) => wb.sheet_index(n).is_some(),
+                SheetSel::Span(..) => true,
+                SheetSel::Current => false,
+            },
+            _ => false,
+        }
+}
+
+/// Once a workbook's sheets and names are read: a text series name [`literal_series_name`]
+/// quoted keeps its quotes only where the chart would otherwise read it as a reference or a
+/// name (a label `Q1!A1` in a workbook with a sheet `Q1`), so it stays a label.
+pub(crate) fn settle_literal_names(wb: &mut Workbook) {
+    let unquoted = |t: &str| t.trim().strip_prefix('"').and_then(|q| q.strip_suffix('"')).map(|q| q.replace("\"\"", "\""));
+    let mut changes: Vec<(usize, usize, usize, String)> = Vec::new();
+    for (si, sh) in wb.sheets.iter().enumerate() {
+        for (ci, ch) in sh.charts.iter().enumerate() {
+            for (k, se) in ch.series.iter().enumerate() {
+                if let Some(plain) = se.name.as_deref().and_then(unquoted)
+                    && !reads_as_reference(wb, si, &plain)
+                {
+                    changes.push((si, ci, k, plain));
+                }
+            }
+        }
+    }
+    for (si, ci, k, plain) in changes {
+        if let Some(se) = wb.sheets.get_mut(si).and_then(|sh| std::sync::Arc::make_mut(sh).charts.get_mut(ci)).and_then(|ch| ch.series.get_mut(k)) {
+            se.name = Some(plain);
+        }
+    }
+    let mut sheets = (*wb.chart_sheets).clone();
+    let mut any = false;
+    for cs in sheets.iter_mut() {
+        for se in cs.chart.series.iter_mut() {
+            if let Some(plain) = se.name.as_deref().and_then(unquoted)
+                && !(plain.trim().starts_with('=')
+                    || plain.contains('!')
+                    || wb.names.iter().any(|n| n.scope.is_none() && n.name.eq_ignore_ascii_case(plain.trim())))
+            {
+                se.name = Some(plain);
+                any = true;
+            }
+        }
+    }
+    if any {
+        wb.chart_sheets = std::sync::Arc::new(sheets);
+    }
+}
+
 fn read_series(s: &El) -> Series {
-    let name = s
-        .child("tx")
-        .and_then(|tx| tx.path(&["strRef", "f"]).map(|f| chart_ref_from_file(&f.text)).or_else(|| tx.child("v").map(|v| v.text.clone())));
+    let name = s.child("tx").and_then(|tx| {
+        tx.path(&["strRef", "f"]).map(|f| chart_ref_from_file(&f.text)).or_else(|| tx.child("v").map(|v| literal_series_name(&v.text)))
+    });
     let sp = s.child("spPr");
     let invert = bool_val(s, "invertIfNegative");
     let color = sp
@@ -1325,8 +1393,8 @@ fn series_xml(s: &Series, idx: usize, g: G, wb: &Workbook, si: usize) -> String 
         if is_ref(n) || is_defined_name(wb, si, n) {
             x.push_str(&str_data("tx", n, wb, si));
         } else {
-            let lit = n.trim().strip_prefix('"').and_then(|t| t.strip_suffix('"')).unwrap_or(n);
-            let _ = write!(x, "<c:tx><c:v>{}</c:v></c:tx>", esc(lit));
+            let lit = n.trim().strip_prefix('"').and_then(|t| t.strip_suffix('"')).map_or_else(|| n.clone(), |t| t.replace("\"\"", "\""));
+            let _ = write!(x, "<c:tx><c:v>{}</c:v></c:tx>", esc(&lit));
         }
     }
     let color = s.color.as_ref().and_then(|c: &Color| srgb(c, &wb.theme));

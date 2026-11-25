@@ -238,50 +238,63 @@ fn coalesce(cells: &[CellRef]) -> Vec<RangeRef> {
 // ---------------------------------------------------------------- history
 
 fn undo(s: &mut Session, p: &Json) -> Result<Json> {
-    let steps = u32_param(p, "steps").unwrap_or(1).max(1);
-    let d = s.doc_mut()?;
-    let mut label = String::new();
-    let now = d.wb.clone();
-    for _ in 0..steps {
-        let Some(e) = d.undo.pop() else { break };
-        let cur_wb = d.wb.clone();
-        // Redo goes back to the undone edit's cells, not wherever the user clicked before undoing (#1855).
-        let cur_selection = e.selection.clone();
-        label = e.label.clone();
-        d.wb = e.wb;
-        d.selection = e.selection;
-        // Step by step: a rename and a new sheet undone together match up only one step apart.
-        super::extra::keep_view_modes(d, &cur_wb);
-        // Undo only moves snapshots that already exist, and any new edit clears the redo stack, so the
-        // byte budget does not bound redo: charged against the older state, a bulk step would push it
-        // over budget and drop the latest steps. Only the step-count limit applies (#4005).
-        crate::push_history_with_budget(&mut d.redo, label.clone(), cur_wb, &d.wb, cur_selection, usize::MAX);
-    }
-    super::extra::keep_watch_list(&now, &mut d.wb);
-    d.calc.rebuild(&d.wb);
-    d.revision += 1;
-    Ok(json!({"undone": label}))
+    history(s, p, true)
 }
 
 fn redo(s: &mut Session, p: &Json) -> Result<Json> {
+    history(s, p, false)
+}
+
+/// Undo (`undo`) or Redo of `steps` steps on the active workbook. A sheet move between workbooks
+/// is taken back or done again in both of them; when it can't be, the first step is an error
+/// and a later one stops there.
+fn history(s: &mut Session, p: &Json, undo: bool) -> Result<Json> {
     let steps = u32_param(p, "steps").unwrap_or(1).max(1);
-    let d = s.doc_mut()?;
+    let now = s.doc()?.wb.clone();
     let mut label = String::new();
-    let now = d.wb.clone();
-    for _ in 0..steps {
-        let Some(e) = d.redo.pop() else { break };
-        let cur_wb = d.wb.clone();
-        let cur_selection = d.selection.clone();
-        label = e.label.clone();
-        d.wb = e.wb;
-        d.selection = e.selection;
-        super::extra::keep_view_modes(d, &cur_wb);
-        crate::push_history(&mut d.undo, label.clone(), cur_wb, &d.wb, cur_selection);
+    for k in 0..steps {
+        if let Some(linked) = crate::sheet_transfer::linked_step(s, undo) {
+            match linked {
+                Ok(l) => {
+                    label = l;
+                    continue;
+                }
+                Err(e) if k == 0 => return Err(e),
+                Err(_) => break,
+            }
+        }
+        let d = s.doc_mut()?;
+        let Some((l, _)) = history_step(d, undo) else { break };
+        label = l;
     }
+    let d = s.doc_mut()?;
     super::extra::keep_watch_list(&now, &mut d.wb);
     d.calc.rebuild(&d.wb);
     d.revision += 1;
-    Ok(json!({"redone": label}))
+    Ok(if undo { json!({"undone": label}) } else { json!({"redone": label}) })
+}
+
+/// One Undo (`undo`) or Redo step on `d`, without recalculating: the step's label and the
+/// workbook it moved to the other history. `None` when there is nothing to take.
+pub(crate) fn history_step(d: &mut crate::DocState, undo: bool) -> Option<(String, std::sync::Arc<gridcraft_model::Workbook>)> {
+    let e = if undo { d.undo.pop() } else { d.redo.pop() }?;
+    let cur_wb = d.wb.clone();
+    // Redo goes back to the undone edit's cells, not wherever the user clicked before undoing (#1855).
+    let cur_selection = if undo { e.selection.clone() } else { d.selection.clone() };
+    let label = e.label.clone();
+    d.wb = e.wb;
+    d.selection = e.selection;
+    // Step by step: a rename and a new sheet undone together match up only one step apart.
+    super::extra::keep_view_modes(d, &cur_wb);
+    if undo {
+        // Undo only moves snapshots that already exist, and any new edit clears the redo stack, so the
+        // byte budget does not bound redo: charged against the older state, a bulk step would push it
+        // over budget and drop the latest steps. Only the step-count limit applies (#4005).
+        crate::push_history_with_budget(&mut d.redo, label.clone(), cur_wb.clone(), &d.wb, cur_selection, usize::MAX);
+    } else {
+        crate::push_history(&mut d.undo, label.clone(), cur_wb.clone(), &d.wb, cur_selection);
+    }
+    Some((label, cur_wb))
 }
 
 // ---------------------------------------------------------------- clear

@@ -171,6 +171,12 @@ pub(super) fn rename_sheet(s: &mut Session, p: &Json) -> Result<Json> {
 }
 
 pub(super) fn move_sheet(s: &mut Session, p: &Json) -> Result<Json> {
+    // To another open workbook or a new one (the dialog's To book).
+    if let Some(target) = p.get("targetWorkbook").filter(|v| !v.is_null())
+        && let Some(done) = crate::sheet_transfer::run(s, p, target)?
+    {
+        return Ok(done);
+    }
     if s.doc()?.wb.protected_structure {
         return Err(EngineError::Other("The workbook is protected and cannot be changed.".into()));
     }

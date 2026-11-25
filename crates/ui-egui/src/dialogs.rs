@@ -24,6 +24,7 @@ mod find;
 mod format_cells;
 mod function_arguments;
 mod insert_function;
+mod move_sheet;
 mod names;
 mod paste;
 mod ref_edit;
@@ -423,16 +424,10 @@ impl Dialog {
                     "moveSheet",
                     "Move or Copy",
                     "sheet.move",
-                    vec![
-                        Number { key: "to", label: "Before sheet (position, 0 = first):" },
-                        Check { key: "copy", label: "Create a copy" },
-                        Note(app.ui.language.tr_fill("Sheets: {sheets}", &[("sheets", &sheets.join(", "))])),
-                    ],
+                    vec![Note(app.ui.language.tr_fill("Sheets: {sheets}", &[("sheets", &sheets.join(", "))]))],
                     json!({"to": 0, "copy": false}),
                 );
-                if let Some(s) = params.get("sheet") {
-                    d.values.insert("sheet".into(), s.clone());
-                }
+                move_sheet::open(app, &params, &mut d);
                 d
             }
             "protectSheet" => Dialog::form(

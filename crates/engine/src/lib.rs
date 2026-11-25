@@ -28,6 +28,7 @@ pub mod recent;
 pub mod record;
 pub mod sample;
 pub mod selection;
+mod sheet_transfer;
 pub mod tables;
 pub mod windows;
 
@@ -662,6 +663,9 @@ pub struct Session {
     /// Measures cell text for AutoFit Column Width. Without it (CLI, MCP) AutoFit uses
     /// [`cmd::format::approx_text_width`].
     pub text_width: Option<TextWidth>,
+    /// Moves of a sheet between workbooks, whose two undo steps go together
+    /// ([`sheet_transfer::LinkedStep`]).
+    pub(crate) links: Vec<sheet_transfer::LinkedStep>,
 }
 
 impl Session {
