@@ -168,6 +168,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-24 | minor | VSTACK and HSTACK keep an error read from a cell or held in an array as one element of the result; only a direct scalar error argument (`NA()`, `1/0`) gives that single error. IFERROR and IFNA with an array fallback over an array value pick the fallback element by element (#4130) |
 | 2026-11-24 | minor | Financial edges as Excel: YEARFRAC/ACCRINTM actual/actual count 1900 as 365 days and year 9999 in full; PRICEMAT/YIELDMAT US 30/360 count settlement to maturity as DIM - A; an omitted required argument of DISC, INTRATE, PRICEDISC, RECEIVED is #N/A; an overflowing intermediate no longer gives #NUM! (`financial_edges_excel.rs`, ports of storytold/gridcraft#4157, #4172, #4154, #4191, #4181, #4177) |
 | 2026-11-24 | minor | CELL without a reference describes the active cell when the sheet calculates (an edit, Calculate Now, or opening the file), not the formula's own cell, as Excel, so the highlight-the-active-row rule `CELL("row")=CELL("row",A1)` works (from storytold/gridcraft#3662 by Morzilla) |
 | 2026-11-24 | minor | INT rounds down the value taken to 15 significant digits, as FLOOR.MATH and Excel: `INT(3-2^-51)` is 3, `INT(-3-2^-51)` is -3, a difference visible in 15 digits still counts (`excel_edge_1124_tests.rs`, from storytold/gridcraft#4378) |
