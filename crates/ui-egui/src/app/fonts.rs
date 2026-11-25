@@ -113,3 +113,6 @@ impl SheetApp {
         ctx.request_repaint();
     }
 }
+
+#[cfg(test)]
+mod tests;
