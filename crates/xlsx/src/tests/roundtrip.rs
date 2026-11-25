@@ -540,6 +540,7 @@ fn sample() -> Workbook {
         rotation: 0.0,
     });
     let base_chart = Chart {
+        up_down_bars: None,
         rounded_corners: false,
         lang: None,
         print_settings: None,

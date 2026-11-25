@@ -2066,6 +2066,7 @@ impl Parser {
             self.scale.cat_reverse = false;
         }
         Ok(Chart {
+            up_down_bars: None,
             rounded_corners: false,
             lang: None,
             print_settings: None,

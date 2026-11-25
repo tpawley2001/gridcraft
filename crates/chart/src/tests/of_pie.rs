@@ -19,6 +19,7 @@ fn of_pie_chart(kind: ChartKind, of_pie: Option<OfPie>) -> Chart {
 
 fn data(values: &[f64]) -> ChartData {
     ChartData {
+        up_down_bars: None,
         vary_colors: true,
         legend_by_point: false,
         category_levels: vec![],

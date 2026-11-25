@@ -88,6 +88,7 @@ fn hostile_amounts_give_finite_lengths() {
 
 fn chart(kind: ChartKind) -> Chart {
     Chart {
+        up_down_bars: None,
         id: 1,
         kind,
         anchor: Anchor::default(),
@@ -129,6 +130,7 @@ fn series(values: &[f64], color: Rgba, kind: ChartKind, eb: Vec<ErrorBarData>) -
 fn data(series: Vec<SeriesData>) -> ChartData {
     let n = series.iter().map(|s| s.values.len()).max().unwrap_or(0);
     ChartData {
+        up_down_bars: None,
         vary_colors: false,
         legend_by_point: false,
         palette: vec![],

@@ -14,6 +14,8 @@ use gridcraft_model::{
 use crate::drawing::{dml_color, srgb};
 use crate::xml::{El, esc, esc_attr, num};
 
+mod up_down;
+
 // ---------------------------------------------------------------- reading
 
 fn group_kind(g: &El) -> Option<ChartKind> {
@@ -668,6 +670,17 @@ pub fn read_chart(root: &El) -> Option<Chart> {
     let first_slice_angle =
         plot.child("pieChart").or(doughnut).and_then(|g| g.child_val("firstSliceAng")).and_then(|v| v.trim().parse::<u16>().ok()).unwrap_or(0) % 360;
     let mut ch = Chart {
+        // Bars are kept on the primary line group only: they are drawn and written there.
+        up_down_bars: groups
+            .iter()
+            .find(|(g, _)| {
+                g.name == "lineChart" && {
+                    let ids = axis_ids(g);
+                    ids.is_empty() || ids == primary_axes
+                }
+            })
+            .and_then(|(g, _)| g.child("upDownBars"))
+            .map(up_down::read_up_down_bars),
         // CT_Boolean: an absent element, or one without `val`, means rounded (§21.2.2.156).
         rounded_corners: root.child("roundedCorners").is_none_or(|e| e.flag("val", true)),
         lang: root.child_val("lang").map(str::trim).filter(|l| !l.is_empty()).map(str::to_string),
@@ -1762,11 +1775,16 @@ fn group_xml(g: G, series: &[Ser<'_>], ch: &Chart, axes: (u32, u32), vary: bool,
                 if bar { "bar" } else { "col" }
             )
         }
-        G::Line { stacked, markers } => format!(
-            "<c:lineChart><c:grouping val=\"{}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}<c:marker val=\"{}\"/>{ax}</c:lineChart>",
-            if stacked { "stacked" } else { "standard" },
-            u8::from(!empty || markers)
-        ),
+        G::Line { stacked, markers } => {
+            // CT_LineChart: ..., dLbls, dropLines, hiLowLines, upDownBars, marker, ...; up/down
+            // bars belong to the primary line group (the secondary one is on axes 3 and 4).
+            let bars = ch.up_down_bars.filter(|_| axes != (3, 4)).map(|u| up_down::up_down_bars_xml(&u, wb)).unwrap_or_default();
+            format!(
+                "<c:lineChart><c:grouping val=\"{}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}{bars}<c:marker val=\"{}\"/>{ax}</c:lineChart>",
+                if stacked { "stacked" } else { "standard" },
+                u8::from(!empty || markers)
+            )
+        }
         G::Pie => {
             format!("<c:pieChart><c:varyColors val=\"{vary}\"/>{sers}{dl}<c:firstSliceAng val=\"{}\"/></c:pieChart>", ch.first_slice_angle % 360)
         }

@@ -166,6 +166,64 @@ impl BarSink {
     }
 }
 
+/// One series' (base, top) per category, `None` where it has no value.
+type SpanRow = Vec<Option<(f64, f64)>>;
+
+/// Up/down bars between the first and last line series on the primary axis, per category: `cw`
+/// is the category width, `center` a category's centre and `y` a primary-axis value's position.
+fn draw_up_down_bars(
+    ctx: &mut Ctx,
+    u: &crate::UpDownBarsData,
+    (fams, sec, spans): (&[Fam], &[bool], &[SpanRow]),
+    cw: f32,
+    center: &dyn Fn(usize) -> f32,
+    y: &dyn Fn(f64) -> f32,
+) {
+    let lines: Vec<usize> = (0..fams.len()).filter(|i| fams.get(*i).is_some_and(|f| is_line(*f)) && !sec.get(*i).copied().unwrap_or(false)).collect();
+    let (Some(first), Some(last)) = (lines.first(), lines.last()) else { return };
+    let (Some(a), Some(b)) = (spans.get(*first), spans.get(*last)) else { return };
+    if first == last {
+        return;
+    }
+    let bar_w = cw / (1.0 + f32::from(u.gap_width.min(500)) / 100.0);
+    for (j, (a, b)) in a.iter().zip(b).enumerate() {
+        let (Some((_, from)), Some((_, to))) = (a, b) else { continue };
+        let look = if to >= from { &u.up } else { &u.down };
+        let (ya, yb) = (y(*from), y(*to));
+        draw_up_down_bar(ctx, (center(j) - bar_w / 2.0, ya.min(yb), bar_w, (ya - yb).abs()), look);
+    }
+}
+
+/// One up/down bar at `(x, y, w, h)`: its fill, an inner shadow as bands along the edges the
+/// shadow falls on, then its outline.
+fn draw_up_down_bar(ctx: &mut Ctx, (x, y, w, h): (f32, f32, f32, f32), look: &crate::BarLook) {
+    let Some(s) = look.shadow else {
+        ctx.rect(x, y, w, h, look.fill, look.stroke);
+        return;
+    };
+    ctx.rect(x, y, w, h, look.fill, None);
+    {
+        let (dx, dy) = {
+            let r = s.direction.to_radians();
+            (r.cos() * s.distance, r.sin() * s.distance)
+        };
+        let soft = s.blur / 2.0;
+        let [r, g, b, a] = s.color;
+        let color = [r, g, b, a / 2];
+        // The shadow moves by (dx, dy): it shows along the edges it moves away from.
+        let band = |d: f32, max: f32| (d.max(0.0) + soft).min(max / 2.0);
+        let (left, right, top, bottom) = (band(dx, w), band(-dx, w), band(dy, h), band(-dy, h));
+        for (bx, by, bw, bh) in [(x, y, left, h), (x + w - right, y, right, h), (x, y, w, top), (x, y + h - bottom, w, bottom)] {
+            if bw > 0.01 && bh > 0.01 {
+                ctx.rect(bx, by, bw, bh, color, None);
+            }
+        }
+    }
+    if let Some(stroke) = look.stroke {
+        ctx.out.push(Prim::Rect { x, y, w, h, fill: None, stroke: Some(stroke), radius: 0.0 });
+    }
+}
+
 /// One line series of a category chart: its line, the segments its points recolour, and its
 /// markers (all of them when `markers`, else only points that set a marker shape, when `room`).
 fn draw_line_series(ctx: &mut Ctx, data: &ChartData, s: &SeriesData, pts: &[Option<[f32; 2]>], (plot, markers, room, width): (Bx, bool, bool, f32)) {
@@ -447,6 +505,14 @@ pub(super) fn cartesian(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx
 
     // Areas first, then columns, then lines on top.
     for pass in 0..3 {
+        // Up/down bars lie behind the lines.
+        if pass == 2
+            && !horizontal
+            && let Some(u) = &data.up_down_bars
+        {
+            let ax = (*s1, y1.reverse);
+            draw_up_down_bars(ctx, u, (&fams, &sec, &spans), cw, &center, &|v| vpos(inside(v, s1), ax));
+        }
         for (i, s) in data.series.iter().enumerate() {
             let fam = fams.get(i).copied().unwrap_or(Fam::Col);
             let want = match pass {

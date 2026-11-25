@@ -149,6 +149,40 @@ pub struct ChartData {
     /// point, or points with their own format).
     #[serde(default)]
     pub legend_by_point: bool,
+    /// A line chart's up/down bars, drawn behind the lines from the first line series on the
+    /// primary axis to the last one; `None` draws none.
+    #[serde(default)]
+    pub up_down_bars: Option<UpDownBarsData>,
+}
+
+/// Up/down bars resolved against the theme.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UpDownBarsData {
+    /// Space between bars as a percentage of a bar's width (0..=500).
+    pub gap_width: u16,
+    /// Bars where the last series is higher than the first.
+    pub up: BarLook,
+    /// Bars where the last series is lower than the first.
+    pub down: BarLook,
+}
+
+/// The look of one kind of up/down bar.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BarLook {
+    pub fill: Rgba,
+    /// Outline colour and width in points; `None` draws none.
+    pub stroke: Option<(Rgba, f32)>,
+    pub shadow: Option<ShadowLook>,
+}
+
+/// An inner shadow: lengths in points, direction in degrees clockwise from the positive x axis,
+/// the colour's alpha its opacity.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ShadowLook {
+    pub blur: f32,
+    pub distance: f32,
+    pub direction: f32,
+    pub color: Rgba,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

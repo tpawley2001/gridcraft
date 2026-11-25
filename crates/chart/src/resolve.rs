@@ -2,10 +2,10 @@
 
 use gridcraft_calc::{evaluate, evaluate_area};
 use gridcraft_core::{CellRef, MAX_COLS, MAX_ROWS, RangeRef, Value, category_levels, number_to_text};
-use gridcraft_model::{Chart, ChartKind, Color, ErrorAmount, Series, Theme, Workbook, style::apply_tint};
+use gridcraft_model::{BarOutline, Chart, ChartKind, ChartUpDownBars, Color, ErrorAmount, InnerShadow, Series, Theme, Workbook, style::apply_tint};
 use gridcraft_numfmt::{NumberFormat, format_value};
 
-use crate::{ChartData, ErrorBarData, PointStyle, Rgba, SeriesData, TrendlineData};
+use crate::{BarLook, ChartData, ErrorBarData, PointStyle, Rgba, SeriesData, ShadowLook, TrendlineData, UpDownBarsData};
 
 /// Cap on points per series (keeps whole-column references from exploding).
 pub(crate) const MAX_POINTS: usize = 100_000;
@@ -690,7 +690,48 @@ pub fn resolve(wb: &Workbook, sheet: usize, chart: &Chart) -> ChartData {
         _ => single && chart.vary_colors_on(),
     };
     let legend_by_point = single && (chart.vary_colors_on() || series.first().is_some_and(|s| !s.points.is_empty()));
-    ChartData { categories, category_levels, series, palette, vary_colors, legend_by_point }
+    let up_down_bars = chart.up_down_bars.as_ref().map(|u| up_down_bars(u, &wb.theme));
+    ChartData { categories, category_levels, series, palette, vary_colors, legend_by_point, up_down_bars }
+}
+
+/// Default up-bar fill (near white), down-bar fill and bar outline (dark grey).
+const UP_FILL: Rgba = [0xFF, 0xFF, 0xFF, 0xFF];
+const DOWN_FILL: Rgba = [0x59, 0x59, 0x59, 0xFF];
+const BAR_OUTLINE: (Rgba, f32) = ([0x59, 0x59, 0x59, 0xFF], 0.75);
+
+/// A colour with an opacity in percent as its alpha.
+fn with_opacity([r, g, b, _]: Rgba, opacity: u8) -> Rgba {
+    [r, g, b, (f32::from(opacity.min(100)) * 2.55).round() as u8]
+}
+
+/// One kind of up/down bar resolved against the theme, `fill` the default fill.
+fn bar_look(fill: Rgba, (color, opacity, outline, shadow): (Option<&Color>, Option<u8>, BarOutline, Option<InnerShadow>), theme: &Theme) -> BarLook {
+    let fill = rgba(color, theme).map_or(fill, |c| with_opacity(c, opacity.unwrap_or(100)));
+    let stroke = match outline {
+        BarOutline::Auto => Some(BAR_OUTLINE),
+        BarOutline::None => None,
+        BarOutline::Solid { color, width } => Some((
+            rgba(color.as_ref(), theme).unwrap_or(BAR_OUTLINE.0),
+            width.filter(|w| w.is_finite()).map_or(BAR_OUTLINE.1, |w| w.clamp(0.0, 1584.0)),
+        )),
+    };
+    let finite = |v: f32| if v.is_finite() { v.clamp(0.0, 1584.0) } else { 0.0 };
+    let shadow = shadow.map(|s| ShadowLook {
+        blur: finite(s.blur),
+        distance: finite(s.distance),
+        direction: if s.direction.is_finite() { s.direction.rem_euclid(360.0) } else { 0.0 },
+        color: with_opacity(rgba(Some(&s.color), theme).unwrap_or([0, 0, 0, 0xFF]), s.opacity),
+    });
+    BarLook { fill, stroke, shadow }
+}
+
+/// A chart's up/down bars resolved against the theme.
+fn up_down_bars(u: &ChartUpDownBars, theme: &Theme) -> UpDownBarsData {
+    UpDownBarsData {
+        gap_width: u.gap_width.min(500),
+        up: bar_look(UP_FILL, (u.up.as_ref(), u.up_opacity, u.up_outline, u.up_shadow), theme),
+        down: bar_look(DOWN_FILL, (u.down.as_ref(), u.down_opacity, u.down_outline, u.down_shadow), theme),
+    }
 }
 
 /// Kinds whose single series Excel colours point by point when vary colors is on.
