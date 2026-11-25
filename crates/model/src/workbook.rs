@@ -1294,6 +1294,7 @@ mod tests {
     fn object_ids_never_overflow_or_repeat() {
         let mut wb = Workbook::new();
         let image = |id| crate::Image {
+            macro_name: None,
             crop: [0.0; 4],
             camera: None,
             locks: None,
@@ -1357,6 +1358,7 @@ mod tests {
     fn free_object_ids_come_from_below_when_nothing_is_free_above() {
         let mut wb = Workbook::new();
         let image = |id| crate::Image {
+            macro_name: None,
             crop: [0.0; 4],
             camera: None,
             locks: None,

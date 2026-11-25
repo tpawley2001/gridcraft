@@ -75,6 +75,7 @@ fn transferred_tables_and_drawings_share_the_destinations_object_id_namespace() 
     s.execute("insert.table", json!({"range":"A1:A2","header":true,"name":"Sales"})).unwrap();
     let table_id = s.active().unwrap().wb.sheet(0).unwrap().tables[0].id;
     let image = |id| Image {
+        macro_name: None,
         crop: [0.0; 4],
         camera: None,
         locks: None,

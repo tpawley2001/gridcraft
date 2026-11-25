@@ -5816,6 +5816,7 @@ fn add_image(s: &mut Session, cell: &str, mode: gridcraft_model::AnchorMode) -> 
     let wb = std::sync::Arc::make_mut(&mut d.wb);
     let id = wb.next_object_id();
     wb.sheet_mut(0).unwrap().images.push(gridcraft_model::Image {
+        macro_name: None,
         crop: [0.0; 4],
         camera: None,
         locks: None,

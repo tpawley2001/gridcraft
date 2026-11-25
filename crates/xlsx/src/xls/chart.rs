@@ -1012,6 +1012,7 @@ impl Embedded {
             };
             let anchor = place_at(sheet, &a);
             sheet.images.push(Image {
+                macro_name: None,
                 crop: props.crop,
                 camera: None,
                 locks: None,
@@ -1032,6 +1033,7 @@ impl Embedded {
         // A damaged store was reported when it was read.
         for (a, name, data) in self.biff5_pictures {
             sheet.images.push(Image {
+                macro_name: None,
                 crop: [0.0; 4],
                 camera: None,
                 locks: None,
@@ -1072,6 +1074,7 @@ impl Embedded {
                 rotated = true;
             }
             sheet.shapes.push(Shape {
+                macro_name: None,
                 alt: String::new(),
                 hidden: props.hidden,
                 no_print: props.no_print,
@@ -1126,6 +1129,7 @@ impl Embedded {
                 _ => None,
             };
             sheet.shapes.push(Shape {
+                macro_name: None,
                 alt: String::new(),
                 hidden: props.hidden,
                 no_print: props.no_print,
@@ -1376,6 +1380,7 @@ fn biff5_polygon(data: &[u8], table: &[u32; 64]) -> Option<PendingPolygon> {
     let fill = if *fls == 0 { Color::Auto } else { color(*icv_fore) };
     let line = if auto_line & 1 != 0 { Color::Auto } else { color(*icv) };
     let shape = Shape {
+        macro_name: None,
         alt: String::new(),
         hidden: false,
         no_print: false,

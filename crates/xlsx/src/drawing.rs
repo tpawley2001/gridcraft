@@ -465,6 +465,7 @@ pub fn read_drawing(cx: &mut Ctx<'_>, part: &str, sheet: &mut Sheet) -> Result<(
                     // rectangle is not applied.
                     let crop = if obj.path(&["blipFill", "tile"]).is_some() { [0.0; 4] } else { src_rect(obj.path(&["blipFill", "srcRect"])) };
                     sheet.images.push(Image {
+                        macro_name: assigned_macro(obj),
                         crop,
                         camera: obj.path(&["nvPicPr", "cNvPicPr", "extLst"]).and_then(|list| {
                             let camera = list
@@ -562,6 +563,7 @@ pub fn read_drawing(cx: &mut Ctx<'_>, part: &str, sheet: &mut Sheet) -> Result<(
                             obj.path(&["nvSpPr", "cNvPr"]).or_else(|| obj.path(&["nvCxnSpPr", "cNvPr"])).is_some_and(|p| p.flag("hidden", false));
                         s.no_print = no_print;
                         s.unlocked = unlocked;
+                        s.macro_name = assigned_macro(obj);
                         s.alt_title = obj
                             .path(&["nvSpPr", "cNvPr"])
                             .or_else(|| obj.path(&["nvCxnSpPr", "cNvPr"]))
@@ -761,6 +763,11 @@ fn write_picture_border(border: Option<&PictureBorder>, theme: &Theme) -> String
     format!("<a:ln{w}><a:solidFill>{color}</a:solidFill>{dash}</a:ln>")
 }
 
+/// The `macro` attribute of a `pic` / `sp` / `cxnSp` (Assign Macro), kept verbatim; blank is none.
+fn assigned_macro(obj: &El) -> Option<String> {
+    obj.attr("macro").filter(|m| !m.trim().is_empty()).map(str::to_string)
+}
+
 fn read_shape(obj: &El, anchor: Anchor, theme: &[u32; 12], scheme: &shape_style::FormatScheme) -> Option<Shape> {
     let sp = obj.child("spPr")?;
     if let Some(shape) = ink::read(obj, anchor) {
@@ -829,6 +836,7 @@ fn read_shape(obj: &El, anchor: Anchor, theme: &[u32; 12], scheme: &shape_style:
     if let Some(text) = source {
         let ink = obj.child("txBody").and_then(|tb| first_run_color(tb, 0)).unwrap_or_default();
         return Some(Shape {
+            macro_name: None,
             hidden: false,
             no_print: false,
             unlocked: false,
@@ -875,6 +883,7 @@ fn read_shape(obj: &El, anchor: Anchor, theme: &[u32; 12], scheme: &shape_style:
         .filter(|r| r.is_finite())
         .map_or(0.0, |r| ((r / 60000.0).rem_euclid(360.0)) as f32);
     Some(Shape {
+        macro_name: None,
         hidden: false,
         no_print: false,
         unlocked: false,
@@ -1617,6 +1626,10 @@ pub fn write_drawing(
                     (true, None) => String::new(),
                 };
                 let src_rect = src_rect_xml(&img.crop);
+                let pic_macro = match img.macro_name.as_deref() {
+                    Some(m) if !m.is_empty() => format!(" macro=\"{}\"", esc_attr(m)),
+                    _ => String::new(),
+                };
                 let locks = write_picture_locks(&img.locks, img.camera.as_ref());
                 let link = write_hyperlink(img.hyperlink.as_ref(), rels);
                 let name = esc_attr(&img.name.clone().unwrap_or_else(|| format!("Picture {}", id - 1)));
@@ -1625,7 +1638,8 @@ pub fn write_drawing(
                 s.push_str(&open);
                 let _ = write!(
                     s,
-                    "<xdr:pic><xdr:nvPicPr><xdr:cNvPr id=\"{id}\" name=\"{name}\" descr=\"{}\"{hidden}>{link}</xdr:cNvPr>{locks}</xdr:nvPicPr><xdr:blipFill><a:blip {blip_ref}{blip_end}{src_rect}<a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr>{}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>{}</xdr:spPr></xdr:pic>",
+                    "<xdr:pic{}><xdr:nvPicPr><xdr:cNvPr id=\"{id}\" name=\"{name}\" descr=\"{}\"{hidden}>{link}</xdr:cNvPr>{locks}</xdr:nvPicPr><xdr:blipFill><a:blip {blip_ref}{blip_end}{src_rect}<a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr>{}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>{}</xdr:spPr></xdr:pic>",
+                    pic_macro,
                     esc_attr(&img.alt),
                     xfrm(&img.anchor, "a:xfrm"),
                     write_picture_border(img.border.as_ref(), theme)
@@ -1688,7 +1702,8 @@ pub fn write_drawing(
                 let text_link = written_text_link(wb, host, sh);
                 let _ = write!(
                     s,
-                    "<xdr:sp macro=\"\" textlink=\"{}\"><xdr:nvSpPr><xdr:cNvPr id=\"{id}\" name=\"{name}\"{descr}{hidden}>{link}</xdr:cNvPr><xdr:cNvSpPr{}/></xdr:nvSpPr><xdr:spPr>{}",
+                    "<xdr:sp macro=\"{}\" textlink=\"{}\"><xdr:nvSpPr><xdr:cNvPr id=\"{id}\" name=\"{name}\"{descr}{hidden}>{link}</xdr:cNvPr><xdr:cNvSpPr{}/></xdr:nvSpPr><xdr:spPr>{}",
+                    esc_attr(sh.macro_name.as_deref().unwrap_or("")),
                     esc_attr(text_link.unwrap_or("")),
                     if tx { " txBox=\"1\"" } else { "" },
                     shape_xfrm(sh)

@@ -11,6 +11,7 @@ use crate::{read_xlsx, write_xlsx};
 
 fn shape(kind: ShapeKind, text: &str, alt: &str) -> Shape {
     Shape {
+        macro_name: None,
         hidden: false,
         no_print: false,
         unlocked: false,

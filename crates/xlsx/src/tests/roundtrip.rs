@@ -442,6 +442,7 @@ fn sample() -> Workbook {
     });
     let png = b"\x89PNG\r\n\x1a\n0000IHDRfake".to_vec();
     s.images.push(Image {
+        macro_name: None,
         crop: [0.0; 4],
         camera: None,
         locks: None,
@@ -460,6 +461,7 @@ fn sample() -> Workbook {
         link: None,
     });
     s.shapes.push(Shape {
+        macro_name: None,
         alt: String::new(),
         hidden: false,
         no_print: false,
@@ -482,6 +484,7 @@ fn sample() -> Workbook {
         rotation: 30.0,
     });
     s.shapes.push(Shape {
+        macro_name: None,
         alt: String::new(),
         hidden: false,
         no_print: false,
@@ -504,6 +507,7 @@ fn sample() -> Workbook {
         rotation: 0.0,
     });
     s.shapes.push(Shape {
+        macro_name: None,
         alt: String::new(),
         hidden: false,
         no_print: false,
@@ -2831,6 +2835,7 @@ fn hidden_two_cell_anchor_survives_xlsx_round_trip() {
     let sh = wb.sheet_mut(0).unwrap();
     sh.rows.insert(8, LineInfo { hidden: true, ..Default::default() });
     sh.shapes.push(Shape {
+        macro_name: None,
         alt: String::new(),
         hidden: false,
         no_print: false,

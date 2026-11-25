@@ -186,6 +186,7 @@ fn insert_word_art(s: &mut Session, p: &Json) -> Result<Json> {
     let id = d.wb.next_object_id();
     let at = cell_param(s, p, "at")?.unwrap_or(d.selection.active);
     let mut shape = Shape {
+        macro_name: None,
         alt: String::new(),
         hidden: false,
         no_print: false,

@@ -1346,6 +1346,7 @@ mod tests {
                 vary_colors: None,
             }),
             ObjKind::Image => s.images.push(Image {
+                macro_name: None,
                 crop: [0.0; 4],
                 camera: None,
                 locks: None,
@@ -1363,6 +1364,7 @@ mod tests {
                 link: None,
             }),
             ObjKind::Shape | ObjKind::Equation => s.shapes.push(Shape {
+                macro_name: None,
                 alt: String::new(),
                 hidden: false,
                 no_print: false,

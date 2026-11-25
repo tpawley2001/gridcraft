@@ -39,6 +39,7 @@ fn notes_share_or_split_picture_relationships() {
     let mut wb = Workbook::new();
     let sheet = wb.sheet_mut(0).unwrap();
     sheet.images.push(Image {
+        macro_name: None,
         crop: [0.0; 4],
         camera: None,
         locks: None,
