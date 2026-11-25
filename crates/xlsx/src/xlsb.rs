@@ -1430,7 +1430,13 @@ impl FormulaGroups for Target<'_> {
     }
 }
 /// A cell's value and, for formula cells, the formula's tokens.
+/// Record types of the short cell records, which decode as the long cell records 1..=7
+/// (`id - SHORT_CELL_OFFSET`) without their column field.
+const SHORT_CELLS: std::ops::RangeInclusive<u16> = 12..=18;
+const SHORT_CELL_OFFSET: u16 = 11;
+
 fn value<'a>(id: u16, b: &mut Bytes<'a>, strings: &[Arc<str>], budget: &mut Budget) -> Result<(Value, Option<FormulaBytes<'a>>), IoError> {
+    let id = if SHORT_CELLS.contains(&id) { id - SHORT_CELL_OFFSET } else { id };
     let value = match id {
         1 => Value::Empty,
         2 => {
@@ -1782,13 +1788,15 @@ fn worksheet(
                 // having cell metadata, with an index no block has.
                 meta = Some(page.read(report, "BrtCellMeta", || Bytes::new(payload).u32()).unwrap_or(0));
             }
-            1..=11 | 62 => {
+            1..=18 | 62 => {
                 let cm = meta.take();
                 if !data {
                     return Err(invalid("cell outside worksheet data"));
                 }
                 let r = row.ok_or_else(|| invalid("cell before row header"))?;
-                let c = b.u32()?;
+                // The short cell records (BrtShortBlank .. BrtShortIsst, [MS-XLSB] 2.4) leave out
+                // the column: they sit right after the previous cell of the row, or in column A.
+                let c = if SHORT_CELLS.contains(&id) { col.map_or(0, |previous: u32| previous.saturating_add(1)) } else { b.u32()? };
                 if c >= MAX_COLS || col.is_some_and(|previous| c <= previous) {
                     return Err(invalid("column is out of bounds or unordered"));
                 }
