@@ -507,6 +507,19 @@ fn is_round_only(kinds: &[ChartKind]) -> bool {
     !kinds.is_empty() && kinds.iter().all(|k| matches!(k, ChartKind::Pie | ChartKind::Doughnut))
 }
 
+/// The chart style (1-48, ECMA-376 Part 1, 21.2.2.196). Excel 2010 and later save it inside
+/// markup compatibility (ECMA-376 Part 3): `mc:Choice` holds `c14:style` (the style plus 100)
+/// and `mc:Fallback` the plain `c:style`. An out-of-range candidate gives way to the next one;
+/// none gives Excel's default, 2.
+fn chart_style(root: &El) -> u32 {
+    let valid = |v: Option<u32>| v.filter(|s| (1..=48).contains(s));
+    let val = |e: &El, path: &[&str]| e.path(path).and_then(|s| s.attr("val")).and_then(|v| v.trim().parse::<u32>().ok());
+    valid(val(root, &["style"]))
+        .or_else(|| root.kids("AlternateContent").find_map(|ac| valid(val(ac, &["Fallback", "style"]))))
+        .or_else(|| root.kids("AlternateContent").find_map(|ac| valid(val(ac, &["Choice", "style"]).and_then(|v| v.checked_sub(100)))))
+        .unwrap_or(2)
+}
+
 pub fn read_chart(root: &El) -> Option<Chart> {
     let chart = root.child("chart")?;
     let plot = chart.child("plotArea")?;
@@ -608,7 +621,7 @@ pub fn read_chart(root: &El) -> Option<Chart> {
             outline: bool_val(t, "showOutline"),
         }),
         gridlines: val_axes.iter().any(|a| a.child("majorGridlines").is_some()),
-        style: root.child_val("style").and_then(|v| v.parse().ok()).unwrap_or(2),
+        style: chart_style(root),
         hole_size,
         first_slice_angle,
         x_title: x_ax.and_then(|a| a.child("title")).and_then(rich_title),
