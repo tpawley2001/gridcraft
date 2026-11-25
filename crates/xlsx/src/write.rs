@@ -370,6 +370,11 @@ fn single_cell_ids(wb: &Workbook) -> std::collections::HashSet<u32> {
 /// Workbook name written in a PivotChart's link when the file name isn't known.
 const DEFAULT_BOOK_NAME: &str = "Workbook.xlsx";
 
+/// The Excel-compatible `AppVersion` written to docProps/app.xml (ECMA-376 Part 1 §22.2.2.2).
+/// `16.0300` is what Microsoft 365 Excel writes; some readers (Adobe InDesign's Excel import)
+/// refuse a workbook without it. Office accepts only 1-2 digits, a dot and 1-4 digits.
+const APP_VERSION: &str = "16.0300";
+
 pub fn write_xlsx(wb: &Workbook, kind: XlsxKind, functions: FunctionInfo) -> Result<Vec<u8>, IoError> {
     write_xlsx_named_with(wb, kind, None, functions)
 }
@@ -673,7 +678,9 @@ pub fn write_xlsx_named_with(wb: &Workbook, kind: XlsxKind, book_name: Option<&s
     let mut app = String::from(XML_DECL);
     app.push_str("<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\" xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\"><Application>");
     app.push_str(gridcraft_core::brand::APP_NAME);
-    app.push_str("</Application>");
+    app.push_str("</Application><AppVersion>");
+    app.push_str(APP_VERSION);
+    app.push_str("</AppVersion>");
     for (tag, value) in [("Manager", &p.manager), ("Company", &company), ("HyperlinkBase", &p.hyperlink_base)] {
         if !value.is_empty() {
             let _ = write!(app, "<{tag}>{}</{tag}>", esc(value));
