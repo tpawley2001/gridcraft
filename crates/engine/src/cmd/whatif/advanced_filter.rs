@@ -112,6 +112,40 @@ pub(crate) fn criterion_matches(v: &Value, text: &str, crit: &Value) -> bool {
     }
 }
 
+/// Excel's built-in sheet-level name for the last Advanced Filter extract range ([ECMA-376]
+/// Part 1 §18.2.6, built-in defined names).
+const EXTRACT_NAME: &str = "_xlnm.Extract";
+
+/// The extract range recorded on sheet `si`: a single absolute-or-relative `A1:B2` area on that
+/// same sheet. Anything else (another sheet, whole rows or columns, text that doesn't parse) is
+/// ignored, so nothing is cleared on its account.
+fn recorded_extract(wb: &gridcraft_model::Workbook, si: usize) -> Option<RangeRef> {
+    let n = wb.names.iter().find(|n| n.scope == Some(si) && n.name.eq_ignore_ascii_case(EXTRACT_NAME))?;
+    let (sheet, body) = gridcraft_core::split_sheet(n.formula.trim().trim_start_matches('='));
+    if let Some(sheet) = sheet
+        && wb.sheet_index(&sheet) != Some(si)
+    {
+        return None;
+    }
+    let (a, b) = body.trim().split_once(':')?;
+    let cell = |t: &str| CellRef::parse(&t.trim().replace('$', "")).filter(CellRef::is_valid);
+    let (a, b) = (cell(a)?, cell(b)?);
+    (a.row <= b.row && a.col <= b.col).then(|| RangeRef::new(a, b))
+}
+
+/// Records `out` as sheet `si`'s extract range (hidden, sheet-scoped, as Excel saves it).
+fn record_extract(wb: &mut gridcraft_model::Workbook, si: usize, out: RangeRef) {
+    let Some(sheet) = wb.sheet(si).map(|sh| gridcraft_core::quote_sheet(&sh.name)) else { return };
+    let abs = |c: CellRef| format!("${}${}", gridcraft_core::col_to_letters(c.col), c.row as u64 + 1);
+    let formula = format!("{sheet}!{}:{}", abs(out.start), abs(out.end));
+    match wb.names.iter_mut().find(|n| n.scope == Some(si) && n.name.eq_ignore_ascii_case(EXTRACT_NAME)) {
+        Some(n) => n.formula = formula,
+        None => {
+            wb.names.push(gridcraft_model::DefinedName { name: EXTRACT_NAME.into(), scope: Some(si), formula, comment: String::new(), hidden: true })
+        }
+    }
+}
+
 /// Most (list row, criteria row) pairs one Advanced Filter tests.
 const MAX_FILTER_TESTS: u64 = 50_000_000;
 
@@ -213,6 +247,11 @@ pub(super) fn advanced_filter(s: &mut Session, p: &Json) -> Result<Json> {
         if dsi == si && out_range.intersects(&list) {
             return Err(EngineError::Other("The extract range can't overlap the list range.".into()));
         }
+        // The previous extract at this destination, recorded in Excel's `Extract` name: rows and
+        // columns a shorter or narrower result no longer fills are cleared too.
+        let crit_range = criteria.filter(|(csi, _)| *csi == dsi).map(|(_, r)| r);
+        let stale = recorded_extract(wb, dsi)
+            .filter(|r| r.start == dest && !(dsi == si && r.intersects(&list)) && !crit_range.is_some_and(|c| r.intersects(&c)));
         let cells: Vec<(CellRef, Cell)> = rows_out
             .iter()
             .enumerate()
@@ -232,15 +271,32 @@ pub(super) fn advanced_filter(s: &mut Session, p: &Json) -> Result<Json> {
             for c in &old {
                 shm.remove_cell(*c);
             }
+            let mut cleared: Vec<CellRef> = Vec::new();
+            if let Some(stale) = stale {
+                let extra: Vec<CellRef> = shm.cells.iter_range(stale).map(|(c, _)| c).filter(|c| !out_range.contains(*c)).collect();
+                for c in extra {
+                    // Contents go; the cell's format stays.
+                    if let Some(prev) = shm.remove_cell(c)
+                        && prev.style != Default::default()
+                    {
+                        shm.set_cell(c, Cell { style: prev.style, ..Cell::default() });
+                    }
+                    cleared.push(c);
+                }
+            }
             for (c, cell) in cells {
                 shm.set_cell(c, cell);
             }
-            for c in old {
+            for c in old.into_iter().chain(cleared) {
                 cx.touch(dsi, c);
             }
             for c in out_range.iter() {
                 cx.touch(dsi, c);
             }
+            if let Some(stale) = stale {
+                cx.written.push((dsi, stale));
+            }
+            record_extract(&mut cx.wb, dsi, out_range);
             Ok(())
         })?;
         return Ok(json!({"matched": matched, "range": out_range.a1()}));
