@@ -689,13 +689,15 @@ pub(crate) fn paint_headers(
                     }
                 }
                 let color = if row_sel(rr) { t.header_sel_text } else { t.header_text };
-                pr.with_clip_rect(cr.intersect(pr.clip_rect())).text(
-                    cr.center(),
-                    Align2::CENTER_CENTER,
-                    (rr as u64 + 1).to_string(),
-                    font.clone(),
-                    color,
-                );
+                // The number sits where it would in a row of the standard height, measured from the
+                // row's bottom; only a row shorter than the standard cuts it, as Excel.
+                let at = row_number_center(cr, sh.default_row_height * geo.z);
+                let painter = if row_number_cut(sh.row_height(rr), sh.default_row_height) {
+                    pr.with_clip_rect(cr.intersect(pr.clip_rect()))
+                } else {
+                    pr.clone()
+                };
+                painter.text(at, Align2::CENTER_CENTER, (rr as u64 + 1).to_string(), font.clone(), color);
             }
         }
     }
@@ -900,6 +902,21 @@ fn paint_pages(app: &mut SheetApp, p: &Painter, geo: &Geo, sh: &Sheet) {
         );
     }
     p.rect_stroke(pr, 0.0, Stroke::new(3.0, blue), StrokeKind::Outside);
+}
+
+/// Where a row's number goes: where it sits in a row of the sheet's standard height, measured
+/// from the row's bottom, as in Excel. `standard` is that height on screen.
+pub(super) fn row_number_center(row: Rect, standard: f32) -> egui::Pos2 {
+    if standard <= 0.0 {
+        return row.center();
+    }
+    pos2(row.center().x, row.bottom() - standard / 2.0)
+}
+
+/// Whether a row's number is cut to its row: only in a row shorter than the standard, as in Excel.
+/// Both heights are unzoomed, in points.
+pub(super) fn row_number_cut(height: f32, standard: f32) -> bool {
+    height + 0.5 < standard
 }
 
 #[cfg(test)]
@@ -1174,16 +1191,4 @@ mod trace_arrow_tests {
         let (_, further) = lines_in(&mut app, colour, vec2(0.0, 20.0 * 1500.0));
         assert!((30..=60).contains(&further.len()), "{}", further.len());
     }
-}
-
-/// Where a row's number goes: where it sits in a row of the sheet's standard height, measured
-/// from the row's bottom, as in Excel. Stub: to be implemented.
-pub(super) fn row_number_center(row: Rect, _standard: f32) -> egui::Pos2 {
-    row.center()
-}
-
-/// Whether a row's number is cut to its row: only in a row shorter than the standard, as in Excel.
-/// Stub: to be implemented.
-pub(super) fn row_number_cut(_height: f32, _standard: f32) -> bool {
-    true
 }
