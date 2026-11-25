@@ -207,6 +207,9 @@ editor (Excel's VBA editor has no counterpart here) and others exist. Missing or
 Solver, Power Query editor, Insert Object, Protect/Allow Edit Ranges,
 Workbook Links, Accessibility checker. Like Excel's, every dialog opens centred and moves by its
 title bar, keeping its place while it is open (#1250).
+Move or Copy has Excel's To book list (every open workbook and (new book)), the Before sheet list of
+the chosen book with (move to end), and Create a copy; what can go to another workbook is in
+[sheet-transfer.md](sheet-transfer.md).
 Go To lists the named ranges of every sheet (a name scoped to another sheet as `Sheet2!Name`) and
 the references entered before; a double-click goes to one. Its Reference box takes several names
 or references separated by commas (`Price, Type`, `B14:C22,F19:G30`) and selects them all.
@@ -309,6 +312,7 @@ scrollbar bugs 2–4 · pixel/feel pass against observed Excel 7–12.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-24 | minor | Move or Copy: a To book list (the open workbooks and (new book)) sends a sheet to another workbook or a new one, the Before sheet list following the chosen book; a move is one undo step in both workbooks (from storytold/gridcraft#1803 by derechopiano; scope and limits in [sheet-transfer.md](sheet-transfer.md)) |
 | 2026-11-24 | minor | Renaming a sheet on its tab: a rejected name (duplicate, too long, bad character) shows the error and keeps the field open with the typed name; after the message closes the field has the keyboard again, as Excel. The Enter that submitted the name no longer also dismisses the error (#4295) |
 | 2026-11-23 | minor | File › Options › Formulas: Use 1904 date system (`formulas.calculationOptions` `date1904`, also reported by `file.options`) switches the workbook between the 1900 and 1904 date systems as Excel does: stored numbers are kept (46023 shows 2030-01-02), every formula is recalculated, in Manual mode too, dates typed afterwards use the new system, one undo step; saved as `workbookPr date1904` (from storytold/gridcraft#3552 by iluebbe, #3538) |
 | 2026-11-23 | minor | File › Options › Formulas: Recalculate workbook before saving checkbox under the calculation modes, live only in Manual (from storytold/gridcraft#3553 by iluebbe) |

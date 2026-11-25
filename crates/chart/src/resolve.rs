@@ -546,12 +546,23 @@ fn series_name(wb: &Workbook, sheet: usize, name: &str) -> String {
     if let Some(q) = t.strip_prefix('"').and_then(|q| q.strip_suffix('"')) {
         return q.replace("\"\"", "\"");
     }
-    if t.starts_with('=') || parse_ref(wb, sheet, t).is_some() && t.contains('!') || is_defined_name(wb, sheet, t) {
+    if series_name_is_reference(wb, sheet, t) {
         let vals = eval_list(wb, sheet, t);
         let parts: Vec<String> = vals.iter().map(value_text).filter(|s| !s.is_empty()).take(8).collect();
         return parts.join(" ");
     }
     t.to_string()
+}
+
+/// Whether a chart on `sheet` reads the series name `name` as a reference or a defined name
+/// (showing what it evaluates to) rather than as a label shown as written. A quoted name
+/// (`"Q1!Total"`) is always a label.
+pub fn series_name_is_reference(wb: &Workbook, sheet: usize, name: &str) -> bool {
+    let t = name.trim();
+    if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+        return false;
+    }
+    t.starts_with('=') || parse_ref(wb, sheet, t).is_some() && t.contains('!') || is_defined_name(wb, sheet, t)
 }
 
 /// The kind series `i` of `chart` is drawn as ([`Chart::series_kind`]).

@@ -667,6 +667,7 @@ pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(W
         }
     }
     wb.chart_sheets = Arc::new(chart_sheets);
+    crate::chart::settle_literal_names(&mut wb);
     wb.macro_sheets = Arc::new(macro_sheets);
     wb.dialog_sheets = Arc::new(dialog_sheets);
 

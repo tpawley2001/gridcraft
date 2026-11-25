@@ -94,7 +94,15 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         cmd!("home.deleteSheet", "Delete Sheet", ["Home", "Cells", "Delete"], None, "{sheet?}", has_doc, delete_sheet),
         cmd!("sheet.rename", "Rename Sheet", ["Home", "Cells", "Format"], None, "{sheet?, name}", has_doc, rename_sheet),
-        cmd!("sheet.move", "Move or Copy Sheet…", ["Home", "Cells", "Format"], None, "{sheet?, to: index, copy?: bool}", has_doc, move_sheet),
+        cmd!(
+            "sheet.move",
+            "Move or Copy Sheet…",
+            ["Home", "Cells", "Format"],
+            None,
+            "{sheet?, to: index, copy?: bool, targetWorkbook?: doc id (from view.switchWindows) | \"new\"} → {workbook, index, name} when sent to another workbook",
+            has_doc,
+            move_sheet
+        ),
         cmd!("sheet.tabColor", "Tab Color", ["Home", "Cells", "Format"], None, "{sheet?, color: \"#FF0000\"|\"none\"}", has_doc, tab_color),
         cmd!("sheet.hide", "Hide Sheet", ["Home", "Cells", "Format", "Hide & Unhide"], None, "{sheet?}", has_doc, hide_sheet),
         cmd!(
