@@ -365,7 +365,7 @@ impl DocState {
         }
         let scripts_trusted = !cmd::extra::has_scripts(&wb);
         let wb = Arc::new(wb);
-        let sel = Selection::at(wb.active().map(|s| s.view_active).unwrap_or_default());
+        let sel = Selection::opening(wb.active());
         let resolved_path = path.as_deref().and_then(io::resolve_path);
         DocState {
             saved: wb.clone(),

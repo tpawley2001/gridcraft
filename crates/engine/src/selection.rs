@@ -24,6 +24,15 @@ impl Selection {
     pub fn at(c: CellRef) -> Selection {
         Selection { active: c, anchor: c, ranges: vec![RangeRef::cell(c)] }
     }
+    /// The selection a sheet opens with: its saved active cell (A1 when none is saved), widened
+    /// to the merged cells it touches, as Excel shows a sheet on its first visit.
+    pub fn opening(sheet: Option<&Sheet>) -> Selection {
+        let mut sel = Selection::at(sheet.map(|s| s.view_active).unwrap_or_default());
+        if let Some(sheet) = sheet {
+            sel.expand_merges(sheet);
+        }
+        sel
+    }
     pub fn range(r: RangeRef) -> Selection {
         Selection { active: r.start, anchor: r.start, ranges: vec![r] }
     }

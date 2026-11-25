@@ -44,14 +44,16 @@ impl crate::DocState {
         }
         let cur = self.wb.active_sheet();
         if self.sheet_selections.len() < self.wb.sheets.len() {
-            self.sheet_selections.resize(self.wb.sheets.len(), crate::Selection::default());
+            let from = self.sheet_selections.len();
+            let wb = &self.wb;
+            self.sheet_selections.extend((from..wb.sheets.len()).map(|k| crate::Selection::opening(wb.sheet(k))));
         }
         if let Some(slot) = self.sheet_selections.get_mut(cur) {
             *slot = self.selection.clone();
         }
         // View state: set in place, so the workbook is neither copied nor made dirty.
         self.wb.set_active_sheet(i);
-        self.selection = self.sheet_selections.get(i).cloned().unwrap_or_default();
+        self.selection = self.sheet_selections.get(i).cloned().unwrap_or_else(|| crate::Selection::opening(self.wb.sheet(i)));
     }
 }
 
