@@ -271,6 +271,22 @@ fn sanitize_points(pts: &[crate::PointStyle]) -> Vec<crate::PointStyle> {
     out
 }
 
+/// The width in px of a line, scatter-with-lines or radar series: the file's own width, or the
+/// chart style's default (Excel draws 1.5 pt in styles 1-8 and 49 up, 2.5 pt in 9-24 and 33-48,
+/// 3.5 pt in 25-32). Bounded to 0.25-20 pt, so a hairline stays visible and a very wide line
+/// doesn't cover the plot.
+pub(super) fn series_line_px(chart: &Chart, s: &SeriesData) -> f32 {
+    let pt = match s.line_width.filter(|w| w.is_finite()) {
+        Some(w) => w,
+        None => match chart.style {
+            9..=24 | 33..=48 => 2.5,
+            25..=32 => 3.5,
+            _ => 1.5,
+        },
+    };
+    pt.clamp(0.25, 20.0) * 96.0 / 72.0
+}
+
 /// Lays out and draws a chart into a `w`×`h` box at the origin. Empty for a degenerate box.
 pub fn render(chart: &Chart, data: &ChartData, w: f32, h: f32, m: &dyn Measure) -> Vec<Prim> {
     if !(w.is_finite() && h.is_finite()) || w < 1.0 || h < 1.0 || w > 1e7 || h > 1e7 {

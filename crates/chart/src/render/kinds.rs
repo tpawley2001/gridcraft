@@ -670,7 +670,7 @@ pub(super) fn radar(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) {
         if let Some(p) = pts.first().copied() {
             pts.push(p);
         }
-        ctx.line(pts, s.color, 2.0);
+        ctx.line(pts, s.color, super::series_line_px(chart, s));
         super::lines::draw_markers(ctx, marks.into_iter(), 3.5, s.color);
     }
     if filled {

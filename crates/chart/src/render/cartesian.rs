@@ -168,12 +168,12 @@ impl BarSink {
 
 /// One line series of a category chart: its line, the segments its points recolour, and its
 /// markers (all of them when `markers`, else only points that set a marker shape, when `room`).
-fn draw_line_series(ctx: &mut Ctx, data: &ChartData, s: &SeriesData, pts: &[Option<[f32; 2]>], (plot, markers, room): (Bx, bool, bool)) {
+fn draw_line_series(ctx: &mut Ctx, data: &ChartData, s: &SeriesData, pts: &[Option<[f32; 2]>], (plot, markers, room, width): (Bx, bool, bool, f32)) {
     use gridcraft_model::MarkerSymbol;
-    draw_runs(ctx, pts, s.color, 2.25, s.smooth.then_some(plot));
+    draw_runs(ctx, pts, s.color, width, s.smooth.then_some(plot));
     // Point colours are drawn on straight segments only (a smoothed line keeps the series colour).
     if !s.smooth {
-        draw_point_segments(ctx, data, s, pts, 2.25);
+        draw_point_segments(ctx, data, s, pts, width);
     }
     if markers {
         draw_point_markers(ctx, data, s, pts, 3.5);
@@ -537,7 +537,7 @@ pub(super) fn cartesian(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx
                 _ => {
                     let pts: Vec<Option<[f32; 2]>> = row.iter().enumerate().map(|(j, sp)| sp.map(|(_, t)| [center(j), vpos(t, ax)])).collect();
                     let markers = kinds.get(i).copied().unwrap_or(ChartKind::Line) == ChartKind::LineMarkers && cw >= 3.0;
-                    draw_line_series(ctx, data, s, &pts, (plot, markers, cw >= 3.0));
+                    draw_line_series(ctx, data, s, &pts, (plot, markers, cw >= 3.0, super::series_line_px(chart, s)));
                     if labels_on {
                         for (j, p) in pts.iter().enumerate() {
                             if let (Some(p), Some(v)) = (p, s.values.get(j).copied().flatten()) {
@@ -765,9 +765,10 @@ pub(super) fn scatter(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) 
         } else {
             let lines = s.kind == ChartKind::ScatterLines;
             if lines {
-                draw_runs(ctx, &px, s.color, 2.0, s.smooth.then_some(plot));
+                let width = super::series_line_px(chart, s);
+                draw_runs(ctx, &px, s.color, width, s.smooth.then_some(plot));
                 if !s.smooth {
-                    draw_point_segments(ctx, data, s, &px, 2.0);
+                    draw_point_segments(ctx, data, s, &px, width);
                 }
             }
             if !lines || px.len() <= 500 {
