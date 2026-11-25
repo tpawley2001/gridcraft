@@ -1973,6 +1973,8 @@ fn report_charts(s: &Session, p: &Json, tool: &str, sheet_name: &str, rect: Rang
             .ok_or_else(|| bad(CMD, "the charts don't fit below the report's top row"))?;
         out.push(Chart {
             up_down_bars: None,
+            drop_lines: None,
+            hi_low_lines: None,
             rounded_corners: false,
             lang: None,
             print_settings: None,

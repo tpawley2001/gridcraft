@@ -22,6 +22,8 @@ fn one_series(kind: ChartKind, values: &[f64]) -> ChartData {
     s.number_format = "General".into();
     ChartData {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         vary_colors: false,
         legend_by_point: false,
         category_levels: vec![],

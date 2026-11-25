@@ -226,6 +226,8 @@ fn added_chart_keeps_control_anchor() {
     let sheet = Arc::make_mut(&mut wb.sheets[0]);
     sheet.charts.push(Chart {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         vary_colors: None,
         rounded_corners: false,
         lang: None,

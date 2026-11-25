@@ -11,6 +11,7 @@ mod axis_reverse_kinds;
 mod budget;
 mod cat_label_skip;
 mod data_table;
+mod drop_hi_low_lines;
 mod of_pie;
 mod pie_explosion;
 mod surface;
@@ -60,6 +61,8 @@ const ALL_KINDS: [ChartKind; 34] = [
 fn chart(kind: ChartKind) -> Chart {
     Chart {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         rounded_corners: false,
         lang: None,
         print_settings: None,
@@ -203,6 +206,8 @@ fn doughnut_draws_each_series_as_a_ring() {
     c.first_slice_angle = 0;
     let d = ChartData {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         category_levels: vec![],
         palette: vec![],
         categories: ["A", "B", "C"].iter().map(|s| s.to_string()).collect(),
@@ -239,6 +244,8 @@ fn doughnut_with_many_series_still_draws_the_outer_rings() {
     // ring is thinner than 1 px. The chart used to draw nothing at all.
     let many = ChartData {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         category_levels: vec![],
         palette: vec![],
         categories: ["A", "B"].iter().map(|s| s.to_string()).collect(),
@@ -248,6 +255,8 @@ fn doughnut_with_many_series_still_draws_the_outer_rings() {
     };
     let single = ChartData {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         category_levels: vec![],
         palette: vec![],
         categories: ["A", "B"].iter().map(|s| s.to_string()).collect(),
@@ -293,6 +302,8 @@ fn doughnut_one_pixel_rings_skip_the_separator_stroke() {
     // 1.5-pixel white separator, which would otherwise paint over both neighbouring rings.
     let thin = ChartData {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         category_levels: vec![],
         palette: vec![],
         categories: ["A", "B"].iter().map(|s| s.to_string()).collect(),
@@ -313,6 +324,8 @@ fn doughnut_one_pixel_rings_skip_the_separator_stroke() {
     // A ring with room for the separator keeps it.
     let thick = ChartData {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         category_levels: vec![],
         palette: vec![],
         categories: ["A", "B"].iter().map(|s| s.to_string()).collect(),
@@ -348,6 +361,8 @@ fn doughnut_wedge_budget_bounds_many_series_and_categories() {
     let values: Vec<f64> = (0..cats).map(|j| if j < 10 { 1000.0 } else { 1.0 }).collect();
     let d = ChartData {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         category_levels: vec![],
         palette: vec![],
         categories: (0..cats).map(|j| format!("C{j}")).collect(),
@@ -389,6 +404,8 @@ fn doughnut_first_slice_angle_rotates_the_start() {
     c.first_slice_angle = 90;
     let d = ChartData {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         category_levels: vec![],
         palette: vec![],
         categories: ["A", "B"].iter().map(|s| s.to_string()).collect(),
@@ -418,6 +435,8 @@ fn rotated_wedges_cover_each_slice_once_without_overlap() {
             c.first_slice_angle = angle;
             let d = ChartData {
                 up_down_bars: None,
+                drop_lines: None,
+                hi_low_lines: None,
                 category_levels: vec![],
                 palette: vec![[230, 126, 34, 255], [39, 174, 96, 255], [142, 68, 173, 255]],
                 categories: ["A", "B", "C", "D"].iter().map(|s| s.to_string()).collect(),
@@ -463,6 +482,8 @@ fn slice_crossing_twelve_has_no_internal_seam() {
     let b = [39, 174, 96, 255];
     let d = ChartData {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         category_levels: vec![],
         palette: vec![a, b],
         categories: ["A", "B"].iter().map(|s| s.to_string()).collect(),
@@ -506,6 +527,8 @@ fn doughnut_legend_names_categories_and_matches_every_ring() {
     c.first_slice_angle = 180;
     let d = ChartData {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         category_levels: vec![],
         palette: vec![[230, 126, 34, 255], [39, 174, 96, 255], [142, 68, 173, 255]],
         categories: ["A", "B", "C", "D"].iter().map(|s| s.to_string()).collect(),

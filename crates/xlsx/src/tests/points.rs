@@ -19,6 +19,8 @@ const YELLOW: Color = Color::Rgb(0xFFFF00);
 fn chart(id: u32, kind: ChartKind, series: Vec<Series>) -> Chart {
     Chart {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         id,
         kind,
         anchor: Anchor { cell: CellRef::new(id * 16, 4), width: 480.0, height: 300.0, ..Anchor::default() },

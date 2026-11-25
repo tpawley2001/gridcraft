@@ -153,6 +153,23 @@ pub struct ChartData {
     /// primary axis to the last one; `None` draws none.
     #[serde(default)]
     pub up_down_bars: Option<UpDownBarsData>,
+    /// Drop lines of a line or area chart: from each point on the primary axis down to the
+    /// category axis; `None` draws none.
+    #[serde(default)]
+    pub drop_lines: Option<ChartLineLook>,
+    /// High-low lines of a line or stock chart: in each category, from the highest to the lowest
+    /// value of the line series on the primary axis; `None` draws none.
+    #[serde(default)]
+    pub hi_low_lines: Option<ChartLineLook>,
+}
+
+/// Drop lines or high-low lines resolved against the theme.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChartLineLook {
+    pub color: Rgba,
+    /// Width in points.
+    pub width: f32,
+    pub dash: bool,
 }
 
 /// Up/down bars resolved against the theme.

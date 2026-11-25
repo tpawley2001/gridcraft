@@ -36,6 +36,8 @@ fn all_trendlines() -> Vec<Trendline> {
 fn chart(id: u32, kind: ChartKind, trendlines: Vec<Trendline>) -> Chart {
     Chart {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         rounded_corners: false,
         lang: None,
         print_settings: None,

@@ -292,6 +292,9 @@ pub fn build_chart(s: &Session, p: &Json) -> Result<(usize, Chart)> {
     });
     let chart = Chart {
         up_down_bars: None,
+        drop_lines: None,
+        // Stock charts are built with their high-low lines, as Excel draws them.
+        hi_low_lines: (kind == ChartKind::Stock).then(gridcraft_model::ChartLines::default),
         rounded_corners: false,
         lang: None,
         print_settings: None,
@@ -406,6 +409,10 @@ pub(super) fn chart_set(s: &mut Session, p: &Json) -> Result<Json> {
                 for series in &mut c.series {
                     series.kind = None;
                 }
+            }
+            // A chart changed to a stock chart gets the high-low lines a new one has.
+            if kind == ChartKind::Stock && c.kind != ChartKind::Stock && c.hi_low_lines.is_none() {
+                c.hi_low_lines = Some(gridcraft_model::ChartLines::default());
             }
             c.kind = kind;
             keep_supported_error_bars(c);

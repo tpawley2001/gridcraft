@@ -1313,6 +1313,8 @@ mod tests {
         match kind {
             ObjKind::Chart => s.charts.push(Chart {
                 up_down_bars: None,
+                drop_lines: None,
+                hi_low_lines: None,
                 rounded_corners: false,
                 lang: None,
                 print_settings: None,

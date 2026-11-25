@@ -31,6 +31,8 @@ fn smooth_line_setting_round_trips() {
     };
     s.charts.push(Chart {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         rounded_corners: false,
         lang: None,
         print_settings: None,
@@ -67,6 +69,8 @@ fn smooth_line_setting_round_trips() {
     smooth_series.smooth = true;
     s.charts.push(Chart {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         rounded_corners: false,
         lang: None,
         print_settings: None,

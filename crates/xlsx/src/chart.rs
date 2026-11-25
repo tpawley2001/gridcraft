@@ -6,9 +6,9 @@ use std::fmt::Write as _;
 use gridcraft_core::{DateSystem, RangeRef, Value, category_levels};
 use gridcraft_formula::{Expr, SheetSel};
 use gridcraft_model::{
-    AxisCrosses, AxisScale, Chart, Chart3d, ChartKind, ChartScale, Color, DataPoint, DateAxis, DefinedName, DisplayUnit, DisplayUnits, ErrorAmount,
-    ErrorBarDirection, ErrorBarSides, ErrorBars, LegendPos, LineDash, MarkerFormat, MarkerSymbol, OfPie, OfPieSplit, Series, TimeUnit, Trendline,
-    TrendlineKind, TrendlineLabelFormat, Workbook,
+    AxisCrosses, AxisScale, Chart, Chart3d, ChartKind, ChartLines, ChartScale, Color, DataPoint, DateAxis, DefinedName, DisplayUnit, DisplayUnits,
+    ErrorAmount, ErrorBarDirection, ErrorBarSides, ErrorBars, LegendPos, LineDash, MarkerFormat, MarkerSymbol, OfPie, OfPieSplit, Series, TimeUnit,
+    Trendline, TrendlineKind, TrendlineLabelFormat, Workbook,
 };
 
 use crate::drawing::{dml_color, srgb};
@@ -669,18 +669,28 @@ pub fn read_chart(root: &El) -> Option<Chart> {
     let hole_size = doughnut.and_then(|g| g.child_val("holeSize")).and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(75).clamp(10, 90);
     let first_slice_angle =
         plot.child("pieChart").or(doughnut).and_then(|g| g.child_val("firstSliceAng")).and_then(|v| v.trim().parse::<u16>().ok()).unwrap_or(0) % 360;
-    let mut ch = Chart {
-        // Bars are kept on the primary line group only: they are drawn and written there.
-        up_down_bars: groups
+    // The primary group of one of these kinds: no axis ids, or the primary axes.
+    let primary_group = |names: &[&str], child: &str| {
+        groups
             .iter()
             .find(|(g, _)| {
-                g.name == "lineChart" && {
+                names.contains(&g.name.as_str()) && {
                     let ids = axis_ids(g);
                     ids.is_empty() || ids == primary_axes
                 }
             })
-            .and_then(|(g, _)| g.child("upDownBars"))
-            .map(up_down::read_up_down_bars),
+            .and_then(|(g, _)| g.child(child))
+    };
+    // CT_ChartLines: an optional spPr with the line; empty is the default line.
+    let chart_lines = |e: &El| {
+        let (color, width, dash) = read_ln(e);
+        ChartLines { color, width, dash }
+    };
+    let mut ch = Chart {
+        // Bars and lines are kept on the primary group only: they are drawn and written there.
+        up_down_bars: primary_group(&["lineChart", "stockChart"], "upDownBars").map(up_down::read_up_down_bars),
+        drop_lines: primary_group(&["lineChart", "areaChart", "stockChart"], "dropLines").map(chart_lines),
+        hi_low_lines: primary_group(&["lineChart", "stockChart"], "hiLowLines").map(chart_lines),
         // CT_Boolean: an absent element, or one without `val`, means rounded (§21.2.2.156).
         rounded_corners: root.child("roundedCorners").is_none_or(|e| e.flag("val", true)),
         lang: root.child_val("lang").map(str::trim).filter(|l| !l.is_empty()).map(str::to_string),
@@ -1759,6 +1769,12 @@ fn sers_xml(g: G, series: &[Ser<'_>], wb: &Workbook, si: usize) -> String {
     series.iter().map(|(i, s, k)| series_xml(s, *i, ser_g(g, *k), wb, si)).collect()
 }
 
+/// `CT_ChartLines` (`c:dropLines`, `c:hiLowLines`): the line's spPr, or empty for the default line.
+fn chart_lines_xml(tag: &str, l: &ChartLines, wb: &Workbook) -> String {
+    let ln = ln_xml(l.color.as_ref(), l.width, l.dash, wb);
+    if ln.is_empty() { format!("<c:{tag}/>") } else { format!("<c:{tag}>{ln}</c:{tag}>") }
+}
+
 /// One chart group; `vary` is its varyColors. An empty group still says what it draws (a line
 /// group without markers, a markers-only scatter or radar), so it is read back as that kind.
 fn group_xml(g: G, series: &[Ser<'_>], ch: &Chart, axes: (u32, u32), vary: bool, wb: &Workbook, si: usize) -> String {
@@ -1767,6 +1783,11 @@ fn group_xml(g: G, series: &[Ser<'_>], ch: &Chart, axes: (u32, u32), vary: bool,
     let dl = dlbls(ch.data_labels);
     let vary = vary as u8;
     let ax = format!("<c:axId val=\"{}\"/><c:axId val=\"{}\"/>", axes.0, axes.1);
+    // Drop lines, high-low lines and up/down bars belong to the primary group (a secondary one
+    // is on axes 3 and 4); each kind writes the ones its schema has.
+    let primary = axes != (3, 4);
+    let drop = ch.drop_lines.filter(|_| primary).map(|l| chart_lines_xml("dropLines", &l, wb)).unwrap_or_default();
+    let hilo = ch.hi_low_lines.filter(|_| primary).map(|l| chart_lines_xml("hiLowLines", &l, wb)).unwrap_or_default();
     match g {
         G::Bar { bar, grouping, .. } => {
             let overlap = if grouping == "clustered" { String::new() } else { "<c:overlap val=\"100\"/>".into() };
@@ -1778,9 +1799,9 @@ fn group_xml(g: G, series: &[Ser<'_>], ch: &Chart, axes: (u32, u32), vary: bool,
         G::Line { stacked, markers } => {
             // CT_LineChart: ..., dLbls, dropLines, hiLowLines, upDownBars, marker, ...; up/down
             // bars belong to the primary line group (the secondary one is on axes 3 and 4).
-            let bars = ch.up_down_bars.filter(|_| axes != (3, 4)).map(|u| up_down::up_down_bars_xml(&u, wb)).unwrap_or_default();
+            let bars = ch.up_down_bars.filter(|_| primary).map(|u| up_down::up_down_bars_xml(&u, wb)).unwrap_or_default();
             format!(
-                "<c:lineChart><c:grouping val=\"{}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}{bars}<c:marker val=\"{}\"/>{ax}</c:lineChart>",
+                "<c:lineChart><c:grouping val=\"{}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}{drop}{hilo}{bars}<c:marker val=\"{}\"/>{ax}</c:lineChart>",
                 if stacked { "stacked" } else { "standard" },
                 u8::from(!empty || markers)
             )
@@ -1796,7 +1817,9 @@ fn group_xml(g: G, series: &[Ser<'_>], ch: &Chart, axes: (u32, u32), vary: bool,
                 ch.hole_size.clamp(10, 90)
             )
         }
-        G::Area { grouping } => format!("<c:areaChart><c:grouping val=\"{grouping}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}{ax}</c:areaChart>"),
+        G::Area { grouping } => {
+            format!("<c:areaChart><c:grouping val=\"{grouping}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}{drop}{ax}</c:areaChart>")
+        }
         G::Scatter { lines } => {
             let style = if empty && !lines { "marker" } else { "lineMarker" };
             format!("<c:scatterChart><c:scatterStyle val=\"{style}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}{ax}</c:scatterChart>")
@@ -1816,7 +1839,10 @@ fn group_xml(g: G, series: &[Ser<'_>], ch: &Chart, axes: (u32, u32), vary: bool,
                 "marker"
             }
         ),
-        G::Stock => format!("<c:stockChart>{sers}{dl}<c:hiLowLines/>{ax}</c:stockChart>"),
+        G::Stock => {
+            let bars = ch.up_down_bars.filter(|_| primary).map(|u| up_down::up_down_bars_xml(&u, wb)).unwrap_or_default();
+            format!("<c:stockChart>{sers}{dl}{drop}{hilo}{bars}{ax}</c:stockChart>")
+        }
         // CT_SurfaceChart / CT_Surface3DChart: wireframe, ser*, bandFmts?, then the category,
         // value and series axis ids; no varyColors and no data labels.
         G::Surface { three_d, wireframe } => {

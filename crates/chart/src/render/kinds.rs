@@ -3,7 +3,7 @@ use gridcraft_model::{ChartKind, OfPie, OfPieSplit};
 use super::frame::{Bx, CatAxis, ValAxis, frame, on, value_range};
 use super::legend::{cat_label, point_color};
 use super::{
-    AXIS, Chart, ChartData, Ctx, DOWN, Fmt, GRID, HAlign, LABEL_SIZE, MAX_CATS, MAX_LABELS, MAX_MARKERS, MAX_SERIES, MAX_WEDGES, Prim,
+    AXIS, Chart, ChartData, Ctx, DOWN, Fmt, GRID, HAlign, LABEL_SIZE, MAX_CATS, MAX_LABELS, MAX_MARKERS, MAX_SERIES, MAX_WEDGES, PX_PER_PT, Prim,
     QuartileMethod, Rgba, STOCK, SeriesData, TAU, TEXT, UP, VAlign, WHITE, clean, nice_scale, radar_scale, with_fixed,
 };
 use crate::points;
@@ -776,15 +776,23 @@ pub(super) fn stock(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) {
     for j in 0..ncat {
         let d = (j as f32 + 0.5) * cw;
         let c = if cat_rev { plot.right() - d } else { plot.x + d };
-        if let (Some(h), Some(l)) = (get(high, j), get(low, j)) {
-            ctx.vline(c, vy(h), vy(l), STOCK, 1.25);
+        // The high-low line is the chart's own (`c:hiLowLines`); a file without one draws none.
+        if let (Some(h), Some(l), Some(look)) = (get(high, j), get(low, j), data.hi_low_lines) {
+            ctx.out.push(Prim::Line { pts: vec![[c, vy(h)], [c, vy(l)]], color: look.color, width: look.width * PX_PER_PT, dash: look.dash });
         }
         match (get(open, j), get(close, j)) {
             (Some(o), Some(cl)) => {
                 let (yo, yc) = (vy(o), vy(cl));
                 let bw = (cw * 0.5).max(1.0);
-                let fill = if cl >= o { WHITE } else { STOCK };
-                ctx.rect(c - bw / 2.0, yo.min(yc), bw, (yo - yc).abs().max(0.75), fill, Some((STOCK, 1.0)));
+                let r = (c - bw / 2.0, yo.min(yc), bw, (yo - yc).abs().max(0.75));
+                match &data.up_down_bars {
+                    // The file's up/down bars give the open-close box its look.
+                    Some(u) => {
+                        let look = if cl >= o { &u.up } else { &u.down };
+                        ctx.rect(r.0, r.1, r.2, r.3, look.fill, look.stroke);
+                    }
+                    None => ctx.rect(r.0, r.1, r.2, r.3, if cl >= o { WHITE } else { STOCK }, Some((STOCK, 1.0))),
+                }
             }
             (None, Some(cl)) => {
                 if high.is_some() {
