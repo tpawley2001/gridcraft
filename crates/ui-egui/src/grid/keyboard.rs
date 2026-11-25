@@ -141,7 +141,15 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
                         }
                     }
                     Key::Tab => app.move_after_enter(0, if shift { -1 } else { 1 }),
-                    Key::F2 => app.begin_edit(None, false),
+                    Key::F2 => {
+                        app.begin_edit(None, false);
+                        if app.editor.is_some() {
+                            // The new editor must not see this F2 again (it would switch straight to
+                            // Enter mode); the rest of the frame's keys are its own, in order.
+                            take_through_f2(ctx, m);
+                            return;
+                        }
+                    }
                     // With an object selected, Delete and Backspace delete it, not the cells.
                     Key::Delete if app.delete_selected_object() => {}
                     Key::Delete => app.run_or_alert("edit.clearContents", json!({})),
@@ -211,6 +219,17 @@ fn paint_after_key(app: &mut SheetApp, before: PainterKey) {
         return;
     }
     format_painter_apply(app);
+}
+
+/// Removes this frame's input up to and including the first F2 press with `m`: the key that
+/// started the edit, and what came before it, which the grid has already handled.
+fn take_through_f2(ctx: &egui::Context, m: egui::Modifiers) {
+    ctx.input_mut(|i| {
+        let pos = i.events.iter().position(|e| matches!(e, egui::Event::Key { key: egui::Key::F2, pressed: true, modifiers, .. } if *modifiers == m));
+        if let Some(pos) = pos {
+            i.events.drain(..=pos);
+        }
+    });
 }
 
 /// Open the in-cell editor with typed or committed text and put the caret after it.
