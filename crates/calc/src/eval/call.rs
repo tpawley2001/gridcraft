@@ -191,9 +191,7 @@ impl<'h> Evaluator<'h> {
             Ev::V(Value::Error(error)) if catches(*error) => self.eval(&args[1]),
             Ev::V(Value::Array(array)) if array.data.iter().any(|item| item.as_error().is_some_and(catches)) => {
                 let alternate = self.arg_val(args, 1).unwrap_or_default();
-                let data =
-                    array.data.iter().map(|item| if item.as_error().is_some_and(catches) { alternate.scalar() } else { item.clone() }).collect();
-                Ev::V(Array::new(array.rows, array.cols, data).map(Value::from).unwrap_or(Value::Error(CellError::Value)))
+                Ev::V(if_error_elements(array, &alternate, catches))
             }
             Ev::R(_) => self.if_error_reference(value.clone(), args, catches),
             _ => value,
@@ -205,9 +203,7 @@ impl<'h> Evaluator<'h> {
             Value::Error(error) if catches(error) => self.eval(&args[1]),
             Value::Array(ref array) if array.data.iter().any(|item| item.as_error().is_some_and(catches)) => {
                 let alternate = self.arg_val(args, 1).unwrap_or_default();
-                let data =
-                    array.data.iter().map(|item| if item.as_error().is_some_and(catches) { alternate.scalar() } else { item.clone() }).collect();
-                Ev::V(Array::new(array.rows, array.cols, data).map(Value::from).unwrap_or(Value::Error(CellError::Value)))
+                Ev::V(if_error_elements(array, &alternate, catches))
             }
             _ => value,
         }
@@ -807,4 +803,20 @@ fn criteria_ranges(name: &str) -> Option<fn(usize) -> bool> {
         "COUNTIFS" => |i| i % 2 == 0,
         _ => return None,
     })
+}
+
+/// IFERROR/IFNA over an array value: each caught error becomes the matching element of the
+/// fallback, which broadcasts against the value as in any element-wise operation.
+fn if_error_elements(array: &Arc<Array>, alternate: &Value, catches: impl Fn(CellError) -> bool) -> Value {
+    if !matches!(alternate, Value::Array(_)) {
+        let data = array.data.iter().map(|item| if item.as_error().is_some_and(&catches) { alternate.scalar() } else { item.clone() }).collect();
+        return Array::new(array.rows, array.cols, data).map(Value::from).unwrap_or(Value::Error(CellError::Value));
+    }
+    zip2(
+        &Value::Array(Arc::clone(array)),
+        alternate,
+        |item, fallback| {
+            if item.as_error().is_some_and(&catches) { fallback.clone() } else { item.clone() }
+        },
+    )
 }

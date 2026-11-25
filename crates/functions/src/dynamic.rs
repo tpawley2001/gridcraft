@@ -27,6 +27,17 @@ fn arr_arg(args: &[Arg], i: usize) -> R<Array> {
     Ok(as_array(v).into_owned())
 }
 
+/// Argument `i` of VSTACK/HSTACK as an owned array. A reference contributes its cells as they
+/// are, an error cell included, as one element; only an argument whose own value is a single
+/// error (`NA()`, `1/0`) makes the whole result that error.
+fn stack_arg(args: &[Arg], i: usize) -> R<Array> {
+    let a = arg(args, i)?;
+    match &a.value {
+        Value::Error(e) if !a.from_ref => Err(*e),
+        v => Ok(as_array(v).into_owned()),
+    }
+}
+
 fn rows_of(a: &Array) -> Vec<Vec<Value>> {
     (0..a.rows).map(|r| (0..a.cols).map(|c| a.get(r, c).cloned().unwrap_or(Value::Empty)).collect()).collect()
 }
@@ -319,7 +330,7 @@ fn vstack(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let mut rows = Vec::new();
     let mut total = 0usize;
     for i in 0..args.len() {
-        let a = arr_arg(args, i)?;
+        let a = stack_arg(args, i)?;
         total = total.saturating_add(a.data.len());
         if total > MAX_CELLS {
             return Err(CellError::Num);
@@ -335,7 +346,7 @@ fn hstack(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let mut w = 0usize;
     let mut total = 0usize;
     for i in 0..args.len() {
-        let a = arr_arg(args, i)?;
+        let a = stack_arg(args, i)?;
         h = h.max(a.rows);
         w = w.saturating_add(a.cols);
         total = total.saturating_add(a.data.len());
