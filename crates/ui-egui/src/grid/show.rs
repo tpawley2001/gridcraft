@@ -653,7 +653,14 @@ pub(crate) fn paint_headers(
                         }
                     }
                     None => {
-                        pc.text(cr.center(), Align2::CENTER_CENTER, col_to_letters(c), font.clone(), color);
+                        // Cut at the column's own edges, so a narrow column never draws over its neighbours.
+                        pc.with_clip_rect(cr.intersect(pc.clip_rect())).text(
+                            cr.center(),
+                            Align2::CENTER_CENTER,
+                            col_to_letters(c),
+                            font.clone(),
+                            color,
+                        );
                     }
                 }
             }
@@ -682,7 +689,13 @@ pub(crate) fn paint_headers(
                     }
                 }
                 let color = if row_sel(rr) { t.header_sel_text } else { t.header_text };
-                pr.text(cr.center(), Align2::CENTER_CENTER, (rr as u64 + 1).to_string(), font.clone(), color);
+                pr.with_clip_rect(cr.intersect(pr.clip_rect())).text(
+                    cr.center(),
+                    Align2::CENTER_CENTER,
+                    (rr as u64 + 1).to_string(),
+                    font.clone(),
+                    color,
+                );
             }
         }
     }
