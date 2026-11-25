@@ -253,7 +253,7 @@ fn redo(s: &mut Session, p: &Json) -> Result<Json> {
 // ---------------------------------------------------------------- clear
 
 /// The rows of `range` an applied filter hides (rows hidden by hand are not among them).
-fn filtered_rows(sh: &gridcraft_model::Sheet, range: RangeRef) -> std::collections::BTreeSet<u32> {
+pub(crate) fn filtered_rows(sh: &gridcraft_model::Sheet, range: RangeRef) -> std::collections::BTreeSet<u32> {
     let spans = sh.filter_row_spans();
     if spans.is_empty() {
         return Default::default();
@@ -263,7 +263,7 @@ fn filtered_rows(sh: &gridcraft_model::Sheet, range: RangeRef) -> std::collectio
 }
 
 /// `range` split into the row bands left when `rows` (sorted) are taken out of it.
-fn without_rows(range: RangeRef, rows: &std::collections::BTreeSet<u32>) -> Vec<RangeRef> {
+pub(crate) fn without_rows(range: RangeRef, rows: &std::collections::BTreeSet<u32>) -> Vec<RangeRef> {
     let mut out = Vec::new();
     let mut first = range.start.row;
     for &row in rows.range(range.start.row..=range.end.row) {
