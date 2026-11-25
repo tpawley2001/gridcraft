@@ -1202,6 +1202,40 @@ fn a_web_page_saved_as_xls_opens_its_table() {
 }
 
 #[test]
+fn a_web_page_keeps_its_cell_links() {
+    // #4325: Excel reads back an external link and a same-sheet link (`#RANGE!A5`) from its own Web
+    // Page export; the plain labels stay plain.
+    let page = "<html xmlns:x=\"urn:schemas-microsoft-com:office:excel\"><head><!--[if gte mso 9]><xml><x:ExcelWorksheets><x:ExcelWorksheet>\
+        <x:Name>Data</x:Name></x:ExcelWorksheet></x:ExcelWorksheets></xml><![endif]--></head><body><table>\
+        <tr><td><a href=\"https://example.com/?a=1&amp;b=2\" title=\"Say &quot;hi&quot;\">Visit</a></td><td><a href=\"#RANGE!A5\">Jump</a></td>\
+        <td><a href=\"mailto:someone@example.com\">Mail</a></td><td><a href=\"#'Other  sheet'!B2\">Far</a></td>\
+        <td><a href=\"#'Caf&eacute;'!C3\" title=\"Caf&eacute;\">Menu</a></td></tr>\
+        <tr><td>Visit</td><td>Jump</td><td><a href=\"javascript:alert(1)\">Bad</a></td><td><a href=\"page2.htm\">File</a></td></tr>\
+        <tr><td></td></tr><tr><td></td></tr><tr><td><a name=\"RANGE!A5\">Target</a></td></tr></table></body></html>";
+    let (wb, _) = open_bytes("links.htm", page.as_bytes()).unwrap();
+    let sh = wb.sheet(0).unwrap();
+    let link = |a: &str| sh.hyperlinks.get(&CellRef::parse(a).unwrap()).map(|h| (h.target.as_str(), h.tooltip.as_deref(), h.external));
+    assert_eq!(link("A1"), Some(("https://example.com/?a=1&b=2", Some("Say \"hi\""), true)));
+    assert_eq!(link("B1"), Some(("Data!A5", None, false)));
+    assert_eq!(link("C1"), Some(("mailto:someone@example.com", None, true)));
+    // The sheet name keeps its two spaces, and named references are decoded.
+    assert_eq!(link("D1"), Some(("'Other  sheet'!B2", None, false)));
+    assert_eq!(link("E1"), Some(("'Café'!C3", Some("Café"), false)));
+    // The plain controls, a script, a page file and a named anchor (no href) bring no link.
+    for a in ["A2", "B2", "C2", "D2", "A5"] {
+        assert_eq!(link(a), None, "{a}");
+    }
+    assert_eq!(sh.hyperlinks.len(), 5);
+    assert_eq!(sh.value(CellRef::parse("A1").unwrap()), gridcraft_core::Value::text("Visit"));
+    assert_eq!(sh.value(CellRef::parse("A5").unwrap()), gridcraft_core::Value::text("Target"));
+    // A sheet whose name needs quotes is quoted in the target.
+    let page = page.replace("<x:Name>Data</x:Name>", "<x:Name>My Data</x:Name>");
+    let (wb, _) = open_bytes("links.htm", page.as_bytes()).unwrap();
+    let b1 = wb.sheet(0).unwrap().hyperlinks.get(&CellRef::parse("B1").unwrap()).map(|h| h.target.clone());
+    assert_eq!(b1.as_deref(), Some("'My Data'!A5"));
+}
+
+#[test]
 fn a_web_page_table_keeps_its_characters_text_and_header_formats() {
     // A page saved in Windows-1252 keeps its accented letters (it read as replacement characters).
     let mut page = b"<html><body><table><tr><th>Caf".to_vec();
@@ -1231,6 +1265,37 @@ fn a_web_page_table_opens_after_a_leading_comment_and_keeps_nonbreaking_spaces()
     let sh = wb.sheet(0).unwrap();
     assert_eq!(sh.value(CellRef::parse("A1").unwrap()), gridcraft_core::Value::text("New\u{a0}\u{a0}York"));
     assert_eq!(sh.value(CellRef::parse("B1").unwrap()), gridcraft_core::Value::text("a b"));
+}
+
+/// A two-row page with a leading comment sized so that its `<html` tag starts at byte `at` of the
+/// UTF-8 file (#4675), or at byte `at` of the UTF-16 LE file, byte-order mark included.
+fn page_with_tag_at(at: usize, utf16: bool) -> Vec<u8> {
+    let page = "<html><body><table><tr><td>Caf\u{e9}</td><td>ASCII_SENTINEL</td></tr><tr><td>SECOND_ROW</td></tr></table></body></html>";
+    let unit = if utf16 { 2 } else { 1 };
+    let fixed = if utf16 { 2 + "<!--\n\n-->\n".len() * 2 } else { "<!--\n\n-->\n".len() };
+    let filler = "x".repeat((at - fixed) / unit);
+    let text = format!("<!--\n{filler}\n-->\n{page}");
+    let bytes = if utf16 { [0xFF, 0xFE].into_iter().chain(text.encode_utf16().flat_map(u16::to_le_bytes)).collect() } else { text.into_bytes() };
+    assert_eq!(bytes.get(at..at + 5 * unit).map(|b| b.iter().filter(|&&c| c != 0).copied().collect::<Vec<u8>>()), Some(b"<html".to_vec()));
+    bytes
+}
+
+#[test]
+fn a_web_page_opens_wherever_its_tag_falls_against_the_first_64_kib() {
+    // The page is told from the start of the file, read 64 KiB at a time: a tag that window cuts in
+    // two, or one that starts past it after a long comment, was read as text (#4675).
+    for utf16 in [false, true] {
+        let offsets = if utf16 { (65_526..=65_540).step_by(2).collect::<Vec<_>>() } else { (65_528..=65_540).collect() };
+        for at in offsets {
+            let (wb, _) = open_bytes("source.htm", &page_with_tag_at(at, utf16)).unwrap();
+            let sh = wb.sheet(0).unwrap();
+            let v = |a: &str| sh.value(CellRef::parse(a).unwrap());
+            let case = format!("tag at byte {at}, utf16 {utf16}");
+            assert_eq!(v("A1"), gridcraft_core::Value::text("Caf\u{e9}"), "{case}");
+            assert_eq!(v("B1"), gridcraft_core::Value::text("ASCII_SENTINEL"), "{case}");
+            assert_eq!(v("A2"), gridcraft_core::Value::text("SECOND_ROW"), "{case}");
+        }
+    }
 }
 
 /// A small SYLK file written the way spreadsheets export one: a header, number formats, column

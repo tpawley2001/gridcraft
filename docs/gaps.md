@@ -312,6 +312,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-24 | minor | G0656: opening a web page keeps each cell's link (web and mail links, `#RANGE!A5` as a cell of the page's sheet, other `#` places; page files and scripts stay text), decodes HTML 4's Latin-1 and typographic named characters, and opens a page whose tag falls at or past the first 64 KiB, as Excel (from storytold/gridcraft#4368 by Hamza0101, #4730 by chamber074). |
 | 2026-11-24 | minor | §13: Data Table, Solver and Show Scenario refuse to write into part of a merged range, and a protected sheet's scenarios can't be replaced or deleted, as Excel; the workbook is unchanged after the refusal (from storytold/gridcraft#4120, #4123, #4124, #4125). |
 | 2026-11-24 | minor | G0640: Save As into another folder rewrites a cell's link to a file by a relative path (`target%20note.txt`, `sub/Book.xlsx#Sheet1!B2`) so it still names the same file, as Excel; the document keeps its own links (from storytold/gridcraft#4381 by Hamza0101). |
 | 2026-11-24 | minor | G0639: Save as Web Page keeps cell hyperlinks (web links, and same-sheet places as `#RANGE!A5` anchors) and writes in-cell line breaks as `<br style="mso-data-placement:same-cell">`, as Excel (from storytold/gridcraft#4366, #4369). |
