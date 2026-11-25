@@ -250,6 +250,8 @@ fn read_series(s: &El) -> Series {
         .or_else(|| sp.and_then(|p| p.path(&["ln", "solidFill"])).and_then(dml_color))
         .or_else(|| s.path(&["marker", "spPr", "solidFill"]).and_then(dml_color));
     Series {
+        // Stub for the acceptance tests: the worker reads `<c:spPr><a:ln w>` here.
+        line_width: None,
         error_bars: read_series_error_bars(s),
         name,
         categories: data_ref(s.child("cat")).or_else(|| data_ref(s.child("xVal"))),

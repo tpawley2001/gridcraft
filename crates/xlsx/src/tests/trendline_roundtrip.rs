@@ -52,6 +52,7 @@ fn chart(id: u32, kind: ChartKind, trendlines: Vec<Trendline>) -> Chart {
         title: None,
         series: vec![Series {
             error_bars: Vec::new(),
+            line_width: None,
             name: Some("Data!$B$1".into()),
             categories: Some("Data!$A$2:$A$6".into()),
             values: "Data!$B$2:$B$6".into(),

@@ -182,6 +182,7 @@ pub(crate) fn sanitize(d: &ChartData) -> ChartData {
                 invert_if_negative: s.invert_if_negative,
                 invert_color: s.invert_color,
                 explicit_color: s.explicit_color,
+                line_width: s.line_width,
             })
             .collect(),
     }

@@ -123,6 +123,7 @@ mod richdata_types_part_tests;
 mod roundtrip;
 mod script_run_rows_tests;
 mod sensitivity_label;
+mod series_line_width;
 mod shape_block_arrow_tests;
 mod shape_body_props_kept_tests;
 mod shape_flip_rotation_kept_tests;

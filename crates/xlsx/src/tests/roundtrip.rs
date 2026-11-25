@@ -557,6 +557,7 @@ fn sample() -> Workbook {
         title: Some("Sales".into()),
         series: vec![Series {
             error_bars: Vec::new(),
+            line_width: None,
             name: Some("'Data & Stuff'!$B$1".into()),
             categories: Some("'Data & Stuff'!$A$2:$A$3".into()),
             values: "'Data & Stuff'!$B$2:$B$3".into(),

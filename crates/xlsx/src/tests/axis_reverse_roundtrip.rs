@@ -27,6 +27,7 @@ fn chart(id: u32, kind: ChartKind, scale: ChartScale) -> Chart {
         title: None,
         vary_colors: None,
         series: vec![Series {
+            line_width: None,
             error_bars: Vec::new(),
             name: None,
             categories: Some("Data!$A$2:$A$5".into()),

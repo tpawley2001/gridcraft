@@ -40,6 +40,7 @@ fn workbook(categories: &str, values: &str) -> Workbook {
         title: None,
         series: vec![Series {
             error_bars: Vec::new(),
+            line_width: None,
             name: None,
             categories: Some(categories.into()),
             values: values.into(),
