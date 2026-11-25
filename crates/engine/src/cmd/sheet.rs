@@ -10,7 +10,7 @@ use serde_json::{Value as Json, json};
 
 use super::{
     CommandSpec, Ctx, EngineError, PROTECTED, Result, Session, bad, bool_param, cell_param_on, cmd, edit, has_clipboard, has_doc, ok, parse_lines,
-    str_param, target_range, target_sheet, u32_param,
+    str_param, target_range, target_ranges, target_sheet, u32_param,
 };
 
 mod insert_format;
@@ -624,11 +624,30 @@ fn delete_areas(s: &Session, p: &Json, axis: Axis) -> Result<Vec<(u32, u32)>> {
             _ => merged.push((a, b)),
         }
     }
+    // As in Excel, a row delete leaves the rows an applied filter hides (Insert Cut Cells, which
+    // moves every cut row, passes `filtered: true` to take them too). Columns go whole.
+    if axis == Axis::Rows && !bool_param(p, "filtered").unwrap_or(false) {
+        let sheet = target_sheet(s, p)?;
+        if let Some(sh) = s.doc()?.wb.sheet(sheet) {
+            merged = merged
+                .into_iter()
+                .flat_map(|(a, b)| {
+                    let block = RangeRef::rows(a, b);
+                    let hidden = crate::cmd::edit::filtered_rows(sh, block);
+                    crate::cmd::edit::without_rows(block, &hidden).into_iter().map(|r| (r.start.row, r.end.row))
+                })
+                .collect();
+        }
+    }
     Ok(merged.into_iter().rev().map(|(a, b)| (a, b - a + 1)).collect())
 }
 
 fn delete_lines(s: &mut Session, p: &Json, axis: Axis) -> Result<Json> {
     let areas = delete_areas(s, p, axis)?;
+    if areas.is_empty() {
+        // Every targeted row is one a filter hides: nothing to delete, and no undo step.
+        return Ok(Json::Null);
+    }
     for &(at, count) in &areas {
         check_lines_protection(s, p, axis, at, count, false)?;
     }
@@ -845,12 +864,25 @@ fn insert_cells(s: &mut Session, p: &Json) -> Result<Json> {
 
 fn delete_cells(s: &mut Session, p: &Json) -> Result<Json> {
     let shift = str_param(p, "shift").unwrap_or("up");
-    let r = target_range(s, p)?;
-    match shift {
-        "row" | "entireRow" => return delete_lines(s, &json!({"rows": format!("{}:{}", r.start.row + 1, r.end.row + 1)}), Axis::Rows),
-        "column" | "entireColumn" => return delete_lines(s, &json!({"cols": RangeRef::cols(r.start.col, r.end.col).a1()}), Axis::Cols),
-        _ => {}
+    // Entire row / Entire column take the lines of every area of the target, as Delete Sheet
+    // Rows / Columns do; `delete_lines` merges overlapping and adjacent ones.
+    let entire = match shift {
+        "row" | "entireRow" => Some(Axis::Rows),
+        "column" | "entireColumn" => Some(Axis::Cols),
+        _ => None,
+    };
+    if let Some(axis) = entire {
+        let sheet = target_sheet(s, p)?;
+        let areas = target_ranges(s, p)?;
+        let list = |f: &dyn Fn(&RangeRef) -> String| areas.iter().map(f).collect::<Vec<_>>().join(",");
+        let lines = if axis == Axis::Rows {
+            json!({"rows": list(&|r| format!("{}:{}", r.start.row as u64 + 1, r.end.row as u64 + 1)), "sheet": sheet})
+        } else {
+            json!({"cols": list(&|r| RangeRef::cols(r.start.col, r.end.col).a1()), "sheet": sheet})
+        };
+        return delete_lines(s, &lines, axis);
     }
+    let r = target_range(s, p)?;
     let e = Edit::DeleteCells { axis: if shift == "left" { Axis::Cols } else { Axis::Rows }, range: r };
     let sheet = target_sheet(s, p)?;
     if let Some(sh) = s.doc()?.wb.sheet(sheet) {
@@ -1032,7 +1064,7 @@ fn insert_copied_steps(
     let (removed, before_dest) = if rows {
         s.execute(
             "home.deleteRows",
-            json!({"rows": format!("{}:{}", source_lines.start.row as u64 + 1, source_lines.end.row as u64 + 1), "sheet": clip.sheet}),
+            json!({"rows": format!("{}:{}", source_lines.start.row as u64 + 1, source_lines.end.row as u64 + 1), "sheet": clip.sheet, "filtered": true}),
         )?;
         (source_lines.height(), clip.sheet == sheet && source_lines.start.row < inserted.start.row)
     } else {
