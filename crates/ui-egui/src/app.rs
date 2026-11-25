@@ -196,7 +196,7 @@ impl SheetApp {
     /// Lays out the whole window.
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        if !self.fonts_ready || self.fonts_rebind {
+        if !self.fonts_ready {
             ctx.request_repaint();
             return;
         }
@@ -385,7 +385,7 @@ mod lifecycle_tests {
         app.synthetic.push_back(vec![key_event(true)]);
 
         // The font gate returns before input handling; `begin_pass` has still consumed the events.
-        app.fonts_rebind = true;
+        app.fonts_ready = false;
         let mut raw = raw_with_size(egui::vec2(900.0, 700.0));
         app.raw_input_hook(&ctx, &mut raw);
         assert_eq!(raw.events.len(), 1);
@@ -394,7 +394,7 @@ mod lifecycle_tests {
         assert_eq!(app.synthetic.len(), 1, "the step is still queued");
 
         // A completed pass that did not apply it made the hook offer it again for a real pass.
-        app.fonts_rebind = false;
+        app.fonts_ready = true;
         let mut raw = raw_with_size(egui::vec2(900.0, 700.0));
         app.raw_input_hook(&ctx, &mut raw);
         assert_eq!(raw.events.len(), 1, "the step is not lost across the font gate");
