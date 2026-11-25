@@ -69,12 +69,12 @@ pub(super) fn filter_menu(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, was_
             ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
                 let ascending = ui.add(egui::Button::new(format!("↑  {up}")).frame(false));
                 if ascending.clicked() {
-                    let _ = app.run("data.sortAscending", json!({"column": letters}));
+                    app.run_or_alert("data.sortAscending", json!({"column": letters}));
                     close = true;
                 }
                 let descending = ui.add(egui::Button::new(format!("↓  {down}")).frame(false));
                 if descending.clicked() {
-                    let _ = app.run("data.sortDescending", json!({"column": letters}));
+                    app.run_or_alert("data.sortDescending", json!({"column": letters}));
                     close = true;
                 }
                 let sort_color =
