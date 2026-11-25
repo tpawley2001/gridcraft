@@ -679,7 +679,13 @@ fn click_acts(app: &mut SheetApp, input: &InteractionInput<'_>, c: CellRef, p: P
         return;
     }
     if wb.styles.get(sh.style_id(c)).num_fmt.as_str() == "checkbox" {
-        let _ = app.run("cell.toggleCheckbox", json!({"cell": c.a1()}));
+        // The click has just made this the active cell: record that in the workbook first, so a
+        // toggle the sheet's protection refuses leaves no undo step behind for the move alone.
+        if let Some(d) = app.session.active_mut() {
+            d.store_view(&[]);
+        }
+        // A locked checkbox on a protected sheet says why it did not change, as Space does.
+        app.run_or_alert("cell.toggleCheckbox", json!({"cell": c.a1()}));
     }
     if !mods.any()
         && let Some(target) = link_at(geo, sh, c, p)

@@ -674,7 +674,8 @@ fn form(app: &SheetApp, ui: &mut egui::Ui, d: &mut Dialog, confirm: &mut bool, o
     }
 }
 
-/// Gives keyboard focus to the first text or number field the first time a form is drawn. A
+/// Gives keyboard focus to a form's field the first time the form is drawn; callers pass only
+/// the form's first text or number field, so a form of several fields opens in its first. A
 /// focused number field is in typing mode with its value selected, so Alt+H, O, W then 12 and
 /// Enter sets the width, as in Excel.
 /// Keeps asking until the field really has focus: a new window's first frame is an invisible
@@ -694,6 +695,38 @@ pub(super) fn take_first_focus(d: &mut Dialog, r: &egui::Response) {
     state.cursor.set_char_range(Some(all));
     state.store(&r.ctx, r.id);
     d.focus_first_field = false;
+}
+
+/// A comment or note's text box. Enter with Shift, Alt or Ctrl/Cmd starts a new line; Enter
+/// alone is left to OK, which saves the comment, as in Excel.
+fn comment_box(ui: &mut egui::Ui, key: &str, s: &mut String) -> egui::Response {
+    let id = ui.make_persistent_id(("form_text", key));
+    let is_modified_enter = |e: &egui::Event| matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if modifiers.any());
+    let focused = ui.memory(|m| m.has_focus(id));
+    if focused {
+        // Every modified Enter becomes Shift+Enter, the box's one new-line key.
+        ui.input_mut(|i| {
+            for e in &mut i.events {
+                if is_modified_enter(e)
+                    && let egui::Event::Key { modifiers, .. } = e
+                {
+                    *modifiers = egui::Modifiers::SHIFT;
+                }
+            }
+        });
+    }
+    let r = ui.add(
+        egui::TextEdit::multiline(s)
+            .id(id)
+            .desired_rows(4)
+            .desired_width(320.0)
+            .return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, Key::Enter)),
+    );
+    if focused {
+        // The box has typed its line break; OK must not also take the key as a confirm.
+        ui.input_mut(|i| i.events.retain(|e| !is_modified_enter(e)));
+    }
+    r
 }
 
 /// Keeps a picking formula box's caret, and gives it the keyboard back after a grid click put a
@@ -721,6 +754,8 @@ pub(super) fn form_fields(app: &SheetApp, ui: &mut egui::Ui, d: &mut Dialog) -> 
     // Field labels, choices and notes are English source strings, translated as they are drawn.
     let lang = crate::i18n::current(ui.ctx());
     let mut activated = false;
+    // Only the form's first text or number field asks for the keyboard.
+    let mut first_field = true;
     egui::Grid::new("form").num_columns(1).spacing(vec2(8.0, 6.0)).show(ui, |ui| {
         for f in d.fields.clone() {
             match f {
@@ -732,13 +767,17 @@ pub(super) fn form_fields(app: &SheetApp, ui: &mut egui::Ui, d: &mut Dialog) -> 
                             .get(key)
                             .map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| if v.is_null() { String::new() } else { v.to_string() }))
                             .unwrap_or_default();
-                        let multiline = key == "text";
+                        // Only a comment or note is several lines; every other text field is one
+                        // line, so Enter confirms the dialog and never types a line break.
+                        let multiline = key == "text" && matches!(d.name.as_str(), "comment" | "note");
                         let r = if multiline {
-                            ui.add(egui::TextEdit::multiline(&mut s).desired_rows(4).desired_width(320.0)).labelled_by(label.id)
+                            comment_box(ui, key, &mut s).labelled_by(label.id)
                         } else {
                             ui.add(egui::TextEdit::singleline(&mut s).desired_width(320.0)).labelled_by(label.id)
                         };
-                        take_first_focus(d, &r);
+                        if std::mem::take(&mut first_field) {
+                            take_first_focus(d, &r);
+                        }
                         if r.changed() {
                             d.values.insert(key.into(), json!(s));
                         }
@@ -772,7 +811,9 @@ pub(super) fn form_fields(app: &SheetApp, ui: &mut egui::Ui, d: &mut Dialog) -> 
                         // Typed values count straight away: otherwise Enter or OK in the same frame
                         // confirms the old value, because a number field only commits when it loses focus.
                         let r = ui.add(egui::DragValue::new(&mut n).speed(0.5).update_while_editing(true)).labelled_by(label.id);
-                        take_first_focus(d, &r);
+                        if std::mem::take(&mut first_field) {
+                            take_first_focus(d, &r);
+                        }
                         if r.changed() {
                             d.values.insert(key.into(), json!(n));
                         }
