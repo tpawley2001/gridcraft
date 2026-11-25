@@ -7,7 +7,7 @@ use super::{
     from_file, truncate_chars, xml,
 };
 use crate::write::NS_MAIN;
-use gridcraft_model::{DateGroup, DateGrouping, NotePictureFill, NoteRun, NoteRuns, NoteShape};
+use gridcraft_model::{Color, DateGroup, DateGrouping, NotePictureFill, NoteRun, NoteRuns, NoteShape};
 
 /// `rels` maps relationship ids to relationships (the first of duplicate ids). `budget` counts the
 /// cells and bytes this sheet's hyperlinks have copied so far, across `<hyperlinks>` blocks.
@@ -193,7 +193,13 @@ fn filter_criterion(cx: &mut Ctx<'_>, fc: &El) -> Option<FilterCriterion> {
         }
     } else if let Some(c) = fc.child("colorFilter") {
         let dxf = c.attr_u32("dxfId").and_then(|i| cx.dxfs.get(i as usize))?;
-        if c.flag("cellColor", true) { FilterCriterion::FillColor(dxf.fill.fg) } else { FilterCriterion::FontColor(dxf.font.color) }
+        if c.flag("cellColor", true) {
+            FilterCriterion::FillColor(dxf.fill.fg)
+        } else {
+            // Excel keeps a font-color criterion's color in the dxf fill, like a cell-color one;
+            // other writers (and older files of ours) put it in the dxf font.
+            FilterCriterion::FontColor(if dxf.fill.fg != Color::Auto { dxf.fill.fg } else { dxf.font.color })
+        }
     } else {
         let i = fc.child("iconFilter")?;
         FilterCriterion::Icon { set: i.attr("iconSet")?.to_string(), id: i.attr_u32("iconId") }
