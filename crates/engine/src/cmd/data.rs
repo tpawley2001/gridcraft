@@ -304,3 +304,5 @@ mod filter_menu_tests;
 mod tests;
 #[cfg(test)]
 mod validation_list_format_tests;
+#[cfg(test)]
+mod validation_quoted_list_tests;
