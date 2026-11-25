@@ -102,6 +102,7 @@ mod objects_frozen_panes;
 mod open_encrypted;
 mod options_user_name_fixed_decimal;
 mod outline;
+mod page_break_preview_layers;
 mod page_layout_view;
 mod page_setup_margins;
 mod page_setup_page_order;
