@@ -49,6 +49,7 @@ mod error_precedence;
 mod extreme_selection_moves;
 mod fill_multi_area;
 mod filter_database_name;
+mod financial_edges_excel;
 mod find_notes_comments;
 mod fit_to_stored_counts;
 mod fixed_decimal;

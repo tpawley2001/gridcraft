@@ -168,6 +168,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-24 | minor | Financial edges as Excel: YEARFRAC/ACCRINTM actual/actual count 1900 as 365 days and year 9999 in full; PRICEMAT/YIELDMAT US 30/360 count settlement to maturity as DIM - A; an omitted required argument of DISC, INTRATE, PRICEDISC, RECEIVED is #N/A; an overflowing intermediate no longer gives #NUM! (`financial_edges_excel.rs`, ports of storytold/gridcraft#4157, #4172, #4154, #4191, #4181, #4177) |
 | 2026-11-24 | minor | CELL without a reference describes the active cell when the sheet calculates (an edit, Calculate Now, or opening the file), not the formula's own cell, as Excel, so the highlight-the-active-row rule `CELL("row")=CELL("row",A1)` works (from storytold/gridcraft#3662 by Morzilla) |
 | 2026-11-24 | minor | INT rounds down the value taken to 15 significant digits, as FLOOR.MATH and Excel: `INT(3-2^-51)` is 3, `INT(-3-2^-51)` is -3, a difference visible in 15 digits still counts (`excel_edge_1124_tests.rs`, from storytold/gridcraft#4378) |
 | 2026-11-24 | minor | EVEN and ODD take the ceiling of the stored value below 2^53, as Excel: `EVEN(4+2^-50)` is 6, `ODD(3+2^-51)` is 5 (from storytold/gridcraft#4343) |

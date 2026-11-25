@@ -1,4 +1,6 @@
-use super::day_count::{basis_arg, coup_daybs, coup_days, coupons, date, day_count, freq_arg, shift_months, year_basis, year_frac, ymd};
+use super::day_count::{
+    basis_arg, coup_daybs, coup_days, coupons, date, day_count, days360_us_written, freq_arg, shift_months, year_basis, year_frac, ymd,
+};
 use super::{Arg, CellError, Ctx, DateSystem, R, Value, days_in_month, has, num, num_val, opt_bool};
 
 // ---------------------------------------------------------------------------------------------
@@ -92,7 +94,16 @@ pub(super) fn accrintm(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     if issue > settle || rate <= 0.0 || par <= 0.0 {
         return Err(CellError::Num);
     }
-    num_val(par * rate * year_frac(c.date_system(), issue, settle, basis)?)
+    let yf = year_frac(c.date_system(), issue, settle, basis)?;
+    // A large par times rate can overflow while the accrued interest itself is finite.
+    let v = par * rate * yf;
+    num_val(if v.is_finite() { v } else { par * (rate * yf) })
+}
+
+/// DISC, INTRATE, PRICEDISC and RECEIVED answer #N/A for an omitted required argument (`DISC(,m,97,100)`),
+/// before any other check.
+fn require_disc_args(a: &[Arg]) -> R<()> {
+    if (0..4).all(|i| has(a, i)) { Ok(()) } else { Err(CellError::NA) }
 }
 
 /// settlement, maturity, value, value, [basis] for discount securities.
@@ -116,11 +127,13 @@ fn disc_frac(sys: DateSystem, s: f64, m: f64, b: u32) -> R<f64> {
 }
 
 pub(super) fn disc(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
+    require_disc_args(a)?;
     let (s, m, pr, red, b) = disc_args(a)?;
     num_val((1.0 - pr / red) / disc_frac(c.date_system(), s, m, b)?)
 }
 
 pub(super) fn pricedisc(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
+    require_disc_args(a)?;
     let (s, m, d, red, b) = disc_args(a)?;
     num_val(red - d * red * disc_frac(c.date_system(), s, m, b)?)
 }
@@ -131,11 +144,13 @@ pub(super) fn yielddisc(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
 }
 
 pub(super) fn intrate(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
+    require_disc_args(a)?;
     let (s, m, inv, red, b) = disc_args(a)?;
     num_val((red - inv) / inv / disc_frac(c.date_system(), s, m, b)?)
 }
 
 pub(super) fn received(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
+    require_disc_args(a)?;
     let (s, m, inv, d, b) = disc_args(a)?;
     let denom = 1.0 - d * disc_frac(c.date_system(), s, m, b)?;
     if denom <= 0.0 {
@@ -206,22 +221,33 @@ fn mat_terms(a: &[Arg], sys: DateSystem) -> R<(f64, f64, f64, f64, f64)> {
         let year = (s - issue) / ai;
         return Ok(((m - issue) / year, (m - s) / year, ai, rate, x));
     }
+    if b == 0 {
+        // US 30/360: issue to settlement and issue to maturity are each counted, the end-31 rule looking at the
+        // start day as written, and settlement to maturity is the difference of the two.
+        let dim = days360_us_written(sys, issue, m)?;
+        let ai = days360_us_written(sys, issue, s)?;
+        return Ok((dim / 360.0, (dim - ai) / 360.0, ai / 360.0, rate, x));
+    }
     let dim = year_frac(sys, issue, m, b)?;
     let dsm = year_frac(sys, s, m, b)?;
     let ai = year_frac(sys, issue, s, b)?;
     Ok((dim, dsm, ai, rate, x))
 }
 
+/// Interest from issue to maturity per unit of face value, `DIM × rate`. When that product overflows, Excel leaves
+/// it out and still answers from the remaining terms (measured: PRICEMAT and YIELDMAT with a rate of 1E+307).
+fn maturity_interest(dim: f64, rate: f64, scale: f64) -> f64 {
+    let t = dim * rate * scale;
+    if t.is_finite() { t } else { 0.0 }
+}
+
 pub(super) fn pricemat(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let (dim, dsm, ai, rate, yld) = mat_terms(a, c.date_system())?;
-    num_val((100.0 + dim * rate * 100.0) / (1.0 + dsm * yld) - ai * rate * 100.0)
+    num_val((100.0 + maturity_interest(dim, rate, 100.0)) / (1.0 + dsm * yld) - ai * rate * 100.0)
 }
 
 pub(super) fn yieldmat(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let (dim, dsm, ai, rate, pr) = mat_terms(a, c.date_system())?;
-    // Under US 30/360 Excel takes settlement to maturity as DIM - A rather than its own 30/360 count, which
-    // differs when settlement is the end of February (2025-02-28 to 2025-03-01: 3 days, not 1).
-    let dsm = if basis_arg(a, 5)? == 0 { dim - ai } else { dsm };
     if pr <= 0.0 {
         return Err(CellError::Num);
     }
@@ -230,7 +256,7 @@ pub(super) fn yieldmat(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
         return num_val(0.0);
     }
     let base = pr / 100.0 + ai * rate;
-    num_val(((1.0 + dim * rate) - base) / base / dsm)
+    num_val(((1.0 + maturity_interest(dim, rate, 1.0)) - base) / base / dsm)
 }
 
 struct Bond {
