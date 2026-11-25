@@ -250,6 +250,8 @@ fn read_series(s: &El) -> Series {
         .or_else(|| sp.and_then(|p| p.path(&["ln", "solidFill"])).and_then(dml_color))
         .or_else(|| s.path(&["marker", "spPr", "solidFill"]).and_then(dml_color));
     Series {
+        // ST_LineWidth: EMU, at most 20116800 (1584 pt).
+        line_width: read_ln(s).1.map(|w| w.min(MAX_LINE_PT)),
         error_bars: read_series_error_bars(s),
         name,
         categories: data_ref(s.child("cat")).or_else(|| data_ref(s.child("xVal"))),
@@ -1387,6 +1389,9 @@ fn multi_level_cat(f: &str, values: &str, wb: &Workbook, si: usize) -> Option<St
     Some(s)
 }
 
+/// The widest line DrawingML allows (ST_LineWidth, 20116800 EMU), in points.
+const MAX_LINE_PT: f32 = 1584.0;
+
 fn series_xml(s: &Series, idx: usize, g: G, wb: &Workbook, si: usize) -> String {
     let mut x = format!("<c:ser><c:idx val=\"{idx}\"/><c:order val=\"{idx}\"/>");
     if let Some(n) = &s.name {
@@ -1400,9 +1405,14 @@ fn series_xml(s: &Series, idx: usize, g: G, wb: &Workbook, si: usize) -> String 
     let color = s.color.as_ref().and_then(|c: &Color| srgb(c, &wb.theme));
     // A filled radar series is a shape: its colour is the fill, like an area series.
     let line_like = matches!(g, G::Line { .. } | G::Radar { filled: false, .. } | G::Scatter { lines: true });
+    // The series' own line width, else Excel's 2.25 pt.
+    let ln_w = s.line_width.filter(|w| w.is_finite() && *w >= 0.0).map_or(28575, |w| (f64::from(w.min(MAX_LINE_PT)) * EMU_PER_PT).round() as i64);
     match (&color, line_like) {
         (Some(c), true) => {
-            let _ = write!(x, "<c:spPr><a:ln w=\"28575\" cap=\"rnd\"><a:solidFill>{c}</a:solidFill><a:round/></a:ln></c:spPr>");
+            let _ = write!(x, "<c:spPr><a:ln w=\"{ln_w}\" cap=\"rnd\"><a:solidFill>{c}</a:solidFill><a:round/></a:ln></c:spPr>");
+        }
+        (None, true) if s.line_width.is_some() => {
+            let _ = write!(x, "<c:spPr><a:ln w=\"{ln_w}\" cap=\"rnd\"><a:round/></a:ln></c:spPr>");
         }
         (Some(c), false) if g == (G::Scatter { lines: false }) => {
             let _ = write!(

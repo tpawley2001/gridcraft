@@ -187,6 +187,9 @@ pub struct SeriesData {
     /// `color` was set on the series (not taken from the palette): it wins over vary colors.
     #[serde(default)]
     pub explicit_color: bool,
+    /// Width in points of the series line; `None` = the kind's default.
+    #[serde(default)]
+    pub line_width: Option<f32>,
 }
 
 /// One point's own look (Format Data Point), resolved against the theme. `None` follows the
@@ -242,6 +245,7 @@ impl Default for SeriesData {
             invert_if_negative: false,
             invert_color: None,
             explicit_color: false,
+            line_width: None,
         }
     }
 }

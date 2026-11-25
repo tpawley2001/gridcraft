@@ -1804,6 +1804,7 @@ struct ChartPlan {
 
 fn chart_series(name: &str, values: String, categories: Option<String>, cumulative: bool) -> Series {
     Series {
+        line_width: None,
         error_bars: Vec::new(),
         name: Some(name.into()),
         values,

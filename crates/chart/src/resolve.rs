@@ -673,6 +673,7 @@ pub fn resolve(wb: &Workbook, sheet: usize, chart: &Chart) -> ChartData {
             // Excel reads the inverted colour only when the series has a fill of its own.
             invert_color: explicit.map(|_| rgba(s.invert_color.as_ref(), &wb.theme).unwrap_or([0xFF, 0xFF, 0xFF, 0xFF])),
             explicit_color: explicit.is_some(),
+            line_width: s.line_width,
         });
     }
     let n = series.iter().map(|s| s.values.len()).max().unwrap_or(0);

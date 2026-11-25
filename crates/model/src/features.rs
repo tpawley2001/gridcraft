@@ -844,6 +844,9 @@ pub struct Series {
     /// group's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_vary_colors: Option<bool>,
+    /// Width in points of the series line (line, scatter and radar series); `None` = default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_width: Option<f32>,
 }
 
 /// One point's own formatting (Format Data Point, `c:dPt`). `None` fields follow the series.

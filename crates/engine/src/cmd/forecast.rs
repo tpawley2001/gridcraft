@@ -461,6 +461,7 @@ fn forecast_sheet(s: &mut Session, p: &Json) -> Result<Json> {
         let series = (1..width)
             .map(|c| Series {
                 error_bars: Vec::new(),
+                line_width: None,
                 name: Some(format!("{q}!${}$1", col_letters(c))),
                 categories: Some(col_ref(0)),
                 values: col_ref(c),

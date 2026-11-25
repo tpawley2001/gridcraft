@@ -22,6 +22,7 @@ fn literal_category_with_separators_survives_save() {
         .iter()
         .map(|(c, _)| Series {
             error_bars: Vec::new(),
+            line_width: None,
             name: Some("North, South".into()),
             categories: Some((*c).into()),
             values: "{1,2,3}".into(),

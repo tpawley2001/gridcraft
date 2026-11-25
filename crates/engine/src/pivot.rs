@@ -400,6 +400,7 @@ mod carry_error_bars_tests {
 
     fn series(name: &str, bars: usize) -> Series {
         Series {
+            line_width: None,
             name: Some(name.into()),
             categories: None,
             values: String::new(),
