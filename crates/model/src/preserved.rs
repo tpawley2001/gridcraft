@@ -122,6 +122,19 @@ pub struct Preserved {
     pub vba_signature: Option<PreservedVbaSignature>,
     /// PivotTables of the sheet with the parts they were read from (sheet owner only).
     pub pivots: Vec<PreservedPivot>,
+    /// The kept sheet that was the workbook's active tab when read (workbook owner only).
+    pub active_tab: Option<PreservedActiveTab>,
+}
+
+/// A kept sheet (chart, dialog or macro sheet) that was the active tab when the file was read
+/// (`workbookView@activeTab`). It stays the active tab on save while the model's active sheet is
+/// still `model_active` (no worksheet was activated since) and the kept sheet is visible.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PreservedActiveTab {
+    /// The workbook relationship id of the kept sheet (as [`PreservedSheet::rel_id`]).
+    pub rel_id: String,
+    /// The model's active sheet chosen when the file was read.
+    pub model_active: usize,
 }
 
 /// The signature parts of a VBA project (`xl/vbaProject.bin` relationships), kept with the project

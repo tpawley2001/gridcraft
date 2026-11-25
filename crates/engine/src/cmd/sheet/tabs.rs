@@ -425,6 +425,7 @@ pub(super) fn unhide_sheet(s: &mut Session, p: &Json) -> Result<Json> {
 pub(super) fn activate(s: &mut Session, p: &Json) -> Result<Json> {
     let i = target_sheet(s, p)?;
     let d = s.doc_mut()?;
+    d.wb.worksheet_activated.set();
     d.wb_switch_sheet(i);
     Ok(json!({"sheet": i, "name": d.wb.active().map(|s| s.name.clone())}))
 }
@@ -433,7 +434,9 @@ pub(super) fn step_sheet(s: &mut Session, dir: isize) -> Result<Json> {
     let d = s.doc()?;
     // No visible sheet in this direction: keep the current sheet and its selection.
     if let Some(next) = d.wb.next_visible_sheet(d.wb.active_sheet(), dir) {
-        s.doc_mut()?.wb_switch_sheet(next);
+        let d = s.doc_mut()?;
+        d.wb.worksheet_activated.set();
+        d.wb_switch_sheet(next);
     }
     ok()
 }

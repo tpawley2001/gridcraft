@@ -542,15 +542,8 @@ pub fn write_xlsx_named_with(wb: &Workbook, kind: XlsxKind, book_name: Option<&s
     out.default_type("rels", "application/vnd.openxmlformats-package.relationships+xml");
     out.default_type("xml", "application/xml");
 
-    // Which sheet is active (must be visible), and at least one visible sheet.
-    let active = if wb.sheets.get(wb.active_sheet()).is_some_and(|s| s.visibility == Visibility::Visible) {
-        wb.active_sheet()
-    } else {
-        wb.sheets.iter().position(|s| s.visibility == Visibility::Visible).unwrap_or(0)
-    };
-
     let mut wb_rels = Rels::default();
-    let (sheets_xml, kept, pivots) = write_sheets(wb, &mut out, active, &mut wb_rels, kind);
+    let (sheets_xml, kept, pivots, active_tab) = write_sheets(wb, &mut out, &mut wb_rels, kind);
 
     let names = write_defined_names(wb, &kept, &out.chart_names, kind);
 
@@ -561,7 +554,7 @@ pub fn write_xlsx_named_with(wb: &Workbook, kind: XlsxKind, book_name: Option<&s
     w.push_str(if file_version.is_empty() { "<fileVersion appName=\"gridcraft\"/>" } else { &file_version });
     w.push_str(&workbook_pr(wb));
     w.push_str(&workbook_protection(wb));
-    let _ = write!(w, "<bookViews><workbookView activeTab=\"{}\"", kept.file_index(active));
+    let _ = write!(w, "<bookViews><workbookView activeTab=\"{active_tab}\"");
     w.push_str(&workbook_view_attrs(wb));
     let _ = write!(w, "/></bookViews><sheets>{sheets_xml}</sheets>");
     w.push_str(&crate::external::write(wb, kept.elements.clone(), &mut wb_rels, &mut out));
@@ -728,19 +721,27 @@ pub fn write_xlsx_named_with(wb: &Workbook, kind: XlsxKind, book_name: Option<&s
 fn write_sheets(
     wb: &Workbook,
     out: &mut Out,
-    active: usize,
     wb_rels: &mut Rels,
     kind: XlsxKind,
-) -> (String, crate::passthrough::WorkbookKept, crate::pivot::PivotWriter) {
+) -> (String, crate::passthrough::WorkbookKept, crate::pivot::PivotWriter, usize) {
     // Kept content first: the kept sheets among the worksheets need their relationship ids.
     let mut kept = crate::passthrough::write_workbook(wb, wb_rels, out, kind.is_macro_enabled());
     let mut pivots = crate::pivot::PivotWriter::new(kept.pivot_cache_ids(), kept.pivot_cache_entries());
     let mut sheets_xml = String::new();
-    let any_visible = wb.sheets.iter().any(|s| s.visibility == Visibility::Visible);
+    // The active tab: a kept sheet (chart, dialog or macro sheet; see `WorkbookKept::active_tab`),
+    // or the model's active sheet when visible, else the first visible one. A workbook needs one
+    // visible sheet of any type: when none is, the active worksheet is shown.
+    let kept_tab = kept.active_tab(wb.sheets.len());
+    let any_visible = kept_tab.is_some() || wb.sheets.iter().any(|s| s.visibility == Visibility::Visible);
+    let active = if wb.sheets.get(wb.active_sheet()).is_some_and(|s| s.visibility == Visibility::Visible) {
+        wb.active_sheet()
+    } else {
+        wb.sheets.iter().position(|s| s.visibility == Visibility::Visible).unwrap_or(0)
+    };
     let mut ids = crate::passthrough::SheetIds::new(wb, &kept);
     for (i, sheet) in wb.sheets.iter().enumerate() {
         sheets_xml.push_str(&kept.sheet_entries(i, false, &mut ids));
-        let (xml, mut rels) = crate::sheet_write::write_sheet(wb, i, i == active, out);
+        let (xml, mut rels) = crate::sheet_write::write_sheet(wb, i, kept_tab.is_none() && i == active, out);
         pivots.add_sheet(wb, i, out, &mut rels);
         let name = format!("xl/worksheets/sheet{}.xml", i + 1);
         out.part(&name, Some(CT_WORKSHEET), xml.into_bytes());
@@ -760,8 +761,9 @@ fn write_sheets(
     }
     sheets_xml.push_str(&kept.sheet_entries(wb.sheets.len(), true, &mut ids));
     kept.custom_views = crate::passthrough::custom_workbook_views(wb, &ids);
+    let active_tab = kept_tab.unwrap_or_else(|| kept.file_index(active));
 
-    (sheets_xml, kept, pivots)
+    (sheets_xml, kept, pivots, active_tab)
 }
 
 fn write_defined_names(wb: &Workbook, kept: &crate::passthrough::WorkbookKept, chart_names: &[String], kind: XlsxKind) -> String {

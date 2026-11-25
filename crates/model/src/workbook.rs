@@ -514,6 +514,11 @@ pub struct Workbook {
     pub remove_personal_info: bool,
     /// Read and set with [`Workbook::active_sheet`] and [`Workbook::set_active_sheet`].
     pub active_sheet: ActiveSheet,
+    /// Set when a worksheet is activated (by command) after the workbook was opened: a kept chart,
+    /// dialog or macro sheet that was the file's active tab then stops being it on save. View
+    /// state, set in place like `active_sheet`; not in JSON.
+    #[serde(skip)]
+    pub worksheet_activated: ViewFlag,
     /// The workbook window's display settings (`<workbookView>`), kept across an open + save.
     #[serde(default, skip_serializing_if = "WorkbookView::is_default")]
     pub view: WorkbookView,
@@ -671,6 +676,37 @@ impl Clone for ActiveSheet {
 impl PartialEq for ActiveSheet {
     fn eq(&self, other: &ActiveSheet) -> bool {
         self.get() == other.get()
+    }
+}
+
+/// A flag of view state that can be set through a shared `Arc<Workbook>` (see [`ActiveSheet`]).
+#[derive(Default)]
+pub struct ViewFlag(std::sync::atomic::AtomicBool);
+
+impl ViewFlag {
+    pub fn get(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+    pub fn set(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Clone for ViewFlag {
+    fn clone(&self) -> ViewFlag {
+        ViewFlag(std::sync::atomic::AtomicBool::new(self.get()))
+    }
+}
+
+impl PartialEq for ViewFlag {
+    fn eq(&self, other: &ViewFlag) -> bool {
+        self.get() == other.get()
+    }
+}
+
+impl std::fmt::Debug for ViewFlag {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.get().fmt(f)
     }
 }
 
@@ -903,6 +939,7 @@ impl Workbook {
             code_name: None,
             remove_personal_info: false,
             active_sheet: ActiveSheet::default(),
+            worksheet_activated: ViewFlag::default(),
             view: WorkbookView::default(),
             props: DocProps::default(),
             protected_structure: false,

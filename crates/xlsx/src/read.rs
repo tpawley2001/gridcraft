@@ -599,7 +599,18 @@ pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(W
         cx.warn("the workbook has no worksheets; added an empty sheet");
         wb.sheets.push(Arc::new(Sheet::new("Sheet1")));
     }
-    wb.set_active_sheet(file_to_model.get(active_tab).copied().flatten().unwrap_or(0));
+    // A kept sheet (chart, dialog or macro sheet) as the active tab: the model's active sheet is
+    // the nearest worksheet before it, and the kept sheet is remembered (see `PreservedActiveTab`).
+    let active_model = match file_to_model.get(active_tab).copied() {
+        Some(Some(m)) => m,
+        Some(None) => file_to_model.get(..active_tab).and_then(|f| f.iter().rev().find_map(|m| *m)).unwrap_or(0),
+        None => 0,
+    };
+    let kept_active_rel = match file_to_model.get(active_tab) {
+        Some(None) => sheet_els.get(active_tab).and_then(|se| se.attr("id")).map(str::to_string),
+        _ => None,
+    };
+    wb.set_active_sheet(active_model);
 
     wb.external_books = Arc::new(crate::external::read(&mut cx, &wb_xml, &wb_rels)?);
 
@@ -692,6 +703,12 @@ pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(W
         }
     }
     wb.preserved = kept.workbook(&mut cx, &wb_part, &wb_xml, &file_to_model, &pivot_caches);
+    if let Some(rel_id) = kept_active_rel
+        && let Some(p) = wb.preserved.as_mut()
+        && p.sheets.iter().any(|s| s.rel_id == rel_id)
+    {
+        Arc::make_mut(p).active_tab = Some(gridcraft_model::preserved::PreservedActiveTab { rel_id, model_active: active_model });
+    }
     if let Some(sig) = vba_signature {
         let mut p = wb.preserved.as_deref().cloned().unwrap_or_default();
         p.vba_signature = Some(sig);
