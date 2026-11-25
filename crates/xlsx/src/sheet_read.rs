@@ -992,7 +992,9 @@ fn read_formula_text(cx: &mut Ctx<'_>, st: &mut RowState, f: &El, pos: CellRef, 
     }
 }
 
-/// `2024-03-15`, `2024-03-15T10:30:00Z`, `10:30:00` → serial.
+/// `2024-03-15`, `2024-03-15T10:30:00Z`, `10:30:00` → serial. A time-zone offset (`Z`,
+/// `+05:30`, `-0800`, `-03`) is dropped and the wall-clock time kept, since serials carry no
+/// zone; a malformed offset gives `None`.
 pub fn parse_iso_datetime(s: &str, sys: DateSystem) -> Option<f64> {
     let s = s.trim_end_matches('Z');
     let (date, time) = match s.split_once('T') {
@@ -1012,8 +1014,7 @@ pub fn parse_iso_datetime(s: &str, sys: DateSystem) -> Option<f64> {
         serial = serial_from_ymd(sys, y, m, d)?;
     }
     if let Some(t) = time {
-        // Drop a time-zone offset.
-        let t = t.split(['+']).next().unwrap_or(t);
+        let t = strip_utc_offset(t)?;
         let mut it = t.split(':');
         let h: f64 = it.next()?.parse().ok()?;
         let mi: f64 = it.next().unwrap_or("0").parse().ok()?;
@@ -1024,6 +1025,31 @@ pub fn parse_iso_datetime(s: &str, sys: DateSystem) -> Option<f64> {
         serial += time_fraction(h, mi, se);
     }
     Some(serial)
+}
+
+/// Removes a trailing ISO 8601 offset (`+hh:mm`, `-hh:mm`, `+hhmm`, `-hhmm`, `+hh`, `-hh`) from
+/// the time part of a date-time. `None` when the offset is malformed; the text unchanged when
+/// there is none.
+fn strip_utc_offset(t: &str) -> Option<&str> {
+    let Some(i) = t.rfind(['+', '-']) else {
+        return Some(t);
+    };
+    let head = t.get(..i)?;
+    let off = t.get(i + 1..)?;
+    if !off.is_ascii() {
+        return None;
+    }
+    let (hh, mm) = match off.len() {
+        2 => (off, "00"),
+        4 => (off.get(..2)?, off.get(2..)?),
+        5 if off.as_bytes().get(2) == Some(&b':') => (off.get(..2)?, off.get(3..)?),
+        _ => return None,
+    };
+    if !hh.bytes().chain(mm.bytes()).all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (h, m): (u32, u32) = (hh.parse().ok()?, mm.parse().ok()?);
+    (h <= 23 && m <= 59).then_some(head)
 }
 
 /// What one dependent of a shared formula costs: its printed text plus its expression tree.
