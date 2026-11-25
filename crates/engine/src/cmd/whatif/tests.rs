@@ -3,6 +3,8 @@ use serde_json::json;
 
 use crate::Session;
 
+mod value_semantics;
+
 fn s() -> Session {
     let mut s = Session::new();
     s.new_workbook();
@@ -609,4 +611,177 @@ fn advanced_filter_ignores_a_recorded_extract_an_extract_here_could_not_have_wri
         assert_eq!(n(&s, "G3"), 2.0, "{recorded}: a recorded range that doesn't fit is not cleared");
         assert_eq!(v(&s, "H3"), Value::from("Mine"), "{recorded}");
     }
+}
+
+#[test]
+fn advanced_filter_matches_headers_by_value_not_formatted_display() {
+    // Case 1: source text header `Code` formatted `0;0;0;"X"@` displays `XCode`, alongside literal `XCode`.
+    let mut s1 = s();
+    s1.execute("range.setValues", json!({"range": "A1", "values": [["Code", "XCode", "ID"], [1, 9, 101], [9, 1, 102]]})).unwrap();
+    s1.execute("home.numberFormat", json!({"range": "A1", "code": "0;0;0;\"X\"@"})).unwrap();
+    s1.execute("cell.set", json!({"cell": "E1", "input": "XCode"})).unwrap();
+    s1.execute("cell.set", json!({"cell": "E2", "input": "'=9"})).unwrap();
+    let r = s1.execute("data.advancedFilter", json!({"range": "A1:C3", "criteria": "E1:E2", "copyTo": "H1", "unique": false})).unwrap();
+    assert_eq!(r["matched"], 1);
+    assert_eq!(n(&s1, "J2"), 101.0);
+
+    // Case 2: source numeric header `7` formatted `00` displays `07`, alongside literal `07`.
+    let mut s2 = s();
+    s2.execute("range.setValues", json!({"range": "A1", "values": [[7, "'07", "ID"], [1, 9, 101], [9, 1, 102]]})).unwrap();
+    s2.execute("home.numberFormat", json!({"range": "A1", "code": "00"})).unwrap();
+    s2.execute("cell.set", json!({"cell": "E1", "input": "'07"})).unwrap();
+    s2.execute("cell.set", json!({"cell": "E2", "input": "'=9"})).unwrap();
+    let r = s2.execute("data.advancedFilter", json!({"range": "A1:C3", "criteria": "E1:E2", "copyTo": "H1", "unique": false})).unwrap();
+    assert_eq!(r["matched"], 1);
+    assert_eq!(n(&s2, "J2"), 101.0);
+
+    // Case 3: criterion text header `Code` formatted `0;0;0;"X"@` displays `XCode`.
+    let mut s3 = s();
+    s3.execute("range.setValues", json!({"range": "A1", "values": [["Code", "XCode", "ID"], [1, 9, 101], [9, 1, 102]]})).unwrap();
+    s3.execute("cell.set", json!({"cell": "E1", "input": "Code"})).unwrap();
+    s3.execute("home.numberFormat", json!({"range": "E1", "code": "0;0;0;\"X\"@"})).unwrap();
+    s3.execute("cell.set", json!({"cell": "E2", "input": "'=9"})).unwrap();
+    let r = s3.execute("data.advancedFilter", json!({"range": "A1:C3", "criteria": "E1:E2", "copyTo": "H1", "unique": false})).unwrap();
+    assert_eq!(r["matched"], 1);
+    assert_eq!(n(&s3, "J2"), 102.0);
+
+    // Case 4: criterion numeric header `7` formatted `00` displays `07`, alongside source `7` and `07`.
+    let mut s4 = s();
+    s4.execute("range.setValues", json!({"range": "A1", "values": [[7, "'07", "ID"], [1, 9, 101], [9, 1, 102]]})).unwrap();
+    s4.execute("cell.set", json!({"cell": "E1", "input": "7"})).unwrap();
+    s4.execute("home.numberFormat", json!({"range": "E1", "code": "00"})).unwrap();
+    s4.execute("cell.set", json!({"cell": "E2", "input": "'=9"})).unwrap();
+    let r = s4.execute("data.advancedFilter", json!({"range": "A1:C3", "criteria": "E1:E2", "copyTo": "H1", "unique": false})).unwrap();
+    assert_eq!(r["matched"], 1);
+    assert_eq!(n(&s4, "J2"), 102.0);
+
+    // Case 5: source header `Code` hidden by format `;;;` still matches criterion `Code`.
+    let mut s5 = s();
+    s5.execute("range.setValues", json!({"range": "A1", "values": [["Code", "ID"], [9, 102]]})).unwrap();
+    s5.execute("home.numberFormat", json!({"range": "A1", "code": ";;;"})).unwrap();
+    s5.execute("cell.set", json!({"cell": "E1", "input": "Code"})).unwrap();
+    s5.execute("cell.set", json!({"cell": "E2", "input": "'=9"})).unwrap();
+    let r = s5.execute("data.advancedFilter", json!({"range": "A1:B2", "criteria": "E1:E2", "copyTo": "H1", "unique": false})).unwrap();
+    assert_eq!(r["matched"], 1);
+    assert_eq!(n(&s5, "I2"), 102.0);
+
+    // Case 6: numeric headers too long for General's 11-character width stay distinct, though
+    // both show `1.23457E+11` in a cell.
+    let mut s6 = s();
+    s6.execute("cell.set", json!({"cell": "A1", "input": "123456789012"})).unwrap();
+    s6.execute("cell.set", json!({"cell": "B1", "input": "123456789013"})).unwrap();
+    s6.execute("cell.set", json!({"cell": "C1", "input": "ID"})).unwrap();
+    s6.execute("range.setValues", json!({"range": "A2", "values": [[9, 1, 101], [1, 9, 102]]})).unwrap();
+    s6.execute("cell.set", json!({"cell": "E1", "input": "123456789013"})).unwrap();
+    s6.execute("cell.set", json!({"cell": "E2", "input": "'=9"})).unwrap();
+    let r = s6.execute("data.advancedFilter", json!({"range": "A1:C3", "criteria": "E1:E2", "copyTo": "H1", "unique": false})).unwrap();
+    assert_eq!(r["matched"], 1);
+    assert_eq!(n(&s6, "J2"), 102.0);
+}
+
+fn set_equality_criterion(s: &mut Session, target: f64, explicit: bool) {
+    s.execute("range.setValues", json!({"range": "C1", "values": [["Amount"], [target]]})).unwrap();
+    if explicit {
+        // A leading apostrophe stores the criterion as text rather than evaluating a formula.
+        s.execute("cell.set", json!({"cell": "C2", "input": format!("'={target}")})).unwrap();
+        assert_eq!(v(s, "C2"), Value::from(format!("={target}")));
+    } else {
+        assert_eq!(v(s, "C2"), Value::Number(target));
+    }
+}
+
+#[test]
+fn advanced_filter_numeric_equality_copies_only_the_equal_number() {
+    for (target, near, far) in [(0.0, 5e-13, 5e-12), (1.0, 1.0 + 5e-13, 1.0 + 5e-12), (1e9, 1e9 + 0.0005, 1e9 + 0.005)] {
+        for explicit in [false, true] {
+            let mut s = s();
+            s.execute("range.setValues", json!({"range": "A1", "values": [["Amount"], [target], [near], [far]]})).unwrap();
+            set_equality_criterion(&mut s, target, explicit);
+            let result = s.execute("data.advancedFilter", json!({"range": "A1:A4", "criteria": "C1:C2", "copyTo": "E1"})).unwrap();
+            assert_eq!(result["matched"], 1, "target {target}, explicit equality {explicit}");
+            assert_eq!(result["range"], "E1:E2");
+            assert_eq!(v(&s, "E1"), Value::from("Amount"));
+            assert_eq!(v(&s, "E2"), Value::Number(target));
+            assert_eq!(v(&s, "E3"), Value::Empty);
+            assert_eq!(v(&s, "A3"), Value::Number(near));
+            s.execute("edit.undo", json!({})).unwrap();
+            assert_eq!(v(&s, "E1"), Value::Empty);
+            s.execute("edit.redo", json!({})).unwrap();
+            assert_eq!(v(&s, "E2"), Value::Number(target));
+            let bytes = crate::io::save_bytes(&s.doc().unwrap().wb, "filter.xlsx").unwrap();
+            let (wb, _) = crate::io::open_bytes("filter.xlsx", &bytes).unwrap();
+            let sheet = wb.active().unwrap();
+            assert_eq!(sheet.value(CellRef::parse("E2").unwrap()), Value::Number(target));
+            assert_eq!(sheet.value(CellRef::parse("E3").unwrap()), Value::Empty);
+            assert_eq!(sheet.value(CellRef::parse("A3").unwrap()), Value::Number(near));
+        }
+    }
+}
+
+#[test]
+fn advanced_filter_numeric_equality_hides_distinct_nearby_numbers() {
+    for (target, near) in [(0.0, 5e-13), (1.0, 1.0 + 5e-13), (1e9, 1e9 + 0.0005)] {
+        for explicit in [false, true] {
+            let mut s = s();
+            s.execute("range.setValues", json!({"range": "A1", "values": [["Amount"], [target], [near]]})).unwrap();
+            set_equality_criterion(&mut s, target, explicit);
+            let result = s.execute("data.advancedFilter", json!({"range": "A1:A3", "criteria": "C1:C2"})).unwrap();
+            assert_eq!(result["matched"], 1, "target {target}, explicit equality {explicit}");
+            assert!(!s.doc().unwrap().wb.active().unwrap().is_row_hidden(1));
+            assert!(s.doc().unwrap().wb.active().unwrap().is_row_hidden(2));
+            s.execute("edit.undo", json!({})).unwrap();
+            assert!(!s.doc().unwrap().wb.active().unwrap().is_row_hidden(2));
+            s.execute("edit.redo", json!({})).unwrap();
+            assert!(s.doc().unwrap().wb.active().unwrap().is_row_hidden(2));
+            assert_eq!(v(&s, "A3"), Value::Number(near));
+        }
+    }
+}
+
+#[test]
+fn advanced_filter_plain_text_number_criterion_is_exact() {
+    for (target, near, far) in [(0.0, 5e-13, 5e-12), (1.0, 1.0 + 5e-13, 1.0 + 5e-12), (1e9, 1e9 + 0.0005, 1e9 + 0.005)] {
+        let mut s = s();
+        s.execute("range.setValues", json!({"range": "A1", "values": [["Amount"], [target], [near], [far]]})).unwrap();
+        s.execute("range.setValues", json!({"range": "C1", "values": [["Amount"]]})).unwrap();
+        // A leading apostrophe stores the criterion as plain text, with no operator in front of the number.
+        s.execute("cell.set", json!({"cell": "C2", "input": format!("'{target}")})).unwrap();
+        assert_eq!(v(&s, "C2"), Value::from(format!("{target}")));
+        let result = s.execute("data.advancedFilter", json!({"range": "A1:A4", "criteria": "C1:C2"})).unwrap();
+        assert_eq!(result["matched"], 1, "target {target}");
+        let sheet = s.doc().unwrap().wb.active().unwrap();
+        assert!(!sheet.is_row_hidden(1), "target {target} stays visible");
+        assert!(sheet.is_row_hidden(2), "{near} is not {target}");
+        assert!(sheet.is_row_hidden(3), "{far} is not {target}");
+        assert_eq!(v(&s, "A3"), Value::Number(near));
+    }
+}
+
+/// A criterion formula that returns empty text matches text values only (empty text included):
+/// an unset cell and numbers do not pass, as Excel (upstream issue #4175). A cleared criteria cell
+/// still matches every record.
+#[test]
+fn advanced_filter_empty_text_criterion_matches_text_only() {
+    let mut s = s();
+    s.execute(
+        "range.setValues",
+        json!({"range": "A1", "values": [["Label", "ID"], ["Live", 101], [null, 102], ["=\"\"", 103], [0, 104], [42, 105]]}),
+    )
+    .unwrap();
+    s.execute("range.setValues", json!({"range": "D1", "values": [["Label"], ["=\"\""]]})).unwrap();
+    let r = s.execute("data.advancedFilter", json!({"range": "A1:B6", "criteria": "D1:D2", "copyTo": "F1", "unique": false})).unwrap();
+    assert_eq!(r["matched"], 2);
+    assert_eq!(n(&s, "G2"), 101.0);
+    assert_eq!(n(&s, "G3"), 103.0);
+    assert_eq!(v(&s, "G4"), Value::Empty);
+    // In place: only the text rows stay visible.
+    let r = s.execute("data.advancedFilter", json!({"range": "A1:B6", "criteria": "D1:D2"})).unwrap();
+    assert_eq!(r["matched"], 2);
+    let sh = s.doc().unwrap().wb.active().unwrap().clone();
+    assert!(!sh.is_row_hidden(1) && !sh.is_row_hidden(3), "Live and the empty-text formula stay");
+    assert!(sh.is_row_hidden(2) && sh.is_row_hidden(4) && sh.is_row_hidden(5), "unset and numbers are hidden");
+    // A cleared criteria cell matches every record.
+    s.execute("range.setValues", json!({"range": "D2", "values": [[null]]})).unwrap();
+    let r = s.execute("data.advancedFilter", json!({"range": "A1:B6", "criteria": "D1:D2", "copyTo": "F1", "unique": false})).unwrap();
+    assert_eq!(r["matched"], 5);
 }

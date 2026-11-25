@@ -338,6 +338,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-25 | minor | Advanced Filter and Consolidate compare cell values, not formatted text: criteria headers match list headers by their unformatted value, numeric criteria match exactly (no tolerance), Unique and Consolidate group by typed value (a number formatted alike or hidden stays a number), and a criterion formula returning empty text matches text values only (from storytold/gridcraft#4246, #3936, #4173; issue #4175); no score change |
 | 2026-11-25 | minor | Advanced Filter: a repeat copy to the same place clears the rows and columns a shorter result no longer fills, recorded in the hidden `_xlnm.Extract` name and kept in XLSX (#4313); no score change |
 | 2026-11-25 | minor | Print and PDF: `&P` in headers and footers starts at a sheet's First page number and otherwise carries on from the previous sheet's last page; `&N` stays the job's page count, odd/even headers follow the printed number (port of storytold/gridcraft#4487; no score change) |
 | 2026-11-24 | minor | Format Painter: with the painter armed, an arrow, Shift+arrow, Page Up/Down, Home/End, Shift+Space or Ctrl+Space pastes the format onto the new selection (a kept painter on every move), as Excel; switching sheets and selecting the whole sheet only move, and a destination of more than 2,000,000 cells that is not whole rows or columns is refused instead of painted in part (from storytold/gridcraft#3390 by pedrocormann; no score change) |

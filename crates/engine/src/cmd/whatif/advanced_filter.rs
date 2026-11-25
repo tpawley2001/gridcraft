@@ -1,3 +1,4 @@
+use super::group_key::GroupKey;
 use super::{Cell, CellRef, EngineError, HashSet, Json, RangeRef, Result, Session, Value, bad, bool_param, edit, json, parse_range, str_param};
 
 // ---------------------------------------------------------------- advanced filter
@@ -53,17 +54,23 @@ fn split_op(t: &str) -> (&str, &str) {
 pub(crate) fn criterion_matches(v: &Value, text: &str, crit: &Value) -> bool {
     let crit_text = match crit {
         Value::Empty => return true,
-        Value::Number(n) => return v.as_f64().is_some_and(|x| (x - n).abs() <= 1e-12 * n.abs().max(1.0)),
+        // Equality is exact: a tolerance would also admit distinct stored numbers.
+        Value::Number(n) => return v.as_f64().is_some_and(|x| x == *n),
         Value::Bool(b) => return matches!(v, Value::Bool(x) if x == b),
         Value::Error(e) => return v.as_error() == Some(*e),
+        // A criterion whose value is empty text (a formula returning "") is a begins-with test
+        // with an empty prefix: every text value passes, empty text included, and nothing else.
+        Value::Text(t) if t.is_empty() => return matches!(v.scalar(), Value::Text(_)),
         Value::Text(t) => t.to_string(),
         Value::Array(_) => return false,
     };
     let (op, operand) = split_op(&crit_text);
     if operand.is_empty() {
+        // Number formats and formulas returning empty text can look blank; these criteria test
+        // whether the list cell has a value.
         return match op {
-            "=" => v.is_empty() || text.is_empty(),
-            "<>" => !(v.is_empty() || text.is_empty()),
+            "=" => v.is_empty(),
+            "<>" => !v.is_empty(),
             _ => true,
         };
     }
@@ -103,9 +110,10 @@ pub(crate) fn criterion_matches(v: &Value, text: &str, crit: &Value) -> bool {
         ">=" => matches!(cmp, Some(Ordering::Greater | Ordering::Equal)),
         "<=" => matches!(cmp, Some(Ordering::Less | Ordering::Equal)),
         _ => {
-            // Plain text criterion: begins with (wildcards allowed); a plain number equals.
+            // Plain text criterion: begins with (wildcards allowed); a plain number equals exactly, as
+            // with an explicit `=` and a numeric criteria cell.
             match (v, num) {
-                (Value::Number(a), Some(b)) => (a - b).abs() <= 1e-12 * b.abs().max(1.0),
+                (Value::Number(a), Some(b)) => *a == b,
                 _ => !v.is_empty() && wild(&format!("{lower_op}*")),
             }
         }
@@ -170,8 +178,11 @@ pub(super) fn advanced_filter(s: &mut Session, p: &Json) -> Result<Json> {
     }
     let wb = &d.wb;
     let sh = wb.sheet(si).ok_or(EngineError::NoDocument)?;
-    let headers: Vec<String> =
-        (list.start.col..=list.end.col).map(|c| crate::display::cell_text(wb, sh, CellRef::new(list.start.row, c)).trim().to_lowercase()).collect();
+    // The value's General text, not the cell's display text: a format never changes the match, and
+    // General's 11-character width never rounds two numeric headers into one key.
+    let header_key =
+        |sheet: &gridcraft_model::Sheet, c: CellRef| crate::display::value_text_full_as(wb, &sheet.value(c), "General").trim().to_lowercase();
+    let headers: Vec<String> = (list.start.col..=list.end.col).map(|c| header_key(sh, CellRef::new(list.start.row, c))).collect();
     let first_data = list.start.row + 1;
     // Criteria rows → conditions.
     let mut rows: Vec<Vec<Cond>> = Vec::new();
@@ -187,7 +198,7 @@ pub(super) fn advanced_filter(s: &mut Session, p: &Json) -> Result<Json> {
                 if v.is_empty() && formula.is_none() {
                     continue;
                 }
-                let head = crate::display::cell_text(wb, csh, CellRef::new(crit.start.row, cc)).trim().to_lowercase();
+                let head = header_key(csh, CellRef::new(crit.start.row, cc));
                 match headers.iter().position(|h| !head.is_empty() && *h == head) {
                     Some(off) => conds.push(Cond::Compare(off as u32, v)),
                     None => match formula.and_then(|f| f.expr()) {
@@ -224,13 +235,12 @@ pub(super) fn advanced_filter(s: &mut Session, p: &Json) -> Result<Json> {
         })
     };
     let unique = bool_param(p, "unique").unwrap_or(false);
-    let mut seen: HashSet<Vec<String>> = HashSet::new();
+    let mut seen: HashSet<Vec<GroupKey>> = HashSet::new();
     let mut keep: Vec<(u32, bool)> = Vec::new();
     for row in first_data..=list.end.row {
         let mut ok = matches_row(row);
         if ok && unique {
-            let key: Vec<String> =
-                (list.start.col..=list.end.col).map(|c| crate::display::cell_text(wb, sh, CellRef::new(row, c)).to_lowercase()).collect();
+            let key: Vec<GroupKey> = (list.start.col..=list.end.col).map(|c| GroupKey::from_value(&sh.value(CellRef::new(row, c)))).collect();
             ok = seen.insert(key);
         }
         keep.push((row, ok));
