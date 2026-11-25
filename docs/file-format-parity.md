@@ -245,6 +245,7 @@ Visible Excel 5 dialog sheets in XLSX have detached print views for whole-workbo
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-24 | minor | G0669: opening a web page (and HTML paste) decodes the named Greek letter references (`&alpha;` to `&omega;`, `&Alpha;` to `&Omega;`, `&sigmaf;`) and folds only ASCII whitespace, so narrow no-break (U+202F), thin and figure spaces stay in the cell, as Excel (from storytold/gridcraft#4621 and #4622; `web_page_entities_spaces.rs`). |
 | 2026-11-23 | minor | G0593: `.xlsb` formulas that call functions 380-484 of the [MS-XLSB] Ftab (section 2.5.98.10) by number (IFERROR, SUMIFS, COUNTIFS, AVERAGEIF(S), EDATE, EOMONTH, NETWORKDAYS, the CUBE and engineering functions, ...) open as formulas instead of their saved values (from storytold/gridcraft#3810 by kiwi5boy; `formula_xlsb_ftab_tests.rs`). |
 | 2026-11-23 | minor | G0603: XLSX `<calcPr calcOnSave="0"/>` (ECMA-376 Part 1 §18.2.2, Recalculate workbook before saving off) is read and written back, in any calculation mode; it is written only when off, as Excel (from storytold/gridcraft#3553 by iluebbe; `roundtrip.rs` `recalculate_before_saving_is_kept`) |
 | 2026-11-24 | minor | G0633: XLSX manual page breaks limited to the print area (`brk min`/`max`, ECMA-376 Part 1 §18.3.1.1) keep their extent on save instead of becoming breaks across the whole sheet; removing a break drops its extent (from storytold/gridcraft#4413 by Hamza0101; `page_breaks.rs`). |

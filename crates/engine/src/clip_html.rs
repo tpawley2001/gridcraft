@@ -371,6 +371,28 @@ const LATIN1: [&str; 96] = [
     "thorn", "yuml",
 ];
 
+/// HTML 4's Greek letters: lower case U+03B1 to U+03C9 in order (final sigma before sigma).
+const GREEK_LOWER: [&str; 25] = [
+    "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa", "lambda", "mu", "nu", "xi", "omicron", "pi", "rho",
+    "sigmaf", "sigma", "tau", "upsilon", "phi", "chi", "psi", "omega",
+];
+
+/// The capitals, U+0391 to U+03A9; U+03A2 is unassigned (there is no capital final sigma).
+const GREEK_UPPER: [&str; 25] = [
+    "Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta", "Theta", "Iota", "Kappa", "Lambda", "Mu", "Nu", "Xi", "Omicron", "Pi", "Rho", "",
+    "Sigma", "Tau", "Upsilon", "Phi", "Chi", "Psi", "Omega",
+];
+
+/// A Greek letter's named reference (`alpha`, `Omega`).
+fn greek(name: &str) -> Option<char> {
+    if name.is_empty() {
+        return None;
+    }
+    let (table, base) = if name.starts_with(|c: char| c.is_ascii_uppercase()) { (&GREEK_UPPER, 0x391) } else { (&GREEK_LOWER, 0x3B1) };
+    let i = table.iter().position(|&n| n == name)?;
+    char::from_u32(base + u32::try_from(i).ok()?)
+}
+
 /// The character a named reference stands for (case-sensitive, as in HTML).
 fn named(name: &str) -> Option<char> {
     let c = match name {
@@ -397,6 +419,9 @@ fn named(name: &str) -> Option<char> {
         "lsaquo" => '\u{2039}',
         "rsaquo" => '\u{203A}',
         _ => {
+            if let Some(c) = greek(name) {
+                return Some(c);
+            }
             let i = LATIN1.iter().position(|&n| n == name)?;
             return char::from_u32(0xA0 + u32::try_from(i).ok()?);
         }
@@ -465,7 +490,8 @@ fn decode(raw: &str) -> String {
             breaks += 1;
             continue;
         }
-        if c.is_whitespace() && c != '\u{a0}' {
+        // HTML's inter-element whitespace is ASCII only: U+00A0, U+202F, U+2009, U+2007… are text.
+        if c.is_ascii_whitespace() {
             space = true;
             continue;
         }
@@ -554,6 +580,13 @@ mod tests {
         assert_eq!(decode("&#x266A;"), "\u{266A}");
         assert_eq!(decode("a&amp;b&nbsp;c"), "a&b\u{a0}c");
         assert_eq!(decode("amp&"), "amp&");
+    }
+
+    #[test]
+    fn greek_names_decode_and_only_ascii_whitespace_folds() {
+        assert_eq!(decode_entities("&alpha;&sigmaf;&sigma;&omega;&Alpha;&Sigma;&Omega;"), "\u{3b1}\u{3c2}\u{3c3}\u{3c9}\u{391}\u{3a3}\u{3a9}");
+        assert_eq!(decode_entities("&ALPHA; &Sigmaf; &alphay;"), "&ALPHA; &Sigmaf; &alphay;");
+        assert_eq!(decode("1\u{202f}000\u{2009}x\u{2007}y \t\n z&nbsp;w"), "1\u{202f}000\u{2009}x\u{2007}y z\u{a0}w");
     }
 
     #[test]
