@@ -477,8 +477,7 @@ pub(crate) fn yearfrac_core(sys: DateSystem, s: i64, e: i64, basis: i64) -> R<f6
                 days / year_len
             } else {
                 let years = (d2.year - d1.year + 1) as f64;
-                let span = ymd_serial(sys, d2.year as i64 + 1, 1, 1).unwrap_or(e + 1) - ymd_serial(sys, d1.year as i64, 1, 1).unwrap_or(s);
-                days / (span as f64 / years)
+                days / (calendar_days_in_years(d1.year, d2.year) / years)
             }
         }
         2 => days / 360.0,
@@ -486,6 +485,15 @@ pub(crate) fn yearfrac_core(sys: DateSystem, s: i64, e: i64, basis: i64) -> R<f6
         4 => days360_core(&d1, &d2, true) as f64 / 360.0,
         _ => return Err(CellError::Num),
     })
+}
+
+/// Days in the calendar years `y1..=y2` counted on the real calendar: 1900 has 365 days (the 1900 date system's
+/// serial 60 is not a day of the year here) and year 9999 counts in full although serials stop at its end.
+pub(crate) fn calendar_days_in_years(y1: i32, y2: i32) -> f64 {
+    // Leap years from year 1 through `y`, for y >= 0.
+    let leaps = |y: i64| y / 4 - y / 100 + y / 400;
+    let (y1, y2) = (i64::from(y1), i64::from(y2));
+    ((y2 - y1 + 1) * 365 + leaps(y2) - leaps(y1 - 1)) as f64
 }
 
 fn feb29_between(sys: DateSystem, s: i64, e: i64, d1: &DateTime, d2: &DateTime) -> bool {

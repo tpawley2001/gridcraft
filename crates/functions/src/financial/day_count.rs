@@ -1,6 +1,4 @@
-use super::{
-    Arg, CellError, Ctx, DateSystem, R, Value, datetime_from_serial, days_in_month, is_leap, max_serial, num, num_val, opt_num, serial_from_ymd,
-};
+use super::{Arg, CellError, Ctx, DateSystem, R, Value, datetime_from_serial, days_in_month, is_leap, num, num_val, opt_num, serial_from_ymd};
 
 // ---------------------------------------------------------------------------------------------
 // Dates and day counts
@@ -72,6 +70,12 @@ fn days360_with(sys: DateSystem, s1: f64, s2: f64, us: bool, d31_before_feb: boo
     Ok((y2 - y1) as f64 * 360.0 + (m2 as f64 - m1 as f64) * 30.0 + (d2 as f64 - d1 as f64))
 }
 
+/// US 30/360 days as PRICEMAT and YIELDMAT count them: the end-31 rule looks at the start day as written, so an
+/// end-of-February start to the 31st keeps the 31st.
+pub(super) fn days360_us_written(sys: DateSystem, s1: f64, s2: f64) -> R<f64> {
+    days360_with(sys, s1, s2, true, true)
+}
+
 /// Days between two dates under a basis.
 pub(super) fn day_count(sys: DateSystem, s1: f64, s2: f64, basis: u32) -> R<f64> {
     match basis {
@@ -103,9 +107,7 @@ pub(super) fn year_frac(sys: DateSystem, s1: f64, s2: f64, basis: u32) -> R<f64>
                 let denom = if feb29_1 || feb29_2 { 366.0 } else { 365.0 };
                 return Ok(days / denom);
             }
-            let start = serial(sys, y1, 1, 1)?;
-            let end = serial(sys, y2 + 1, 1, 1).unwrap_or(max_serial(sys) as f64 + 1.0);
-            let avg = (end - start) / (y2 - y1 + 1) as f64;
+            let avg = crate::date::calendar_days_in_years(y1, y2) / (y2 - y1 + 1) as f64;
             Ok(days / avg)
         }
     }
