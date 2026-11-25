@@ -180,7 +180,9 @@ pub fn render_pdf(wb: &Workbook, layouts: &[SheetLayout], file: &str, path: &str
     doc.info.creator = gridcraft_core::brand::APP_NAME.to_string();
     let total: usize = layouts.iter().map(|l| l.pages.len()).sum();
     let (date, time) = hf_date_time(wb);
-    let mut page_no = 0usize;
+    // The number `&P` prints on the next page: a sheet with a First page number restarts it,
+    // any other sheet carries on from the previous sheet's last page (Excel).
+    let mut next_page_no = 1usize;
     let mut pending_links = Vec::new();
     let mut printed_blocks = Vec::new();
     // Decoded pictures are reused across the pages their anchor covers: a floating picture
@@ -193,7 +195,11 @@ pub fn render_pdf(wb: &Workbook, layouts: &[SheetLayout], file: &str, path: &str
     for lay in layouts {
         if let Some(cs) = lay.chart_sheet.and_then(|ci| wb.chart_sheets.get(ci)) {
             prev_sheet = None;
-            page_no += 1;
+            if let Some(n) = lay.settings.first_page_number {
+                next_page_no = usize::try_from(n).unwrap_or(usize::MAX);
+            }
+            let page_no = next_page_no;
+            next_page_no = next_page_no.saturating_add(1);
             let pg = doc.add_page(lay.page_w, lay.page_h);
             draw_chart_sheet(pg, wb, lay, &cs.chart);
             let cx = HfContext {
@@ -219,18 +225,23 @@ pub fn render_pdf(wb: &Workbook, layouts: &[SheetLayout], file: &str, path: &str
         let tab = (lay.sheet, lay.macro_sheet, lay.dialog_sheet);
         let continues = prev_sheet == Some(tab);
         prev_sheet = Some(tab);
+        // A print area's later ranges continue the sheet's numbering.
+        if let Some(n) = lay.settings.first_page_number.filter(|_| !continues) {
+            next_page_no = usize::try_from(n).unwrap_or(usize::MAX);
+        }
         let run_ons = lay.cut_run_ons();
         // The kinds of page (odd, first, even) this sheet's printed pages use.
         let mut kinds = vec![];
         for pi in 0..lay.pages.len() {
-            let kind = lay.settings.hf_page(pi == 0 && !continues, page_no.saturating_add(pi).saturating_add(1));
+            let kind = lay.settings.hf_page(pi == 0 && !continues, next_page_no.saturating_add(pi));
             if !kinds.contains(&kind) {
                 kinds.push(kind);
             }
         }
         let hf_pics = header_footer::hf_images(sh, lay.hf_text_scale(), &kinds, &mut doc, &mut hf_cache);
         for (pi, (ri, ci)) in lay.pages.iter().enumerate() {
-            page_no += 1;
+            let page_no = next_page_no;
+            next_page_no = next_page_no.saturating_add(1);
             let (Some(rband), Some(cband)) = (lay.row_bands.get(*ri).copied(), lay.col_bands.get(*ci).copied()) else { continue };
             let rsegs = segments(lay.title_rows, rband);
             let csegs = segments(lay.title_cols, cband);
