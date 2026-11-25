@@ -1,6 +1,7 @@
 //! Integration-style tests: round trips, hand-written fixtures, hostile input and CSV.
 
 mod app_props_manager_tests;
+mod app_version_tests;
 mod array_export;
 mod autofilter_buttons;
 mod autofilter_date_tests;
