@@ -145,6 +145,7 @@ mod signature_line_vml_tests;
 mod smartart_passthrough;
 mod smartart_strict_kept_tests;
 mod smooth_roundtrip;
+mod solid_fill_absent_fg;
 mod sparkline_empty_source_tests;
 mod sparkline_group_tests;
 mod spreadsheetml_tests;
