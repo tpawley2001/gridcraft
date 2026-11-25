@@ -569,9 +569,16 @@ pub fn status_bar(app: &mut SheetApp, ui: &mut Ui) {
                         }
                     }
                     ui.add_space(16.0);
-                    // The layout runs right to left, so the last statistic is drawn first.
+                    // The layout runs right to left, so the last statistic is drawn first. Only the rightmost
+                    // statistics that fit between the mode text (plus a gap) and the controls are drawn, so on a
+                    // narrow window the leftmost ones are left out instead of painting over the mode text.
                     // Clicking a statistic copies its value (without the label) to the clipboard.
-                    for p in selection_statistics(app).into_iter().rev() {
+                    let stats: Vec<String> = selection_statistics(app).into_iter().rev().collect();
+                    let widths: Vec<f32> =
+                        stats.iter().map(|p| ui.painter().layout_no_wrap(p.clone(), theme::ui_font(12.5), t.text_dim).size().x).collect();
+                    let room = ui.available_width() - STAT_MODE_GAP;
+                    let keep = fitting_statistics(&widths, room, STAT_GAP + ui.spacing().item_spacing.x);
+                    for p in stats.into_iter().take(keep) {
                         let value = p.split_once(": ").map_or(p.as_str(), |(_, v)| v).to_owned();
                         let resp = ui.add(
                             egui::Label::new(egui::RichText::new(p).font(theme::ui_font(12.5)).color(t.text_dim))
@@ -584,12 +591,30 @@ pub fn status_bar(app: &mut SheetApp, ui: &mut Ui) {
                         }
                         // The label senses clicks, so it also has to open the statistics menu on right-click.
                         resp.context_menu(|ui| status_bar_menu(app, ui));
-                        ui.add_space(10.0);
+                        ui.add_space(STAT_GAP);
                     }
                 });
             });
         },
     );
+}
+
+/// The explicit gap after each status-bar statistic.
+const STAT_GAP: f32 = 10.0;
+/// The least room kept between the mode text and the leftmost statistic.
+const STAT_MODE_GAP: f32 = 12.0;
+
+/// How many statistics fit in `room`, taking them in drawing order (rightmost first): each costs its text
+/// width plus `gap`, and the first one that does not fit ends the run, so the ones left out are the leftmost.
+fn fitting_statistics(widths: &[f32], room: f32, gap: f32) -> usize {
+    let mut used = 0.0;
+    widths
+        .iter()
+        .take_while(|w| {
+            used += *w + gap;
+            used <= room
+        })
+        .count()
 }
 
 /// The statistics the status bar shows for a selection of more than one cell, left to right: Average, Count,
@@ -700,6 +725,15 @@ mod tests {
         let italian: Vec<String> = parts.iter().map(|(label, value)| format!("{}: {value}", Language::It.tr(label))).collect();
         assert_eq!(super::selection_statistics(&app), italian, "each label as the right-click menu shows it");
         assert!(italian.iter().zip(&english).all(|(it, en)| it != en), "the Italian catalog translates every label: {italian:?}");
+    }
+
+    #[test]
+    fn status_bar_statistics_that_do_not_fit_are_left_out_from_the_left() {
+        let widths = [30.0, 50.0, 40.0];
+        assert_eq!(super::fitting_statistics(&widths, 1000.0, 10.0), widths.len(), "all fit with room to spare");
+        assert_eq!(super::fitting_statistics(&widths, 100.0, 10.0), 2, "the rightmost two fit, the leftmost is left out");
+        assert!(super::fitting_statistics(&widths, 99.0, 10.0) < 2, "the gap counts toward the width");
+        assert_eq!(super::fitting_statistics(&widths, -5.0, 10.0), 0, "no room draws nothing");
     }
 
     #[test]
