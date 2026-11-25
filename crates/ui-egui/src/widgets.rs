@@ -27,6 +27,7 @@ const TOOLTIP_SHORTCUTS: &[(&str, &str, &str)] = &[
     ("Bold", "⌘B", "Ctrl+B"),
     ("Italic", "⌘I", "Ctrl+I"),
     ("Underline", "⌘U", "Ctrl+U"),
+    ("Strikethrough", "⌘⇧X", "Ctrl+5"),
     ("AutoSum", "⌘⇧T", "Alt+="),
     ("Table", "⌘T", "Ctrl+T"),
     ("Insert Link", "⌘K", "Ctrl+K"),
