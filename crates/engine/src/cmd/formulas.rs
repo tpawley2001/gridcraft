@@ -1323,3 +1323,13 @@ mod tests {
         assert_eq!(empty.execute("formulas.pasteName", json!({})).unwrap()["names"], json!([]));
     }
 }
+
+/// The error a formula's result shows when background error checking flags it (stub: G0671 fills it in).
+pub fn formula_evaluates_to_error(_cell: &Cell) -> Option<CellError> {
+    None
+}
+
+/// Whether the sheet's `<ignoredErrors>` turn `rule` off at `at` (stub: G0671 fills it in).
+pub fn error_check_ignored(_sheet: &gridcraft_model::Sheet, _at: CellRef, _rule: gridcraft_model::IgnoredErrorRules) -> bool {
+    false
+}

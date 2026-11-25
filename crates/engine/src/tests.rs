@@ -8586,6 +8586,7 @@ mod cube_links;
 mod cut_paste_and_sheet_delete;
 mod date_system;
 mod equation;
+mod error_check_flags;
 mod fill_series_autofill;
 mod filter_date_tests;
 mod form_check_option;
