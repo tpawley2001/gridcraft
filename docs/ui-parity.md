@@ -14,6 +14,7 @@ Sources: `crates/ui-egui/src` (ribbon, grid, editor, formula bar, dialogs, panes
 
 | Element | Excel | GridCraft | Status |
 |---|---|---|---|
+| 2026-11-24 | minor | Typed entry, arithmetic (`=A1*1`, `VALUE`) and the Number Stored as Text check drop only plain spaces around a number: a no-break space, tab or line break before or after the digits keeps the value text, as Excel (from storytold/gridcraft#3522 by Morzilla) |
 | 2026-11-23 | minor | Hidden sheets never become active by hiding, deleting, moving or opening: hiding or deleting the active sheet activates the nearest visible sheet after it (else before it), instead of the first sheet or whatever sheet took its place; moving or copying a hidden sheet keeps the active sheet (a copy stays hidden); a workbook saved on a hidden or very hidden sheet opens on the nearest visible one, without being marked changed. `sheet.activate` may still show a hidden sheet (from storytold/gridcraft#1506 by nihilist-narwhal) |
 | 2026-11-23 | minor | Each workbook window keeps its own formula-bar height and expansion: with two windows open the grid no longer shakes, and expanding or resizing the bar in one window leaves the others alone (from storytold/gridcraft#3615 by i0ntempest) |
 | 2026-11-23 | minor | A lone `+` or `-` typed into a cell starts a formula: a click on a cell or an arrow key then inserts its reference (`+C3`) and the edit stays in the cell, as Excel (from storytold/gridcraft#3557 by msaulc) |

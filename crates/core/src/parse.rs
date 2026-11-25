@@ -23,7 +23,7 @@ pub fn parse_input(s: &str, sys: DateSystem) -> Parsed {
     if let Some(rest) = s.strip_prefix('\'') {
         return Parsed { value: Value::text(rest), format: None };
     }
-    let t = s.trim();
+    let t = trim_spaces(s);
     if t.eq_ignore_ascii_case("TRUE") {
         return Parsed { value: Value::Bool(true), format: None };
     }
@@ -108,14 +108,20 @@ pub fn parse_number_text(s: &str) -> Option<f64> {
 
 /// Like [`parse_number_text`], with date text read in the given workbook date system.
 pub fn parse_number_text_in(s: &str, sys: DateSystem) -> Option<f64> {
-    parse_numeric(s.trim(), sys).map(|(n, _)| n)
+    parse_numeric(trim_spaces(s), sys).map(|(n, _)| n)
+}
+
+/// Drops the plain spaces around typed text. Excel keeps a no-break space, tab or line break
+/// around digits as part of the text, so such a value stays text.
+fn trim_spaces(s: &str) -> &str {
+    s.trim_matches(' ')
 }
 
 /// Text that Excel's "Number Stored as Text" check flags: it would be a number if typed (signs,
 /// thousands separators, currency, percent, exponent, a parenthesised negative). Dates, times and
 /// fractions kept as text are not flagged, as in Excel.
 pub fn number_stored_as_text(s: &str) -> Option<f64> {
-    let t = s.trim();
+    let t = trim_spaces(s);
     // The same parentheses typed entry reads, accounting forms included: `$(5)`, `(5)%`.
     match parenthesized(t) {
         Some(inner) if inner.strip_prefix('$').map_or(inner.as_str(), str::trim_start).starts_with(['-', '+', '(']) => None,
