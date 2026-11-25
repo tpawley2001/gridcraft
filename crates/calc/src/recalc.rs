@@ -103,6 +103,8 @@ pub struct Calc {
     /// `rebuild`, kept up to date by `cells_changed` and by the write-back of a run; an entry is
     /// always checked against the workbook before it is used.
     spill_errors: SpillErrors,
+    /// Set while [`Calc::recalc_sheet`] runs: the one sheet whose formulas are calculated.
+    only_sheet: Option<usize>,
 }
 
 /// Who gets the cells when two arrays want the same ones. Excel (measured by a reviewer on
@@ -211,6 +213,7 @@ impl Default for Calc {
             last_recalc_cells: 0,
             standing: Standing::default(),
             spill_errors: SpillErrors::default(),
+            only_sheet: None,
         }
     }
 }
@@ -388,13 +391,30 @@ impl Calc {
         self.recalc_every_formula(wb, Some((changed, changed_names)));
     }
 
+    /// Recalculates the formulas on `sheet` only (Calculate Sheet, Shift+F9), volatile ones
+    /// included, and lays out that sheet's spills again. Formulas on other sheets keep the values
+    /// they have, calculated or not, and a formula on `sheet` that reads another sheet reads them
+    /// as they are, as Excel does.
+    pub fn recalc_sheet(&mut self, wb: &mut Workbook, sheet: usize) {
+        if wb.sheet(sheet).is_none() {
+            self.last_recalc_cells = 0;
+            return;
+        }
+        self.only_sheet = Some(sheet);
+        self.recalc_every_formula(wb, None);
+        self.only_sheet = None;
+    }
+
     /// `changed`: the cells and names a structural edit changed, `None` for F9 and loading.
+    /// With `only_sheet` set, just that sheet's formulas and spills (see [`Calc::recalc_sheet`]).
     fn recalc_every_formula(&mut self, wb: &mut Workbook, changed: Option<(&[Key], &[String])>) {
+        let only = self.only_sheet;
+        let on = |i: usize| only.is_none_or(|s| s == i);
         self.rebuild(wb);
         // The layout the sheets hold now decides who keeps cells two arrays both want.
         // (A Python cell that holds a spill counts too, as it does in the incremental pass.)
         let mut areas: HashMap<Key, RangeRef> = HashMap::default();
-        for i in 0..wb.sheets.len() {
+        for i in (0..wb.sheets.len()).filter(|i| on(*i)) {
             if let Some(sh) = wb.sheet(i) {
                 areas.extend(
                     sh.spill_ranges
@@ -409,7 +429,7 @@ impl Calc {
         let saved = saved_arrays(wb);
         // Spills are laid out again from the formulas where they are now (a structural edit moves
         // or deletes the formulas, not the values they spilled).
-        for i in 0..wb.sheets.len() {
+        for i in (0..wb.sheets.len()).filter(|i| on(*i)) {
             if wb.sheet(i).is_some_and(|s| !s.spill_ranges.is_empty() || !s.spill.is_empty())
                 && let Some(sh) = wb.sheet_mut(i)
             {
@@ -417,7 +437,7 @@ impl Calc {
                 sh.spill_ranges.clear();
             }
         }
-        let all: Vec<Key> = self.graph.nodes.keys().copied().collect();
+        let all: Vec<Key> = self.graph.nodes.keys().copied().filter(|k| on(k.0)).collect();
         self.standing = Standing { held: true, keys: held, areas };
         self.run(wb, all, true, reached.as_ref(), Some(&saved));
         self.standing = Standing::default();
@@ -792,6 +812,10 @@ impl Calc {
                 break;
             }
             dirty = self.dirty_closure(wb, &spill_changes, &[]);
+            // Calculate Sheet: a spill that moved is followed up on its own sheet only.
+            if let Some(only) = self.only_sheet {
+                dirty.retain(|k| k.0 == only);
+            }
         }
         // Loops among formulas the run did not evaluate stay listed while they are still formulas.
         // Iterative calculation reports none.
@@ -1509,6 +1533,32 @@ pub(crate) mod tests {
         deps.clear();
         calc.graph.dependents(1, CellRef::parse("A2").unwrap(), &mut deps);
         assert_eq!(deps, vec![at("DA9"), at("DA9")]);
+    }
+
+    /// Calculate Sheet lays out the spills of its own sheet again and leaves another sheet's spills
+    /// (and the formulas reading them) as they were.
+    #[test]
+    fn calculating_one_sheet_keeps_the_spills_of_the_others() {
+        let mut wb = Workbook::new();
+        wb.sheets.push(std::sync::Arc::new(gridcraft_model::Sheet::new("Data")));
+        for i in 0..2 {
+            if let Some(sh) = wb.sheet_mut(i) {
+                sh.cells.set(CellRef::new(0, 0), Cell::formula(Formula::new("=SEQUENCE(3)")));
+                sh.cells.set(CellRef::new(0, 2), Cell::formula(Formula::new("=SUM(A1#)")));
+            }
+        }
+        let mut calc = Calc::new();
+        calc.recalc_all(&mut wb);
+        let c1 = |wb: &Workbook, i: usize| wb.sheet(i).map(|s| s.value(CellRef::new(0, 2)));
+        assert_eq!((c1(&wb, 0), c1(&wb, 1)), (Some(Value::Number(6.0)), Some(Value::Number(6.0))));
+        calc.recalc_sheet(&mut wb, 0);
+        for i in 0..2 {
+            assert_eq!(wb.sheet(i).map(|s| s.value(CellRef::new(2, 0))), Some(Value::Number(3.0)), "sheet {i} keeps its spill");
+        }
+        assert_eq!((c1(&wb, 0), c1(&wb, 1)), (Some(Value::Number(6.0)), Some(Value::Number(6.0))));
+        let one_sheet = calc.last_recalc_cells;
+        calc.recalc_all(&mut wb);
+        assert!(one_sheet < calc.last_recalc_cells, "only the first sheet's formulas are evaluated");
     }
 
     /// A formula at the nesting limit reading thousands of formulas not calculated yet suspends the
