@@ -52,6 +52,23 @@ impl SheetApp {
         self.run_or_alert("edit.paste", params);
     }
 
+    /// Paste Special's OK with nothing copied in GridCraft: paste the text another program put on
+    /// the system clipboard, as Excel's Text paste format does (split on tabs and line breaks,
+    /// each piece read as if typed). Returns whether it pasted; with GridCraft's own copy, or no
+    /// host text, it changes nothing and the dialog's options paste as usual.
+    pub(crate) fn paste_special_external(&mut self) -> bool {
+        if self.session.clipboard.is_some() {
+            return false;
+        }
+        match self.system_clipboard_text() {
+            Some(text) => {
+                self.paste_external(text);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Ctrl+Shift+V (Cmd+Shift+V on a Mac): paste values, keeping the destination's formatting,
     /// as Excel for Microsoft 365 does. Cells copied or cut in GridCraft paste as Paste Special
     /// Values (formulas become their results; a cut source is left in place). Other text on the
