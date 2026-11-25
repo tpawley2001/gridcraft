@@ -20,13 +20,17 @@ const MAX_HTML_CELLS: usize = 1_000_000;
 /// noncharacter, which pages don't contain (and which a numeric entity can't smuggle in).
 const BREAK: char = '\u{FFFF}';
 
-/// One table cell: its visible text, the number the source recorded for it, if any, and whether
-/// it is a header cell (`<th>`).
+/// One table cell: its visible text, the number the source recorded for it, if any, whether it
+/// is a header cell (`<th>`), and its link.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct HtmlCell {
     pub text: String,
     pub num: Option<f64>,
     pub header: bool,
+    /// The first `<a href>` in the cell and its `title`, character references decoded. The href
+    /// keeps its inner whitespace (a sheet name may hold two spaces) and is trimmed at its ends;
+    /// the title is whitespace-collapsed like cell text. Paste ignores it.
+    pub link: Option<(String, Option<String>)>,
 }
 
 /// The cells of the first table in `html`, row by row, read no further than `max_rows` rows of
@@ -104,7 +108,15 @@ pub(crate) fn table_cells(html: &str, max_rows: usize, max_cols: usize) -> Vec<V
                 let num = attr(attrs, "x:num").or_else(|| attr(attrs, "sdval")).and_then(|v| v.trim().parse::<f64>().ok()).filter(|n| n.is_finite());
                 let colspan = span(attrs, "colspan", MAX_SPAN);
                 let rowspan = row_span(attrs);
-                cell = Some(OpenCell { cell: HtmlCell { text: String::new(), num, header: name == "th" }, colspan, rowspan });
+                cell = Some(OpenCell { cell: HtmlCell { text: String::new(), num, header: name == "th", link: None }, colspan, rowspan });
+            }
+            ("a", false) => {
+                if let Some(c) = cell.as_mut().filter(|c| c.cell.link.is_none())
+                    && let Some(href) = attr(attrs, "href")
+                {
+                    let title = attr(attrs, "title").map(decode).filter(|t| !t.is_empty());
+                    c.cell.link = Some((decode_entities(href).trim().to_string(), title));
+                }
             }
             ("td" | "th", true) | ("tr", true) => grid.finish(&mut cell),
             ("br", _) => {
@@ -343,52 +355,109 @@ fn attr<'a>(attrs: &'a str, name: &str) -> Option<&'a str> {
     }
 }
 
-/// Entities are at most `&` + 8 chars + `;` (a decimal code point at most 7 digits deep), so
-/// the semicolon is only looked for in the first 12 bytes — and `unwrap_or(rest)` never falls
-/// back to scanning the remainder of the text either (that turn re-scans per `&`, quadratic
-/// when a paste holds many bare `&`).
+/// A named reference is at most `&` + 10 chars + `;`, so its semicolon is only looked for in the
+/// first 12 bytes — and never in the remainder of the text (that turn re-scans per `&`, quadratic
+/// when a paste holds many bare `&`). A numeric reference is read to the end of its digits.
 const ENTITY_WINDOW: usize = 12;
 
-/// HTML text to plain text: entities decoded, whitespace runs collapsed to one space, each
-/// `<br>` a line feed (the layout whitespace around it dropped), trimmed. The text only serves to match a cell with the tab-separated text.
-fn decode(raw: &str) -> String {
+/// HTML 4's Latin-1 named characters, U+00A0 to U+00FF in order.
+const LATIN1: [&str; 96] = [
+    "nbsp", "iexcl", "cent", "pound", "curren", "yen", "brvbar", "sect", "uml", "copy", "ordf", "laquo", "not", "shy", "reg", "macr", "deg",
+    "plusmn", "sup2", "sup3", "acute", "micro", "para", "middot", "cedil", "sup1", "ordm", "raquo", "frac14", "frac12", "frac34", "iquest", "Agrave",
+    "Aacute", "Acirc", "Atilde", "Auml", "Aring", "AElig", "Ccedil", "Egrave", "Eacute", "Ecirc", "Euml", "Igrave", "Iacute", "Icirc", "Iuml", "ETH",
+    "Ntilde", "Ograve", "Oacute", "Ocirc", "Otilde", "Ouml", "times", "Oslash", "Ugrave", "Uacute", "Ucirc", "Uuml", "Yacute", "THORN", "szlig",
+    "agrave", "aacute", "acirc", "atilde", "auml", "aring", "aelig", "ccedil", "egrave", "eacute", "ecirc", "euml", "igrave", "iacute", "icirc",
+    "iuml", "eth", "ntilde", "ograve", "oacute", "ocirc", "otilde", "ouml", "divide", "oslash", "ugrave", "uacute", "ucirc", "uuml", "yacute",
+    "thorn", "yuml",
+];
+
+/// The character a named reference stands for (case-sensitive, as in HTML).
+fn named(name: &str) -> Option<char> {
+    let c = match name {
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" => '\'',
+        "euro" => '\u{20AC}',
+        "ndash" => '\u{2013}',
+        "mdash" => '\u{2014}',
+        "lsquo" => '\u{2018}',
+        "rsquo" => '\u{2019}',
+        "sbquo" => '\u{201A}',
+        "ldquo" => '\u{201C}',
+        "rdquo" => '\u{201D}',
+        "bdquo" => '\u{201E}',
+        "hellip" => '\u{2026}',
+        "bull" => '\u{2022}',
+        "trade" => '\u{2122}',
+        "dagger" => '\u{2020}',
+        "Dagger" => '\u{2021}',
+        "permil" => '\u{2030}',
+        "lsaquo" => '\u{2039}',
+        "rsaquo" => '\u{203A}',
+        _ => {
+            let i = LATIN1.iter().position(|&n| n == name)?;
+            return char::from_u32(0xA0 + u32::try_from(i).ok()?);
+        }
+    };
+    Some(c)
+}
+
+/// The reference `rest` starts with (`rest` begins with `&`): the character and the byte length
+/// of the reference, `;` included. `None` when it isn't one we know, so it stays as written.
+fn reference(rest: &str) -> Option<(char, usize)> {
+    let bytes = rest.as_bytes();
+    if bytes.get(1) == Some(&b'#') {
+        let hex = matches!(bytes.get(2), Some(b'x' | b'X'));
+        let start = if hex { 3 } else { 2 };
+        let digits = bytes.get(start..)?.iter().take_while(|b| if hex { b.is_ascii_hexdigit() } else { b.is_ascii_digit() }).count();
+        let end = start.checked_add(digits)?;
+        if digits == 0 || bytes.get(end) != Some(&b';') {
+            return None;
+        }
+        let text = rest.get(start..end)?.trim_start_matches('0');
+        // Past 0x10FFFF in either base: no character, and the parse can't overflow.
+        if text.len() > if hex { 6 } else { 7 } {
+            return None;
+        }
+        let n = if text.is_empty() { 0 } else { u32::from_str_radix(text, if hex { 16 } else { 10 }).ok()? };
+        let c = char::from_u32(n).filter(|&c| c != BREAK)?;
+        return Some((c, end + 1));
+    }
+    // Bytes, not a `&str` slice: the window may end inside a multibyte character.
+    let window = bytes.get(1..ENTITY_WINDOW.min(bytes.len()))?;
+    let semi = window.iter().position(|&b| b == b';')?.checked_add(1)?;
+    let c = named(rest.get(1..semi)?)?;
+    Some((c, semi + 1))
+}
+
+/// Character references decoded, everything else (whitespace included) kept as written.
+pub(crate) fn decode_entities(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
     while let Some(amp) = rest.find('&') {
         out.push_str(rest.get(..amp).unwrap_or_default());
         rest = rest.get(amp..).unwrap_or_default();
-        // `.min(len)` (not an `unwrap_or(rest)`) — a `get(..12)` that fails on a multibyte
-        // boundary used to fall back to the complete suffix, re-scanning per '&'.
-        let semi = rest.get(..ENTITY_WINDOW.min(rest.len())).and_then(|w| w.find(';'));
-        let entity = semi.and_then(|e| rest.get(1..e));
-        let ch = entity.and_then(|e| match e {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            "nbsp" => Some('\u{a0}'),
-            _ => {
-                let n = e
-                    .strip_prefix("#x")
-                    .or_else(|| e.strip_prefix("#X"))
-                    .map(|h| u32::from_str_radix(h, 16))
-                    .or_else(|| e.strip_prefix('#').map(str::parse::<u32>));
-                n.and_then(Result::ok).and_then(char::from_u32).filter(|&c| c != BREAK)
-            }
-        });
-        match (ch, semi) {
-            (Some(c), Some(e)) => {
+        match reference(rest) {
+            Some((c, len)) => {
                 out.push(c);
-                rest = rest.get(e + 1..).unwrap_or_default();
+                rest = rest.get(len..).unwrap_or_default();
             }
-            _ => {
+            None => {
                 out.push('&');
                 rest = rest.get(1..).unwrap_or_default();
             }
         }
     }
     out.push_str(rest);
+    out
+}
+
+/// HTML text to plain text: entities decoded, whitespace runs collapsed to one space, each
+/// `<br>` a line feed (the layout whitespace around it dropped), trimmed. The text only serves to match a cell with the tab-separated text.
+fn decode(raw: &str) -> String {
+    let out = decode_entities(raw);
     let mut text = String::with_capacity(out.len());
     let (mut space, mut breaks) = (false, 0usize);
     for c in out.chars() {
@@ -485,6 +554,28 @@ mod tests {
         assert_eq!(decode("&#x266A;"), "\u{266A}");
         assert_eq!(decode("a&amp;b&nbsp;c"), "a&b\u{a0}c");
         assert_eq!(decode("amp&"), "amp&");
+    }
+
+    #[test]
+    fn named_and_numeric_references_decode_as_a_web_page_writes_them() {
+        // HTML 4's Latin-1 names and the common typographic ones; unknown names stay as written.
+        assert_eq!(decode_entities("&iexcl;&copy;&frac34;&Agrave;&eacute;&yuml;"), "\u{a1}\u{a9}\u{be}\u{c0}\u{e9}\u{ff}");
+        assert_eq!(
+            decode_entities("&euro;&ndash;&mdash;&hellip;&trade;&Dagger;&rsaquo;"),
+            "\u{20ac}\u{2013}\u{2014}\u{2026}\u{2122}\u{2021}\u{203a}"
+        );
+        assert_eq!(decode_entities("&foo; &eacutex; &EACUTE;"), "&foo; &eacutex; &EACUTE;");
+        // The window ends inside a multibyte character: the reference before it still decodes.
+        assert_eq!(decode_entities("Caf&eacute;\u{2615}\u{2615}"), "Caf\u{e9}\u{2615}\u{2615}");
+        assert_eq!(decode_entities("&\u{2615}\u{2615}\u{2615}\u{2615};"), "&\u{2615}\u{2615}\u{2615}\u{2615};");
+        // Numeric references read to the end of their digits, leading zeros of any length.
+        assert_eq!(decode_entities("&#00000000049;&#x00000000041;"), "1A");
+        for kept in ["&#12345678;", "&#x1100000;", "&#;", "&#x;", "&#49", "&#49 ;"] {
+            assert_eq!(decode_entities(kept), kept);
+        }
+        // `decode_entities` keeps whitespace; `decode` collapses it.
+        assert_eq!(decode_entities(" a  &amp;\n b "), " a  &\n b ");
+        assert_eq!(decode(" a  &amp;\n b "), "a & b");
     }
 
     #[test]

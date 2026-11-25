@@ -506,6 +506,43 @@ fn part_too_large_message(name: &str, part: &str, size: u64) -> String {
 /// How much of a text file is read to tell whether it is a web page.
 const HTML_SNIFF_BYTES: usize = 64 << 10;
 
+/// How many characters after the leading comments tell a web page.
+const PAGE_HEAD_CHARS: usize = 16;
+
+/// The start of the file as text past the byte-order mark and any `<!-- ... -->` comments an
+/// exporter writes before the page.
+fn skip_leading_comments(start: &str) -> &str {
+    let mut rest = start.trim_start_matches('\u{feff}').trim_start();
+    while let Some(after) = rest.strip_prefix("<!--") {
+        match after.find("-->").and_then(|end| after.get(end + 3..)) {
+            Some(more) => rest = more.trim_start(),
+            None => break,
+        }
+    }
+    rest
+}
+
+/// The start of a text file, decoded, long enough to tell whether it is a web page: the first
+/// [`HTML_SNIFF_BYTES`], doubled (up to the whole file) only while a leading comment runs past the
+/// window or the head characters after it would (#4675).
+fn page_start(bytes: &[u8]) -> String {
+    let mut len = HTML_SNIFF_BYTES;
+    loop {
+        let window = bytes.get(..len).unwrap_or(bytes);
+        let text = gridcraft_xlsx::decode_text(window);
+        if window.len() == bytes.len() {
+            return text;
+        }
+        let rest = skip_leading_comments(&text);
+        let unclosed = rest.starts_with("<!--");
+        // Leave room for the last character, which the cut may have split.
+        if !unclosed && rest.chars().count() > PAGE_HEAD_CHARS {
+            return text;
+        }
+        len = len.saturating_mul(2);
+    }
+}
+
 /// A web page that holds a table, whatever its extension: a web app's "Export to Excel" is often
 /// HTML saved as `.xls` (#3166). Excel opens its table as a sheet (after warning that the format
 /// and extension don't match): the cells read like typed input (or as text with `csv_as_text`),
@@ -517,16 +554,9 @@ fn read_html_table(name: &str, kind: Option<FileKind>, bytes: &[u8], csv_as_text
     if matches!(kind, Some(FileKind::Json)) || bytes.len() > gridcraft_xlsx::MAX_CSV_BYTES {
         return None;
     }
-    let start = gridcraft_xlsx::decode_text(bytes.get(..HTML_SNIFF_BYTES).unwrap_or(bytes));
-    // Comments an exporter writes before the page (`<!-- ... -->`) don't make it something else.
-    let mut rest = start.trim_start_matches('\u{feff}').trim_start();
-    while let Some(after) = rest.strip_prefix("<!--") {
-        match after.find("-->").and_then(|end| after.get(end + 3..)) {
-            Some(more) => rest = more.trim_start(),
-            None => break,
-        }
-    }
-    let head: String = rest.chars().take(16).collect::<String>().to_ascii_lowercase();
+    let start = page_start(bytes);
+    let rest = skip_leading_comments(&start);
+    let head: String = rest.chars().take(PAGE_HEAD_CHARS).collect::<String>().to_ascii_lowercase();
     if !["<!doctype html", "<html", "<table", "<head", "<body", "<meta"].iter().any(|t| head.starts_with(t)) {
         return None;
     }
@@ -584,12 +614,42 @@ fn read_html_table(name: &str, kind: Option<FileKind>, bytes: &[u8], csv_as_text
             Some(sheet) => set_first_sheet_name(&mut wb, &sheet),
             None => rename_first_sheet(&mut wb, name),
         }
+        add_page_links(&mut wb, &rows);
         let mut warnings = report.warnings;
         if !matches!(kind, Some(FileKind::Html)) {
             warnings.insert(0, format!("'{name}' is a web page (HTML), not a workbook in the format its name says: its table was opened as a sheet. Save as .xlsx to keep your changes."));
         }
         (wb, warnings)
     }))
+}
+
+/// Each cell's link of an opened page as a hyperlink of its sheet (#4325): web and mail addresses
+/// as external links, Excel's own `#RANGE!A5` anchor as a cell of this sheet, any other `#`
+/// fragment as a place in the workbook. Other targets (page files, scripts) are dropped, by the
+/// rule that decides which links may open ([`crate::links::classify`]).
+fn add_page_links(wb: &mut Workbook, rows: &[Vec<crate::clip_html::HtmlCell>]) {
+    let Some(sheet) = wb.sheet_mut(0) else { return };
+    let quoted = gridcraft_core::quote_sheet(&sheet.name);
+    for (r, row) in rows.iter().enumerate() {
+        for (c, cell) in row.iter().enumerate() {
+            let Some((href, tooltip)) = &cell.link else { continue };
+            let (target, external) = match crate::links::classify(href) {
+                crate::links::LinkKind::External(url) => (url, true),
+                crate::links::LinkKind::Internal(place) => {
+                    let Some(fragment) = place.strip_prefix('#').filter(|f| !f.trim().is_empty()) else { continue };
+                    let cell_of_page = fragment.get(..6).filter(|p| p.eq_ignore_ascii_case("RANGE!")).and_then(|_| fragment.get(6..));
+                    match cell_of_page {
+                        Some(at) => (format!("{quoted}!{at}"), false),
+                        None => (fragment.to_string(), false),
+                    }
+                }
+                _ => continue,
+            };
+            let (Ok(r), Ok(c)) = (u32::try_from(r), u32::try_from(c)) else { continue };
+            let link = gridcraft_model::Hyperlink { target, tooltip: tooltip.clone(), external, display: None };
+            sheet.hyperlinks.insert(CellRef::new(r, c), link);
+        }
+    }
 }
 
 /// The text between the first `open` and the `close` after it, matched case-insensitively.
