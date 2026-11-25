@@ -231,15 +231,18 @@ fn outside_text_cells(q: &mut QuadrantPaint<'_>, merges: &[RangeRef]) -> Vec<(Ce
     let in_merge = |c: CellRef| merges.iter().find(|m| m.contains(c)).copied();
     let empty_ok = |c: CellRef| sh.value_ref(c).is_none_or(Value::is_empty) && in_merge(c).is_none();
     // Text cells just outside the quadrant whose text may overflow into it: the nearest non-empty
-    // cell left of `c0` and right of `c1` in each row (within the same frozen / scrolled pane).
+    // cell left of `c0` and right of `c1` in each row, in either pane. A cell in the other pane is
+    // placed where this pane would lay it out, so each pane draws its own part of the text.
     let mut outside: Vec<(CellRef, Rect, Look, Option<CfLook>)> = Vec::new();
     for r in geo.shown_rows(r0, r1) {
         let left = (c0.saturating_sub(20)..c0).rev().map(|col| CellRef::new(r, col)).find(|&n| !empty_ok(n));
         let right = (c1.saturating_add(1)..=c1.saturating_add(20).min(MAX_COLS - 1)).map(|col| CellRef::new(r, col)).find(|&n| !empty_ok(n));
         for n in [left, right].into_iter().flatten() {
-            if geo.same_col_pane(n.col, c0) && sh.col_width(n.col) > 0.0 && in_merge(n).is_none() {
+            if sh.col_width(n.col) > 0.0 && in_merge(n).is_none() {
                 let (lk, cfl) = look(wb, si, sh, n, cf);
-                outside.push((n, geo.cell_rect(sh, n), lk, cfl));
+                let rect = geo.cell_rect(sh, n);
+                let rect = rect.translate(vec2(geo.x_in_pane(sh, c0, n.col) - rect.left(), 0.0));
+                outside.push((n, rect, lk, cfl));
             }
         }
     }
@@ -341,9 +344,11 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
     let z = geo.z;
     let (c0, c1) = q.cols;
     let in_merge = |cell| merges.iter().find(|m| m.contains(cell)).copied();
-    // Text overflows only into empty cells of its own pane: the frozen and scrolled columns move
-    // apart when scrolling (#2544).
-    let empty_ok = |cell: CellRef| geo.same_col_pane(cell.col, c.col) && sh.value_ref(cell).is_none_or(Value::is_empty) && in_merge(cell).is_none();
+    // Text overflows into empty cells across the freeze line too, laid out in this quadrant's pane:
+    // the frozen and scrolled columns move apart when scrolling (#2544), so each draws its own part.
+    let empty_ok = |cell: CellRef| sh.value_ref(cell).is_none_or(Value::is_empty) && in_merge(cell).is_none();
+    let pane_x = |col: u32| geo.x_in_pane(sh, c0, col);
+    let pane_x_end = |col: u32| pane_x(col) + sh.col_width(col) * z;
     if paint_cell_decorations(q, c, *rect, lk, cfl.as_ref()) {
         return;
     }
@@ -497,12 +502,12 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         let mut right = rect.right();
         let mut left = rect.left();
         if across_end > c.col {
-            right = geo.x_end(sh, across_end);
+            right = pane_x_end(across_end);
         }
         if matches!(halign, HAlign::Left | HAlign::Center | HAlign::Justify) {
             let mut cc = c.col + 1;
             while right - rect.left() < w + 2.0 * pad && cc < MAX_COLS && empty_ok(CellRef::new(c.row, cc)) && cc <= c1 + 20 {
-                right = geo.x_end(sh, cc);
+                right = pane_x_end(cc);
                 cc += 1;
             }
         }
@@ -510,7 +515,7 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
             let mut cc = c.col;
             while rect.right() - left < w + 2.0 * pad && cc > 0 && empty_ok(CellRef::new(c.row, cc - 1)) && cc + 20 > c0 {
                 cc -= 1;
-                left = geo.x(sh, cc);
+                left = pane_x(cc);
             }
         }
         clip = Rect::from_min_max(pos2(left, rect.top()), pos2(right, rect.bottom()));
@@ -528,6 +533,10 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
                 paint_active_row(q, Some(extra_r));
             }
         }
+    }
+    // Text from a cell beside the quadrant that doesn't reach into it draws nothing here.
+    if !clip.intersect(p.clip_rect()).is_positive() {
+        return;
     }
     let x = line_x(halign, (clip, *rect), w, text_left + pad + indent, pad + indent);
     let (text_top, text_bottom) = galley_baseline_bounds(&galley);

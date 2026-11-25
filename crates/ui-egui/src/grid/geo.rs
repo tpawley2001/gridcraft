@@ -204,6 +204,20 @@ impl Geo {
     pub fn y_end(&self, sh: &Sheet, row: u32) -> f32 {
         self.y(sh, row) + sh.row_height(row) * self.z
     }
+    /// Screen x of `col` in the coordinates of the pane holding `pane_col`, also when `col` lies in
+    /// the other pane: the frozen pane lays every column out unscrolled, the scrolled pane by its
+    /// scroll. Text overflowing across the freeze line is drawn by each pane this way.
+    pub fn x_in_pane(&self, sh: &Sheet, pane_col: u32, col: u32) -> f32 {
+        if self.paper.is_some() || self.same_col_pane(pane_col, col) {
+            return self.x(sh, col);
+        }
+        let start = self.ci.start(col) as f32;
+        if pane_col < self.fc {
+            self.cells.left() + start * self.z
+        } else {
+            self.cells.left() + self.frozen_w + (start - self.ci.start(self.fc) as f32 - self.scroll.x) * self.z
+        }
+    }
     /// Columns `a` and `b` are on the same side of the freeze line, so they scroll together.
     pub fn same_col_pane(&self, a: u32, b: u32) -> bool {
         (a < self.fc) == (b < self.fc)
