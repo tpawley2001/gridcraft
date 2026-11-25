@@ -85,3 +85,21 @@ fn enter_with_nothing_checked_keeps_the_menu_open() {
     assert!(h.state().grid.filter_menu.is_some(), "the menu stays open");
     assert_eq!(active(&h), "A1");
 }
+
+#[test]
+fn a_sort_refused_on_a_protected_sheet_says_why() {
+    for label in ["↑  Sort A to Z", "↓  Sort Z to A"] {
+        let mut h = filter_menu_open();
+        key(&mut h, Key::Escape, Modifiers::NONE);
+        h.state_mut().run("review.protectSheet", json!({})).unwrap();
+        h.run_steps(2);
+        let before = h.state().session.active().unwrap().wb.clone();
+        key(&mut h, Key::ArrowDown, Modifiers::ALT);
+        assert!(h.state().grid.filter_menu.is_some(), "the filter menu opens on a protected sheet");
+        h.get_by_label(label).click();
+        h.run_steps(2);
+        let message = h.state().message.as_ref().map(|(_, m)| m.clone()).unwrap_or_default();
+        assert!(message.contains("protected"), "{label}: the refused sort explains why, got {message:?}");
+        assert_eq!(h.state().session.active().unwrap().wb, before, "{label}: the workbook is unchanged");
+    }
+}
