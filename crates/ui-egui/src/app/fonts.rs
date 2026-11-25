@@ -13,7 +13,8 @@ impl SheetApp {
         self.fonts_set = true;
         self.fonts_rebind = false;
         self.fonts_han = Some(theme::HanOrder::of(self.ui.language));
-        self.fonts_bound = self.used_fonts();
+        self.fonts_bound_next = None;
+        self.fonts_bound = fonts::installed_among(&self.used_fonts());
         self.fonts_seen = self.fonts_key();
     }
 
@@ -50,7 +51,8 @@ impl SheetApp {
     }
 
     /// Applies the font gates: a language Han-order change, startup/prepared fonts and workbook
-    /// font binding. Every branch keeps its one-frame paint gate.
+    /// font binding. Startup and language rebuilds keep their one-frame paint gate; a workbook-font
+    /// change paints in the active set.
     pub(super) fn apply_font_state(&mut self, ctx: &egui::Context) {
         // A pending synthetic step owns the next real `ui` pass: `ui` returns at the font gate
         // before it handles input, so a font change requested now would consume the step without
@@ -65,6 +67,9 @@ impl SheetApp {
         } else if self.fonts_rebind {
             // A font-set change made last frame is active now.
             self.fonts_rebind = false;
+            if let Some(bound) = self.fonts_bound_next.take() {
+                fonts::set_bound(bound);
+            }
             self.chart_cache.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
         } else if !defer_font_change && !self.prepared_fonts && fonts::scan_done() {
             self.rebind_workbook_fonts(ctx);
@@ -88,28 +93,40 @@ impl SheetApp {
         }
         self.fonts_set = true;
         // The rebuilt set has no workbook fonts yet: bind them again once it is active.
+        // The whole new set supersedes a pending workbook-font change.
         self.fonts_bound.clear();
+        self.fonts_bound_next = None;
+        self.fonts_rebind = false;
         self.fonts_seen = (0, 0);
         self.fonts_han = Some(theme::HanOrder::of(self.ui.language));
         ctx.request_repaint();
     }
 
-    /// Binds the workbook's installed fonts once the background scan has finished. Adding fonts
-    /// re-applies the font set, which egui activates at the next pass, so skip this frame's paint
-    /// (same one-frame cost as startup). Only when an open workbook changed.
-    fn rebind_workbook_fonts(&mut self, ctx: &egui::Context) {
+    /// Binds the workbook's installed fonts once the background scan has finished. Only when an
+    /// open workbook changed, and only when the installed families it names changed: a new format
+    /// in a font the set already binds (bold, another size) keeps the set and its glyph atlas.
+    /// egui activates a new set at the next pass; this frame still paints in the active one, so its
+    /// families stay the bound ones until then (naming a family the live set lacks would panic).
+    pub(super) fn rebind_workbook_fonts(&mut self, ctx: &egui::Context) {
         let seen = self.fonts_key();
         if seen == self.fonts_seen {
             return;
         }
-        let used = self.used_fonts();
+        let used = fonts::installed_among(&self.used_fonts());
         self.fonts_seen = seen;
         if used == self.fonts_bound {
             return;
         }
-        ctx.set_fonts(theme::font_definitions_with(self.ui.language, &used));
+        let active = fonts::bound_families();
+        let defs = theme::font_definitions_with(self.ui.language, &used);
+        self.fonts_bound_next = Some(fonts::bound_families());
+        fonts::set_bound(active);
+        ctx.set_fonts(defs);
         self.fonts_bound = used;
         self.fonts_rebind = true;
         ctx.request_repaint();
     }
 }
+
+#[cfg(test)]
+mod tests;
