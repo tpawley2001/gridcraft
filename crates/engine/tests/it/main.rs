@@ -19,6 +19,7 @@ mod chart_points;
 mod chart_radar_axis_scale;
 mod chart_radar_filled;
 mod chart_radar_markers;
+mod chart_sheet_active_tab;
 mod chart_sheet_orientation;
 mod chart_sheet_print;
 mod chart_surface_types;

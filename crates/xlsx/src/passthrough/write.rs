@@ -324,6 +324,8 @@ pub struct KeptSheet {
     visibility: Visibility,
     rid: String,
     sheet_id: u32,
+    /// The workbook's active tab (see [`WorkbookKept::active_tab`]).
+    active: bool,
 }
 
 /// The `sheetId`s of the written sheets: each keeps the one the file gave it, unless another
@@ -390,6 +392,17 @@ impl WorkbookKept {
     /// Where the model's sheet `i` is in the file's sheet list: kept sheets come between worksheets.
     pub fn file_index(&self, i: usize) -> usize {
         i + self.sheets.iter().filter(|s| s.before <= i).count()
+    }
+
+    /// The file index of the kept sheet that is the workbook's active tab, if one is: the one that
+    /// was active when read, while no worksheet was activated since and it is visible, or the
+    /// first visible kept sheet when no worksheet is visible. `n`: the number of model sheets.
+    pub fn active_tab(&self, n: usize) -> Option<usize> {
+        let at = |b: usize| b.min(n);
+        let k = self.sheets.iter().position(|s| s.active)?;
+        let me = at(self.sheets.get(k)?.before);
+        let earlier = self.sheets.iter().enumerate().filter(|&(j, s)| at(s.before) < me || (at(s.before) == me && j < k)).count();
+        Some(me + earlier)
     }
 
     /// The `<sheet>` entries of the kept sheets that go right before the model's sheet `i`
@@ -562,7 +575,27 @@ pub fn write_workbook(wb: &Workbook, wb_rels: &mut Rels, out: &mut Out, macros: 
             gone.remove(&n);
         }
     }
-    let parts: Vec<PreservedPart> = p.parts.iter().filter(|q| !gone.contains(&normalize(&q.name))).cloned().collect();
+    let mut parts: Vec<PreservedPart> = p.parts.iter().filter(|q| !gone.contains(&normalize(&q.name))).cloned().collect();
+    // The active tab among the kept sheets, and exactly that one keeps `tabSelected`.
+    let worksheet_visible = wb.sheets.iter().any(|s| s.visibility == Visibility::Visible);
+    let remembered = p
+        .active_tab
+        .as_ref()
+        .filter(|t| t.model_active == wb.active_sheet() && !wb.worksheet_activated.get())
+        .and_then(|t| live.iter().find(|s| s.rel_id == t.rel_id && s.visibility == Visibility::Visible));
+    let active_rel = remembered
+        .or_else(|| if worksheet_visible { None } else { live.iter().find(|s| s.visibility == Visibility::Visible) })
+        .map(|s| s.rel_id.clone());
+    for s in &live {
+        let Some(root) = root_of(s) else { continue };
+        let target = normalize(&root.target);
+        let on = active_rel.as_deref() == Some(s.rel_id.as_str());
+        if let Some(q) = parts.iter_mut().find(|q| normalize(&q.name) == target)
+            && let Some(data) = with_tab_selected(&q.data, on)
+        {
+            q.data = data.into();
+        }
+    }
     let rels: Vec<PreservedRel> = p.rels.iter().filter(|r| !dropped_ids.contains(r.id.as_str())).cloned().collect();
     let third_party: HashSet<String> = rels.iter().filter(|r| !r.external && is_third_party(&r.rel_type)).flat_map(|r| reachable(p, r)).collect();
     let names = write_parts_with_media(out, &parts, false, &third_party);
@@ -596,10 +629,94 @@ pub fn write_workbook(wb: &Workbook, wb_rels: &mut Rels, out: &mut Out, macros: 
                     visibility: s.visibility,
                     rid: ids.get(&s.rel_id)?.clone(),
                     sheet_id: s.sheet_id,
+                    active: active_rel.as_deref() == Some(s.rel_id.as_str()),
                 })
             })
             .collect(),
     }
+}
+
+/// A kept sheet part with `tabSelected` (ECMA-376 Part 1 §18.3.1.87) on its first `<sheetView>`
+/// (`on`) or off every `<sheetView>`; the rest of the part is unchanged. `None` when nothing
+/// changes or the part isn't UTF-8.
+fn with_tab_selected(data: &[u8], on: bool) -> Option<Vec<u8>> {
+    let text = std::str::from_utf8(data).ok()?;
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut rest = text;
+    let mut changed = false;
+    let mut first = true;
+    while let Some((name_end, tag_end)) = next_sheet_view(rest) {
+        let tag = rest.get(..tag_end)?;
+        let attr = attr_span(tag, "tabSelected");
+        let selected = attr.is_some_and(|(_, _, v)| matches!(v.trim(), "1" | "true"));
+        let want = on && first;
+        let new_tag = match attr {
+            _ if want == selected => None,
+            Some((a, b, _)) => {
+                let mut t = format!("{}{}", tag.get(..a)?, tag.get(b..)?);
+                if want {
+                    t.insert_str(name_end, " tabSelected=\"1\"");
+                }
+                Some(t)
+            }
+            None => Some(format!("{} tabSelected=\"1\"{}", tag.get(..name_end)?, tag.get(name_end..)?)),
+        };
+        match new_tag {
+            Some(t) => {
+                out.push_str(&t);
+                changed = true;
+            }
+            None => out.push_str(tag),
+        }
+        rest = rest.get(tag_end..)?;
+        first = false;
+    }
+    out.push_str(rest);
+    changed.then(|| out.into_bytes())
+}
+
+/// The next `<sheetView>` start tag in `text` (any prefix): the end of its element name and the
+/// end of the tag (before its `>`), counted from the start of `text`.
+fn next_sheet_view(text: &str) -> Option<(usize, usize)> {
+    const NAME: &str = "sheetView";
+    let mut from = 0;
+    loop {
+        let i = from + text.get(from..)?.find(NAME)?;
+        let name_end = i + NAME.len();
+        let after = text.get(name_end..)?.chars().next();
+        let lt = text.get(..i)?.rfind('<');
+        let prefix_ok = lt.and_then(|lt| text.get(lt + 1..i)).is_some_and(|p| {
+            p.is_empty() || (p.ends_with(':') && p.trim_end_matches(':').chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.')))
+        });
+        if prefix_ok && after.is_some_and(|c| c.is_ascii_whitespace() || c == '/' || c == '>') {
+            let end = name_end + text.get(name_end..)?.find('>')?;
+            let end = if text.get(..end)?.ends_with('/') { end - 1 } else { end };
+            return Some((name_end, end));
+        }
+        from = name_end;
+    }
+}
+
+/// The span of attribute `name` in a start tag, with the whitespace before it, and its value.
+fn attr_span<'a>(tag: &'a str, name: &str) -> Option<(usize, usize, &'a str)> {
+    let mut from = 0;
+    while let Some(i) = tag.get(from..)?.find(name).map(|i| i + from) {
+        let before = tag.get(..i)?;
+        let after = tag.get(i + name.len()..)?;
+        let eq = after.trim_start();
+        if before.ends_with(|c: char| c.is_ascii_whitespace())
+            && let Some(v) = eq.strip_prefix('=')
+        {
+            let v = v.trim_start();
+            let q = v.chars().next().filter(|&q| q == '"' || q == '\'')?;
+            let body = v.get(1..)?;
+            let close = body.find(q)?;
+            let end = tag.len() - body.len() + close + 1;
+            return Some((before.trim_end().len(), end, body.get(..close)?));
+        }
+        from = i + name.len();
+    }
+    None
 }
 
 /// The workbook's kept elements of `slot` that refer to no part (`fileVersion`, `ext`).
