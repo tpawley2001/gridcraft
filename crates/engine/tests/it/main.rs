@@ -50,6 +50,7 @@ mod error_precedence;
 mod extreme_selection_moves;
 mod fill_multi_area;
 mod filter_database_name;
+mod filter_top_percent_rank;
 mod filtered_row_delete;
 mod financial_edges_excel;
 mod find_notes_comments;
