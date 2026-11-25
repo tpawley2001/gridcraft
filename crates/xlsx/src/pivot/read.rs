@@ -678,7 +678,10 @@ fn read_table(cx: &mut Ctx<'_>, x: &El, cache: &CacheIn, id: u32) -> Option<Pivo
 
     pt.anchor = loc.start;
     let above = if pages.is_empty() { 0 } else { filter_rows(x, pages.len()).saturating_add(1) };
-    pt.last_range = Some(RangeRef::new(CellRef::new(loc.start.row.saturating_sub(above), loc.start.col), loc.end));
+    // The filter area can be wider than a narrow report: each filter is a label and a value cell.
+    let end_col =
+        if pages.is_empty() { loc.end.col } else { loc.end.col.max(loc.start.col.saturating_add(filter_cols(x, pages.len()).saturating_sub(1))) };
+    pt.last_range = Some(RangeRef::new(CellRef::new(loc.start.row.saturating_sub(above), loc.start.col), CellRef::new(loc.end.row, end_col)));
     Some(pt)
 }
 
@@ -689,6 +692,14 @@ fn filter_rows(x: &El, filters: usize) -> u32 {
     let wrap = x.attr_u32("pageWrap").map(|w| w as usize).filter(|w| *w > 0);
     let rows = if x.flag("pageOverThenDown", false) { wrap.map_or(1, |w| filters.div_ceil(w)) } else { wrap.map_or(filters, |w| filters.min(w)) };
     u32::try_from(rows).unwrap_or(u32::MAX)
+}
+
+/// How many columns the report filters take (§18.10.1.73): each column of filters is a label
+/// and a value cell, with one empty column between columns of filters.
+fn filter_cols(x: &El, filters: usize) -> u32 {
+    let wrap = x.attr_u32("pageWrap").map(|w| w as usize).filter(|w| *w > 0);
+    let groups = if x.flag("pageOverThenDown", false) { wrap.map_or(filters, |w| filters.min(w)) } else { wrap.map_or(1, |w| filters.div_ceil(w)) };
+    u32::try_from(groups.saturating_mul(3).saturating_sub(1)).unwrap_or(u32::MAX)
 }
 
 /// Most `format` elements read per PivotTable.

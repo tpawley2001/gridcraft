@@ -492,6 +492,34 @@ fn report_filters<'a>(pt: &'a PivotTable, src: &Source) -> (Vec<ReportFilter<'a>
     (filters, shown)
 }
 
+/// A filter's selected labels in the engine's label space. A file stores a selected date (or
+/// other number) as the number itself (`46350`) while the engine labels the item with the
+/// column's number format (`11/24/2026`): a selected label that names no item of the column but
+/// is a number whose formatted label does is taken as that item. Done once per refresh.
+fn resolve_selected(wb: &Workbook, src: &Source, col: usize, selected: Option<&[String]>, group: PivotDateGroup, fmt: &str) -> Option<Vec<String>> {
+    let selected = selected?;
+    let numeric = |l: &String| l.trim().parse::<f64>().ok().filter(|n| n.is_finite());
+    if !selected.iter().any(|l| numeric(l).is_some()) {
+        return Some(selected.to_vec());
+    }
+    let labels: HashSet<String> =
+        src.rows.iter().map(|r| item_label(wb, r.get(col).unwrap_or(&Value::Empty), group, fmt).to_ascii_lowercase()).collect();
+    Some(
+        selected
+            .iter()
+            .map(|l| {
+                if labels.contains(&l.to_ascii_lowercase()) {
+                    return l.clone();
+                }
+                numeric(l)
+                    .map(|n| item_label(wb, &Value::Number(n), group, fmt))
+                    .filter(|f| labels.contains(&f.to_ascii_lowercase()))
+                    .unwrap_or_else(|| l.clone())
+            })
+            .collect(),
+    )
+}
+
 fn values_position(pt: &PivotTable, src: &Source, value_count: usize) -> Option<usize> {
     if !pt.values_on_rows || value_count <= 1 {
         return None;
@@ -568,8 +596,13 @@ pub(super) fn compute_from(wb: &Workbook, pt: &PivotTable, src: &Source, mut pro
 
     // ---- aggregate
     let filter_fmts: Vec<String> = filters.iter().map(|f| fmt_of(f.0)).collect();
+    let selections: Vec<Option<Vec<String>>> = filters
+        .iter()
+        .zip(&filter_fmts)
+        .map(|((c, field, group, _), fmt)| resolve_selected(wb, src, *c, field.selected.as_deref(), *group, fmt))
+        .collect();
     let filter_sets: Vec<Option<HashSet<String>>> =
-        filters.iter().map(|(_, field, _, _)| field.selected.as_ref().map(|s| s.iter().map(|v| v.to_ascii_lowercase()).collect())).collect();
+        selections.iter().map(|sel| sel.as_ref().map(|s| s.iter().map(|v| v.to_ascii_lowercase()).collect())).collect();
     let row_fmts: Vec<String> = rows.iter().map(|(c, _)| fmt_of(*c)).collect();
     let col_fmts: Vec<String> = cols.iter().map(|(c, _)| fmt_of(*c)).collect();
     let aggregate = aggregate_source(
@@ -661,10 +694,10 @@ pub(super) fn compute_from(wb: &Workbook, pt: &PivotTable, src: &Source, mut pro
     let mut g = Grid { rows: vec![], kinds: vec![], width, headers: vec![] };
 
     // ---- report filters
-    for (c, f, _, _) in &shown_filters {
+    for ((c, _, _, _), selected) in filters.iter().zip(&selections).filter(|((_, _, _, shown), _)| *shown) {
         let r = g.push_row(RowKind::Filter)?;
         let name = src.headers.get(*c).cloned().unwrap_or_default();
-        let shown = match &f.selected {
+        let shown = match selected {
             None => "(All)".to_string(),
             Some(v) if v.len() == 1 => v.first().cloned().unwrap_or_default(),
             Some(_) => "(Multiple Items)".to_string(),
