@@ -1,4 +1,5 @@
-//! Calendars a format section can show dates in: the `B1` (Gregorian) and `B2` (Hijri) prefixes.
+//! Calendars a format section can show dates in: the `B1` (Gregorian) and `B2` (Hijri) prefixes,
+//! and the Gregorian calendar with Thai names under a Thai locale tag.
 
 use gridcraft_core::date::{DateTime, MONTHS, WEEKDAYS, days_from_civil, days_in_month};
 
@@ -9,6 +10,8 @@ pub(crate) enum Calendar {
     Gregorian,
     /// The tabular (arithmetic) Islamic calendar.
     Hijri,
+    /// Gregorian, with Thai month and weekday names (a `[$-41E]` or `[$-th-TH]` tag).
+    GregorianThai,
 }
 
 /// Arabic names of the Hijri months, Muharram first. Two-word names are joined by a no-break
@@ -30,6 +33,14 @@ const HIJRI_MONTHS: [&str; 12] = [
 
 /// Arabic weekday names, Sunday first, shown for `ddd` and `dddd` under `B2`.
 const ARABIC_WEEKDAYS: [&str; 7] = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+
+/// Thai month names, January first: full (`mmmm`) and abbreviated (`mmm`).
+const THAI_MONTHS: [&str; 12] =
+    ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
+const THAI_MONTHS_SHORT: [&str; 12] = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+/// Thai weekday names, Sunday first: full (`dddd`) and abbreviated (`ddd`).
+const THAI_WEEKDAYS: [&str; 7] = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์"];
+const THAI_WEEKDAYS_SHORT: [&str; 7] = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
 
 /// Year, month and day of a date in a section's calendar, with the month and weekday names.
 pub(crate) struct CalendarDate {
@@ -54,8 +65,19 @@ impl Calendar {
         match self {
             Calendar::Hijri => hijri_date(dt),
             Calendar::Gregorian => Some(gregorian_date(dt)),
+            Calendar::GregorianThai => Some(thai_names(gregorian_date(dt), dt)),
         }
     }
+}
+
+fn thai_names(mut date: CalendarDate, dt: &DateTime) -> CalendarDate {
+    let m = (dt.month as usize).wrapping_sub(1);
+    let w = dt.weekday as usize;
+    date.month_name = THAI_MONTHS.get(m).copied().unwrap_or("");
+    date.month_short = THAI_MONTHS_SHORT.get(m).copied().unwrap_or("");
+    date.day_name = THAI_WEEKDAYS.get(w).copied().unwrap_or("");
+    date.day_short = THAI_WEEKDAYS_SHORT.get(w).copied().unwrap_or("");
+    date
 }
 
 fn gregorian_date(dt: &DateTime) -> CalendarDate {
