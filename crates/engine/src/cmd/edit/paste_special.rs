@@ -124,7 +124,26 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
         return Err(EngineError::Other("Too many cells to paste as links at once.".into()));
     }
     let same_doc = s.doc()?.uid == clip.doc_uid;
-    let cut_move = clip.cut && same_doc && what == What::All;
+    // A cut moves its block as it is, as Excel's does, and only with a plain Paste: a Paste
+    // Special option would empty the cut cells and then write only part of them (or links to the
+    // emptied cells, or them turned, while the moved references follow the block unturned). It
+    // lands on one cell or an area its size, never tiled, and never into rows the filter hides,
+    // whose cells the paste would skip. A refused paste changes nothing and leaves the cut pending.
+    let cut_move = clip.cut && same_doc;
+    if cut_move {
+        if what != What::All || link || skip_blanks || transpose || op != "none" {
+            return Err(EngineError::Other("Cut cells can only be pasted with Paste. To use Paste Special, copy them instead.".into()));
+        }
+        if at_cell.is_none() && !sel.is_single() && (sel.height(), sel.width()) != (h, w) {
+            return Err(EngineError::Other(
+                "The cut cells and the paste area aren't the same size and shape: select one cell, or an area the size of the cut cells.".into(),
+            ));
+        }
+        let block = RangeRef::new(at, at.offset_clamped(i64::from(h) - 1, i64::from(w) - 1));
+        if s.doc()?.wb.sheet(dest_sheet).is_some_and(|sh| !super::filtered_rows(sh, block).is_empty()) {
+            return Err(EngineError::Other("The cut area can't be pasted into rows the filter hides.".into()));
+        }
+    }
     let src_wb = clip.wb.clone();
     let Some(src_sheet) = src_wb.sheet(clip.sheet) else { return Err(EngineError::Other("The copied sheet no longer exists.".into())) };
     // The source sheet's name now: a cut whose sheet was renamed after it moves its cells,
@@ -134,12 +153,6 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
         _ => src_sheet.name.clone(),
     };
     let shared = if same_doc { vec![] } else { shared_links(&src_wb, &s.doc()?.wb) };
-    // A cut moves its block as it is, as Excel's does: it can't be transposed, tiled over a
-    // larger selection or pasted skipping blanks (the move's references, rules and arrays follow
-    // the whole block unturned, and its rules replace the destination's under every cell).
-    if cut_move && (transpose || skip_blanks || tiles_r > 1 || tiles_c > 1) {
-        return Err(EngineError::Other("The cut area can only be pasted as it is: paste it without Transpose or Skip Blanks, into one cell.".into()));
-    }
     edit(s, |cx| {
         // A copy's styles come from the clipboard's snapshot of the catalog, re-interned here even
         // in the same workbook: undo can hand a numeric style id to another format. A cut moves
