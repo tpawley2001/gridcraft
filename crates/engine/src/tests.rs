@@ -8583,6 +8583,7 @@ mod chart_data;
 mod clipboard_html_runs;
 mod controls;
 mod cube_links;
+mod cut_paste_and_sheet_delete;
 mod date_system;
 mod equation;
 mod fill_series_autofill;
