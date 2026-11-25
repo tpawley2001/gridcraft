@@ -322,6 +322,7 @@ scrollbar bugs 2–4 · pixel/feel pass against observed Excel 7–12.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-25 | minor | A protected sheet refuses what its Protect Sheet allowances do not tick, as Excel: conditional formatting (new rule, Manage Rules delete/move, Clear Rules) needs Format cells, adding or editing a note or comment needs Edit objects, and a new hyperlink needs Insert hyperlinks, even on an unlocked cell. `review.protectSheet` takes `editObjects`, `editScenarios`, `insertHyperlinks` and `usePivotTables` (default off); the dialog does not show these four yet (from storytold/gridcraft#4119, #4118, #4117 by jayzed80) |
 | 2026-11-25 | minor | Drag-select auto-scroll keeps going while the pointer rests below the grid, and slows and rests at the last data row, as Excel (from storytold/gridcraft#4548) |
 | 2026-11-25 | minor | Calculate Sheet (Shift+F9) recalculates the active sheet only; formulas on other sheets keep their values until F9, as Excel (from storytold/gridcraft#4579) |
 | 2026-11-24 | minor | Move or Copy: a To book list (the open workbooks and (new book)) sends a sheet to another workbook or a new one, the Before sheet list following the chosen book; a move is one undo step in both workbooks (from storytold/gridcraft#1803 by derechopiano; scope and limits in [sheet-transfer.md](sheet-transfer.md)) |

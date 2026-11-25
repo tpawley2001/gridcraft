@@ -14,7 +14,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Protect Sheet…",
             ["Review", "Protect"],
             None,
-            "{password?, formatCells?, formatColumns?, formatRows?, insertRows?, insertColumns?, deleteRows?, deleteColumns?, sort?, autofilter?}",
+            "{password?, formatCells?, formatColumns?, formatRows?, insertRows?, insertColumns?, deleteRows?, deleteColumns?, sort?, autofilter?, editObjects?, editScenarios?, insertHyperlinks?, usePivotTables?}",
             has_doc,
             protect_sheet
         ),
@@ -159,7 +159,10 @@ fn protect_sheet(s: &mut Session, p: &Json) -> Result<Json> {
         delete_rows: b("deleteRows"),
         sort: b("sort"),
         autofilter: b("autofilter"),
-        ..Default::default()
+        objects: b("editObjects"),
+        scenarios: b("editScenarios"),
+        insert_hyperlinks: b("insertHyperlinks"),
+        pivot_tables: b("usePivotTables"),
     };
     let d = s.doc()?;
     let what = d.wb.sheet(sheet).map(|sh| sh.name.clone()).unwrap_or_default();

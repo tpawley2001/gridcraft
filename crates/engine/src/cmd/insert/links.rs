@@ -23,6 +23,7 @@ pub(super) fn insert_link(s: &mut Session, p: &Json) -> Result<Json> {
         s.ui_requests.push(crate::UiRequest::Dialog("insertLink".into(), json!({})));
         return ok();
     };
+    crate::cmd::refuse_unless_allowed(s, sheet, "Inserting hyperlinks", |p| p.insert_hyperlinks)?;
     let text = str_param(p, "text").map(str::to_string);
     let tooltip = str_param(p, "tooltip").map(str::to_string);
     let external = links_outside(&s.doc()?.wb, sheet, &target);
@@ -104,6 +105,7 @@ fn links_outside(wb: &Workbook, sheet: usize, target: &str) -> bool {
 
 pub(super) fn comment(s: &mut Session, p: &Json, threaded: bool) -> Result<Json> {
     let sheet = target_sheet(s, p)?;
+    crate::cmd::refuse_unless_allowed(s, sheet, "Editing notes and comments", |p| p.objects)?;
     let at = cell_param_on(s, p, "cell", sheet)?.unwrap_or(s.doc()?.selection.active);
     let text = str_param(p, "text").unwrap_or("").to_string();
     let named = str_param(p, "author").map(str::to_string);
