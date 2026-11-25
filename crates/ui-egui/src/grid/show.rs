@@ -1175,3 +1175,15 @@ mod trace_arrow_tests {
         assert!((30..=60).contains(&further.len()), "{}", further.len());
     }
 }
+
+/// Where a row's number goes: where it sits in a row of the sheet's standard height, measured
+/// from the row's bottom, as in Excel. Stub: to be implemented.
+pub(super) fn row_number_center(row: Rect, _standard: f32) -> egui::Pos2 {
+    row.center()
+}
+
+/// Whether a row's number is cut to its row: only in a row shorter than the standard, as in Excel.
+/// Stub: to be implemented.
+pub(super) fn row_number_cut(_height: f32, _standard: f32) -> bool {
+    true
+}
