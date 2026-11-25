@@ -378,23 +378,32 @@ fn typed_in_frame(rest: &[egui::Event], text: &mut String) {
 }
 
 /// Where a frame's keyboard input ends (`SheetApp::pace_keys`): before the first key that is
-/// not typing if something was typed earlier in the frame, else just after that key (and the
-/// character it typed, if any: Shift+Space). `None` when the frame takes all its events.
+/// not typing if something was typed earlier in the frame, else before the first typing after
+/// the keys that are not (each with the character it typed, if any: Shift+Space). Keys that are
+/// not typing are read in order within a frame, so a run of them (F2 then an arrow, a shortcut
+/// then the host's paste for it) stays together. `None` when the frame takes all its events.
 pub(crate) fn frame_end(events: &[egui::Event]) -> Option<usize> {
-    let mut typed = false;
-    for (n, e) in events.iter().enumerate() {
-        if ends_typing(e) {
-            if typed {
-                return Some(n);
-            }
-            let own_text = events.iter().skip(n + 1).take_while(|e| matches!(e, egui::Event::Text(_))).count();
-            return Some(n + 1 + own_text);
-        }
-        if matches!(e, egui::Event::Text(_) | egui::Event::Ime(_)) {
-            typed = true;
+    let first = events.iter().position(ends_typing)?;
+    if events.iter().take(first).any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Ime(_))) {
+        return Some(first);
+    }
+    // Whether a Text event here is the character of the key before it (Shift+Space).
+    let mut own_text = false;
+    for (n, e) in events.iter().enumerate().skip(first) {
+        match e {
+            e if ends_typing(e) => own_text = true,
+            egui::Event::Text(_) if own_text => {}
+            e if is_typing(e) => return Some(n),
+            _ => own_text = false,
         }
     }
     None
+}
+
+/// Typing that a run of keys that are not typing ends at: a character, an input-method event, or
+/// the press of a key that types one.
+fn is_typing(e: &egui::Event) -> bool {
+    matches!(e, egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Key { pressed: true, .. })
 }
 
 /// Events that [`frame_end`] may hold for the next frame: the keyboard's. Pointer and window
