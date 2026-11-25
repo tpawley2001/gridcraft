@@ -35,6 +35,7 @@ mod keyboard;
 pub(crate) mod menus;
 pub(crate) mod paste_options;
 mod quadrant;
+mod select_brake;
 mod selection;
 mod show;
 mod stacked_text;
@@ -340,6 +341,8 @@ pub struct GridState {
     /// active sheet's rules, kept the same way: they are read from that sheet's cells alone.
     pub(crate) cf: Option<(std::sync::Weak<Sheet>, CfCache)>,
     pub drag: Drag,
+    /// The pacing of a cell-selection drag that auto-scrolls past the data (cleared on release).
+    pub(crate) select_brake: Option<select_brake::SelectBrake>,
     /// The modifier keys held during the last frame's object drag (Shift, Ctrl/Cmd, Alt).
     pub drag_mods: crate::objects::DragMods,
     /// A header-boundary resize drag: the workbook as it was when the drag began. The drag's own

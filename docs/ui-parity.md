@@ -79,6 +79,7 @@ this logic, with one undo step.
 | Behaviour | Status |
 |---|---|
 | Click/drag/Shift/Ctrl selection, multi-area selection | rectangular drag works in one direction only in some cases (#28) |
+| Drag-select auto-scroll below the grid | done: keeps scrolling while the pointer rests; near the last data row of the selected columns (where Ctrl+Down goes from the anchor) it slows, rests on that row about half a second, then carries on (#4546) |
 | Cursor while dragging cells, headers, freeze handles and objects | stable for the active drag (#936); Draw tools keep their crosshair; header arrows and a custom cell cursor remain unimplemented |
 | Selection outline glides to a new selection (Excel: "Provide feedback with animation") | done (10-11): 0.12 s, decelerating, with the fill and fill handle; View ▸ Animations (`view.animations`) turns it off. The timing is an estimate, not yet measured against Excel; the system's reduced-motion setting isn't followed yet |
 | Highlight the active cell's row (no Excel equivalent; Focus Cell tints the row and the column) | done (11-03): File › Options › General, off by default; a preference for every sheet and workbook, nothing saved in the file. Tints over the fills and under the text, in Normal and Page Layout views (`options.highlightActiveRow`) |
@@ -320,6 +321,7 @@ scrollbar bugs 2–4 · pixel/feel pass against observed Excel 7–12.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-25 | minor | Drag-select auto-scroll keeps going while the pointer rests below the grid, and slows and rests at the last data row, as Excel (from storytold/gridcraft#4548) |
 | 2026-11-25 | minor | Calculate Sheet (Shift+F9) recalculates the active sheet only; formulas on other sheets keep their values until F9, as Excel (from storytold/gridcraft#4579) |
 | 2026-11-24 | minor | Move or Copy: a To book list (the open workbooks and (new book)) sends a sheet to another workbook or a new one, the Before sheet list following the chosen book; a move is one undo step in both workbooks (from storytold/gridcraft#1803 by derechopiano; scope and limits in [sheet-transfer.md](sheet-transfer.md)) |
 | 2026-11-24 | minor | AutoFilter menu as in Excel: kind-dependent sort labels, Sort / Filter by Color (conditional-format colours included), Clear Filter From, Number / Text / Date Filters with Custom AutoFilter and Top 10 dialogs, OK / Cancel. Engine: `data.filterBy` takes `fillColor`, `fontColor` and `period` (saved as the file's dynamic date filter and re-evaluated on Reapply), and filters a Table with no filter yet even when the active cell is outside it; `data.sort` keys take a `color` to put on top (from storytold/gridcraft#3859 by louis-ironware-co-za) |

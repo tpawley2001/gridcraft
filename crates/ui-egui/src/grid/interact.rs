@@ -844,7 +844,13 @@ fn handle_dragging(app: &mut SheetApp, input: &InteractionInput<'_>) {
         match app.grid.drag.clone() {
             Drag::Select => {
                 select_to_pointer(app, geo, sh, wb, p);
-                scroll_by(app, auto);
+                let now = input.context.input(|i| i.time);
+                let dy = braked_drop(app, geo, sh, auto.y, now);
+                scroll_by(app, vec2(auto.x, dy));
+                // Keep scrolling (and the brake's clock running) while the pointer rests.
+                if auto != egui::Vec2::ZERO {
+                    input.context.request_repaint();
+                }
             }
             Drag::Rows(anchor) => {
                 let r = geo.row_at(sh, p.y);
@@ -920,6 +926,7 @@ fn handle_release(app: &mut SheetApp, input: &InteractionInput<'_>) {
         (input.geo, input.sheet, input.workbook, &input.selection, input.position, input.modifiers, input.response);
     let ctx = input.context.clone();
     if resp.drag_stopped() || (!input.any_pointer_down && app.grid.drag != Drag::None && !resp.dragged()) {
+        app.grid.select_brake = None;
         match std::mem::take(&mut app.grid.drag) {
             Drag::Select => {
                 if resp.drag_stopped()
@@ -1226,6 +1233,41 @@ fn coalesce_resize_undo(app: &mut SheetApp) {
     {
         d.undo.pop();
     }
+}
+
+/// The downward auto-scroll `dy` of a cell-selection drag, held back near the last row of the
+/// data as Excel does (see `select_brake`). Reference pointing and Page Layout view aren't paced.
+fn braked_drop(app: &mut SheetApp, geo: &Geo, sh: &Sheet, dy: f32, now: f64) -> f32 {
+    let pointing = app.dialog.as_ref().is_some_and(|d| d.picks_references()) || app.editor.as_ref().is_some_and(|ed| ed.point.is_some());
+    if dy <= 0.0 || geo.paper.is_some() || pointing {
+        return dy;
+    }
+    let Some(d) = app.session.active() else { return dy };
+    let (anchor, range) = (d.selection.anchor, d.selection.current());
+    let key = (anchor.row, range.start.col, range.end.col);
+    let brake = app.grid.select_brake.get_or_insert_with(Default::default);
+    if brake.needs_edge(key) {
+        brake.set_edge(key, data_edge(sh, anchor.row, range.start.col, range.end.col));
+    }
+    let bottom = geo.row_at(sh, geo.cells.bottom() - 1.0);
+    let Some(limit) = brake.limit(bottom, now) else { return dy };
+    // Scroll no further than brings the limit row's bottom edge to the grid's bottom.
+    let room = (geo.y_end(sh, limit) - geo.cells.bottom()) / geo.z.max(f32::EPSILON);
+    if room.is_finite() { room.clamp(0.0, dy) } else { dy }
+}
+
+/// Where Ctrl+Down goes from `row` in whichever of the columns `c0..=c1` goes furthest, counting
+/// only columns whose cells on `row` and the row below are both filled. `None` over 256 columns.
+fn data_edge(sh: &Sheet, row: u32, c0: u32, c1: u32) -> Option<u32> {
+    if c1.saturating_sub(c0) >= 256 || row.saturating_add(1) >= MAX_ROWS {
+        return None;
+    }
+    let filled = |c: CellRef| sh.value_ref(c).is_some_and(|v| !v.is_empty());
+    (c0..=c1)
+        .map(|c| CellRef::new(row, c))
+        .filter(|&c| filled(c) && filled(CellRef::new(row + 1, c.col)))
+        .map(|c| gridcraft_engine::selection::jump(sh, c, 1, 0).row)
+        .max()
 }
 
 fn scroll_by(app: &mut SheetApp, d: egui::Vec2) {
