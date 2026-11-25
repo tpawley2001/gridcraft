@@ -1392,6 +1392,43 @@ fn sylk_rejects_other_files_and_survives_damage() {
     assert_eq!(warnings.len(), 1, "skipped records are reported: {warnings:?}");
 }
 
+/// #4360: Excel marks a SYLK file written with the 1904 date system in the options record's `V`
+/// field (`V4`; `V0` is the 1900 system). Reading that field keeps the dates the file shows, and
+/// saving as XLSX keeps the calendar, instead of moving every date back 1,462 days.
+#[test]
+fn sylk_options_record_keeps_the_1904_calendar() {
+    // A1 is 2020-02-29 12:00 in the 1904 system; B1 is a plain number beside it.
+    let text = b"ID;P\r\nO;L;D;V4;K47;G100 0.001\r\nB;Y1;X5\r\nP;Pyyyy\\-mm\\-dd hh:mm\r\nF;P0;Y1;X1\r\n\
+C;Y1;X1;K42428.5\r\nC;X2;K17.5\r\nC;X3;EYEAR(RC[-2])\r\nC;X4;EMONTH(RC[-3])\r\nC;X5;EDAY(RC[-4])\r\nE\r\n";
+    let (mut wb, warnings) = open_bytes("1904.slk", text).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(wb.date_system, gridcraft_core::DateSystem::D1904);
+    gridcraft_calc::Calc::new().recalc_all(&mut wb);
+    let sh = wb.sheet(0).unwrap();
+    let at = |a: &str| CellRef::parse(a).unwrap();
+    assert_eq!(sh.value(at("A1")), gridcraft_core::Value::Number(42428.5), "the serial is kept");
+    let fmt = wb.styles.get(sh.style_id(at("A1"))).num_fmt.0.to_string();
+    assert_eq!(crate::display::format(&sh.value(at("A1")), &fmt, &wb).text, "2020-02-29 12:00");
+    assert_eq!(sh.value(at("C1")), gridcraft_core::Value::Number(2020.0));
+    assert_eq!(sh.value(at("D1")), gridcraft_core::Value::Number(2.0));
+    assert_eq!(sh.value(at("E1")), gridcraft_core::Value::Number(29.0));
+    // Saving as XLSX keeps the calendar, so Excel reopens the represented date.
+    let bytes = gridcraft_xlsx::write_xlsx(&wb).unwrap();
+    let (back, _) = gridcraft_xlsx::read_xlsx(&bytes).unwrap();
+    assert_eq!(back.date_system, gridcraft_core::DateSystem::D1904);
+
+    // A UTF-8 BOM before the ID record doesn't hide the option.
+    let mut bom = b"\xEF\xBB\xBF".to_vec();
+    bom.extend_from_slice(text);
+    let (wb, _) = open_bytes("bom.slk", &bom).unwrap();
+    assert_eq!(wb.date_system, gridcraft_core::DateSystem::D1904);
+
+    // The 1900 control record (`V0`) keeps the default calendar.
+    let text_1900 = String::from_utf8_lossy(text).replace("V4", "V0");
+    let (wb, _) = open_bytes("1900.slk", text_1900.as_bytes()).unwrap();
+    assert_eq!(wb.date_system, gridcraft_core::DateSystem::D1900);
+}
+
 #[test]
 fn sylk_survives_huge_relative_offsets_and_width_floods() {
     // Relative offsets at the edge of i64 fall off the sheet instead of overflowing.
@@ -1484,6 +1521,54 @@ fn unencrypted_xls_gets_no_decrypted_notice_from_a_password() {
     let plain = open_bytes_with_password("a.xls", &file, None).map(|(_, w)| w).map_err(|e| e.to_string());
     let with = open_bytes_with_password("a.xls", &file, Some("pw")).map(|(_, w)| w).map_err(|e| e.to_string());
     assert_eq!(plain, with);
+}
+
+#[test]
+fn sylk_decodes_escape_n_accented_text() {
+    let slk = b"ID;PWXL;N;E\r\n\
+        P;P0\x1bN\"\r\n\
+        P;P\"tail\x1bN\"0.00\r\n\
+        C;Y1;X1;K\"Gr\x1bNHo\x1bN{e f\x1bNHur K\x1bNHoln\"\r\n\
+        C;Y2;X1;K\"Plain ASCII 123\"\r\n\
+        C;Y3;X1;K\"caf\x1bNBe \x1bNAa \x1bNKc \x1bNDn \x1bN!\x1bN? \x1bNq\x1bNy\x1bNJa \x1bNx \x1bNMo \x1bNFg\"\r\n\
+        C;Y4;X1;K\"K\x1bNHoln\";E\"K\x1bNHoln\"\r\n\
+        C;Y5;X1;K\"tail\x1bN\"\r\n\
+        C;Y6;X1;K\"tail\x1bN\";E\"tail\x1bN\"\r\n\
+        C;Y7;X1;K\"\x1bN\"\";E\"\x1bN\"\"\r\n\
+        F;P0;Y8;X1\r\n\
+        F;P1;Y9;X1\r\n\
+        C;Y8;X1;K1\r\n\
+        C;Y9;X1;K1\r\n\
+        C;Y10;X1;K0;E\"a\x1bN\"b\"\r\n\
+        E\r\n";
+    let (wb, warnings) = open_bytes("sample.slk", slk).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let sh = wb.sheet(0).unwrap();
+    assert_eq!(sh.value(CellRef::parse("A1").unwrap()), gridcraft_core::Value::Text("Größe für Köln".into()));
+    assert_eq!(sh.value(CellRef::parse("A2").unwrap()), gridcraft_core::Value::Text("Plain ASCII 123".into()));
+    assert_eq!(sh.value(CellRef::parse("A3").unwrap()), gridcraft_core::Value::Text("café à ç ñ ¡¿ æøå ł ő ğ".into()));
+    assert_eq!(sh.value(CellRef::parse("A4").unwrap()), gridcraft_core::Value::Text("Köln".into()));
+    assert_eq!(sh.cell(CellRef::parse("A4").unwrap()).and_then(|c| c.formula.as_ref()).map(|f| f.text.as_str()), Some("\"Köln\""));
+    assert_eq!(sh.value(CellRef::parse("A5").unwrap()), gridcraft_core::Value::Text("tail\x1bN".into()));
+    // An incomplete escape before a formula's closing quote keeps the escape instead of eating
+    // the quote: the formula is read, not dropped.
+    assert_eq!(sh.value(CellRef::parse("A6").unwrap()), gridcraft_core::Value::Text("tail\x1bN".into()));
+    assert_eq!(
+        sh.cell(CellRef::parse("A6").unwrap()).and_then(|c| c.formula.as_ref()).map(|f| f.text.as_str()),
+        Some("\"tail\x1bN\""),
+        "the quote closes the literal, so the escape has no payload"
+    );
+    // A cent sign escape has its own closing quote, so it still decodes in text and formulas.
+    assert_eq!(sh.value(CellRef::parse("A7").unwrap()), gridcraft_core::Value::Text("¢".into()));
+    assert_eq!(sh.cell(CellRef::parse("A7").unwrap()).and_then(|c| c.formula.as_ref()).map(|f| f.text.as_str()), Some("\"¢\""));
+    let fmt = |a: &str| wb.styles.get(sh.style_id(CellRef::parse(a).unwrap())).num_fmt.0.to_string();
+    // No literal is open, so the quote is the escape's payload: the format is `0¢`.
+    assert_eq!(fmt("A8"), "0¢");
+    // The quote closes the literal that `"tail` opened, so the escape has no payload and `0.00`
+    // is still a number placeholder rather than more literal text.
+    assert_eq!(fmt("A9"), "\"tail\x1bN\"0.00");
+    // A quote that is the escape's payload keeps a formula's literal open and balanced.
+    assert_eq!(sh.cell(CellRef::parse("A10").unwrap()).and_then(|c| c.formula.as_ref()).map(|f| f.text.as_str()), Some("\"a¢b\""));
 }
 
 /// A FIFO with no writer would block an open forever: it is refused before it is opened.
