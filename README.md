@@ -55,6 +55,10 @@ next to its settings: `~/.config/plunder-ledger/logs` on Linux and BSD
 (`$XDG_CONFIG_HOME/plunder-ledger/logs` when set), `~/Library/Application Support/Plunder Ledger/logs`
 on macOS and `%APPDATA%\Plunder Ledger\logs` on Windows.
 
+The `nightly-v1` channel keeps all of that in its own profile instead, which the Launcher names
+(`--launch-profile nightly-v1 --profile-root <dir>`); a nightly build refuses to start without one,
+so a Nightly run never touches the stable app's settings, prefs or logs.
+
 ## For agents: MCP, CLI and the control channel
 
 ```sh
