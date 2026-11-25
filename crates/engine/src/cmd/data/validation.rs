@@ -255,6 +255,9 @@ pub(super) fn validation(s: &mut Session, p: &Json) -> Result<Json> {
         error_message: str_param(p, "errorMessage").unwrap_or("").into(),
         error_style,
         show_error: true,
+
+        // A new source: Excel's quoted-item form of an earlier one no longer applies.
+        list_quoted: None,
     };
     edit(s, |cx| {
         let sh = cx.sheet_mut(sheet)?;
@@ -329,7 +332,54 @@ impl ListEntry {
     }
 }
 
+/// Splits Excel's quoted-item list (`x12ac:list`, `1,"2,3",4`): commas outside quotes separate
+/// items, a quoted item loses its outer quotes and has `""` for `"`, an unquoted item is trimmed,
+/// and empty items are dropped.
+fn quoted_items(list: &str) -> Vec<String> {
+    let mut items = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    let mut in_quotes = false;
+    let mut chars = list.chars().peekable();
+    let push = |cur: &mut String, quoted: bool, items: &mut Vec<String>| {
+        let item = if quoted { std::mem::take(cur) } else { std::mem::take(cur).trim().to_string() };
+        if !item.is_empty() {
+            items.push(item);
+        }
+    };
+    while let Some(c) = chars.next() {
+        if in_quotes {
+            if c == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    cur.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                cur.push(c);
+            }
+        } else if c == ',' {
+            push(&mut cur, quoted, &mut items);
+            quoted = false;
+        } else if c == '"' && cur.trim().is_empty() && !quoted {
+            cur.clear();
+            quoted = true;
+            in_quotes = true;
+        } else if quoted && c.is_whitespace() {
+            // Spaces after a quoted item's closing quote.
+        } else {
+            cur.push(c);
+        }
+    }
+    push(&mut cur, quoted, &mut items);
+    items
+}
+
 fn list_entries(wb: &Workbook, sheet: usize, at: CellRef, dv: &Validation) -> Vec<ListEntry> {
+    if let Some(list) = dv.list_quoted.as_deref().filter(|_| dv.kind == ValidationKind::List) {
+        return quoted_items(list).into_iter().map(ListEntry::literal).collect();
+    }
     let f = dv.f1.trim();
     let literal = |f: &str| literal_items(f).into_iter().map(ListEntry::literal).collect();
     if f.starts_with('"') {
@@ -959,5 +1009,10 @@ mod tests {
         // As an old file may store it: no quotes, so it parses as a formula that doesn't evaluate.
         dv.f1 = "Open,Closed".into();
         assert_eq!(list_items(&wb, 0, at, &dv), ["Open", "Closed"]);
+    }
+
+    #[test]
+    fn quoted_items_split_only_outside_quotes() {
+        assert_eq!(quoted_items(r#" a , "b, ""c""" ,,"",d"#), ["a", "b, \"c\"", "d"]);
     }
 }

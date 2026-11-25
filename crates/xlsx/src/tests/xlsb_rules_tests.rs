@@ -281,6 +281,7 @@ fn xlsb_list_validation_with_drop_down_and_messages() {
             error_message: "Pick Yes or No".into(),
             error_style: ErrorStyle::Information,
             show_error: true,
+            list_quoted: None,
         }
     );
     // fSuppressCombo hides the drop-down; the list is the same as the .xlsx reader's.
