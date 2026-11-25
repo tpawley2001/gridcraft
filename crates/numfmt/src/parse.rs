@@ -9,6 +9,8 @@ const MAX_SECTIONS: usize = 4;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum DatePart {
     Year(u8),
+    /// `bb` or `bbbb`: the Buddhist-era year (Gregorian + 543).
+    BuddhistYear(u8),
     Month(u8),
     Minute(u8),
     Day(u8),
@@ -31,7 +33,7 @@ impl DatePart {
     }
 
     pub(crate) fn is_calendar(self) -> bool {
-        matches!(self, DatePart::Year(_) | DatePart::Month(_) | DatePart::Day(_))
+        matches!(self, DatePart::Year(_) | DatePart::BuddhistYear(_) | DatePart::Month(_) | DatePart::Day(_))
     }
 }
 
@@ -273,6 +275,51 @@ fn parse_cond(s: &str) -> Option<Cond> {
     value.is_finite().then_some(Cond { op, value })
 }
 
+/// A `[$-F800]` / `[$-x-sysdate]` or `[$-F400]` / `[$-x-systime]` tag: the section shows the
+/// system long date or long time instead of its own tokens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SystemTag {
+    LongDate,
+    LongTime,
+}
+
+impl SystemTag {
+    /// The en-US system format the tag stands for.
+    fn code(self) -> &'static str {
+        match self {
+            SystemTag::LongDate => "dddd, mmmm d, yyyy",
+            SystemTag::LongTime => "h:mm:ss AM/PM",
+        }
+    }
+}
+
+/// What a section's `[$sym-locale]` tags say about its locale.
+#[derive(Default)]
+struct LocaleTag {
+    /// A Thai locale (`th`, `th-TH`, or an LCID whose low 16 bits are `041E`).
+    thai: bool,
+    system: Option<SystemTag>,
+}
+
+impl LocaleTag {
+    /// Reads the locale part of a `[$...]` tag (after the first `-`).
+    fn read(&mut self, locale: &str) {
+        let lc = locale.trim().to_ascii_lowercase();
+        match lc.as_str() {
+            "x-sysdate" => self.system = Some(SystemTag::LongDate),
+            "x-systime" => self.system = Some(SystemTag::LongTime),
+            "th" => self.thai = true,
+            _ if lc.starts_with("th-") => self.thai = true,
+            _ => match u64::from_str_radix(&lc, 16).map(|n| n & 0xFFFF) {
+                Ok(0xF800) => self.system = Some(SystemTag::LongDate),
+                Ok(0xF400) => self.system = Some(SystemTag::LongTime),
+                Ok(0x041E) => self.thai = true,
+                _ => {}
+            },
+        }
+    }
+}
+
 struct Raw {
     toks: Vec<Tok>,
     color: Option<FormatColor>,
@@ -284,6 +331,7 @@ struct Raw {
     prefix: Option<char>,
     /// An unquoted `B` and digit that is not a calendar prefix: Excel rejects the code.
     invalid: bool,
+    locale: LocaleTag,
 }
 
 /// Where a section's body starts: after its leading `[...]` tags, read as `tokenize` reads them.
@@ -305,7 +353,16 @@ fn after_leading_brackets(cs: &[char]) -> (usize, bool) {
 
 fn tokenize(src: &str) -> Raw {
     let cs: Vec<char> = src.chars().collect();
-    let mut raw = Raw { toks: Vec::new(), color: None, cond: None, currency: false, calendar: Calendar::Gregorian, prefix: None, invalid: false };
+    let mut raw = Raw {
+        toks: Vec::new(),
+        color: None,
+        cond: None,
+        currency: false,
+        calendar: Calendar::Gregorian,
+        prefix: None,
+        invalid: false,
+        locale: LocaleTag::default(),
+    };
     let toks = &mut raw.toks;
     // With no `]` at or after a `[`, that `[` is a literal; checking this once keeps the scan linear.
     let last_close = cs.iter().rposition(|&c| c == ']');
@@ -332,16 +389,14 @@ fn tokenize(src: &str) -> Raw {
                 raw.invalid = true;
                 push_lit(toks, c.encode_utf8(&mut [0; 4]));
             }
+            'B' | 'b' if buddhist_run(&cs, i) > 0 => {
+                let n = buddhist_run(&cs, i);
+                toks.push(Tok::Date(DatePart::BuddhistYear(n.min(4) as u8)));
+                i += n;
+                continue;
+            }
             '"' => {
-                let mut s = String::new();
-                i += 1;
-                while let Some(&d) = cs.get(i) {
-                    i += 1;
-                    if d == '"' {
-                        break;
-                    }
-                    s.push(d);
-                }
+                let s = quoted_text(&cs, &mut i);
                 if s.chars().any(is_currency_char) {
                     raw.currency = true;
                 }
@@ -378,7 +433,10 @@ fn tokenize(src: &str) -> Raw {
                 let close = if last_close.is_some_and(|l| l > i) { cs.get(i + 1..).and_then(|r| r.iter().position(|&d| d == ']')) } else { None };
                 if let Some(p) = close {
                     let content: String = cs.get(i + 1..i + 1 + p).unwrap_or(&[]).iter().collect();
-                    bracket(&mut raw_parts(toks, &mut raw.color, &mut raw.cond, &mut raw.currency), &content);
+                    bracket(
+                        &mut RawParts { toks, color: &mut raw.color, cond: &mut raw.cond, currency: &mut raw.currency, locale: &mut raw.locale },
+                        &content,
+                    );
                     i += p + 2;
                 } else {
                     push_lit(toks, "[");
@@ -459,8 +517,33 @@ fn tokenize(src: &str) -> Raw {
     // `B2` (`B2[$-401]` is still Hijri).
     if raw.prefix == Some('2') && !locale_first {
         raw.calendar = Calendar::Hijri;
+    } else if raw.locale.thai {
+        raw.calendar = Calendar::GregorianThai;
     }
     raw
+}
+
+/// The text of a quoted literal whose opening `"` is at `*i`; moves `*i` past the closing quote
+/// (or to the end of an unclosed one).
+fn quoted_text(cs: &[char], i: &mut usize) -> String {
+    let mut s = String::new();
+    *i += 1;
+    while let Some(&d) = cs.get(*i) {
+        *i += 1;
+        if d == '"' {
+            break;
+        }
+        s.push(d);
+    }
+    s
+}
+
+/// The length of a Buddhist-era year code at `i`: a run of exactly two or four `b`s (any case)
+/// not followed by a digit, else 0 (a lone `b` and other runs are text).
+fn buddhist_run(cs: &[char], i: usize) -> usize {
+    let n = cs.get(i..).map_or(0, |r| r.iter().take_while(|c| matches!(c, 'b' | 'B')).count());
+    let digit_after = cs.get(i + n).is_some_and(char::is_ascii_digit);
+    if matches!(n, 2 | 4) && !digit_after { n } else { 0 }
 }
 
 struct RawParts<'a> {
@@ -468,10 +551,7 @@ struct RawParts<'a> {
     color: &'a mut Option<FormatColor>,
     cond: &'a mut Option<Cond>,
     currency: &'a mut bool,
-}
-
-fn raw_parts<'a>(toks: &'a mut Vec<Tok>, color: &'a mut Option<FormatColor>, cond: &'a mut Option<Cond>, currency: &'a mut bool) -> RawParts<'a> {
-    RawParts { toks, color, cond, currency }
+    locale: &'a mut LocaleTag,
 }
 
 /// Handles the content of a `[...]` tag.
@@ -488,7 +568,8 @@ fn bracket(p: &mut RawParts<'_>, content: &str) {
         return;
     }
     if let Some(body) = content.strip_prefix('$') {
-        let sym = body.split('-').next().unwrap_or("");
+        let (sym, locale) = body.split_once('-').unwrap_or((body, ""));
+        p.locale.read(locale);
         if !sym.is_empty() {
             *p.currency = true;
             push_lit(p.toks, sym);
@@ -515,7 +596,13 @@ fn date_part(t: &Tok) -> Option<DatePart> {
 }
 
 fn analyze(raw: Raw) -> Section {
-    let Raw { toks, color, cond, currency, calendar, prefix, invalid } = raw;
+    let Raw { mut toks, color, cond, currency, calendar, prefix, invalid, locale } = raw;
+    // A system long date or time tag replaces the section's own tokens, except in a text section.
+    if let Some(sys) = locale.system
+        && !toks.iter().any(|t| matches!(t, Tok::At))
+    {
+        toks = tokenize(sys.code()).toks;
+    }
     let is_date = toks.iter().any(|t| matches!(t, Tok::Date(_)));
     let has_general = toks.iter().any(|t| matches!(t, Tok::General));
     let mut sec = Section {

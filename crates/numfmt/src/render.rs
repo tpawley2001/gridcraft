@@ -144,6 +144,11 @@ pub(crate) fn render_date(sec: &Section, v: f64, sys: DateSystem) -> Option<Out>
                     DatePart::Year(n) => {
                         let _ = if n <= 2 { write!(text, "{:02}", date.year.rem_euclid(100)) } else { write!(text, "{:04}", date.year) };
                     }
+                    // Buddhist era: the Gregorian year plus 543, whatever the section's calendar.
+                    DatePart::BuddhistYear(n) => {
+                        let be = i64::from(dt.year) + 543;
+                        let _ = if n <= 2 { write!(text, "{:02}", be.rem_euclid(100)) } else { write!(text, "{be:04}") };
+                    }
                     DatePart::Month(n) => match n {
                         1 | 2 => push_padded(text, date.month as i64, n),
                         3 => text.push_str(date.month_short),
