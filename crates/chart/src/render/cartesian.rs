@@ -194,6 +194,24 @@ fn draw_up_down_bars(
     }
 }
 
+/// What a line chart draws behind its lines: up/down bars, then drop lines and high-low lines
+/// over them. `cw` is the category width, `base` where the category axis crosses.
+fn draw_behind_lines(
+    ctx: &mut Ctx,
+    data: &ChartData,
+    groups: (&[Fam], &[bool], &[SpanRow]),
+    (cw, base): (f32, f64),
+    center: &dyn Fn(usize) -> f32,
+    y: &dyn Fn(f64) -> f32,
+) {
+    if let Some(u) = &data.up_down_bars {
+        draw_up_down_bars(ctx, u, groups, cw, center, y);
+    }
+    if data.drop_lines.is_some() || data.hi_low_lines.is_some() {
+        draw_chart_lines(ctx, data, groups, base, center, y);
+    }
+}
+
 /// Drop lines and high-low lines on the primary axis: a drop line from the top of each line or
 /// area point down to `base` (where the category axis crosses), a high-low line per category
 /// from the highest to the lowest line value (where at least two series have one).
@@ -549,19 +567,11 @@ pub(super) fn cartesian(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx
 
     // Areas first, then columns, then lines on top.
     for pass in 0..3 {
-        // Up/down bars lie behind the lines.
-        if pass == 2
-            && !horizontal
-            && let Some(u) = &data.up_down_bars
-        {
-            let ax = (*s1, y1.reverse);
-            draw_up_down_bars(ctx, u, (&fams, &sec, &spans), cw, &center, &|v| vpos(inside(v, s1), ax));
-        }
-        // Drop lines and high-low lines lie over the up/down bars, under the lines and markers.
-        if pass == 2 && !horizontal && (data.drop_lines.is_some() || data.hi_low_lines.is_some()) {
+        // Up/down bars, then drop and high-low lines, lie behind the lines.
+        if pass == 2 && !horizontal {
             let ax = (*s1, y1.reverse);
             let base = inside(col_base.unwrap_or(0.0), s1);
-            draw_chart_lines(ctx, data, (&fams, &sec, &spans), base, &center, &|v| vpos(inside(v, s1), ax));
+            draw_behind_lines(ctx, data, (&fams, &sec, &spans), (cw, base), &center, &|v| vpos(inside(v, s1), ax));
         }
         for (i, s) in data.series.iter().enumerate() {
             let fam = fams.get(i).copied().unwrap_or(Fam::Col);
