@@ -813,7 +813,11 @@ fn fill_xml(f: &Fill, dxf: bool) -> String {
     let mut s = format!("<fill><patternFill patternType=\"{}\">", pattern_name(f.pattern));
     if f.fg != Color::Auto {
         let _ = write!(s, "<fgColor {}/>", color_attrs(&f.fg));
-    } else if f.pattern != PatternType::Gray125 {
+    } else if f.pattern != PatternType::Gray125 && f.pattern != PatternType::Solid {
+        // A solid fill with an automatic foreground gets no `fgColor`: Excel writes solid fills
+        // that way, and reads `indexed="64"` (the system foreground) on one as black. The reader
+        // maps an absent fgColor and an explicit `indexed="64"` both to Auto; an optional
+        // `Fill::fg` would tell them apart. Other patterns keep the automatic pattern colour.
         s.push_str("<fgColor indexed=\"64\"/>");
     }
     if f.bg != Color::Auto {
