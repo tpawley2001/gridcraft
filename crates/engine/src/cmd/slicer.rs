@@ -220,10 +220,12 @@ fn slicer_select_all(s: &mut Session, p: &Json) -> Result<Json> {
 fn slicer_delete(s: &mut Session, p: &Json) -> Result<Json> {
     let (idx, id) = find_slicer(s, p)?;
     let sheet = s.doc()?.wb.active_sheet();
-    // Absolute column of the slicer, so its filter criterion can be removed too.
+    // Absolute column of the slicer, so its filter criterion can be removed too. A slicer
+    // with no selection applied no criterion, so it has nothing to remove.
     let abs_col = s.doc().ok().and_then(|d| {
         let sh = d.wb.active()?;
         let sl = sh.slicers.get(idx)?;
+        sl.selected.as_ref()?;
         let t = sh.tables.iter().find(|t| t.name.eq_ignore_ascii_case(&sl.table))?;
         let ci = t.column_index(&sl.column)?;
         Some(t.range.start.col + ci as u32)
@@ -231,11 +233,16 @@ fn slicer_delete(s: &mut Session, p: &Json) -> Result<Json> {
     edit(s, |cx| {
         let sh = cx.sheet_mut(sheet)?;
         sh.slicers.retain(|x| x.id != id);
+        let mut shrank = false;
         if let (Some(abs), Some(af)) = (abs_col, sh.autofilter.as_mut()) {
             let off = abs.saturating_sub(af.range.start.col);
+            let before = af.criteria.len();
             af.criteria.retain(|(o, _)| *o != off);
+            shrank = af.criteria.len() < before;
         }
-        super::data::apply_filter(&mut cx.wb, sheet);
+        if shrank {
+            super::data::apply_filter(&mut cx.wb, sheet);
+        }
         cx.structural = true;
         Ok(Json::Null)
     })

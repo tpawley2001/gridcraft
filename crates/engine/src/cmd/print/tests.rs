@@ -391,6 +391,7 @@ fn page_count_300_rows_letter_portrait() {
     assert_eq!(pv["pageList"][0]["rows"], "1:47");
     assert_eq!(pv["pageList"][1]["rows"], "48:94");
     assert_eq!(s.execute("file.printPreview", json!({"page": 7})).unwrap()["page"]["rows"], "283:300");
+    assert!(s.execute("file.printPreview", json!({"page": 0})).is_err());
     assert!(s.execute("file.printPreview", json!({"page": 8})).is_err());
     // Landscape: 504pt = 4200 dots, 4192 usable / 121 = 34 rows per page → 9 pages.
     s.execute("pageLayout.pageSetup", json!({"orientation": "landscape"})).unwrap();
