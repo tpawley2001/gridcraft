@@ -322,12 +322,16 @@ fn dval(payload: &[u8], links: &Links) -> Result<Validation, String> {
         operator((flags >> 20) & 0xF).ok_or("unknown validation operator")?
     };
     let base = ranges.first().map_or(CellRef::new(0, 0), |r| r.start);
+    let mut list_quoted = None;
     let f1 = if f1.0.is_empty() || kind == ValidationKind::Any {
         String::new()
     } else {
         match decode(f1, base, links)? {
             // A literal list is one string whose items are separated by NUL characters.
-            Expr::Text(t) if kind == ValidationKind::List => gridcraft_formula::print(&Expr::Text(t.replace('\0', ",").into())),
+            Expr::Text(t) if kind == ValidationKind::List => {
+                list_quoted = crate::sheet_read::quoted_list(&t.split('\0').collect::<Vec<_>>());
+                gridcraft_formula::print(&Expr::Text(t.replace('\0', ",").into()))
+            }
             e if kind == ValidationKind::List => format!("={}", gridcraft_formula::print(&e)),
             e => gridcraft_formula::print(&e),
         }
@@ -351,7 +355,7 @@ fn dval(payload: &[u8], links: &Links) -> Result<Validation, String> {
         error_message,
         error_style,
         show_error: flags & (1 << 19) != 0,
-        list_quoted: None,
+        list_quoted,
     })
 }
 
