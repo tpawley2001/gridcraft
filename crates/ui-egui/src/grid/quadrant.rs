@@ -725,8 +725,8 @@ fn paint_borders(q: &mut QuadrantPaint<'_>, looks: &[(CellRef, Rect, Look, Optio
                 Stroke::NONE,
             ));
         }
-        // Background error checking: a number stored as text gets Excel's green corner (#1994).
-        if !sh.show_formulas && sh.cell(*c).and_then(gridcraft_engine::cmd::formulas::number_stored_as_text).is_some() {
+        // Background error checking: Excel's green corner (#1994).
+        if !sh.show_formulas && sh.cell(*c).is_some_and(|cell| flagged(sh, *c, cell)) {
             let s = 6.0 * z.max(0.7);
             p.add(egui::Shape::convex_polygon(
                 vec![rect.left_top(), pos2(rect.left() + s, rect.top()), pos2(rect.left(), rect.top() + s)],
@@ -735,6 +735,15 @@ fn paint_borders(q: &mut QuadrantPaint<'_>, looks: &[(CellRef, Rect, Look, Optio
             ));
         }
     }
+}
+
+/// Whether background error checking flags the cell, as Excel: a number stored as text or a formula
+/// that evaluates to an error, each unless the sheet's `<ignoredErrors>` turn that rule off there.
+pub(super) fn flagged(sh: &Sheet, at: CellRef, cell: &gridcraft_engine::model::Cell) -> bool {
+    use gridcraft_engine::cmd::formulas::{error_check_ignored, formula_evaluates_to_error, number_stored_as_text};
+    use gridcraft_engine::model::IgnoredErrorRules;
+    let off = |name: &str| IgnoredErrorRules::named(name).is_some_and(|rule| error_check_ignored(sh, at, rule));
+    (number_stored_as_text(cell).is_some() && !off("numberStoredAsText")) || (formula_evaluates_to_error(cell).is_some() && !off("evalError"))
 }
 
 fn paint_sparklines(q: &QuadrantPaint<'_>, range: RangeRef) {

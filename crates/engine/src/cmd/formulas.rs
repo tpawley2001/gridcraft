@@ -936,6 +936,22 @@ pub fn number_stored_as_text(cell: &gridcraft_model::Cell) -> Option<f64> {
     }
 }
 
+/// The error a cell's formula evaluates to when Excel's background check ("Formulas evaluating to an
+/// error") flags it: any error a formula returns, also one passed on from another cell, except
+/// `#N/A` (returned on purpose) and our own internal states. Constants are never flagged.
+pub fn formula_evaluates_to_error(cell: &Cell) -> Option<CellError> {
+    match &cell.value {
+        Value::Error(CellError::NA | CellError::Circ | CellError::Busy | CellError::GettingData) => None,
+        Value::Error(e) if cell.formula.is_some() => Some(*e),
+        _ => None,
+    }
+}
+
+/// Whether the sheet's `<ignoredErrors>` (ECMA-376 Part 1 §18.3.1.51) turn `rule` off for `at`.
+pub fn error_check_ignored(sheet: &gridcraft_model::Sheet, at: CellRef, rule: gridcraft_model::IgnoredErrorRules) -> bool {
+    sheet.ignored_errors.iter().any(|ie| ie.rules.contains(rule) && ie.ranges.iter().any(|r| r.contains(at)))
+}
+
 /// Convert to Number: each number stored as text in the range becomes that number, keeping the
 /// cell's format.
 fn convert_to_number(s: &mut Session, p: &Json) -> Result<Json> {
