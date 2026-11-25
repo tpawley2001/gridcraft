@@ -383,6 +383,9 @@ pub struct GridState {
     /// The cell a primary press selected when the button went down; its release still follows a
     /// link, toggles a checkbox or counts toward a double-click.
     pub press_cell: Option<CellRef>,
+    /// The Ctrl/Cmd press on `press_cell` took cells out of the selection: moving the pointer
+    /// afterwards does not turn it into a selection drag.
+    pub press_deselected: bool,
     pub hover_cell: Option<CellRef>,
     pub last_autosave: f64,
     pub last_border: String,

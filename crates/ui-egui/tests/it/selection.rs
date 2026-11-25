@@ -354,3 +354,66 @@ fn pressing_a_filter_arrow_or_an_outline_button_keeps_the_selection() {
     assert!(h.state().grid.filter_menu.is_some(), "the arrow still opens the filter menu on release");
     assert!(h.state().session.active().unwrap().wb.active().unwrap().rows.iter().any(|(_, l)| l.hidden), "the − button still collapses the group");
 }
+
+#[test]
+fn ctrl_click_deselects_a_cell_inside_a_ctrl_dragged_range() {
+    let mut h = harness("A1");
+    h.state_mut().session.execute("range.setValues", json!({"range": "A1:D3", "values": [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]]})).unwrap();
+    h.run_steps(2);
+
+    let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+    let b1 = point(&h, "B1");
+    let d3 = point(&h, "D3");
+    frame(&mut h, Event::ModifiersChanged(ctrl));
+    frame(&mut h, Event::PointerMoved(b1));
+    frame(&mut h, Event::PointerButton { pos: b1, button: PointerButton::Primary, pressed: true, modifiers: ctrl });
+    frame(&mut h, Event::PointerMoved(d3));
+    frame(&mut h, Event::PointerButton { pos: d3, button: PointerButton::Primary, pressed: false, modifiers: ctrl });
+    h.run_steps(2);
+
+    let count = |h: &Harness| {
+        let d = h.state().session.active().unwrap();
+        gridcraft_engine::display::stats(d.wb.active().unwrap(), &d.selection.ranges).count
+    };
+    assert_eq!(count(&h), 10, "A1 plus B1:D3 selects 10 populated cells");
+
+    // Ctrl+click C2 inside the Ctrl-dragged range B1:D3: C2 must be removed, leaving the other 9 cells.
+    click_with_modifiers(&mut h, "C2", ctrl);
+    let sel = &h.state().session.active().unwrap().selection;
+    assert!(!sel.contains(CellRef::parse("C2").unwrap()), "C2 must be deselected, got {}", sel.a1());
+    assert_eq!(count(&h), 9, "deselecting C2 must reduce Count from 10 to 9 (selection: {})", sel.a1());
+    for kept in ["A1", "B1", "C1", "D1", "B2", "D2", "B3", "C3", "D3"] {
+        assert!(sel.contains(CellRef::parse(kept).unwrap()), "{kept} must stay selected, got {}", sel.a1());
+    }
+
+    // A slightly wobbly Ctrl+click that crosses egui's drag threshold must still deselect, not
+    // turn the remaining split area into a selection drag.
+    let c1 = point(&h, "C1");
+    frame(&mut h, Event::ModifiersChanged(ctrl));
+    frame(&mut h, Event::PointerMoved(c1));
+    frame(&mut h, Event::PointerButton { pos: c1, button: PointerButton::Primary, pressed: true, modifiers: ctrl });
+    frame(&mut h, Event::PointerMoved(c1 + egui::vec2(8.0, 0.0)));
+    frame(&mut h, Event::PointerButton { pos: c1 + egui::vec2(8.0, 0.0), button: PointerButton::Primary, pressed: false, modifiers: ctrl });
+    h.run_steps(2);
+    let sel = &h.state().session.active().unwrap().selection;
+    assert!(!sel.contains(CellRef::parse("C1").unwrap()), "wobbly Ctrl+click must still deselect C1, got {}", sel.a1());
+    assert_eq!(count(&h), 8, "Count must drop to 8 after deselecting C1 (selection: {})", sel.a1());
+
+    // Ctrl+clicking C2 again re-selects it.
+    click_with_modifiers(&mut h, "C2", ctrl);
+    assert!(h.state().session.active().unwrap().selection.contains(CellRef::parse("C2").unwrap()));
+    assert_eq!(count(&h), 9);
+
+    // Ctrl+clicking a merged cell inside a selected range removes the whole merged cell so merge
+    // expansion does not pull it right back into the selection.
+    h.state_mut().session.execute("home.mergeCells", json!({"range": "B2:C2"})).unwrap();
+    h.state_mut().session.execute("selection.set", json!({"range": "A1:D3"})).unwrap();
+    h.run_steps(2);
+    click_with_modifiers(&mut h, "C2", ctrl);
+    let sel = &h.state().session.active().unwrap().selection;
+    assert!(
+        !sel.contains(CellRef::parse("B2").unwrap()) && !sel.contains(CellRef::parse("C2").unwrap()),
+        "merged B2:C2 must be deselected, got {}",
+        sel.a1()
+    );
+}
