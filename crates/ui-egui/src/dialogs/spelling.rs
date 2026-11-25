@@ -32,6 +32,7 @@ pub(super) fn spelling(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, op
     }
     d.values.insert("pick".into(), json!(pick.clone()));
     let _ = app.session.run("selection.set", json!({"cell": cell}));
+    let at = d.list_index;
     ui.horizontal(|ui| {
         if ui.button("Ignore Once").clicked() {
             d.list_index += 1;
@@ -51,4 +52,8 @@ pub(super) fn spelling(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, op
             }
         }
     });
+    // A suggestion belongs to the word it was picked for: the next word starts with none chosen.
+    if d.list_index != at {
+        d.values.remove("pick");
+    }
 }
