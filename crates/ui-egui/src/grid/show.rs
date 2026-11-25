@@ -189,6 +189,9 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
     // not every frame.
     let cf_sheet = wb.sheets.get(si).map(Arc::downgrade);
     let mut cf = kept_cf(app, &wb, si);
+    // Page Break Preview: the pages are known before the cells are painted, which grey outside them.
+    let pages = print_pages(app, sh);
+    let printed = printed_range(&pages).map(|r| geo.range_rect(sh, r));
     let quads = if geo.paper.is_some() {
         crate::paper_view::paint_pages(
             crate::paper_view::PagePaintInput {
@@ -206,7 +209,18 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
         )
     } else {
         paint_panes(
-            PanesInput { app, painter: &painter, geo: &geo, workbook: &wb, sheet_index: si, sheet: sh, selection: &sel, outline, tokens: &t },
+            PanesInput {
+                app,
+                painter: &painter,
+                geo: &geo,
+                workbook: &wb,
+                sheet_index: si,
+                sheet: sh,
+                selection: &sel,
+                outline,
+                tokens: &t,
+                printed,
+            },
             &mut cf,
         )
     };
@@ -216,6 +230,7 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
     if crate::chartview::objects_hidden(&wb) {
         app.selected_object = None;
     }
+    paint_page_numbers(&painter.with_clip_rect(geo.cells), &geo, sh, &pages);
     let objects = crate::chartview::paint_objects(app, &painter.with_clip_rect(geo.cells), &geo, &wb, si, sh);
     paint_overlays(OverlayInput {
         app,
@@ -227,9 +242,7 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
         sheet: sh,
         selection: &sel,
     });
-    if sh.view == gridcraft_engine::model::SheetViewMode::PageBreakPreview {
-        paint_pages(app, &painter.with_clip_rect(geo.cells), &geo, sh);
-    }
+    paint_page_breaks(&painter.with_clip_rect(geo.cells), &geo, sh, &pages);
     if geo.paper.is_some() {
         crate::paper_view::paint_headers_footers(app, ui, &painter, &geo, &wb, sh);
     }
@@ -430,10 +443,12 @@ struct PanesInput<'a> {
     selection: &'a gridcraft_engine::Selection,
     outline: Rect,
     tokens: &'a Tokens,
+    /// Page Break Preview's printed area on screen.
+    printed: Option<Rect>,
 }
 
 fn paint_panes(input: PanesInput<'_>, cf: &mut CfCache) -> Vec<PaneQuad> {
-    let PanesInput { app, painter, geo, workbook: wb, sheet_index: si, sheet: sh, selection: sel, outline, tokens: t } = input;
+    let PanesInput { app, painter, geo, workbook: wb, sheet_index: si, sheet: sh, selection: sel, outline, tokens: t, printed } = input;
     // Quadrants: (rows, cols, clip).
     let (sr0, sr1) = geo.scroll_rows(sh);
     let (sc0, sc1) = geo.scroll_cols(sh);
@@ -467,6 +482,7 @@ fn paint_panes(input: PanesInput<'_>, cf: &mut CfCache) -> Vec<PaneQuad> {
             cf,
             tokens: t,
             active_row,
+            printed,
         });
         paint_selection(SelectionPaintInput { painter: &p, geo, sheet: sh, selection: sel, outline, tokens: t, app, rows: *rows, cols: *cols });
     }
@@ -838,8 +854,13 @@ pub(crate) fn paint_overlays(input: OverlayInput<'_>) {
     let _ = (wb, si);
 }
 
-fn paint_pages(app: &mut SheetApp, p: &Painter, geo: &Geo, sh: &Sheet) {
-    let Some(d) = app.session.active() else { return };
+/// Page Break Preview's pages of the active sheet with their numbers, from `file.printPreview`,
+/// kept while the workbook is unchanged; none in the other views.
+fn print_pages(app: &mut SheetApp, sh: &Sheet) -> Vec<(RangeRef, u32)> {
+    if sh.view != gridcraft_engine::model::SheetViewMode::PageBreakPreview {
+        return Vec::new();
+    }
+    let Some(d) = app.session.active() else { return Vec::new() };
     let key = (d.uid, d.revision, d.wb.active_sheet());
     if app.grid.pages.as_ref().is_none_or(|(k, _)| *k != key) {
         let pages: Vec<(RangeRef, u32)> = app
@@ -857,40 +878,25 @@ fn paint_pages(app: &mut SheetApp, p: &Painter, geo: &Geo, sh: &Sheet) {
             .unwrap_or_default();
         app.grid.pages = Some((key, pages));
     }
-    let Some((_, pages)) = &app.grid.pages else { return };
-    if pages.is_empty() {
-        return;
-    }
-    // Grey everything, then clear the printed pages.
-    let mut printed = pages[0].0;
-    for (r, _) in pages {
-        printed = printed.union(r);
-    }
-    let pr = geo.range_rect(sh, printed);
-    let grey = Color32::from_black_alpha(70);
+    app.grid.pages.as_ref().map(|(_, pages)| pages.clone()).unwrap_or_default()
+}
+
+/// The printed area: the bounds of all the pages.
+fn printed_range(pages: &[(RangeRef, u32)]) -> Option<RangeRef> {
+    let (first, rest) = pages.split_first()?;
+    Some(rest.iter().fold(first.0, |acc, (r, _)| acc.union(r)))
+}
+
+const PAGE_BREAK_BLUE: Color32 = Color32::from_rgb(0x2E, 0x6F, 0xD8);
+
+/// The "Page N" watermarks, under the floating objects as in Excel.
+fn paint_page_numbers(p: &Painter, geo: &Geo, sh: &Sheet, pages: &[(RangeRef, u32)]) {
     let c = p.clip_rect();
-    for r in [
-        Rect::from_min_max(c.min, pos2(c.right(), pr.top())),
-        Rect::from_min_max(pos2(c.left(), pr.bottom()), c.max),
-        Rect::from_min_max(pos2(c.left(), pr.top()), pos2(pr.left(), pr.bottom())),
-        Rect::from_min_max(pos2(pr.right(), pr.top()), pos2(c.right(), pr.bottom())),
-    ] {
-        if r.is_positive() {
-            p.rect_filled(r, 0.0, grey);
-        }
-    }
-    let blue = Color32::from_rgb(0x2E, 0x6F, 0xD8);
     for (r, n) in pages {
         let rr = geo.range_rect(sh, *r);
         if !rr.intersects(c) {
             continue;
         }
-        p.extend(egui::Shape::dashed_line(
-            &[rr.left_top(), rr.right_top(), rr.right_bottom(), rr.left_bottom(), rr.left_top()],
-            Stroke::new(2.0, blue),
-            6.0,
-            3.0,
-        ));
         p.text(
             rr.center(),
             Align2::CENTER_CENTER,
@@ -899,7 +905,25 @@ fn paint_pages(app: &mut SheetApp, p: &Painter, geo: &Geo, sh: &Sheet) {
             Color32::from_black_alpha(45),
         );
     }
-    p.rect_stroke(pr, 0.0, Stroke::new(3.0, blue), StrokeKind::Outside);
+}
+
+/// The dashed page edges and the printed area's outline, over everything.
+fn paint_page_breaks(p: &Painter, geo: &Geo, sh: &Sheet, pages: &[(RangeRef, u32)]) {
+    let Some(printed) = printed_range(pages) else { return };
+    let c = p.clip_rect();
+    for (r, _) in pages {
+        let rr = geo.range_rect(sh, *r);
+        if !rr.intersects(c) {
+            continue;
+        }
+        p.extend(egui::Shape::dashed_line(
+            &[rr.left_top(), rr.right_top(), rr.right_bottom(), rr.left_bottom(), rr.left_top()],
+            Stroke::new(2.0, PAGE_BREAK_BLUE),
+            6.0,
+            3.0,
+        ));
+    }
+    p.rect_stroke(geo.range_rect(sh, printed), 0.0, Stroke::new(3.0, PAGE_BREAK_BLUE), StrokeKind::Outside);
 }
 
 #[cfg(test)]

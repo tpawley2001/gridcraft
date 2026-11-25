@@ -118,6 +118,8 @@ pub(crate) struct QuadrantPaint<'a> {
     pub(crate) tokens: &'a Tokens,
     /// The row to tint, when "Highlight the active cell's row" is on.
     pub(crate) active_row: Option<u32>,
+    /// Page Break Preview: the printed area on screen. Everything else is greyed.
+    pub(crate) printed: Option<Rect>,
 }
 
 /// Paint a worksheet quadrant, including backgrounds, borders, and text.
@@ -136,10 +138,28 @@ pub(crate) fn paint_quadrant(mut quadrant: QuadrantPaint<'_>) {
     let outside = outside_text_cells(&mut quadrant, &merges);
     // Over the fills and under the text and borders.
     paint_active_row(&quadrant, None);
+    paint_unprinted(&quadrant);
     paint_cells(&mut quadrant, &looks, &outside, &merges);
     paint_borders(&mut quadrant, &looks, &merges);
     paint_sparklines(&quadrant, range);
     paint_filter_buttons(&quadrant, range);
+}
+
+/// Page Break Preview: an opaque grey over the quadrant outside the printed area, as Excel paints
+/// it over the fills and gridlines and under the text and borders.
+fn paint_unprinted(q: &QuadrantPaint<'_>) {
+    let Some(pr) = q.printed else { return };
+    let c = q.painter.clip_rect();
+    for r in [
+        Rect::from_min_max(c.min, pos2(c.right(), pr.top().min(c.bottom()))),
+        Rect::from_min_max(pos2(c.left(), pr.bottom().max(c.top())), c.max),
+        Rect::from_min_max(pos2(c.left(), pr.top()), pos2(pr.left().min(c.right()), pr.bottom())),
+        Rect::from_min_max(pos2(pr.right().max(c.left()), pr.top()), pos2(c.right(), pr.bottom())),
+    ] {
+        if r.is_positive() {
+            q.painter.rect_filled(r, 0.0, q.tokens.unprinted);
+        }
+    }
 }
 
 fn visible_merges(q: &QuadrantPaint<'_>, range: RangeRef) -> Vec<RangeRef> {
