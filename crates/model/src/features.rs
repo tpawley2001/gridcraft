@@ -1958,6 +1958,9 @@ pub struct CameraTool {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Image {
+    /// Assigned macro (`xdr:pic@macro` / `xdr:sp@macro`), verbatim; None or empty = none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub macro_name: Option<String>,
     /// Imported `a14:cameraTool` metadata.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera: Option<CameraTool>,
@@ -2248,6 +2251,9 @@ pub fn arc_parameters(w_r: i64, h_r: i64, st_ang: i64, sw_ang: i64) -> (f64, f64
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Shape {
+    /// Assigned macro (`xdr:pic@macro` / `xdr:sp@macro`), verbatim; None or empty = none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub macro_name: Option<String>,
     /// Hidden drawing objects stay in the workbook but are not displayed or printed.
     #[serde(default)]
     pub hidden: bool,
@@ -3788,6 +3794,7 @@ mod shape_style_drawn_tests {
 
     fn shape(style: Option<ShapeStyle>) -> Shape {
         Shape {
+            macro_name: None,
             hidden: false,
             no_print: false,
             unlocked: false,

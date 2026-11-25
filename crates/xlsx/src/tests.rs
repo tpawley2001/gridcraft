@@ -432,6 +432,7 @@ mod codex_day_print_options;
 mod codex_day_table_metadata;
 mod codex_day_text_body;
 mod drawing_identity_order_tests;
+mod drawing_macro_kept_tests;
 mod frozen_view_top_left_tests;
 mod locale_builtin_numfmt_tests;
 mod normal_font_col_width_tests;

@@ -238,6 +238,7 @@ fn html_export_keeps_line_breaks_inside_cells() {
 fn html_export_embeds_images_as_data_uris() {
     let mut wb = Workbook::new();
     wb.sheet_mut(0).unwrap().images.push(gridcraft_model::Image {
+        macro_name: None,
         crop: [0.0; 4],
         camera: None,
         locks: None,
@@ -278,6 +279,7 @@ fn html_export_places_images_at_their_anchor_using_sheet_geometry() {
     sh.cols.insert(1, gridcraft_model::LineInfo { size: Some(100.0), ..Default::default() });
     sh.rows.insert(1, gridcraft_model::LineInfo { size: Some(30.0), ..Default::default() });
     sh.images.push(gridcraft_model::Image {
+        macro_name: None,
         crop: [0.0; 4],
         camera: None,
         locks: None,
@@ -315,6 +317,7 @@ fn book_with_picture(anchor: &str, cell_at: (u32, u32)) -> Workbook {
     let sh = wb.sheet_mut(0).unwrap();
     sh.set_value(CellRef::new(cell_at.0, cell_at.1), gridcraft_core::Value::Number(1.0));
     sh.images.push(gridcraft_model::Image {
+        macro_name: None,
         crop: [0.0; 4],
         camera: None,
         locks: None,

@@ -28,6 +28,7 @@ fn freeform() -> Shape {
         })
         .collect();
     Shape {
+        macro_name: None,
         hidden: false,
         no_print: false,
         unlocked: false,

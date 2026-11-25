@@ -865,6 +865,7 @@ fn charts_and_images_are_drawn() {
     let wb = std::sync::Arc::make_mut(&mut d.wb);
     let id = wb.next_object_id();
     wb.sheet_mut(0).unwrap().images.push(Image {
+        macro_name: None,
         crop: [0.0; 4],
         camera: None,
         locks: None,
@@ -2147,6 +2148,7 @@ fn picture_border_prints_as_a_stroke_on_its_bounds() {
     let wb = std::sync::Arc::make_mut(&mut d.wb);
     let id = wb.next_object_id();
     let mut pic = Image {
+        macro_name: None,
         crop: [0.0; 4],
         camera: None,
         locks: None,
@@ -2354,6 +2356,7 @@ fn emf_pictures_print_their_vector_shapes() {
     let wb = std::sync::Arc::make_mut(&mut d.wb);
     let id = wb.next_object_id();
     wb.sheet_mut(0).unwrap().images.push(Image {
+        macro_name: None,
         crop: [0.0; 4],
         camera: None,
         locks: None,
@@ -2426,6 +2429,7 @@ fn emf_picture_text_prints() {
     let wb = std::sync::Arc::make_mut(&mut d.wb);
     let id = wb.next_object_id();
     wb.sheet_mut(0).unwrap().images.push(Image {
+        macro_name: None,
         crop: [0.0; 4],
         camera: None,
         locks: None,
@@ -2505,6 +2509,7 @@ fn wmf_pictures_print_through_the_metafile_renderer() {
     let wb = std::sync::Arc::make_mut(&mut d.wb);
     let id = wb.next_object_id();
     wb.sheet_mut(0).unwrap().images.push(Image {
+        macro_name: None,
         crop: [0.0; 4],
         camera: None,
         locks: None,
