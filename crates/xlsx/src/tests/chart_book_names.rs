@@ -67,6 +67,8 @@ fn chart_names_are_written_qualified() {
     let mut s = Sheet::new("Data");
     s.charts.push(Chart {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         rounded_corners: false,
         lang: None,
         print_settings: None,
@@ -170,6 +172,8 @@ fn chart_names_keep_spaces_around_a_quoted_sheet_name() {
     let mut s = Sheet::new("Sales");
     s.charts.push(Chart {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         rounded_corners: false,
         lang: None,
         print_settings: None,

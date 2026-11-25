@@ -194,6 +194,50 @@ fn draw_up_down_bars(
     }
 }
 
+/// Drop lines and high-low lines on the primary axis: a drop line from the top of each line or
+/// area point down to `base` (where the category axis crosses), a high-low line per category
+/// from the highest to the lowest line value (where at least two series have one).
+fn draw_chart_lines(
+    ctx: &mut Ctx,
+    data: &ChartData,
+    (fams, sec, spans): (&[Fam], &[bool], &[SpanRow]),
+    base: f64,
+    center: &dyn Fn(usize) -> f32,
+    y: &dyn Fn(f64) -> f32,
+) {
+    let primary = |i: usize| !sec.get(i).copied().unwrap_or(false);
+    let push = |ctx: &mut Ctx, look: &crate::ChartLineLook, x: f32, (y0, y1): (f32, f32)| {
+        ctx.out.push(Prim::Line { pts: vec![[x, y0], [x, y1]], color: look.color, width: look.width * super::PX_PER_PT, dash: look.dash });
+    };
+    if let Some(look) = &data.drop_lines {
+        let yb = y(base);
+        for (i, row) in spans.iter().enumerate() {
+            let fam = fams.get(i).copied().unwrap_or(Fam::Col);
+            if !primary(i) || !(is_line(fam) || matches!(fam, Fam::Area | Fam::AreaStack | Fam::Area100)) {
+                continue;
+            }
+            for (j, sp) in row.iter().enumerate().take(MAX_CATS) {
+                if let Some((_, top)) = sp {
+                    push(ctx, look, center(j), (y(*top), yb));
+                }
+            }
+        }
+    }
+    if let Some(look) = &data.hi_low_lines {
+        let lines: Vec<&SpanRow> =
+            spans.iter().enumerate().filter(|(i, _)| primary(*i) && fams.get(*i).is_some_and(|f| is_line(*f))).map(|(_, r)| r).collect();
+        let ncat = lines.iter().map(|r| r.len()).max().unwrap_or(0).min(MAX_CATS);
+        for j in 0..ncat {
+            let tops: Vec<f64> = lines.iter().filter_map(|r| r.get(j).copied().flatten()).map(|(_, t)| t).collect();
+            if tops.len() < 2 {
+                continue;
+            }
+            let (lo, hi) = tops.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+            push(ctx, look, center(j), (y(hi), y(lo)));
+        }
+    }
+}
+
 /// One up/down bar at `(x, y, w, h)`: its fill, an inner shadow as bands along the edges the
 /// shadow falls on, then its outline.
 fn draw_up_down_bar(ctx: &mut Ctx, (x, y, w, h): (f32, f32, f32, f32), look: &crate::BarLook) {
@@ -512,6 +556,12 @@ pub(super) fn cartesian(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx
         {
             let ax = (*s1, y1.reverse);
             draw_up_down_bars(ctx, u, (&fams, &sec, &spans), cw, &center, &|v| vpos(inside(v, s1), ax));
+        }
+        // Drop lines and high-low lines lie over the up/down bars, under the lines and markers.
+        if pass == 2 && !horizontal && (data.drop_lines.is_some() || data.hi_low_lines.is_some()) {
+            let ax = (*s1, y1.reverse);
+            let base = inside(col_base.unwrap_or(0.0), s1);
+            draw_chart_lines(ctx, data, (&fams, &sec, &spans), base, &center, &|v| vpos(inside(v, s1), ax));
         }
         for (i, s) in data.series.iter().enumerate() {
             let fam = fams.get(i).copied().unwrap_or(Fam::Col);

@@ -23,6 +23,8 @@ fn five(kind: ChartKind) -> ChartData {
     s.number_format = "General".into();
     ChartData {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         vary_colors: false,
         legend_by_point: false,
         category_levels: vec![],

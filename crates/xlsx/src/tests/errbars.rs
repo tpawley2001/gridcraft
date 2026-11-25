@@ -41,6 +41,8 @@ fn amounts() -> Vec<ErrorAmount> {
 fn chart(id: u32, kind: ChartKind, error_bars: Vec<ErrorBars>) -> Chart {
     Chart {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         vary_colors: None,
         id,
         kind,

@@ -52,6 +52,9 @@ pub(super) fn insert_pivot_chart(s: &mut Session, p: &Json) -> Result<Json> {
     let n = series.len();
     let chart = Chart {
         up_down_bars: None,
+        drop_lines: None,
+        // Stock charts are built with their high-low lines, as Excel draws them.
+        hi_low_lines: (kind == ChartKind::Stock).then(gridcraft_model::ChartLines::default),
         rounded_corners: false,
         lang: None,
         print_settings: None,

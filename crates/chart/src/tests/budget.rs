@@ -14,6 +14,8 @@ use crate::*;
 fn data_of(series: usize, points: usize) -> ChartData {
     ChartData {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         vary_colors: false,
         legend_by_point: false,
         palette: vec![],

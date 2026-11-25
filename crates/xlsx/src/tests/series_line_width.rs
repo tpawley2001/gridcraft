@@ -18,6 +18,8 @@ fn workbook(kind: ChartKind, color: Option<Color>, line_width: Option<f32>) -> W
         show_hidden_data: false,
         of_pie: None,
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         alt: String::new(),
         theme_override: None,
         hidden: false,

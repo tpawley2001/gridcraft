@@ -133,6 +133,8 @@ pub fn read_chartex(root: &El) -> Option<Chart> {
     let axis_title = |id: &str| plot.kids("axis").find(|a| a.attr("id") == Some(id)).and_then(|a| a.path(&["title", "tx"])).and_then(text);
     Some(Chart {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         rounded_corners: false,
         lang: None,
         print_settings: None,

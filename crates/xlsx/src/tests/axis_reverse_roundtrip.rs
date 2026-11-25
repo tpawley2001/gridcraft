@@ -11,6 +11,8 @@ use crate::{read_xlsx, write_xlsx};
 fn chart(id: u32, kind: ChartKind, scale: ChartScale) -> Chart {
     Chart {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         rounded_corners: false,
         lang: None,
         print_settings: None,

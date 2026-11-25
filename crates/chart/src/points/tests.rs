@@ -17,6 +17,8 @@ fn col(c: Rgba) -> Color {
 fn chart(kind: ChartKind, series: Vec<Series>) -> Chart {
     Chart {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         id: 1,
         kind,
         anchor: Anchor::default(),

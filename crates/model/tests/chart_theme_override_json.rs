@@ -11,6 +11,8 @@ const B64: &str = "PGE+PC9hPg==";
 fn chart() -> Chart {
     Chart {
         up_down_bars: None,
+        drop_lines: None,
+        hi_low_lines: None,
         rounded_corners: false,
         lang: None,
         print_settings: None,

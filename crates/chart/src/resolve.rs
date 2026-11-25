@@ -2,10 +2,12 @@
 
 use gridcraft_calc::{evaluate, evaluate_area};
 use gridcraft_core::{CellRef, MAX_COLS, MAX_ROWS, RangeRef, Value, category_levels, number_to_text};
-use gridcraft_model::{BarOutline, Chart, ChartKind, ChartUpDownBars, Color, ErrorAmount, InnerShadow, Series, Theme, Workbook, style::apply_tint};
+use gridcraft_model::{
+    BarOutline, Chart, ChartKind, ChartLines, ChartUpDownBars, Color, ErrorAmount, InnerShadow, Series, Theme, Workbook, style::apply_tint,
+};
 use gridcraft_numfmt::{NumberFormat, format_value};
 
-use crate::{BarLook, ChartData, ErrorBarData, PointStyle, Rgba, SeriesData, ShadowLook, TrendlineData, UpDownBarsData};
+use crate::{BarLook, ChartData, ChartLineLook, ErrorBarData, PointStyle, Rgba, SeriesData, ShadowLook, TrendlineData, UpDownBarsData};
 
 /// Cap on points per series (keeps whole-column references from exploding).
 pub(crate) const MAX_POINTS: usize = 100_000;
@@ -691,7 +693,19 @@ pub fn resolve(wb: &Workbook, sheet: usize, chart: &Chart) -> ChartData {
     };
     let legend_by_point = single && (chart.vary_colors_on() || series.first().is_some_and(|s| !s.points.is_empty()));
     let up_down_bars = chart.up_down_bars.as_ref().map(|u| up_down_bars(u, &wb.theme));
-    ChartData { categories, category_levels, series, palette, vary_colors, legend_by_point, up_down_bars }
+    let drop_lines = chart.drop_lines.as_ref().map(|l| line_look(l, &wb.theme));
+    let hi_low_lines = chart.hi_low_lines.as_ref().map(|l| line_look(l, &wb.theme));
+    ChartData { categories, category_levels, series, palette, vary_colors, legend_by_point, up_down_bars, drop_lines, hi_low_lines }
+}
+
+/// Drop lines or high-low lines resolved against the theme: by default a thin line in the text
+/// colour.
+fn line_look(l: &ChartLines, theme: &Theme) -> ChartLineLook {
+    ChartLineLook {
+        color: rgba(l.color.as_ref(), theme).unwrap_or(crate::render::TEXT),
+        width: l.width.filter(|w| w.is_finite()).map_or(0.75, |w| w.clamp(0.25, 20.0)),
+        dash: l.dash.is_some_and(|d| d != gridcraft_model::LineDash::Solid),
+    }
 }
 
 /// Default up-bar fill (near white), down-bar fill and bar outline (dark grey).

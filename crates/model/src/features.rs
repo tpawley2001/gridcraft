@@ -1364,6 +1364,27 @@ pub struct Chart {
     /// category, a bar from the first line series' value to the last one's. `None` draws none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub up_down_bars: Option<ChartUpDownBars>,
+    /// Drop lines (`c:dropLines`, ECMA-376 Part 1 §21.2.2.53) of a line, area or stock chart: from
+    /// each data point down to the category axis. `None` draws none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drop_lines: Option<ChartLines>,
+    /// High-low lines (`c:hiLowLines`, §21.2.2.80) of a line or stock chart: in each category, a
+    /// line from the highest to the lowest value of the series. `None` draws none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hi_low_lines: Option<ChartLines>,
+}
+
+/// The format of a chart's drop lines or high-low lines (`CT_ChartLines`). `None` fields are the
+/// default line: thin and dark.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ChartLines {
+    #[serde(default)]
+    pub color: Option<Color>,
+    /// Width in points.
+    #[serde(default)]
+    pub width: Option<f32>,
+    #[serde(default)]
+    pub dash: Option<LineDash>,
 }
 
 /// Up/down bars of a line chart (`c:upDownBars`). Up bars are drawn where the last line series is
@@ -3400,6 +3421,8 @@ mod series_kind_tests {
     fn chart(kind: ChartKind, own: &[Option<ChartKind>]) -> Chart {
         Chart {
             up_down_bars: None,
+            drop_lines: None,
+            hi_low_lines: None,
             rounded_corners: false,
             lang: None,
             print_settings: None,
@@ -3599,6 +3622,8 @@ mod tests {
     fn chart_without_hole_size_keeps_the_legacy_hole() {
         let chart = Chart {
             up_down_bars: None,
+            drop_lines: None,
+            hi_low_lines: None,
             rounded_corners: false,
             lang: None,
             print_settings: None,

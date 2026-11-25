@@ -2067,6 +2067,9 @@ impl Parser {
         }
         Ok(Chart {
             up_down_bars: None,
+            drop_lines: None,
+            // Stock charts are built with their high-low lines, as Excel draws them.
+            hi_low_lines: kinds.contains(&ChartKind::Stock).then(gridcraft_model::ChartLines::default),
             rounded_corners: false,
             lang: None,
             print_settings: None,
