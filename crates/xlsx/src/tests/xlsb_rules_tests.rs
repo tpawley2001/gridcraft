@@ -481,3 +481,24 @@ fn xlsb_truncated_or_malformed_rule_records_never_fail_the_import() {
     assert!(wb.sheets[0].cond_formats.is_empty());
     assert!(report.warnings.iter().any(|w| w.contains("unterminated rule")), "{:?}", report.warnings);
 }
+
+/// A literal list whose choice contains a comma (`1`, `2,3`, `4`, NUL-separated in the BrtDVal
+/// string) keeps that choice: the quoted-item form (`x12ac:list` in .xlsx) plus the plain fallback.
+#[test]
+fn xlsb_list_choice_with_a_comma_keeps_the_quoted_list() {
+    let d = Dv { flags: 3 | 1 << 8, ranges: &[(1, 9, 1, 1)], strings: [None; 4], f1: str_token("1\u{0}2,3\u{0}4"), f2: vec![] };
+    let (wb, _) = read(&dvals(&[dval(&d)]), &[]);
+    let v = &wb.sheets[0].validations[0];
+    assert_eq!(v.list_quoted.as_deref(), Some(r#"1,"2,3",4"#));
+    assert_eq!(v.f1, r#""1,2,3,4""#);
+    // Saved as .xlsx and reopened, the quoted list is still there.
+    let back = read_xlsx(&crate::write_xlsx(&wb).unwrap()).unwrap().0;
+    assert_eq!(back.sheets[0].validations[0].list_quoted.as_deref(), Some(r#"1,"2,3",4"#));
+}
+
+#[test]
+fn xlsb_list_without_commas_has_no_quoted_form() {
+    let d = Dv { flags: 3, ranges: &[(1, 9, 1, 1)], strings: [None; 4], f1: str_token("Yes\u{0}No"), f2: vec![] };
+    let (wb, _) = read(&dvals(&[dval(&d)]), &[]);
+    assert_eq!(wb.sheets[0].validations[0].list_quoted, None);
+}

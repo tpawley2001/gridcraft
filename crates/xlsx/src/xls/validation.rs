@@ -223,6 +223,10 @@ fn rule(
 }
 
 #[cfg(test)]
+#[path = "validation_list_tests.rs"]
+mod list_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
