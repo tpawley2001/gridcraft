@@ -108,6 +108,7 @@ mod page_setup_page_order;
 mod paste_names;
 mod paste_options_button;
 mod paste_special_dialog;
+mod paste_special_external;
 mod paste_values_shortcut;
 mod pivot_field_dragging;
 mod pivot_pane;
