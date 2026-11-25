@@ -338,6 +338,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-25 | minor | Print and PDF: `&P` in headers and footers starts at a sheet's First page number and otherwise carries on from the previous sheet's last page; `&N` stays the job's page count, odd/even headers follow the printed number (port of storytold/gridcraft#4487; no score change) |
 | 2026-11-24 | minor | Format Painter: with the painter armed, an arrow, Shift+arrow, Page Up/Down, Home/End, Shift+Space or Ctrl+Space pastes the format onto the new selection (a kept painter on every move), as Excel; switching sheets and selecting the whole sheet only move, and a destination of more than 2,000,000 cells that is not whole rows or columns is refused instead of painted in part (from storytold/gridcraft#3390 by pedrocormann; no score change) |
 | 2026-11-24 | minor | Number formats: in a 1904 date-system workbook a negative value under a time-only format shows its magnitude with a minus (`[h]:mm` of -1.5 is `-36:00`, `h:mm` of -0.25 is `-6:00`), as Excel; 1900 workbooks and formats with date parts still show `########`, `TEXT` is unchanged (from storytold/gridcraft#3362 by chamber074; no score change) |
 | 2026-11-23 | minor | Sort: sorting part of one column, or a whole column, inside a wider block sorts the whole block by that column (Excel's Sort Warning default, Expand the selection, without the dialog); an explicit `range`, tables and sorts by columns are unchanged (no score change) |
