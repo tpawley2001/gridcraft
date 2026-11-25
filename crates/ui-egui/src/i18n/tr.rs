@@ -349,6 +349,14 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Font size" => "Font size",
         "Include this many sheets" => "Include this many sheets",
         "These settings apply to workbooks created from now on." => "These settings apply to workbooks created from now on.",
+        "User name" => "Kullanıcı adı",
+        "Your name signs new notes and comments and is the author of new workbooks." => {
+            "Adınız yeni notları ve açıklamaları imzalar ve yeni çalışma kitaplarının yazarı olur."
+        }
+        "Automatically insert a decimal point" => "Ondalık işaretini otomatik ekle",
+        "Places:" => "Basamak:",
+        "Places must be a whole number from -100 to 100." => "Basamak sayısı -100 ile 100 arasında bir tam sayı olmalıdır.",
+        "Fixed Decimal" => "Sabit ondalık",
         "The number of sheets must be a whole number from 1 to 255." => "The number of sheets must be a whole number from 1 to 255.",
         "Enable AutoComplete for cell values" => "Hücre değerleri için Otomatik Tamamla'yı etkinleştir",
         "Save .xlsx workbooks automatically after every change" => ".xlsx çalışma kitaplarını her değişiklikten sonra otomatik olarak kaydet",

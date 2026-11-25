@@ -1,7 +1,7 @@
 use super::{Key, Language, Modifiers, SheetApp, Ui, dim, i18n, json, section, vec2};
 
-/// Excel's File › Options page: General (display theme, interface language and Show formula bar),
-/// Editing (AutoComplete, calculated columns in tables) and Save (the autosave checkbox toggling `app.ui.autosave`), plus Formulas
+/// Excel's File › Options page: General (display theme, interface language, user name and Show formula bar),
+/// Editing (AutoComplete, calculated columns in tables, automatically insert a decimal point) and Save (the autosave checkbox toggling `app.ui.autosave`), plus Formulas
 /// (calculation mode, iterative calculation and Generate GetPivotData) and the display options for this workbook (sheet
 /// tabs and scroll bars) when a document is active, and last the defaults for new workbooks. Theme, language, formula
 /// bar, AutoComplete and calculation changes run their commands through `run_or_alert`; calculation
@@ -33,6 +33,7 @@ pub(super) fn options(app: &mut SheetApp, ui: &mut Ui) {
     if ui.checkbox(&mut fill_tables, lang.tr("Fill formulas in tables to create calculated columns")).changed() {
         app.run_or_alert("options.fillTableFormulas", json!({"on": fill_tables}));
     }
+    fixed_decimal_options(app, ui, lang);
     ui.add_space(18.0);
     section(ui, lang, "Options|Proofing");
     for (key, mut on, label) in [
@@ -134,7 +135,57 @@ fn general_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
             .response
             .labelled_by(label.id);
         ui.end_row();
+        let label = ui.label(lang.tr("User name"));
+        let saved = app.session.prefs.user_name.clone();
+        let id = ui.make_persistent_id("backstage_user_name");
+        let committed = crate::widgets::committed_text(ui, id, &saved, Some(240.0));
+        if let Some(response) = ui.ctx().read_response(id) {
+            response.labelled_by(label.id);
+        }
+        // An emptied field sends nothing: the saved name shows again.
+        if let Some(text) = committed
+            && !text.trim().is_empty()
+            && text != saved
+        {
+            app.run_or_alert("options.userName", json!({"name": text}));
+        }
+        ui.end_row();
     });
+    dim(ui, lang.tr("Your name signs new notes and comments and is the author of new workbooks."));
+}
+
+/// Editing › Automatically insert a decimal point, with its Places (`options.fixedDecimal`, an
+/// application preference). Places is greyed while the option is off.
+fn fixed_decimal_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
+    let mut on = app.session.prefs.fixed_decimal;
+    let places = app.session.prefs.fixed_decimal_places;
+    if ui.checkbox(&mut on, lang.tr("Automatically insert a decimal point")).changed() {
+        app.run_or_alert("options.fixedDecimal", json!({"on": on}));
+    }
+    ui.horizontal(|ui| {
+        ui.add_space(24.0);
+        ui.add_enabled_ui(on, |ui| {
+            let label = ui.label(lang.tr("Places:"));
+            let id = ui.make_persistent_id("backstage_fixed_decimal_places");
+            let committed = crate::widgets::committed_text(ui, id, &places.to_string(), Some(60.0));
+            if let Some(response) = ui.ctx().read_response(id) {
+                response.labelled_by(label.id);
+            }
+            if let Some(text) = committed {
+                match parse_places(&text) {
+                    Some(n) if n != places => app.run_or_alert("options.fixedDecimal", json!({"places": n})),
+                    Some(_) => {}
+                    None => refuse(app, ui, "Places must be a whole number from -100 to 100."),
+                }
+            }
+        });
+    });
+}
+
+/// Places as typed: a whole number from -100 to 100, or `None`.
+fn parse_places(text: &str) -> Option<i32> {
+    let n = text.trim().parse::<i32>().ok()?;
+    (-gridcraft_engine::core::parse::MAX_FIXED_DECIMAL_PLACES..=gridcraft_engine::core::parse::MAX_FIXED_DECIMAL_PLACES).contains(&n).then_some(n)
 }
 
 /// General › When creating new workbooks: the Normal font, its size and the number of sheets of

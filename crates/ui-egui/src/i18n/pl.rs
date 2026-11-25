@@ -429,6 +429,14 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Font size" => "Font size",
         "Include this many sheets" => "Include this many sheets",
         "These settings apply to workbooks created from now on." => "These settings apply to workbooks created from now on.",
+        "User name" => "Nazwa użytkownika",
+        "Your name signs new notes and comments and is the author of new workbooks." => {
+            "Twoja nazwa podpisuje nowe notatki i komentarze oraz jest autorem nowych skoroszytów."
+        }
+        "Automatically insert a decimal point" => "Automatycznie wstawiaj przecinek dziesiętny",
+        "Places:" => "Miejsca:",
+        "Places must be a whole number from -100 to 100." => "Liczba miejsc musi być liczbą całkowitą od -100 do 100.",
+        "Fixed Decimal" => "Stały przecinek",
         "The number of sheets must be a whole number from 1 to 255." => "The number of sheets must be a whole number from 1 to 255.",
         "Enable AutoComplete for cell values" => "Włącz Autouzupełnianie dla wartości komórek",
         "Save .xlsx workbooks automatically after every change" => "Automatycznie zapisuj skoroszyty .xlsx po każdej zmianie",

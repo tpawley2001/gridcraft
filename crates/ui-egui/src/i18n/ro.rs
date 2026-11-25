@@ -435,6 +435,14 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Font size" => "Font size",
         "Include this many sheets" => "Include this many sheets",
         "These settings apply to workbooks created from now on." => "These settings apply to workbooks created from now on.",
+        "User name" => "Nume utilizator",
+        "Your name signs new notes and comments and is the author of new workbooks." => {
+            "Numele dvs. semnează notele și comentariile noi și este autorul registrelor de lucru noi."
+        }
+        "Automatically insert a decimal point" => "Inserare automată a separatorului zecimal",
+        "Places:" => "Poziții:",
+        "Places must be a whole number from -100 to 100." => "Pozițiile trebuie să fie un număr întreg de la -100 la 100.",
+        "Fixed Decimal" => "Zecimale fixe",
         "The number of sheets must be a whole number from 1 to 255." => "The number of sheets must be a whole number from 1 to 255.",
         "Enable AutoComplete for cell values" => "Activare completare automată pentru valorile din celule",
         "Save .xlsx workbooks automatically after every change" => "Salvează automat registrele .xlsx după fiecare modificare",

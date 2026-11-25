@@ -433,6 +433,14 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Font size" => "Font size",
         "Include this many sheets" => "Include this many sheets",
         "These settings apply to workbooks created from now on." => "These settings apply to workbooks created from now on.",
+        "User name" => "Ім'я користувача",
+        "Your name signs new notes and comments and is the author of new workbooks." => {
+            "Ваше ім'я підписує нові нотатки й примітки та вказується автором нових книг."
+        }
+        "Automatically insert a decimal point" => "Автоматично вставляти десяткову кому",
+        "Places:" => "Розрядів:",
+        "Places must be a whole number from -100 to 100." => "Кількість розрядів має бути цілим числом від -100 до 100.",
+        "Fixed Decimal" => "Фіксована десяткова кома",
         "The number of sheets must be a whole number from 1 to 255." => "The number of sheets must be a whole number from 1 to 255.",
         "Enable AutoComplete for cell values" => "Увімкнути автозавершення значень комірок",
         "Save .xlsx workbooks automatically after every change" => "Автоматично зберігати книги .xlsx після кожної зміни",

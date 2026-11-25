@@ -442,6 +442,14 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Font size" => "Font size",
         "Include this many sheets" => "Include this many sheets",
         "These settings apply to workbooks created from now on." => "These settings apply to workbooks created from now on.",
+        "User name" => "Korisničko ime",
+        "Your name signs new notes and comments and is the author of new workbooks." => {
+            "Vaše ime potpisuje nove beleške i komentare i autor je novih radnih svezaka."
+        }
+        "Automatically insert a decimal point" => "Automatski umetni decimalni zarez",
+        "Places:" => "Mesta:",
+        "Places must be a whole number from -100 to 100." => "Broj mesta mora biti ceo broj od -100 do 100.",
+        "Fixed Decimal" => "Fiksni decimalni zarez",
         "The number of sheets must be a whole number from 1 to 255." => "The number of sheets must be a whole number from 1 to 255.",
         "Enable AutoComplete for cell values" => "Omogući automatsko dovršavanje vrednosti ćelija",
         "Save .xlsx workbooks automatically after every change" => "Automatski sačuvaj .xlsx radne sveske posle svake izmene",

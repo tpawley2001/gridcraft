@@ -455,6 +455,12 @@ pub struct Prefs {
     /// After pressing Enter, move the selection: "down", "right", "up", "left", "none".
     pub enter_direction: String,
     pub autocomplete: bool,
+    /// File > Options > Advanced > "Automatically insert a decimal point" (off by default).
+    pub fixed_decimal: bool,
+    /// Its Places (2 by default; -100..=100). A stored value out of range or not a whole number
+    /// reads as 2.
+    #[serde(deserialize_with = "lenient_fixed_decimal_places")]
+    pub fixed_decimal_places: i32,
     pub user_name: String,
     pub default_font: String,
     pub default_font_size: f32,
@@ -517,6 +523,13 @@ impl Prefs {
     }
 }
 
+/// `fixedDecimalPlaces` from prefs.json: a whole number in -100..=100, else the default 2, so a
+/// hand-edited value loses only itself.
+fn lenient_fixed_decimal_places<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<i32, D::Error> {
+    let v = <Json as serde::Deserialize>::deserialize(d)?;
+    Ok(cmd::file::fixed_decimal_places(&v).unwrap_or(2))
+}
+
 /// A font name a new workbook can use: trimmed, 1..=31 characters, no control characters.
 pub(crate) fn valid_font_name(name: &str) -> Option<&str> {
     let t = name.trim();
@@ -534,6 +547,8 @@ impl Default for Prefs {
         Prefs {
             enter_direction: "down".into(),
             autocomplete: true,
+            fixed_decimal: false,
+            fixed_decimal_places: 2,
             user_name: gridcraft_core::brand::DEFAULT_USER.into(),
             default_font: gridcraft_model::DEFAULT_FONT.into(),
             default_font_size: gridcraft_model::DEFAULT_FONT_SIZE,

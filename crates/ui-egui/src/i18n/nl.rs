@@ -436,6 +436,14 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Font size" => "Tekengrootte",
         "Include this many sheets" => "Dit aantal bladen opnemen",
         "These settings apply to workbooks created from now on." => "Deze instellingen gelden voor werkmappen die vanaf nu worden gemaakt.",
+        "User name" => "Gebruikersnaam",
+        "Your name signs new notes and comments and is the author of new workbooks." => {
+            "Uw naam ondertekent nieuwe notities en opmerkingen en is de auteur van nieuwe werkmappen."
+        }
+        "Automatically insert a decimal point" => "Automatisch een decimaalteken invoegen",
+        "Places:" => "Posities:",
+        "Places must be a whole number from -100 to 100." => "Het aantal posities moet een geheel getal van -100 tot 100 zijn.",
+        "Fixed Decimal" => "Vaste decimalen",
         "The number of sheets must be a whole number from 1 to 255." => "Het aantal bladen moet een geheel getal van 1 tot en met 255 zijn.",
         "Enable AutoComplete for cell values" => "Automatisch aanvullen van celwaarden inschakelen",
         "Save .xlsx workbooks automatically after every change" => ".xlsx-werkmappen na elke wijziging automatisch opslaan",

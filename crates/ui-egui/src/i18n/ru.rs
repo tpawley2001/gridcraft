@@ -448,6 +448,14 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Font size" => "Font size",
         "Include this many sheets" => "Include this many sheets",
         "These settings apply to workbooks created from now on." => "These settings apply to workbooks created from now on.",
+        "User name" => "Имя пользователя",
+        "Your name signs new notes and comments and is the author of new workbooks." => {
+            "Ваше имя подписывает новые заметки и примечания и указывается автором новых книг."
+        }
+        "Automatically insert a decimal point" => "Автоматически вставлять десятичную запятую",
+        "Places:" => "Разрядов:",
+        "Places must be a whole number from -100 to 100." => "Число разрядов должно быть целым числом от -100 до 100.",
+        "Fixed Decimal" => "Фиксированный десятичный формат",
         "The number of sheets must be a whole number from 1 to 255." => "The number of sheets must be a whole number from 1 to 255.",
         "Highlight the active cell's row" => "Выделять строку активной ячейки",
         "Display options for this workbook" => "Параметры отображения для этой книги",

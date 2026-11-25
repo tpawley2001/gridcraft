@@ -375,6 +375,14 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Font size" => "Schriftgrad",
         "Include this many sheets" => "So viele Arbeitsblätter einfügen",
         "These settings apply to workbooks created from now on." => "Diese Einstellungen gelten für Arbeitsmappen, die ab jetzt erstellt werden.",
+        "User name" => "Benutzername",
+        "Your name signs new notes and comments and is the author of new workbooks." => {
+            "Ihr Name unterschreibt neue Notizen und Kommentare und ist der Autor neuer Arbeitsmappen."
+        }
+        "Automatically insert a decimal point" => "Dezimalkomma automatisch einfügen",
+        "Places:" => "Stellen:",
+        "Places must be a whole number from -100 to 100." => "Die Stellen müssen eine ganze Zahl von -100 bis 100 sein.",
+        "Fixed Decimal" => "Feste Dezimalstellen",
         "The number of sheets must be a whole number from 1 to 255." => "Die Anzahl der Blätter muss eine ganze Zahl von 1 bis 255 sein.",
         "Highlight the active cell's row" => "Zeile der aktiven Zelle hervorheben",
         "Display options for this workbook" => "Optionen für die Anzeige dieser Arbeitsmappe",

@@ -196,6 +196,14 @@ impl SheetApp {
             None => text,
         };
         let text = self.ui.auto_correct.correct(&text);
+        // File › Options › Advanced › Automatically insert a decimal point: a whole number typed
+        // in gets its decimal point here, before validation. Ctrl+Enter hands the typed text to
+        // `range.fill`, which decides it for each cell by its format.
+        let typed = text.clone();
+        let text = match self.session.active().filter(|_| !array) {
+            Some(d) => gridcraft_engine::cmd::edit::fixed_decimal_entry(&self.session.prefs, &d.wb, ed.sheet, ed.cell, &text).unwrap_or(text),
+            None => text,
+        };
         // Data validation.
         if let Some(d) = self.session.active()
             && let Some((dv, msg)) = gridcraft_engine::cmd::data::check_validation(&d.wb, ed.sheet, ed.cell, &text)
@@ -229,7 +237,11 @@ impl SheetApp {
         let r = if unchanged {
             Ok(json!({}))
         } else if fill_selection {
-            self.session.run("range.fill", json!({"input": text}))
+            let mut params = json!({"input": typed});
+            if self.session.prefs.fixed_decimal {
+                params["fixedDecimal"] = json!(self.session.prefs.fixed_decimal_places);
+            }
+            self.session.run("range.fill", params)
         } else {
             let mut params = json!({"cell": ed.cell.a1(), "input": text, "array": array});
             // The character formatting goes in with the text (the engine keeps none for a number

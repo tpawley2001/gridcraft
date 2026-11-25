@@ -443,6 +443,14 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Font size" => "Tamanho do tipo de letra",
         "Include this many sheets" => "Incluir este número de folhas",
         "These settings apply to workbooks created from now on." => "Estas definições aplicam-se aos livros criados a partir de agora.",
+        "User name" => "Nome de utilizador",
+        "Your name signs new notes and comments and is the author of new workbooks." => {
+            "O seu nome assina as novas notas e comentários e é o autor dos novos livros."
+        }
+        "Automatically insert a decimal point" => "Inserir automaticamente uma vírgula decimal",
+        "Places:" => "Casas:",
+        "Places must be a whole number from -100 to 100." => "As casas devem ser um número inteiro de -100 a 100.",
+        "Fixed Decimal" => "Decimal fixo",
         "The number of sheets must be a whole number from 1 to 255." => "O número de folhas tem de ser um número inteiro entre 1 e 255.",
         "Highlight the active cell's row" => "Realçar a linha da célula ativa",
         "Display options for this workbook" => "Opções de exibição para esta pasta de trabalho",

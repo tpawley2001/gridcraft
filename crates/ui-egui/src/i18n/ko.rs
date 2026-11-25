@@ -449,6 +449,14 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Font size" => "Font size",
         "Include this many sheets" => "Include this many sheets",
         "These settings apply to workbooks created from now on." => "These settings apply to workbooks created from now on.",
+        "User name" => "사용자 이름",
+        "Your name signs new notes and comments and is the author of new workbooks." => {
+            "이 이름은 새 메모와 댓글에 서명으로 표시되고 새 통합 문서의 작성자가 됩니다."
+        }
+        "Automatically insert a decimal point" => "소수점 자동 삽입",
+        "Places:" => "자릿수:",
+        "Places must be a whole number from -100 to 100." => "자릿수는 -100에서 100 사이의 정수여야 합니다.",
+        "Fixed Decimal" => "고정 소수점",
         "The number of sheets must be a whole number from 1 to 255." => "The number of sheets must be a whole number from 1 to 255.",
         "Highlight the active cell's row" => "활성 셀의 행 강조 표시",
         "Display options for this workbook" => "이 통합 문서의 표시 옵션",

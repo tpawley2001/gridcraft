@@ -35,6 +35,40 @@ pub(crate) use find::wildcard;
 use find::{find, replace};
 pub(super) use go_to::go_to;
 pub use go_to::go_to_names;
+
+/// The text a typed entry becomes under File › Options › Advanced › "Automatically insert a
+/// decimal point", or `None` to enter it as typed: `None` while the option is off, for a cell
+/// formatted as Text or as a percentage, and for anything but a plain whole number
+/// ([`gridcraft_core::parse::fixed_decimal`]). Only what the user types into a cell goes through
+/// it; commands such as `cell.set` enter what they're given.
+pub fn fixed_decimal_entry(
+    prefs: &crate::Prefs,
+    wb: &gridcraft_model::Workbook,
+    sheet: usize,
+    cell: gridcraft_core::CellRef,
+    input: &str,
+) -> Option<String> {
+    if !prefs.fixed_decimal {
+        return None;
+    }
+    fixed_decimal_in(wb, sheet, cell, input, prefs.fixed_decimal_places)
+}
+
+/// [`fixed_decimal_entry`] with `places`, whatever the option: `None` for a Text or percent cell.
+pub(crate) fn fixed_decimal_in(
+    wb: &gridcraft_model::Workbook,
+    sheet: usize,
+    cell: gridcraft_core::CellRef,
+    input: &str,
+    places: i32,
+) -> Option<String> {
+    let style = wb.sheet(sheet).map(|sh| sh.style_id(cell)).unwrap_or_default();
+    let code = wb.styles.get(style).num_fmt.as_str();
+    if code == "@" || gridcraft_numfmt::NumberFormat::parse(code).is_percent() {
+        return None;
+    }
+    gridcraft_core::parse::fixed_decimal(input, places)
+}
 use go_to::go_to_special;
 #[cfg(test)]
 use go_to::{GO_TO_MAX_AREAS, GO_TO_RECENT, reference_parts};
@@ -67,7 +101,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Fill Range With Input",
             [],
             Some("Ctrl+Enter"),
-            "{range?, input}: enters the same input in every selected cell (relative formulas adjust)",
+            "{range?, input, fixedDecimal?: -100..100}: enters the same input in every selected cell (relative formulas adjust); with `fixedDecimal` (Ctrl+Enter while Automatically Insert a Decimal Point is on) each cell takes the decimal point as typing into it would",
             has_doc,
             range_fill
         ),
