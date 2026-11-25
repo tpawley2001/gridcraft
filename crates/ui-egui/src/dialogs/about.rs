@@ -25,8 +25,11 @@ pub(super) fn about(ui: &mut egui::Ui, d: &mut Dialog, pirate_speak: bool) {
                 brand::icon::paint(ui, rect);
                 ui.add_space(8.0);
                 ui.vertical(|ui| {
-                    ui.heading(brand::APP_NAME);
-                    ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                    ui.heading(crate::channel::name());
+                    ui.label(format!("Version {}", crate::channel::version()));
+                    if let Some(commit) = crate::channel::commit() {
+                        ui.label(egui::RichText::new(format!("Built from {commit}")).small());
+                    }
                     ui.label(egui::RichText::new(format!("Part of {}", brand::SUITE_NAME)).weak());
                 });
             });
