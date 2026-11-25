@@ -1167,6 +1167,9 @@ struct SheetState<'g> {
     first_cut: Option<CellRef>,
     /// The Dv records the sheet's DVal record still allows; `None` before a DVal record.
     dv_left: Option<u32>,
+    /// Rows whose ROW record is visible but otherwise default: kept as explicit visible rows when
+    /// the sheet's empty rows are hidden by default (DefaultRowHeight fDyZero).
+    plain_rows: Vec<u32>,
 }
 
 /// The most text one cell holds, in UTF-16 code units (the way `LEN` counts). A BIFF8 string may
@@ -1448,6 +1451,7 @@ fn worksheet<'g>(
         cut_text: 0,
         first_cut: None,
         dv_left: None,
+        plain_rows: vec![],
     };
     let mut custom_views = crate::binary_custom_views::SheetViews::default();
     let mut depth = 1usize;
@@ -1546,6 +1550,12 @@ fn finish_sheet(
     let pending = std::mem::take(&mut st.pending);
     resolve_pending(&mut st, budget, &arrays, &shared, &pending);
     blank_array_followers(&mut st, &pending);
+    // With empty rows hidden by default, a visible ROW record is what keeps its row shown.
+    if st.sheet.default_rows_hidden == Some(true) {
+        for r in std::mem::take(&mut st.plain_rows) {
+            st.sheet.rows.entry(r).or_default();
+        }
+    }
     std::mem::take(&mut st.tables).finish(&mut st.sheet, budget, report)?;
     st.page.finish(&mut st.sheet.print);
     st.cond.finish(report);
@@ -1714,8 +1724,12 @@ fn read_row(c: &mut Cursor<'_, '_>, st: &mut SheetState<'_>) -> Result<(), IoErr
             info.style = Some(style);
         }
     }
-    if info != LineInfo::default() && u32::from(r) < MAX_ROWS {
-        st.sheet.rows.insert(u32::from(r), info);
+    if u32::from(r) < MAX_ROWS {
+        if info != LineInfo::default() {
+            st.sheet.rows.insert(u32::from(r), info);
+        } else {
+            st.plain_rows.push(u32::from(r));
+        }
     }
     Ok(())
 }
@@ -1905,7 +1919,12 @@ fn sheet_record(rec: &Record<'_>, st: &mut SheetState<'_>, budget: &mut Budget, 
             } else {
                 height
             };
-            if flags & 0x0002 == 0 && height > 0 {
+            // fDyZero: empty rows are hidden, and the value is miyRwHidden, the height a row
+            // gets back when it is unhidden.
+            if flags & 0x0002 != 0 {
+                st.sheet.default_rows_hidden = Some(true);
+            }
+            if height > 0 {
                 st.sheet.default_row_height = pt_to_px(f64::from(height) / 20.0);
             }
         }
