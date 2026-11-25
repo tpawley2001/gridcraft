@@ -289,8 +289,24 @@ pub(super) fn validation_xml(v: &Validation) -> String {
         }
     }
     let _ = write!(s, " sqref=\"{}\">", sqref(&v.ranges));
-    if !v.f1.is_empty() {
-        let _ = write!(s, "<formula1>{}</formula1>", validation_formula(&v.f1));
+    match v.list_quoted.as_deref().filter(|_| v.kind == ValidationKind::List) {
+        // The choices in quoted-item form for readers that know `x12ac:list` ([MS-XLSX] 2.4.66),
+        // the plain `formula1` for the others.
+        Some(list) => {
+            let _ = write!(
+                s,
+                "<mc:AlternateContent xmlns:x12ac=\"http://schemas.microsoft.com/office/spreadsheetml/2011/1/ac\" xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\"><mc:Choice Requires=\"x12ac\"><x12ac:list>{}</x12ac:list></mc:Choice><mc:Fallback>",
+                esc(list)
+            );
+            if !v.f1.is_empty() {
+                let _ = write!(s, "<formula1>{}</formula1>", validation_formula(&v.f1));
+            }
+            s.push_str("</mc:Fallback></mc:AlternateContent>");
+        }
+        None if !v.f1.is_empty() => {
+            let _ = write!(s, "<formula1>{}</formula1>", validation_formula(&v.f1));
+        }
+        None => {}
     }
     if let Some(f2) = v.f2.as_ref().filter(|f| !f.is_empty()) {
         let _ = write!(s, "<formula2>{}</formula2>", validation_formula(f2));

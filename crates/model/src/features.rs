@@ -468,6 +468,9 @@ pub struct Validation {
     pub error_message: String,
     pub error_style: ErrorStyle,
     pub show_error: bool,
+    /// The choices in Excel's quoted-item form (`1,"2,3",4`), kept when a choice contains a comma
+    /// (`x12ac:list`); `None` otherwise. The literal list choices then come from this, not `f1`.
+    pub list_quoted: Option<String>,
 }
 
 impl Default for Validation {
@@ -487,6 +490,7 @@ impl Default for Validation {
             error_message: String::new(),
             error_style: ErrorStyle::Stop,
             show_error: true,
+            list_quoted: None,
         }
     }
 }

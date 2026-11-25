@@ -239,8 +239,22 @@ pub(super) fn read_validation(v: &El) -> Option<Validation> {
     if ranges.is_empty() {
         return None;
     }
+    // Excel keeps a list whose choices contain commas in an `x12ac:list` ([MS-XLSX] 2.4.66)
+    // inside `mc:AlternateContent`, with the plain formulas in its `Fallback`. A Choice that
+    // requires anything else is skipped for the Fallback.
+    let alternate = v.child("AlternateContent");
+    let list_quoted = alternate.and_then(|ac| {
+        ac.kids("Choice")
+            .filter(|c| c.attr("Requires").is_some_and(|r| r.split_whitespace().all(|p| p == "x12ac")))
+            .find_map(|c| c.child("list"))
+            .map(|l| l.text.clone())
+    });
+    let src = match alternate.and_then(|ac| ac.child("Fallback")) {
+        Some(fb) if v.child("formula1").is_none() => fb,
+        _ => v,
+    };
     let formula = |n: &str| -> Option<String> {
-        let f = v.child(n)?;
+        let f = src.child(n)?;
         let t = f.child("f").map(|x| x.text.as_str()).unwrap_or(f.text.as_str()).trim();
         if t.is_empty() { None } else { Some(t.to_string()) }
     };
@@ -280,5 +294,6 @@ pub(super) fn read_validation(v: &El) -> Option<Validation> {
             _ => ErrorStyle::Stop,
         },
         show_error: v.flag("showErrorMessage", false),
+        list_quoted: list_quoted.filter(|_| kind == ValidationKind::List),
     })
 }

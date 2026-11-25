@@ -218,6 +218,7 @@ fn rule(
         error_message,
         error_style,
         show_error: flags & (1 << 19) != 0,
+        list_quoted: None,
     }
 }
 
