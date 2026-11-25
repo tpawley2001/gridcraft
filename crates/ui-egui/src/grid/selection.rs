@@ -212,29 +212,69 @@ pub(crate) fn paint_selection(input: SelectionPaintInput<'_>) {
     }
 }
 
-/// The areas after a click: with `add` (Ctrl) the clicked area is added, or removed when it is already
-/// selected (unless it is the only one, so the selection never ends up empty).
-fn toggled_ranges(mut ranges: Vec<String>, clicked: String, add: bool) -> Vec<String> {
-    if !add {
-        return vec![clicked];
+/// `area` without `hole`: up to four disjoint areas around it (the rows above, the rows below,
+/// then the parts left and right of the hole's rows). A hole that misses `area` leaves it whole.
+fn subtract_range(area: RangeRef, hole: RangeRef) -> Vec<RangeRef> {
+    let top = hole.start.row.max(area.start.row);
+    let bottom = hole.end.row.min(area.end.row);
+    let left = hole.start.col.max(area.start.col);
+    let right = hole.end.col.min(area.end.col);
+    if top > bottom || left > right {
+        return vec![area];
     }
-    if ranges.len() > 1 && ranges.contains(&clicked) {
-        ranges.retain(|x| *x != clicked);
-    } else if !ranges.contains(&clicked) {
-        ranges.push(clicked);
+    let mut parts = Vec::with_capacity(4);
+    if top > area.start.row {
+        parts.push(RangeRef::new(area.start, CellRef::new(top - 1, area.end.col)));
     }
-    ranges
+    if bottom < area.end.row {
+        parts.push(RangeRef::new(CellRef::new(bottom + 1, area.start.col), area.end));
+    }
+    if left > area.start.col {
+        parts.push(RangeRef::new(CellRef::new(top, area.start.col), CellRef::new(bottom, left - 1)));
+    }
+    if right < area.end.col {
+        parts.push(RangeRef::new(CellRef::new(top, right + 1), CellRef::new(bottom, area.end.col)));
+    }
+    parts
 }
 
-pub(super) fn select_ranges(app: &mut SheetApp, r: RangeRef, add: bool, active: CellRef) {
-    let current: Vec<String> =
-        if add { app.session.active().map(|d| d.selection.ranges.iter().map(|x| x.a1()).collect()).unwrap_or_default() } else { vec![] };
-    let clicked = r.a1();
-    let ranges = toggled_ranges(current, clicked.clone(), add);
+/// The areas after a click, and whether the click took cells out of the selection. With `add`
+/// (Ctrl) the clicked area is added; when it is already selected it is removed instead: an area
+/// equal to it is dropped, and every area that contains it has it cut out. The selection never
+/// ends up empty: a click that would empty it leaves it as it was.
+fn toggled_ranges(ranges: Vec<RangeRef>, clicked: RangeRef, add: bool) -> (Vec<RangeRef>, bool) {
+    if !add {
+        return (vec![clicked], false);
+    }
+    if ranges.contains(&clicked) {
+        if ranges.len() > 1 {
+            return (ranges.into_iter().filter(|x| *x != clicked).collect(), true);
+        }
+        return (ranges, false);
+    }
+    if ranges.iter().any(|x| x.contains_range(&clicked)) {
+        let rest: Vec<RangeRef> =
+            ranges.iter().flat_map(|x| if x.contains_range(&clicked) { subtract_range(*x, clicked) } else { vec![*x] }).collect();
+        if rest.is_empty() {
+            return (ranges, false);
+        }
+        return (rest, true);
+    }
+    let mut ranges = ranges;
+    ranges.push(clicked);
+    (ranges, false)
+}
+
+/// Selects `r` (with `add`, toggles it in the selection; see `toggled_ranges`). True when the
+/// click deselected cells.
+pub(super) fn select_ranges(app: &mut SheetApp, r: RangeRef, add: bool, active: CellRef) -> bool {
+    let current: Vec<RangeRef> = if add { app.session.active().map(|d| d.selection.ranges.clone()).unwrap_or_default() } else { vec![] };
+    let (ranges, deselected) = toggled_ranges(current, r, add);
+    let text = ranges.iter().map(RangeRef::a1).collect::<Vec<_>>().join(",");
     // A removed area takes the active cell with it; `selection.set` then puts it at the start of the last area.
-    let params =
-        if ranges.contains(&clicked) { json!({"range": ranges.join(","), "active": active.a1()}) } else { json!({"range": ranges.join(",")}) };
+    let params = if ranges.contains(&r) { json!({"range": text, "active": active.a1()}) } else { json!({"range": text}) };
     let _ = app.session.run("selection.set", params);
+    deselected
 }
 
 #[cfg(test)]
@@ -322,12 +362,35 @@ mod pane_tests {
 
     #[test]
     fn ctrl_click_on_a_selected_header_deselects_it() {
-        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        assert_eq!(toggled_ranges(s(&["A:A", "C:C"]), "C:C".into(), true), s(&["A:A"]));
-        assert_eq!(toggled_ranges(s(&["A:A"]), "C:C".into(), true), s(&["A:A", "C:C"]));
-        assert_eq!(toggled_ranges(s(&["A:A"]), "A:A".into(), true), s(&["A:A"]));
-        assert_eq!(toggled_ranges(s(&["A1", "B2", "3:3"]), "B2".into(), true), s(&["A1", "3:3"]));
-        assert_eq!(toggled_ranges(s(&["A:A", "C:C"]), "C:C".into(), false), s(&["C:C"]));
+        let r = |x: &str| RangeRef::parse(x).unwrap();
+        let s = |v: &[&str]| v.iter().map(|x| r(x)).collect::<Vec<_>>();
+        let t = |v: &[&str], c: &str, add| toggled_ranges(s(v), r(c), add).0;
+        assert_eq!(t(&["A:A", "C:C"], "C:C", true), s(&["A:A"]));
+        assert_eq!(t(&["A:A"], "C:C", true), s(&["A:A", "C:C"]));
+        assert_eq!(t(&["A:A"], "A:A", true), s(&["A:A"]));
+        assert_eq!(t(&["A1", "B2", "3:3"], "B2", true), s(&["A1", "3:3"]));
+        assert_eq!(t(&["A:A", "C:C"], "C:C", false), s(&["C:C"]));
+    }
+
+    #[test]
+    fn ctrl_click_inside_selected_areas_cuts_it_out_of_each() {
+        let r = |x: &str| RangeRef::parse(x).unwrap();
+        let cells = |v: &[RangeRef]| v.iter().map(RangeRef::count).sum::<u64>();
+        // A hole in the middle, on an edge, a whole row of the area, or a merged cell.
+        for (area, hole) in [("B1:D3", "C2"), ("B1:D3", "B1"), ("B1:D3", "B2:D2"), ("A:A", "A5"), ("B1:D3", "B2:C2")] {
+            let (area, hole) = (r(area), r(hole));
+            let parts = subtract_range(area, hole);
+            assert_eq!(cells(&parts), area.count() - hole.count(), "{area:?} - {hole:?}: {parts:?}");
+            for (i, p) in parts.iter().enumerate() {
+                assert!(area.contains_range(p) && !p.intersects(&hole), "{p:?}");
+                assert!(parts.iter().skip(i + 1).all(|q| !p.intersects(q)), "{parts:?}");
+            }
+        }
+        // Two overlapping areas that both hold the cell lose it from both.
+        let (rest, deselected) = toggled_ranges(vec![r("A1:C3"), r("B2:D4")], r("B2"), true);
+        assert!(deselected && rest.iter().all(|x| !x.contains(r("B2").start)), "{rest:?}");
+        // Cutting the only selected cells out would empty the selection: it stays.
+        assert_eq!(toggled_ranges(vec![r("C2")], r("C2"), true), (vec![r("C2")], false));
     }
 
     #[test]

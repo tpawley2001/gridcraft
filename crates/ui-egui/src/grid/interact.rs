@@ -236,6 +236,14 @@ pub(super) fn interact(app: &mut SheetApp, ui: &mut egui::Ui, resp: &egui::Respo
         return;
     }
     if let Some(c) = app.grid.press_cell {
+        if !primary_clicked && app.grid.press_deselected && resp.drag_started_by(egui::PointerButton::Primary) {
+            // A Ctrl+click that deselected: moving on does not start a selection drag.
+            app.grid.press_cell = None;
+            app.grid.press_deselected = false;
+            app.grid.drag_select = false;
+            app.grid.last_click = Some((c, crate::now_ms()));
+            return;
+        }
         if primary_clicked || resp.drag_started_by(egui::PointerButton::Primary) {
             app.grid.press_cell = None;
             app.grid.last_click = Some((c, crate::now_ms()));
@@ -412,8 +420,9 @@ fn handle_column_header_press(app: &mut SheetApp, input: &InteractionInput<'_>, 
         }
         let range = if mods.shift { RangeRef::cols(sel.anchor.col.min(c), sel.anchor.col.max(c)) } else { RangeRef::cols(c, c) };
         note_selecting_press(app);
-        select_ranges(app, range, mods.command, CellRef::new(geo.row_at(sh, geo.cells.top() + 1.0), c));
-        app.grid.drag = Drag::Cols(if mods.shift { sel.anchor.col } else { c });
+        let deselected = select_ranges(app, range, mods.command, CellRef::new(geo.row_at(sh, geo.cells.top() + 1.0), c));
+        // A Ctrl+click that deselected stays a click when the pointer wobbles on.
+        app.grid.drag = if deselected { Drag::None } else { Drag::Cols(if mods.shift { sel.anchor.col } else { c }) };
     }
 }
 
@@ -434,8 +443,8 @@ fn handle_row_header_press(app: &mut SheetApp, input: &InteractionInput<'_>, p: 
         }
         let range = if mods.shift { RangeRef::rows(sel.anchor.row.min(r), sel.anchor.row.max(r)) } else { RangeRef::rows(r, r) };
         note_selecting_press(app);
-        select_ranges(app, range, mods.command, CellRef::new(r, geo.col_at(sh, geo.cells.left() + 1.0)));
-        app.grid.drag = Drag::Rows(if mods.shift { sel.anchor.row } else { r });
+        let deselected = select_ranges(app, range, mods.command, CellRef::new(r, geo.col_at(sh, geo.cells.left() + 1.0)));
+        app.grid.drag = if deselected { Drag::None } else { Drag::Rows(if mods.shift { sel.anchor.row } else { r }) };
     }
 }
 
@@ -574,9 +583,13 @@ fn handle_press(app: &mut SheetApp, input: &InteractionInput<'_>) {
     if let Some(target) = ctrl_link(geo, sh, mods, c, p).filter(|_| acts) {
         follow_link(app, &target);
     } else {
-        select_pressed_cell(app, sel, mods, c);
+        let deselected = select_pressed_cell(app, sh, sel, mods, c);
         if acts {
             click_acts(app, input, c, p);
+        }
+        if deselected {
+            // A Ctrl+click that deselected stays a click when the pointer wobbles on.
+            return;
         }
     }
     app.grid.drag = Drag::Select;
@@ -625,12 +638,13 @@ fn handle_cell_press_down(app: &mut SheetApp, input: &InteractionInput<'_>) -> b
     let c = geo.cell_at(sh, p);
     // A second press on the same cell may be a double-click, which edits on release; a Ctrl or
     // Cmd press on a link's text follows it on release instead of selecting.
-    let maybe_double = app.grid.last_click.is_some_and(|(last, at)| last == c && crate::now_ms() - at < DOUBLE_CLICK_MS && !mods.shift);
+    let maybe_double =
+        app.grid.last_click.is_some_and(|(last, at)| last == c && crate::now_ms() - at < DOUBLE_CLICK_MS && !mods.shift && !mods.command);
     if maybe_double || ctrl_link(geo, sh, mods, c, p).is_some() {
         return false;
     }
     app.selected_object = None;
-    select_pressed_cell(app, sel, mods, c);
+    app.grid.press_deselected = select_pressed_cell(app, sh, sel, mods, c);
     app.grid.drag_select = true;
     app.grid.press_cell = Some(c);
     input.response.request_focus();
@@ -647,8 +661,9 @@ fn clickable_over_grid(ctx: &egui::Context, grid: egui::Id) -> bool {
 }
 
 /// Selects the pressed cell `c`: Shift extends from the anchor, Ctrl/Cmd adds an area, otherwise
-/// the cell alone.
-fn select_pressed_cell(app: &mut SheetApp, sel: &gridcraft_engine::Selection, mods: egui::Modifiers, c: CellRef) {
+/// the cell alone (or takes it, or its whole merged cell, out of the selection when it is already
+/// selected). True when the press deselected cells.
+fn select_pressed_cell(app: &mut SheetApp, sh: &Sheet, sel: &gridcraft_engine::Selection, mods: egui::Modifiers, c: CellRef) -> bool {
     note_selecting_press(app);
     if mods.shift {
         let _ = app.session.run("selection.set", json!({"range": RangeRef::new(sel.anchor, c).a1(), "active": sel.active.a1()}));
@@ -656,10 +671,12 @@ fn select_pressed_cell(app: &mut SheetApp, sel: &gridcraft_engine::Selection, mo
             d.selection.anchor = sel.anchor;
         }
     } else if mods.command {
-        select_ranges(app, RangeRef::cell(c), true, c);
+        let clicked = sh.merge_at(c).unwrap_or_else(|| RangeRef::cell(c));
+        return select_ranges(app, clicked, true, c);
     } else {
         let _ = app.session.run("selection.set", json!({"cell": c.a1()}));
     }
+    false
 }
 
 /// The target of `c`'s hyperlink when `p` is on its text (the left four-fifths of the cell).
@@ -715,6 +732,7 @@ fn handle_cell_double_click(app: &mut SheetApp, input: &InteractionInput<'_>, c:
         && last == c
         && now - at < DOUBLE_CLICK_MS
         && !mods.shift
+        && !mods.command
     {
         app.grid.last_click = None;
         // A PivotTable's value cell shows its source records on a new sheet (Excel's Show
