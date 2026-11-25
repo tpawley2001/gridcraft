@@ -10,6 +10,12 @@ impl SheetApp {
             Err(e) => return self.alert(e),
         };
         let Some(text) = result.get("text").and_then(Json::as_str) else { return };
+        // Excel on Windows ends each copied row with CRLF; Windows programs that split pasted
+        // text on CRLF only would otherwise put every row in one cell.
+        #[cfg(windows)]
+        let text = Self::tsv_to_crlf(text);
+        #[cfg(windows)]
+        let text = text.as_str();
         // The system clipboard gets this copy, so its text decides what Paste pastes.
         self.clipboard_text_at_copy = None;
         self.cut_text = (command == "edit.cut").then(|| text.replace("\r\n", "\n"));
@@ -41,7 +47,7 @@ impl SheetApp {
         }
         // The engine treats text matching our copy as an internal paste. Keep that identity
         // here too, so every UI paste of copied cells records the same Paste Options state.
-        if self.session.clipboard.as_ref().is_some_and(|clip| clip.text.trim_end_matches(['\r', '\n']) == text.trim_end_matches(['\r', '\n'])) {
+        if self.session.clipboard.as_ref().is_some_and(|clip| Self::same_clipboard_text(Some(&clip.text), Some(&text))) {
             return self.run_or_alert("edit.paste", json!({}));
         }
         let html = self.services.paste_html.as_mut().and_then(|read| read());
@@ -129,6 +135,55 @@ impl SheetApp {
     /// `None` when it holds no text or the host can't read it.
     pub(super) fn system_clipboard_text(&mut self) -> Option<String> {
         self.services.paste_text.as_mut().and_then(|read| read()).filter(|t| !t.is_empty()).map(|t| t.replace("\r\n", "\n"))
+    }
+
+    /// Tab-separated copy text with every row ending in CRLF, as Excel puts it on the Windows
+    /// clipboard. Line breaks inside a quoted cell (`"line1\nline2"`) stay as they are, an
+    /// existing CRLF is not doubled and a lone CR is kept. A field is quoted only when it starts
+    /// with a quote; inside it `""` is an escaped quote.
+    pub fn tsv_to_crlf(text: &str) -> String {
+        let mut out = String::with_capacity(text.len() + text.len() / 8);
+        let mut chars = text.chars().peekable();
+        let (mut field_start, mut quoted) = (true, false);
+        while let Some(c) = chars.next() {
+            if quoted {
+                out.push(c);
+                if c == '"' {
+                    if chars.peek() == Some(&'"') {
+                        chars.next();
+                        out.push('"');
+                    } else {
+                        quoted = false;
+                    }
+                }
+                continue;
+            }
+            match c {
+                '"' if field_start => {
+                    quoted = true;
+                    field_start = false;
+                    out.push(c);
+                }
+                '\t' => {
+                    field_start = true;
+                    out.push(c);
+                }
+                '\n' => {
+                    field_start = true;
+                    out.push_str("\r\n");
+                }
+                '\r' if chars.peek() == Some(&'\n') => {
+                    chars.next();
+                    field_start = true;
+                    out.push_str("\r\n");
+                }
+                _ => {
+                    field_start = false;
+                    out.push(c);
+                }
+            }
+        }
+        out
     }
 
     /// Whether two clipboard texts are the same copy: trailing line breaks don't count, as in the
