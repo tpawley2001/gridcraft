@@ -121,8 +121,8 @@ fn criterion_xml(s: &mut String, c: &FilterCriterion, out: &mut Out) {
             let _ = write!(s, "<colorFilter dxfId=\"{}\"/>", dxf_id(&mut out.dxfs, &st));
         }
         FilterCriterion::FontColor(c) => {
-            let mut st = Style::default();
-            st.font.color = *c;
+            // Excel keeps the chosen font color in the dxf fill, as for a cell-color criterion.
+            let st = Style { fill: gridcraft_model::Fill::solid(*c), ..Default::default() };
             let _ = write!(s, "<colorFilter dxfId=\"{}\" cellColor=\"0\"/>", dxf_id(&mut out.dxfs, &st));
         }
         FilterCriterion::DateGroups { values, blanks, groups } => {

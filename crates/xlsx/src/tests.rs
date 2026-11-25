@@ -4,6 +4,7 @@ mod app_props_manager_tests;
 mod array_export;
 mod autofilter_buttons;
 mod autofilter_date_tests;
+mod autofilter_font_color_dxf_tests;
 mod axis_reverse_roundtrip;
 mod axis_scale_roundtrip;
 mod binary_cell_style_identity_tests;
