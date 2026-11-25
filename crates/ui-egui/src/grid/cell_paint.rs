@@ -163,6 +163,14 @@ pub(crate) fn galley_baseline_bounds(galley: &egui::Galley) -> (f32, f32) {
     first.zip(last).unwrap_or((0.0, galley.size().y))
 }
 
+/// The baseline of one galley row, relative to the galley: where its primary font's glyphs sit.
+/// A row of centered fallback glyphs only uses its first glyph's; a row with none has no baseline.
+pub(crate) fn row_baseline(row: &egui::epaint::text::PlacedRow) -> Option<f32> {
+    let glyph =
+        row.glyphs.iter().find(|glyph| glyph.font_face_align == egui::epaint::text::FallbackAlign::Baseline).or_else(|| row.glyphs.first())?;
+    Some(row.pos.y + glyph.pos.y)
+}
+
 /// Inset of the line box from the cell edge, in sheet pixels at 100% zoom (scaled by the zoom).
 /// Top alignment keeps this gap. Bottom alignment keeps the same gap to the painted pixels,
 /// so the font's unused descent does not make the bottom gap larger than the top gap.

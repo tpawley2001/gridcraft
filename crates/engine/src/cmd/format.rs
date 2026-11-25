@@ -48,12 +48,16 @@ pub fn specs() -> Vec<CommandSpec> {
             s,
             &with(p, "style", json!("double"))
         )),
-        cmd!(format "home.strikethrough", "Strikethrough", ["Home", "Font"], Some("Cmd+Shift+X"), "{range?, on?, chars?: [start, len]}", can_format_cells, |s, p| {
-            if chars::has_chars(p) {
-                return chars::run(s, p, "home.strikethrough");
-            }
-            toggle(s, p, |st| st.font.strike, |st, v| st.font.strike = v)
-        }),
+        // Ctrl+5 in Excel for Windows, Cmd+Shift+X in Excel for Mac.
+        CommandSpec {
+            shortcut_mac: Some("Cmd+Shift+X"),
+            ..cmd!(format "home.strikethrough", "Strikethrough", ["Home", "Font"], Some("Ctrl+5"), "{range?, on?, chars?: [start, len]}", can_format_cells, |s, p| {
+                if chars::has_chars(p) {
+                    return chars::run(s, p, "home.strikethrough");
+                }
+                toggle(s, p, |st| st.font.strike, |st, v| st.font.strike = v)
+            })
+        },
         cmd!(format "home.superscript", "Superscript", ["Home", "Font"], None, "{range?, on?, chars?: [start, len]}", can_format_cells, |s, p| {
             if chars::has_chars(p) {
                 return chars::run(s, p, "home.superscript");

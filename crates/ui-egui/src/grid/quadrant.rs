@@ -2,7 +2,7 @@ use super::active_row::paint_active_row;
 use super::baseline;
 use super::cell_paint::{
     Look, MergedArea, cell_text_y_slack, center_across_end, col32, display_text, fold_wrap_width, galley_baseline_bounds, glyph_slack, look,
-    merged_edges, paint_border, paint_cf_icon, painted_halign, rotated_text_pos, shrink_font, text_insets, wrapped_cell_text_y_slack,
+    merged_edges, paint_border, paint_cf_icon, painted_halign, rotated_text_pos, row_baseline, shrink_font, text_insets, wrapped_cell_text_y_slack,
 };
 use super::geo::Geo;
 use super::tables::{filter_button_rect, paint_filter_button};
@@ -420,7 +420,12 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         let text_clip = wrapped_text_clip(p, *rect, &galley, y, gdi.map(|(_, b)| b), st.align.v);
         let cp = p.with_clip_rect(text_clip);
         if !has_runs {
-            paint_folded_decorations(&cp, &galley, pos2(x, y), color, &st.font);
+            paint_text_decorations(
+                &cp,
+                &galley,
+                pos2(x, y),
+                Decoration { color, size: font.size, underline: st.font.underline, strike: st.font.strike },
+            );
         }
         cp.galley(pos2(x, y), galley, color);
         return;
@@ -556,12 +561,10 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
     } else {
         cp.galley(pos2(x, y), galley.clone(), color);
     }
-    // A runs galley carries each run's own underline and strikethrough.
+    // A runs galley carries each run's own underline and strikethrough. Rotated text keeps a
+    // horizontal decoration under its unrotated layout.
     if !runs_drawn {
-        paint_text_decorations(
-            &cp,
-            TextDecoration { x, y: y + text_top, width: w, height: text_height, color, underline: st.font.underline, strike: st.font.strike },
-        );
+        paint_text_decorations(&cp, &galley, pos2(x, y), Decoration { color, size: font.size, underline: st.font.underline, strike: st.font.strike });
     }
 }
 
@@ -605,44 +608,67 @@ fn folded_x(h: HAlign, rect: Rect, galley: &egui::Galley, left: f32, pad: f32) -
     }
 }
 
-/// Underline and strikethrough under each line of folded text at `origin`, as long as the line.
-fn paint_folded_decorations(p: &Painter, galley: &egui::Galley, origin: Pos2, color: Color32, font: &gridcraft_engine::model::Font) {
-    if matches!(font.underline, Underline::None) && !font.strike {
-        return;
-    }
-    for row in galley.rows.iter().filter(|r| r.rect().width() > 0.0) {
-        let r = row.rect().translate(origin.to_vec2());
-        let line =
-            TextDecoration { x: r.left(), y: r.top(), width: r.width(), height: r.height(), color, underline: font.underline, strike: font.strike };
-        paint_text_decorations(p, line);
-    }
-}
-
-struct TextDecoration {
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
+/// How a cell's text is decorated: its colour, font pixel size (at the zoom, after shrink to
+/// fit), underline and strikethrough.
+#[derive(Clone, Copy)]
+struct Decoration {
     color: Color32,
+    size: f32,
     underline: Underline,
     strike: bool,
 }
 
-fn paint_text_decorations(p: &Painter, decoration: TextDecoration) {
-    let TextDecoration { x, y, width, height, color, underline, strike } = decoration;
-    let baseline = y + height * 0.82;
-    match underline {
-        Underline::None => {}
-        Underline::Double | Underline::DoubleAccounting => {
-            p.line_segment([pos2(x, baseline + 1.0), pos2(x + width, baseline + 1.0)], Stroke::new(1.0, color));
-            p.line_segment([pos2(x, baseline + 3.0), pos2(x + width, baseline + 3.0)], Stroke::new(1.0, color));
+/// One decoration line: its height on screen, start and end across, and stroke width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DecorationLine {
+    y: f32,
+    x0: f32,
+    x1: f32,
+    width: f32,
+}
+
+/// Offsets from the baseline as shares of the font size, the same ones print uses
+/// (`cmd/print/text.rs`), so screen and PDF agree: underline just below the baseline, the second
+/// line of a double underline under it, strikethrough through the lowercase letters.
+const UNDERLINE_OFFSET: f32 = 0.12;
+const DOUBLE_UNDERLINE_OFFSET: f32 = 0.24;
+const STRIKE_OFFSET: f32 = -0.3;
+const DECORATION_WIDTH: f32 = 0.06;
+
+/// The underline and strikethrough lines of every row of `galley` drawn at `origin`, each as
+/// long as its row's text and hung off that row's baseline.
+fn decoration_lines(galley: &egui::Galley, origin: Pos2, d: Decoration) -> Vec<DecorationLine> {
+    let mut out = Vec::new();
+    if matches!(d.underline, Underline::None) && !d.strike {
+        return out;
+    }
+    let size = if d.size.is_finite() { d.size.max(0.0) } else { 0.0 };
+    let width = (DECORATION_WIDTH * size).max(1.0);
+    for row in galley.rows.iter().filter(|r| r.rect().width() > 0.0) {
+        let Some(baseline) = row_baseline(row) else { continue };
+        let baseline = origin.y + baseline;
+        let r = row.rect().translate(origin.to_vec2());
+        let mut line = |offset: f32| out.push(DecorationLine { y: baseline + offset * size, x0: r.left(), x1: r.right(), width });
+        match d.underline {
+            Underline::None => {}
+            Underline::Double | Underline::DoubleAccounting => {
+                line(UNDERLINE_OFFSET);
+                line(DOUBLE_UNDERLINE_OFFSET);
+            }
+            _ => line(UNDERLINE_OFFSET),
         }
-        _ => {
-            p.line_segment([pos2(x, baseline + 1.0), pos2(x + width, baseline + 1.0)], Stroke::new(1.0, color));
+        if d.strike {
+            line(STRIKE_OFFSET);
         }
     }
-    if strike {
-        p.line_segment([pos2(x, y + height * 0.55), pos2(x + width, y + height * 0.55)], Stroke::new(1.0, color));
+    out
+}
+
+/// Paint the underline and strikethrough of `galley` drawn at `origin`: one line for one-line
+/// text, one per line for wrapped or justified text.
+fn paint_text_decorations(p: &Painter, galley: &egui::Galley, origin: Pos2, d: Decoration) {
+    for l in decoration_lines(galley, origin, d) {
+        p.line_segment([pos2(l.x0, l.y), pos2(l.x1, l.y)], Stroke::new(l.width, d.color));
     }
 }
 

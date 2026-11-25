@@ -231,6 +231,8 @@ fn lookup_platform_letters(ctx: LookupContext) -> Option<Shortcut> {
         E if ctrl && mac && !s => run("edit.flashFill"),
         F if cmd && s && !mac => Shortcut::Dialog("formatCells", json!({"tab": "Font"})),
         G if cmd && s && !mac => Shortcut::Dialog("statistics", json!({})),
+        // Cmd+Shift+X: Strikethrough in Excel for Mac (Ctrl+5 on Windows; Ctrl+Shift+X stays free there).
+        X if cmd && s && mac => run("home.strikethrough"),
         H if cmd && s && mac => Shortcut::Dialog("find", json!({"replace": true})),
         R if cmd && s && mac => Shortcut::Dialog("sort", json!({})),
         K if cmd && s && mac => run("data.group"),
