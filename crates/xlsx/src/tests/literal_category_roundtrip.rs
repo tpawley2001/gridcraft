@@ -42,6 +42,7 @@ fn literal_category_with_separators_survives_save() {
         })
         .collect();
     s.charts.push(Chart {
+        up_down_bars: None,
         rounded_corners: false,
         lang: None,
         print_settings: None,

@@ -30,6 +30,7 @@ fn smooth_line_setting_round_trips() {
         group_vary_colors: None,
     };
     s.charts.push(Chart {
+        up_down_bars: None,
         rounded_corners: false,
         lang: None,
         print_settings: None,
@@ -65,6 +66,7 @@ fn smooth_line_setting_round_trips() {
     let mut smooth_series = base_series.clone();
     smooth_series.smooth = true;
     s.charts.push(Chart {
+        up_down_bars: None,
         rounded_corners: false,
         lang: None,
         print_settings: None,

@@ -36,6 +36,7 @@ mod chart_style;
 mod chart_surface;
 mod chart_theme_override_tests;
 mod chart_tick_skip;
+mod chart_up_down_bars;
 mod code_name_tests;
 mod compat_sp_anchor_tests;
 mod control_pr_kept_tests;

@@ -1360,6 +1360,72 @@ pub struct Chart {
     /// charts with a single bar, line, scatter, bubble or radar series.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vary_colors: Option<bool>,
+    /// A line chart's up/down bars (`c:upDownBars`, ECMA-376 Part 1 §21.2.2.218): in each
+    /// category, a bar from the first line series' value to the last one's. `None` draws none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up_down_bars: Option<ChartUpDownBars>,
+}
+
+/// Up/down bars of a line chart (`c:upDownBars`). Up bars are drawn where the last line series is
+/// higher than the first, down bars where it is lower. `None` colours are the default fills.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChartUpDownBars {
+    /// Space between bars as a percentage of a bar's width (`c:gapWidth`, 0..=500, default 150).
+    pub gap_width: u16,
+    pub up: Option<Color>,
+    pub down: Option<Color>,
+    /// Fill opacity in percent (`a:alpha`); `None` is opaque.
+    #[serde(default)]
+    pub up_opacity: Option<u8>,
+    #[serde(default)]
+    pub down_opacity: Option<u8>,
+    #[serde(default)]
+    pub up_outline: BarOutline,
+    #[serde(default)]
+    pub down_outline: BarOutline,
+    #[serde(default)]
+    pub up_shadow: Option<InnerShadow>,
+    #[serde(default)]
+    pub down_shadow: Option<InnerShadow>,
+}
+
+impl Default for ChartUpDownBars {
+    fn default() -> Self {
+        Self {
+            gap_width: 150,
+            up: None,
+            down: None,
+            up_opacity: None,
+            down_opacity: None,
+            up_outline: BarOutline::Auto,
+            down_outline: BarOutline::Auto,
+            up_shadow: None,
+            down_shadow: None,
+        }
+    }
+}
+
+/// The outline of a bar (`a:ln` of its shape properties).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum BarOutline {
+    /// No `a:ln`: the default outline.
+    #[default]
+    Auto,
+    /// `a:ln/a:noFill`: no outline.
+    None,
+    /// A line of its own; `None` parts are the default colour and width (width in points).
+    Solid { color: Option<Color>, width: Option<f32> },
+}
+
+/// An inner shadow (`a:innerShdw`): lengths in points, direction in degrees clockwise from the
+/// positive x axis, opacity in percent.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct InnerShadow {
+    pub blur: f32,
+    pub distance: f32,
+    pub direction: f32,
+    pub color: Color,
+    pub opacity: u8,
 }
 
 /// A chart's print settings (`c:printSettings`, §21.2.2.149), kept as the file had them.
@@ -3333,6 +3399,7 @@ mod series_kind_tests {
 
     fn chart(kind: ChartKind, own: &[Option<ChartKind>]) -> Chart {
         Chart {
+            up_down_bars: None,
             rounded_corners: false,
             lang: None,
             print_settings: None,
@@ -3531,6 +3598,7 @@ mod tests {
     #[test]
     fn chart_without_hole_size_keeps_the_legacy_hole() {
         let chart = Chart {
+            up_down_bars: None,
             rounded_corners: false,
             lang: None,
             print_settings: None,

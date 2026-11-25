@@ -291,6 +291,7 @@ pub fn build_chart(s: &Session, p: &Json) -> Result<(usize, Chart)> {
         }
     });
     let chart = Chart {
+        up_down_bars: None,
         rounded_corners: false,
         lang: None,
         print_settings: None,

@@ -10,6 +10,7 @@ use crate::{read_xlsx, write_xlsx};
 
 fn chart(id: u32, kind: ChartKind, scale: ChartScale) -> Chart {
     Chart {
+        up_down_bars: None,
         vary_colors: None,
         rounded_corners: false,
         lang: None,

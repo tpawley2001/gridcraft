@@ -148,6 +148,7 @@ pub(crate) fn sanitize(d: &ChartData) -> ChartData {
         palette: d.palette.iter().take(MAX_POINTS).copied().collect(),
         vary_colors: d.vary_colors,
         legend_by_point: d.legend_by_point,
+        up_down_bars: d.up_down_bars,
         categories: d.categories.iter().take(MAX_POINTS).cloned().collect(),
         category_levels: d.category_levels.iter().take(3).map(|l| l.iter().take(MAX_POINTS).cloned().collect()).collect(),
         series: d

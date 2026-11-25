@@ -21,6 +21,7 @@ fn one_series(kind: ChartKind, values: &[f64]) -> ChartData {
     let mut s = series("S", values, BLUE, kind);
     s.number_format = "General".into();
     ChartData {
+        up_down_bars: None,
         vary_colors: false,
         legend_by_point: false,
         category_levels: vec![],
