@@ -23,6 +23,7 @@ mod chart_combo_kinds_4142;
 mod chart_combo_pie_doughnut;
 mod chart_data_table;
 mod chart_date_axis;
+mod chart_drop_hi_low_lines;
 mod chart_name_caches;
 mod chart_of_pie;
 mod chart_pie_explosion;
