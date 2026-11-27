@@ -3976,6 +3976,16 @@ fn criteria_function_loops_iterate() {
 }
 
 #[test]
+fn short_concat_chain_has_no_cap_signal() {
+    let mut t = T::new();
+    let chain = vec!["\"ab\""; 100].join("&");
+    t.set("A1", &format!("={chain}"));
+    assert_eq!(t.get("A1"), Value::from("ab".repeat(100)));
+    t.set("A2", &format!("=ERROR.TYPE({chain})"));
+    assert_eq!(t.get("A2"), Value::Error(CellError::NA));
+}
+
+#[test]
 fn capped_concat_signal_is_distinct_from_text_at_the_limit() {
     let mut t = T::new();
     for formula in [

@@ -911,15 +911,25 @@ impl<'h> Evaluator<'h> {
                     let right = self.eval(r);
                     let right_capped = matches!(right, Ev::CappedText(_));
                     let y = self.deref(right);
+                    // The root operation is the last one folded.
+                    let result = binary_values_at(o, &acc, &y, self.host.workbook().date_system, snap && rest.is_empty());
                     capped = o == BinOp::Concat
                         && (capped
                             || right_capped
-                            || match (acc.to_text(), y.to_text()) {
-                                (Ok(x), Ok(y)) => x.encode_utf16().count().saturating_add(y.encode_utf16().count()) > gridcraft_core::MAX_TEXT_CHARS,
+                            || match &result {
+                                // UTF-8 byte length is an upper bound on UTF-16 units. Short
+                                // results cannot overflow, so avoid scanning their operands.
+                                Value::Text(t) if t.len() >= gridcraft_core::MAX_TEXT_CHARS => {
+                                    let units = |v: &Value| match v {
+                                        Value::Text(t) => t.encode_utf16().count(),
+                                        Value::Number(_) | Value::Bool(_) => v.to_text().map_or(0, |t| t.encode_utf16().count()),
+                                        _ => 0,
+                                    };
+                                    units(&acc).saturating_add(units(&y)) > gridcraft_core::MAX_TEXT_CHARS
+                                }
                                 _ => false,
                             });
-                    // The root operation is the last one folded.
-                    acc = binary_values_at(o, &acc, &y, self.host.workbook().date_system, snap && rest.is_empty());
+                    acc = result;
                 }
                 if capped && let Value::Text(t) = acc { Ev::CappedText(t) } else { Ev::V(acc) }
             }
