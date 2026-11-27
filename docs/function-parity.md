@@ -62,10 +62,13 @@ linear work in the completed timeline length (#1042). Interpolation values, near
 endpoint handling, zero-fill mode and the existing 30% missing-point limit are unchanged.
 This improves series preparation; it does not change the model-fitting or seasonality algorithms.
 
+FORECAST.ETS and FORECAST.ETS.CONFINT accept a target on the first point of the timeline, as
+observed in Excel; other targets before the last point, and targets before the first, stay `#NUM!`.
+The historical value itself is not yet matched digit for digit.
+
 EDATE rejects a logical start date with `#VALUE!`. Numeric serials and month offsets still
 truncate, with destination-month day clamping and the existing serial 0/60 handling
 (`day_edate_logical_start.rs`). This adds measured calculation depth; no frozen-score change is claimed.
-
 ### Scope of what's missing
 
 PERCENTOF and TRIMRANGE are implemented. The CLI lists 514 Excel names (excluding
@@ -177,6 +180,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | FORECAST.ETS and .CONFINT accept a target on the first timeline point (was `#NUM!`); other historical targets stay `#NUM!` |
 | 2026-11-26 | minor | G0704: odd-first bonds reject the measured off-schedule coupon months and regular first period; odd-first and odd-last bonds preserve February quasi-period dates and individual basis 0/1/4 denominators (`day_odd_coupon_schedules.rs`, #4052). Function counts and parity scores unchanged. |
 | 2026-11-27 | minor | G0720: BYROW/BYCOL keep one `#VALUE!` per input row/column when arithmetic returns several values; a directly returned multi-cell reference or literal array still gives `#CALC!`. REDUCE returns its final result whole (array accumulators keep working, SUM reads a returned range), and a REDUCE given directly to a scalar parameter reads a returned reference by implicit intersection (`ERROR.TYPE` sees `#VALUE!`). MAP, SCAN and MAKEARRAY still require scalar results. No frozen-score improvement claimed. |
 | 2026-11-27 | minor | G0722: ANCHORARRAY over a multi-cell range returns `#REF!` through spill evaluation; scalar formula anchors remain 1×1 and blank anchors return `#REF!`. No frozen-score change. |
