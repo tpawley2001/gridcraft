@@ -203,7 +203,8 @@ pub(super) fn tbilleq(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     if dsm <= 182.0 {
         return num_val(365.0 * d / (360.0 - d * dsm));
     }
-    let t = dsm / 365.0;
+    // A permitted span longer than 365 days uses a leap-year denominator.
+    let t = dsm / if dsm > 365.0 { 366.0 } else { 365.0 };
     let disc = t * t - (2.0 * t - 1.0) * (1.0 - 100.0 / price);
     if disc < 0.0 {
         return Err(CellError::Num);
