@@ -270,8 +270,11 @@ pub(super) fn interact(app: &mut SheetApp, ui: &mut egui::Ui, resp: &egui::Respo
             return;
         }
         if !input.any_pointer_down {
-            // Released past the click distance without becoming a drag: the press selected.
+            // Released without egui reporting a click (past the click distance, or a press that
+            // came in the same frame as the pointer's first move) and without becoming a drag: the
+            // press selected, and it still counts as the first click of a double-click on `c`.
             app.grid.press_cell = None;
+            app.grid.last_click = Some((c, crate::now_ms()));
         }
     }
 
