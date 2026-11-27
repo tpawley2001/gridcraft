@@ -103,6 +103,7 @@ No alpha blockers: every core workflow passes the [alpha gate](roadmap.md#alpha-
 - **Estimate:** 12–20 h. [localization-parity.md](localization-parity.md)
 
 ### 6. Calculation correctness bugs (F)
+- ANCHORARRAY over a multi-cell range returns `#REF!`; scalar formula anchors remain 1×1 and blank anchors return `#REF!` (G0722; calculation depth only, no frozen-score change).
 - IF omitted scalar result arguments join as empty text in CONCATENATE; a cell showing the result still stores 0.
 - **Missing:** nothing known. The four this entry tracked have landed: 15-significant-digit
   equality (#57, so `=0.1+0.2=0.3` is TRUE and MATCH and COUNTIF agree), spill updates after
@@ -312,6 +313,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0722: normalize a one-argument ANCHORARRAY cell range to spill evaluation so a multi-cell anchor returns `#REF!` instead of `#NAME?`; no frozen-score change. |
 | 2026-11-25 | minor | G0698: XLSX keeps a list validation whose choices contain commas (`x12ac:list` in `mc:AlternateContent`, with its `formula1` fallback) on open and save, and lists and checks those choices, so other values stay refused, as Excel (from storytold/gridcraft#4496). |
 | 2026-11-24 | minor | G0666: a form dialog of several fields (Page Setup) opens with the keyboard in its first field; a comment or note box takes Shift, Alt or Ctrl+Enter as a new line and Enter alone saves it, while other text fields (Insert Hyperlink's Display, the "text that contains" rule) stay one line; clicking a locked checkbox on a protected sheet shows the protection message, as Excel (from storytold/gridcraft#4613 by TaiyoRay, #4615 by BurkhalterY, #4624 by MMexicann). |
 | 2026-11-24 | minor | A cut pastes only with a plain Paste onto one cell or an area its size: Paste Special options, a larger area and rows the filter hides are refused and the cut stays pending, so no cut cells are lost; a hidden sheet beside the last visible one can be deleted, as Excel (from storytold/gridcraft#4699, #4735). |
