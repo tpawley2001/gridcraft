@@ -248,7 +248,7 @@ Whole-workbook output includes visible Excel 5 dialog sheets in tab order, drawi
 - **Progress (2026-11-26):** TEXT supports explicit Korean locale tags and `aaa` / `aaaa` weekday tokens (G0711); the default locale remains English.
 - **Progress (2026-11-26):** linear approximate XMATCH/XLOOKUP include numeric candidates below text needles, including empty text (G0708, P02-129/P02-130).
 - **Progress (2026-11-26):** Treasury bill numeric maturity limits match the measured serial-zero and fictitious-leap-day cases; price and yield use the actual serial difference (G0705).
-- 9 missing, 9 stubs; no Excel-computed oracle corpus; #137, #138. **Estimate:** 15–25 h.
+- 9 missing, 8 stubs; no Excel-computed oracle corpus; #137, #138. **Estimate:** 15–25 h.
   [function-parity.md](function-parity.md)
 
 ### 16. Collaboration and review (F)
@@ -322,6 +322,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | §15: FILTERXML added; WEBSERVICE has its host hook (8 stubs left: the 7 CUBE functions and WEBSERVICE until the app ships a fetcher); the work-list entry is one current line (9 missing by name, 8 stubs) |
 | 2026-11-27 | minor | G0730: shared text coercion matches measured minute carry, leading percent, grouped exponents and date/time rejection edges; DATEVALUE accepts time-only text as 0. Calculation depth only; no score change. |
 | 2026-11-27 | minor | G0723: capped scalar concatenation keeps its overflow signal through TRIM for ERROR.TYPE and TEXT while LEN/LEFT/RIGHT read capped text (P02-159/P02-160); calculation depth only, no frozen-score change. |
 | 2026-11-27 | minor | G0724: positive fractional POWER and `^` use `sqrt(x)` for exponent 0.5 and `exp(y * ln(x))` otherwise, matching measured residuals while retaining differences from SQRT and nested SQRT; integer powers, negative-base odd roots and zero-base errors are unchanged. Calculation depth only; no frozen-score improvement. |

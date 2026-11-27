@@ -144,6 +144,7 @@ mod typed_apostrophe_quote_prefix;
 mod unavailable_functions_na;
 mod user_name;
 mod view_zoom_per_view;
+mod web_functions;
 mod whole_line_borders;
 mod workbook_author;
 mod wrap_row_height;

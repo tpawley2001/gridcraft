@@ -1,6 +1,6 @@
 # Function parity: worksheet functions and formulas
 
-> **Last reviewed:** 2026-10-31 · **Last updated:** 2026-11-16 · **Change:** minor (G0475: Generate GetPivotData: clicking a PivotTable value cell while typing a formula inserts GETPIVOTDATA; earlier: G0428: NOW, TODAY, the `&D`/`&T` print fields, Ctrl+; and date-typed years use the local clock, not UTC; earlier: G0422: one-cell known_y's with two-dimensional known_x's returns `#REF!` in TREND, GROWTH, LINEST and LOGEST)
+> **Last reviewed:** 2026-10-31 · **Last updated:** 2026-11-27 · **Change:** minor (FILTERXML works and WEBSERVICE has its host hook; earlier: G0475: Generate GetPivotData: clicking a PivotTable value cell while typing a formula inserts GETPIVOTDATA; earlier: G0428: NOW, TODAY, the `&D`/`&T` print fields, Ctrl+; and date-typed years use the local clock, not UTC; earlier: G0422: one-cell known_y's with two-dimensional known_x's returns `#REF!` in TREND, GROWTH, LINEST and LOGEST)
 
 Excel's worksheet functions, category by category, against GridCraft's function library. Part of
 [target-app-parity.md](target-app-parity.md); gaps feed [gaps.md](gaps.md).
@@ -23,13 +23,14 @@ WORKDAY floors fractional day offsets: from 2024-03-01, +1.9 returns serial 4535
   hidden functions that only produce text in East Asian editions of Excel, answer `#N/A` as other
   editions do. None of these is counted above.
 - **Working** excludes stubs that return an error by design: the 7 CUBE functions (`#N/A`, no
-  cube connections), RTD (`#N/A`, no real-time data servers) and WEBSERVICE and FILTERXML (`#VALUE!`). Excel for Mac also lacks
-  WEBSERVICE and FILTERXML; Excel for Windows has them.
+  cube connections), RTD (`#N/A`, no real-time data servers) and WEBSERVICE (`#VALUE!` until the host installs a `WebFetcher`; none ships
+  yet, so no workbook makes a network request). Excel for Mac also lacks WEBSERVICE and
+  FILTERXML; Excel for Windows has them.
 - The measurement is **presence**. Depth (edge cases matching Excel) is estimated below.
 
 ## Coverage
 
-**Measured: 514 / 523 by name (98.3%); 505 / 523 working (96.6%).**
+**Measured: 514 / 523 by name (98.3%); 506 / 523 working (96.7%).**
 
 | Category | Excel | Ours | Working | % working | Missing |
 |---|---|---|---|---|---|
@@ -45,13 +46,13 @@ WORKDAY floors fractional day offsets: from 2024-03-01, +1.9 returns serial 4535
 | Logical | 19 | 19 | 19 | 100% | — |
 | Database | 12 | 12 | 12 | 100% | — |
 | Cube | 7 | 7 | 0 | 0% | (all 7 are `#N/A` stubs; a cube formula cell keeps the value it shows through recalculation, `#N/A` when it has none) |
-| Web | 3 | 3 | 1 | 33% | (WEBSERVICE, FILTERXML are stubs; ENCODEURL works) |
+| Web | 3 | 3 | 2 | 67% | (WEBSERVICE is a stub until a host installs a fetcher; FILTERXML and ENCODEURL work) |
 | Add-in and Automation | 3 | 1 | 1 | 33% | CALL, REGISTER.ID |
 | AI and Python | 2 | 0 | 0 | 0% | COPILOT, PY |
-| **Total** | **523** | **514** | **505** | **96.6%** | 9 missing, 9 stubs |
+| **Total** | **523** | **514** | **506** | **96.7%** | 9 missing, 8 stubs |
 
 By the Excel version that introduced them (working / total): before 2010 349 / 360, 2010
-56 / 56, 2013 49 / 51, 2016 5 / 5, 2019 6 / 6, 2021 11 / 11, 2024 22 / 23, Microsoft 365 7 / 11.
+56 / 56, 2013 50 / 51, 2016 5 / 5, 2019 6 / 6, 2021 11 / 11, 2024 22 / 23, Microsoft 365 7 / 11.
 Dynamic-array and LAMBDA-era functions (FILTER, SORT, UNIQUE, XLOOKUP, VSTACK, TAKE, GROUPBY,
 PIVOTBY, REGEXTEST…) are all present. GROUPBY and PIVOTBY automatically detect a header
 row when every value column starts with text and the next row is not all text. With
@@ -84,7 +85,7 @@ FORECAST is Statistical.
 | ODDFPRICE, ODDFYIELD, ODDLPRICE, ODDLYIELD | yes | 2–4 h | Odd first/last period bond maths; measured first-coupon validation and February quasi-period schedules (bases 0/1/4); February ODDFYIELD convergence still differs |
 | Generate GetPivotData | done | — | Clicking a PivotTable value cell while typing a formula inserts GETPIVOTDATA (`pivot.getPivotDataFormula`; File ▸ Options ▸ Formulas toggles it) |
 | IMAGE | yes | 3–5 h | Pictures in cells (see PR #105); fetching URLs needs a privacy decision |
-| CUBE* (7), WEBSERVICE, FILTERXML | partly | 4–8 h | FILTERXML can work offline; CUBE needs an OLAP/data-model source |
+| CUBE* (7), WEBSERVICE | partly | 4–8 h | WEBSERVICE has its semantics and `Ctx::web_get` / `Session::set_web_fetcher` hook; a real HTTP fetcher in the app needs a dependency and a privacy decision (as for IMAGE). CUBE needs an OLAP/data-model source |
 | TRANSLATE, DETECTLANGUAGE, STOCKHISTORY, COPILOT, PY | no (cloud) | — | Microsoft cloud services; open equivalents only by owner decision |
 | CALL, REGISTER.ID, RTD | no | — | Native DLL/COM calls; not portable or safe (RTD answers `#N/A`, as Excel does with no server) |
 
@@ -183,6 +184,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | FILTERXML added (strict XML reader plus an XPath 1.0 evaluator, no new dependency; several matches fill a column, no match and malformed input are `#VALUE!`). WEBSERVICE enforces Excel's limits (http/https, 2048-character URL, 32,767-character response) and asks the host through `Ctx::web_get`; with no `WebFetcher` installed it is still `#VALUE!`. PERCENTOF and TRIMRANGE removed from the missing list (both landed 2026-10-11; only the category table was stale). Working 505 / 523 |
 | 2026-11-27 | minor | G0730: VALUE, TIMEVALUE and typed entry accept minute carry, h:, leading percent and grouped exponents; reject long time fields, dotted short dates and attached one-letter hour suffixes. DATEVALUE returns 0 for time-only text. |
 | 2026-11-27 | minor | G0723: oversized scalar `&` and CONCATENATE retain capped text for LEN/LEFT/RIGHT and an overflow signal for ERROR.TYPE (3) and TEXT (`#VALUE!`); TRIM preserves the signal, extraction clears it, and exactly-at-limit text remains ordinary text. CONCAT/TEXTJOIN still return `#CALC!`. Synthetic observations P02-159/P02-160; calculation depth only, no frozen-score change. |
 | 2026-11-27 | minor | FORECAST.ETS automatic season detection needs a season to repeat at least three times: 24 monthly points with a yearly wave report no season (0) as Excel, where a 12-point season was detected |
