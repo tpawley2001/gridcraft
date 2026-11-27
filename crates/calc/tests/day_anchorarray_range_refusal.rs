@@ -30,9 +30,7 @@ fn check(formula: &str, kind: &str, expected: &str) {
 
 #[test]
 fn case_1() {
-    for (formula, kind, expected) in [("=ERROR.TYPE(ROWS(ANCHORARRAY(E1:E2)))", "number", "4")] {
-        check(formula, kind, expected);
-    }
+    check("=ERROR.TYPE(ROWS(ANCHORARRAY(E1:E2)))", "number", "4");
 }
 
 #[test]
