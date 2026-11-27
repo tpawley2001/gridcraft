@@ -29,4 +29,3 @@ fn weekday_a_tokens() {
     assert_eq!(eval("=TEXT(DATE(2026,4,6),\"aaa\")"), Value::Text("Mon".into()), "=TEXT(DATE(2026,4,6),\"aaa\")");
     assert_eq!(eval("=TEXT(DATE(2026,4,6),\"[$-412]aaaa\")"), Value::Text("월요일".into()), "=TEXT(DATE(2026,4,6),\"[$-412]aaaa\")");
 }
-
