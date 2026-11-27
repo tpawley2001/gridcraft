@@ -41,6 +41,9 @@ fn weekday0(sys: DateSystem, serial: i64) -> usize {
     }
 }
 
+/// Largest day argument DATE honours; larger positive days are capped to it.
+const DATE_MAX_DAY: i64 = 32_767;
+
 fn date(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let y = to_int(num(a, 0)?)?;
     let m = to_int(num(a, 1)?)?;
@@ -48,6 +51,10 @@ fn date(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     if !(0..10000).contains(&y) || m.abs() > 1_000_000 || d.abs() > 100_000_000 {
         return Err(CellError::Num);
     }
+    // Excel caps a large positive day argument at 32767 days past the start
+    // of the normalized month (measured: DATE(2024,1,10000000) equals
+    // DATE(2024,1,32767)); smaller and negative days normalize as usual.
+    let d = d.min(DATE_MAX_DAY);
     num_val(ymd_serial(c.date_system(), y, m, d)? as f64)
 }
 
