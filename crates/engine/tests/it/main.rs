@@ -53,6 +53,7 @@ mod fill_multi_area;
 mod filter_database_name;
 mod filter_top_percent_rank;
 mod filtered_row_delete;
+mod filterxml_core;
 mod financial_edges_excel;
 mod find_notes_comments;
 mod fit_to_stored_counts;
