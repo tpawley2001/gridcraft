@@ -36,11 +36,13 @@ fn accented_value_filter_keeps_both_cases_visible() {
 
 #[test]
 fn dropdown_ticks_every_case_variant() {
+    // The dropdown lists each value once, whatever its case, under the first spelling in the column.
     let mut s = words();
     s.execute("data.filterBy", json!({"column": "A", "values": ["árbol"]})).unwrap();
-    for (label, want) in [("ÁRBOL", true), ("árbol", true), ("ÉCOLE", false), ("école", false), ("Pino", false), ("ecole", false)] {
-        assert_eq!(ticked(&s, label), Some(want), "{label}");
-    }
+    let wb = &s.doc().unwrap().wb;
+    let choices = filter_values(wb, 0, 0);
+    assert_eq!(choices, [("ÁRBOL", true), ("ecole", false), ("ÉCOLE", false), ("Pino", false)].map(|(l, on)| (l.to_string(), on)));
+    assert_eq!(ticked(&s, "árbol"), None, "árbol is folded into ÁRBOL's entry");
 }
 
 #[test]
@@ -79,7 +81,8 @@ fn ascii_case_numbers_and_blanks_unchanged() {
     assert!(!is_hidden(&s, 3), "Other matches other");
     assert!(!is_hidden(&s, 4), "OTHER matches other");
     assert!(is_hidden(&s, 5), "x is not ticked");
-    for (label, want) in [("42", true), ("(Blanks)", true), ("Other", true), ("OTHER", true), ("x", false)] {
+    for (label, want) in [("42", true), ("(Blanks)", true), ("Other", true), ("x", false)] {
         assert_eq!(ticked(&s, label), Some(want), "{label}");
     }
+    assert_eq!(ticked(&s, "OTHER"), None, "OTHER is folded into Other's entry");
 }

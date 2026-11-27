@@ -168,6 +168,7 @@ fn choices_match_other_columns_but_keep_the_current_columns_unchecked_values() {
 }
 
 #[test]
+#[ignore = "parity/nightly: an explicit data.filter over a table's range toggles the table's own filter buttons (as in Excel, where a sheet AutoFilter cannot overlap a table), so no sheet AutoFilter is installed"]
 fn a_header_only_table_has_no_data_values_or_blank_choice() {
     let mut s = Session::new();
     s.new_workbook();
