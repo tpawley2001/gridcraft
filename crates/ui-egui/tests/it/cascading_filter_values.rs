@@ -75,7 +75,7 @@ fn switching_filter_columns_discards_old_edits_and_recomputes_eligible_choices()
     click_filter(&mut h, "A1");
     h.get_by_label("West").click();
     h.run_steps(2);
-    h.get_by_label("Apply").click();
+    h.get_by_label("OK").click();
     h.run_steps(3);
     click_filter(&mut h, "B1");
     assert!(h.query_by_label("Alpha").is_some());
@@ -225,7 +225,7 @@ fn applying_eligible_choices_preserves_values_and_blanks_hidden_by_another_filte
                         h.run_steps(2);
                     }
                     if click {
-                        h.get_by_label("Apply").click();
+                        h.get_by_label("OK").click();
                         h.run_steps(3);
                     } else {
                         key(&mut h, Key::Enter, Modifiers::NONE);
@@ -271,7 +271,7 @@ fn search_apply_excludes_hidden_nonmatches_and_keeps_hidden_matches() {
             assert!(h.query_by_label("Alpha").is_some());
             assert!(h.query_by_label("Beta").is_none());
             if click {
-                h.get_by_label("Apply").click();
+                h.get_by_label("OK").click();
                 h.run_steps(3);
             } else {
                 key(&mut h, Key::Enter, Modifiers::NONE);
@@ -331,7 +331,7 @@ fn dropdown_can_change_and_clear_a_column_while_another_filter_stays_active() {
         h.run_steps(2);
         h.get_by_label("Beta").click();
         h.run_steps(2);
-        h.get_by_label("Apply").click();
+        h.get_by_label("OK").click();
         h.run_steps(3);
         let hidden = |h: &common::Harness| {
             let sh = h.state().session.active().unwrap().wb.active().unwrap();
@@ -339,7 +339,7 @@ fn dropdown_can_change_and_clear_a_column_while_another_filter_stays_active() {
         };
         assert_eq!(hidden(&h), [true, false, true, true]);
         key(&mut h, Key::ArrowDown, Modifiers::ALT);
-        h.get_by_label("Clear Filter").click();
+        h.get_by_label("Clear Filter From “Job”").click();
         h.run_steps(3);
         assert_eq!(hidden(&h), [false, false, true, false], "clearing Job keeps Company filtered");
     }

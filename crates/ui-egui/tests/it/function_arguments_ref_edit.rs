@@ -140,6 +140,11 @@ fn ok_after_a_pick_enters_the_formula_in_the_cell_being_edited() {
     click_nth(&mut h, "Collapse dialog", 0);
     drag(&mut h, "A1", "A3");
     click_nth(&mut h, "Expand dialog", 0);
+    // The pointer reaches OK a frame before it presses, as a real one does: the runtime does not
+    // count a press that arrives in the same frame as the move onto the button as a click.
+    let ok = h.get_by(|n| n.role() == egui::accesskit::Role::Button && n.label().is_some_and(|l| l.trim() == "OK")).rect().center();
+    h.input_mut().events.push(Event::PointerMoved(ok));
+    h.run_steps(2);
     click(&mut h, "OK");
     assert_eq!(dialog_name(&h), None);
     assert_eq!(input(&h, "C1"), "=SUM(A1:A3)");

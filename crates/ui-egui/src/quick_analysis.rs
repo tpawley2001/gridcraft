@@ -208,9 +208,10 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui, geo: &Geo, sh: &Sheet) {
     // While the mouse is down (selecting, filling) the button stays out of the way.
     let busy = app.grid.drag != Drag::None || ctx.input(|i| i.pointer.any_down());
     let lang = crate::i18n::current(&ctx);
-    // Right after a fill-handle drag the Auto Fill Options button sits at the same corner; it wins
-    // until that fill is no longer current (Ctrl+Q still opens the popup).
-    let fill_tag = app.grid.fill_tag.is_some();
+    // Right after a fill-handle drag (or a paste of copied cells) the Auto Fill Options (Paste
+    // Options) button sits at the same corner; it wins until that fill or paste is no longer
+    // current (Ctrl+Q still opens the popup).
+    let fill_tag = app.grid.fill_tag.is_some() || app.grid.paste_tag.is_some();
     // Whether the launcher or a popup control has the keyboard, so the grid reads no keys this frame.
     let mut keyboard_in_popup = false;
     if corner_visible && (open || (!busy && !fill_tag)) {
