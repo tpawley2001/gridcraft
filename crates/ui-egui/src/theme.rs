@@ -356,7 +356,8 @@ impl Tokens {
     /// The ring around a focused control on a popup or menu surface. The sheet's own focus colour
     /// is too dim on the dark popup (2.5:1), so this follows the theme's accent instead.
     pub fn popup_focus_ring(&self) -> Color32 {
-        self.accent
+        // The light brass accent is under 3:1 on the parchment popups; its deeper shade is not.
+        if self.dark { self.accent } else { self.accent_dark }
     }
 
     /// One colour of the category palette.
