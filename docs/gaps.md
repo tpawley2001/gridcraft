@@ -181,10 +181,10 @@ No alpha blockers: every core workflow passes the [alpha gate](roadmap.md#alpha-
 ### 9. Keyboard-first users: key tips, shortcuts, context menus (U)
 - Paste Options now redoes copied-cell pastes in one undo step. Transpose uses existing Paste
   Special semantics: copying `A1:A2` with `A2 = =A1*3` to `C1` gives `D1 = =#REF!*3`.
-  Relative formula references still shift normally instead of following cells within the transposed block.
 - AutoCorrect typed entries now supports two initial capitals, day names, accidental Caps Lock and
   token replacements, with four persisted Proofing options and an editable, persisted replacement
-  list in AutoCorrect Options (G0201). Sentence capitalization, exceptions and AutoFormat As You Type remain.
+  list in AutoCorrect Options (G0201), INitial CAps exceptions, and Capitalize first letter of
+  sentences with its First Letter exceptions list. AutoFormat As You Type remains.
 - Next/previous sheet navigation now skips Hidden and VeryHidden worksheets without activating a
   hidden sheet at the workbook boundary. Other keyboard gaps below remain.
 - **Evidence:** #33, #49 (key tips: initial Home-tab support landed in #43 on 10-10, the rest of the ribbon not yet), #110, #28 (selection),
@@ -322,6 +322,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | §9: AutoCorrect capitalizes the first letter of sentences, with First Letter exceptions; dropped a stale Transpose note |
 | 2026-11-27 | minor | G0723: capped scalar concatenation keeps its overflow signal through TRIM for ERROR.TYPE and TEXT while LEN/LEFT/RIGHT read capped text (P02-159/P02-160); calculation depth only, no frozen-score change. |
 | 2026-11-27 | minor | G0724: positive fractional POWER and `^` use `sqrt(x)` for exponent 0.5 and `exp(y * ln(x))` otherwise, matching measured residuals while retaining differences from SQRT and nested SQRT; integer powers, negative-base odd roots and zero-base errors are unchanged. Calculation depth only; no frozen-score improvement. |
 | 2026-11-26 | minor | G0704: odd-first bonds reject the measured off-schedule coupon months and regular first period; odd-first and odd-last bonds preserve February quasi-period dates and individual basis 0/1/4 denominators (`day_odd_coupon_schedules.rs`, #4052). Function counts and parity scores unchanged. |

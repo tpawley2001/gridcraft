@@ -50,7 +50,7 @@ fn formulas_and_agent_commands_are_preserved() {
 fn options_persist_and_older_settings_enable_every_rule() {
     let mut h = harness();
     let result = h.state_mut().run("options.autoCorrect", json!({"twoInitialCaps": false, "replaceText": false})).unwrap();
-    assert_eq!(result, json!({"twoInitialCaps": false, "dayNames": true, "capsLock": true, "replaceText": false}));
+    assert_eq!(result, json!({"twoInitialCaps": false, "dayNames": true, "sentenceCaps": true, "capsLock": true, "replaceText": false}));
     let saved = serde_json::to_string(&h.state().ui).unwrap();
     let restored: UiState = serde_json::from_str(&saved).unwrap();
     assert!(!restored.auto_correct.two_initial_caps && !restored.auto_correct.replace_text);
