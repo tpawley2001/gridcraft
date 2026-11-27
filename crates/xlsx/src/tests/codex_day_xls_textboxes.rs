@@ -53,7 +53,7 @@ fn drawing_text(bytes: &[u8]) -> String {
     }
     for i in 0..z.len() {
         let mut f = z.by_index(i).unwrap();
-        if f.name().starts_with("xl/drawings/") && f.name().ends_with(".xml") && !f.name().contains("/_rels/") {
+        if f.name().unwrap().starts_with("xl/drawings/") && f.name().unwrap().ends_with(".xml") && !f.name().unwrap().contains("/_rels/") {
             let mut b = Vec::new();
             f.read_to_end(&mut b).unwrap();
             let root = parse(&b).unwrap();

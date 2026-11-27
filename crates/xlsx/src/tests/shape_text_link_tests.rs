@@ -63,7 +63,7 @@ fn saved_drawing(pkg: &[u8], twice: bool) -> String {
         out = write_xlsx(&wb2).unwrap();
     }
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(out)).unwrap();
-    let names: Vec<String> = z.file_names().map(str::to_string).collect();
+    let names: Vec<String> = z.file_names().filter_map(Result::ok).map(|n| n.to_string()).collect();
     let name =
         names.iter().find(|n| n.starts_with("xl/drawings/") && n.ends_with(".xml") && !n.contains("_rels")).expect("no drawing part written").clone();
     let mut s = String::new();

@@ -153,7 +153,7 @@ fn the_diagram_parts_still_round_trip_unchanged() {
     for i in 0..z.len() {
         let mut f = z.by_index(i).unwrap();
         let mut body = String::new();
-        let name = f.name().to_string();
+        let name = f.name().unwrap().to_string();
         if f.read_to_string(&mut body).is_ok() {
             parts.push((name, body));
         }

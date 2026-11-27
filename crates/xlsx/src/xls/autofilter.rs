@@ -135,7 +135,7 @@ impl ValueList {
                 }
                 Ok(match (self.values, self.blanks, self.groups) {
                     (values, false, groups) if values.is_empty() && groups.is_empty() => None,
-                    (values, blanks, groups) if groups.is_empty() => Some(FilterCriterion::Values { values, blanks }),
+                    (values, blanks, groups) if groups.is_empty() => Some(FilterCriterion::Values { values, blanks, identities: vec![] }),
                     (values, blanks, groups) => Some(FilterCriterion::DateGroups { values, blanks, groups }),
                 })
             }
@@ -485,7 +485,7 @@ fn parse(c: &mut Cursor<'_, '_>) -> Result<Option<(u32, FilterCriterion)>, Skipp
     }
     // A single "all blanks" condition is the xlsx reader's `<filters blank="1"/>`.
     if first.vt == 0x0C && second.vt == 0 {
-        return Ok(Some((entry, FilterCriterion::Values { values: vec![], blanks: true })));
+        return Ok(Some((entry, FilterCriterion::Values { values: vec![], blanks: true, identities: vec![] })));
     }
     let and = flags & 0x0003 == 0 && second.vt != 0;
     if first.vt == 0 {

@@ -85,7 +85,7 @@ fn book(charts: Vec<Chart>) -> Workbook {
 /// The written chart parts, in part-name order.
 fn chart_parts(bytes: &[u8]) -> Vec<String> {
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
-    let mut names: Vec<String> = z.file_names().filter(|n| n.starts_with("xl/charts/chart")).map(str::to_string).collect();
+    let mut names: Vec<String> = z.file_names().filter_map(Result::ok).filter(|n| n.starts_with("xl/charts/chart")).map(|n| n.to_string()).collect();
     names.sort_by_key(|n| n.trim_start_matches("xl/charts/chart").trim_end_matches(".xml").parse::<u32>().unwrap_or(0));
     names
         .iter()

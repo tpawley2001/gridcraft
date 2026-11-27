@@ -90,7 +90,7 @@ pub(crate) fn date_group(year: u16, month: u16, day: u32, time: [u16; 3], depth:
 
 /// Promote a values filter only after a valid date tick has been read.
 pub(crate) fn add_group(criterion: &mut FilterCriterion, group: DateGroup) {
-    if let FilterCriterion::Values { values, blanks } = criterion {
+    if let FilterCriterion::Values { values, blanks, .. } = criterion {
         *criterion = FilterCriterion::DateGroups { values: std::mem::take(values), blanks: *blanks, groups: vec![] };
     }
     if let FilterCriterion::DateGroups { groups, .. } = criterion {

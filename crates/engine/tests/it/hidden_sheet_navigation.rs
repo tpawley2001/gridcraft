@@ -208,12 +208,12 @@ fn with_active_tab(s: &mut Session, tab: usize) -> String {
         let mut part = zin.by_index(i).unwrap();
         let mut data = Vec::new();
         part.read_to_end(&mut data).unwrap();
-        if part.name() == "xl/workbook.xml" {
+        if part.name().unwrap() == "xl/workbook.xml" {
             let xml = String::from_utf8(data).unwrap();
             assert!(xml.contains("activeTab=\"0\""), "{xml}");
             data = xml.replace("activeTab=\"0\"", &format!("activeTab=\"{tab}\"")).into_bytes();
         }
-        zout.start_file(part.name(), zip::write::SimpleFileOptions::default()).unwrap();
+        zout.start_file(part.name().unwrap(), zip::write::SimpleFileOptions::default()).unwrap();
         zout.write_all(&data).unwrap();
     }
     gridcraft_engine::io::base64_encode(&zout.finish().unwrap().into_inner())

@@ -28,6 +28,8 @@ fn smooth_line_setting_round_trips() {
         invert_if_negative: false,
         invert_color: None,
         group_vary_colors: None,
+        number_format: None,
+        innermost_categories: false,
     };
     s.charts.push(Chart {
         up_down_bars: None,

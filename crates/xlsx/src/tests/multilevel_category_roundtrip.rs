@@ -56,6 +56,8 @@ fn workbook(categories: &str, values: &str) -> Workbook {
             explosion: 0,
             bar_shape: None,
             quartiles: Default::default(),
+            number_format: None,
+            innermost_categories: false,
             ..Default::default()
         }],
         legend: LegendPos::Bottom,

@@ -74,11 +74,10 @@ pub(super) fn insert_table(s: &mut Session, p: &Json) -> Result<Json> {
             RangeRef::new(r.start, CellRef::new((r.end.row + 1).min(MAX_ROWS - 1), r.end.col))
         };
         let sh = cx.sheet_mut(sheet)?;
-        // A table never holds merged cells (Excel removes such a table when it opens the file):
-        // unmerge what the table covers.
-        let merges = sh.merges.len();
+        // As in Excel, the table unmerges the merged cells it covers: a table can't hold them.
+        let merged = sh.merges.len();
         sh.merges.retain(|m| !m.intersects(&r));
-        if sh.merges.len() != merges {
+        if sh.merges.len() != merged {
             cx.structural = true;
         }
         let sh = cx.sheet_mut(sheet)?;

@@ -56,8 +56,8 @@ impl<'a> Package<'a> {
         }
         let mut names = HashMap::new();
         for i in 0..zip.len() {
-            if let Some(n) = zip.name_for_index(i) {
-                names.entry(normalize(n)).or_insert(i);
+            if let Some(Ok(n)) = zip.name_for_index(i) {
+                names.entry(normalize(&n)).or_insert(i);
             }
         }
         Ok(Package { source: Source::Zip(zip), names, total: 0, checksum_failures: Vec::new(), failed: None })
@@ -122,7 +122,7 @@ impl<'a> Package<'a> {
             .names
             .iter()
             .map(|(key, &i)| match &self.source {
-                Source::Zip(zip) => zip.name_for_index(i).map_or_else(|| key.clone(), |n| n.trim_start_matches('/').to_string()),
+                Source::Zip(zip) => zip.name_for_index(i).and_then(Result::ok).map_or_else(|| key.clone(), |n| n.trim_start_matches('/').to_string()),
                 // Recovered parts keep only their normalized names.
                 Source::Recovered(_) => key.clone(),
             })
@@ -298,7 +298,7 @@ fn recover_entry(cursor: &mut Cursor<&[u8]>, remaining: u64) -> Option<Option<(S
     if size > MAX_PART || size > remaining {
         return None;
     }
-    let name = f.name().to_string();
+    let name = f.name().ok()?.to_string();
     if f.is_dir() {
         return Some(None);
     }
@@ -312,7 +312,7 @@ pub fn oversized_part(bytes: &[u8]) -> Option<(String, u64)> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
     (0..zip.len().min(MAX_ENTRIES)).find_map(|i| {
         let f = zip.by_index_raw(i).ok()?;
-        (f.size() > MAX_PART).then(|| (f.name().to_string(), f.size()))
+        (f.size() > MAX_PART).then(|| (f.name().map_or_else(|_| String::new(), |n| n.to_string()), f.size()))
     })
 }
 

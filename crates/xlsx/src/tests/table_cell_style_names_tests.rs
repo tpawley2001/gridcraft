@@ -64,7 +64,7 @@ fn part(z: &mut zip::ZipArchive<std::io::Cursor<Vec<u8>>>, name: &str) -> El {
 /// The saved table root and the cell style names of the saved styles part.
 fn saved(out: Vec<u8>) -> (El, Vec<String>) {
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(out)).unwrap();
-    let name = z.file_names().find(|n| n.starts_with("xl/tables/table")).unwrap().to_string();
+    let name = z.file_names().filter_map(Result::ok).find(|n| n.starts_with("xl/tables/table")).unwrap().to_string();
     let table = part(&mut z, &name);
     let styles = part(&mut z, "xl/styles.xml");
     let names = styles.child("cellStyles").map(|c| c.kids("cellStyle").filter_map(|s| s.attr("name")).map(str::to_string).collect());

@@ -65,7 +65,7 @@ fn part(z: &mut zip::ZipArchive<std::io::Cursor<Vec<u8>>>, name: &str) -> El {
 fn round_trip(pkg: &[u8]) -> (Vec<u8>, El, El) {
     let out = write_xlsx(&read_xlsx(pkg).unwrap().0).unwrap();
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(out.clone())).unwrap();
-    let name = z.file_names().find(|n| n.starts_with("xl/worksheets/sheet")).unwrap().to_string();
+    let name = z.file_names().filter_map(Result::ok).find(|n| n.starts_with("xl/worksheets/sheet")).unwrap().to_string();
     let (sh, st) = (part(&mut z, &name), part(&mut z, "xl/styles.xml"));
     (out, sh, st)
 }
@@ -139,7 +139,7 @@ fn a_workbook_without_quote_prefixes_writes_none() {
         let mut f = z.by_index(i).unwrap();
         let mut b = vec![];
         f.read_to_end(&mut b).unwrap();
-        let name = f.name().to_string();
+        let name = f.name().unwrap().to_string();
         parts.push(if name == "xl/styles.xml" { (name, plain.clone().into_bytes()) } else { (name, b) });
     }
     let refs: Vec<(&str, &[u8])> = parts.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();

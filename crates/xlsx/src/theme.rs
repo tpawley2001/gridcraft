@@ -311,14 +311,14 @@ mod tests {
             let mut part = zip.by_index(i)?;
             let mut bytes = Vec::new();
             part.read_to_end(&mut bytes)?;
-            if part.name() == "xl/theme/theme1.xml" {
+            if part.name().unwrap() == "xl/theme/theme1.xml" {
                 let xml = String::from_utf8(bytes)?;
                 bytes = xml
                     .replace("<a:objectDefaults/>", r#"<a:objectDefaults><a:spDef><a:blip r:link="externalLink"/></a:spDef></a:objectDefaults>"#)
                     .replace("<a:theme ", r#"<a:theme xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#)
                     .into_bytes();
             }
-            package.add(part.name(), &bytes)?;
+            package.add(&part.name().unwrap(), &bytes)?;
         }
         package.add("xl/theme/_rels/theme1.xml.rels", br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="externalLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="https://example.invalid/picture?a=1&amp;b=2" TargetMode="External"/></Relationships>"#)?;
         let mut bytes = package.finish()?;

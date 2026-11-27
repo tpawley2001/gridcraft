@@ -20,7 +20,7 @@ fn saved_rows() -> Vec<El> {
     );
     let out = write_xlsx(&read_xlsx(&minimal(body, &[], "", "")).unwrap().0).unwrap();
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(out)).unwrap();
-    let name = z.file_names().find(|n| n.starts_with("xl/worksheets/sheet")).unwrap().to_string();
+    let name = z.file_names().filter_map(Result::ok).find(|n| n.starts_with("xl/worksheets/sheet")).unwrap().to_string();
     let mut s = String::new();
     z.by_name(&name).unwrap().read_to_string(&mut s).unwrap();
     let sheet = xml::parse(s.as_bytes()).unwrap();

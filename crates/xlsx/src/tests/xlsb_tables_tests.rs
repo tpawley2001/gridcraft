@@ -248,7 +248,7 @@ fn xlsb_table_filter_column_and_calculated_columns() {
     let (wb, report) = one_table(sales_table("Sales", [0, 3, 0, 2], false, &af, Some(cols)));
     let t = &wb.sheets[0].tables[0];
     assert!(t.filter_button);
-    assert_eq!(t.filter, vec![(0, FilterCriterion::Values { values: vec!["East".into()], blanks: false })]);
+    assert_eq!(t.filter, vec![(0, FilterCriterion::Values { values: vec!["East".into()], blanks: false, identities: vec![] })]);
     assert_eq!(t.columns[1].formula, None);
     assert!(warned(&report, "calculated column formulas"));
 }

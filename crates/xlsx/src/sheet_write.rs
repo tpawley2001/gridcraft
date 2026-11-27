@@ -246,6 +246,11 @@ pub fn write_sheet(wb: &Workbook, si: usize, selected: bool, out: &mut Out) -> (
             if i.hidden {
                 s.push_str(" hidden=\"1\"");
             }
+            // As Excel writes them: a width that AutoFit or a number format sized is bestFit too, so
+            // it keeps widening when the file is opened again; one set by hand is customWidth only.
+            if i.size.is_some() && !i.custom {
+                s.push_str(" bestFit=\"1\"");
+            }
             if i.size.is_some() {
                 s.push_str(" customWidth=\"1\"");
             }
@@ -353,8 +358,11 @@ fn write_sheet_extensions(s: &mut String, sheet: &Sheet, x14_cf: &str) {
         s.push_str("</x14:sparklineGroups></ext>");
     }
     if has_exts {
-        let kept_exts = crate::extlist::sheet_exts(sheet, s.get(exts_start..).unwrap_or(""));
-        s.push_str(&kept_exts);
+        // Only a sheet with kept extensions scans what was just written for their URIs.
+        if has_kept_exts {
+            let kept_exts = crate::extlist::sheet_exts(sheet, s.get(exts_start..).unwrap_or(""));
+            s.push_str(&kept_exts);
+        }
         s.push_str("</extLst>");
     }
 }
@@ -592,6 +600,10 @@ fn write_sheet_drawing(
                 crels.add_uri(crate::chartex::REL_COLORS, &format!("colors{n}.xml"));
                 out.part(&format!("xl/charts/_rels/chartEx{n}.xml.rels"), None, crels.xml().into_bytes());
                 drels.add_uri(crate::chartex::REL_CHARTEX, &format!("../charts/chartEx{n}.xml"))
+            } else if let Some(k) = crate::passthrough::kept_chart(wb, sheet, ch) {
+                // Unchanged since it was read: the original part, with what the model doesn't hold.
+                let name = format!("xl/charts/chart{}.xml", out.charts);
+                crate::passthrough::write_kept_chart(k, &name, &mut drels, out)
             } else {
                 let n = out.charts;
                 let name = format!("xl/charts/chart{n}.xml");

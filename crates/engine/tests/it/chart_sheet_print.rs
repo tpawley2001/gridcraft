@@ -143,7 +143,7 @@ fn chart_sheet_parts_are_still_written_back_unchanged() {
     let mut kept = 0;
     for i in 0..zip.len() {
         let mut f = zip.by_index(i).unwrap();
-        if f.name().starts_with("xl/chartsheets/") && f.name().ends_with(".xml") {
+        if f.name().unwrap().starts_with("xl/chartsheets/") && f.name().unwrap().ends_with(".xml") {
             let mut body = String::new();
             f.read_to_string(&mut body).unwrap();
             assert!(body.contains(r#"<pageSetup orientation="#), "{body}");

@@ -59,7 +59,7 @@ fn save(pkg: &[u8]) -> Vec<u8> {
 /// The `name` of every `tableColumn` in the saved table part.
 fn saved_column_names(out: &[u8]) -> Vec<String> {
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(out.to_vec())).unwrap();
-    let name = z.file_names().find(|n| n.starts_with("xl/tables/") && n.ends_with(".xml")).expect("table part").to_string();
+    let name = z.file_names().filter_map(Result::ok).find(|n| n.starts_with("xl/tables/") && n.ends_with(".xml")).expect("table part").to_string();
     let mut s = String::new();
     z.by_name(&name).unwrap().read_to_string(&mut s).unwrap();
     let el = crate::xml::parse(s.as_bytes()).unwrap();

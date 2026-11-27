@@ -48,6 +48,8 @@ fn chart(id: u32, kind: ChartKind, scale: ChartScale) -> Chart {
             invert_color: None,
             group_vary_colors: None,
             bar_shape: None,
+            number_format: None,
+            innermost_categories: false,
         }],
         legend: LegendPos::Bottom,
         data_labels: false,

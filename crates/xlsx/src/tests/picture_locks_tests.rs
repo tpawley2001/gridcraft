@@ -38,7 +38,7 @@ fn saved_cnv_pic_pr(bytes: &[u8], saves: usize) -> String {
         bytes = write_xlsx(&wb).unwrap();
     }
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
-    let name = zip.file_names().find(|n| n.starts_with("xl/drawings/drawing") && n.ends_with(".xml")).unwrap().to_string();
+    let name = zip.file_names().filter_map(Result::ok).find(|n| n.starts_with("xl/drawings/drawing") && n.ends_with(".xml")).unwrap().to_string();
     let mut xml = String::new();
     zip.by_name(&name).unwrap().read_to_string(&mut xml).unwrap();
     let start = xml.find("<xdr:cNvPicPr").expect("a cNvPicPr");

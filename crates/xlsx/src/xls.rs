@@ -1888,6 +1888,8 @@ fn sheet_record(rec: &Record<'_>, st: &mut SheetState<'_>, budget: &mut Budget, 
             // substream ends unless fUserSet is on (see `resolve_default_col_width`).
             let mut info = LineInfo { size: Some(col_width_to_px(f64::from(width) / 256.0, st.digit_width())), ..LineInfo::default() };
             let user_set = flags & 0x0002 != 0;
+            // fUserSet marks a width set by hand (#1077).
+            info.custom = user_set;
             info.hidden = flags & 0x0001 != 0;
             info.outline = ((flags >> 8) & 7) as u8;
             info.collapsed = flags & 0x1000 != 0;

@@ -36,7 +36,7 @@ fn parsed_omitted_flag() -> Workbook {
     let sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetFormatPr defaultRowHeight="9"/><sheetData><row r="1"><c r="A1"><v>7</v></c></row><row r="150"><c r="A150"><v>7</v></c></row></sheetData></worksheet>"#;
     for i in 0..input.len() {
         let mut part = input.by_index(i).unwrap();
-        let name = part.name().to_owned();
+        let name = part.name().unwrap().into_owned();
         let mut body = Vec::new();
         part.read_to_end(&mut body).unwrap();
         out.start_file(&name, zip::write::SimpleFileOptions::default()).unwrap();

@@ -98,7 +98,7 @@ fn single_cells(id: u32) -> String {
 fn saved_ids(pkg: &[u8]) -> (Vec<u32>, Vec<u32>) {
     let out = write_xlsx(&read_xlsx(pkg).unwrap().0).unwrap();
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(out)).unwrap();
-    let mut names: Vec<String> = z.file_names().map(str::to_string).collect();
+    let mut names: Vec<String> = z.file_names().filter_map(Result::ok).map(|n| n.to_string()).collect();
     names.sort_by_key(|n| (n.len(), n.clone()));
     let (mut tables, mut cells) = (Vec::new(), Vec::new());
     for name in names.iter().filter(|n| n.starts_with("xl/tables/") && n.ends_with(".xml")) {

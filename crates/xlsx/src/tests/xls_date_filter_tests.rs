@@ -229,7 +229,7 @@ fn value_list_without_dates_stays_values() {
     let (wb, report) = read(&[header(0, 3, 0), text, number, blank].concat());
     assert_eq!(
         wb.sheets[0].autofilter.as_ref().unwrap().criteria,
-        vec![(0, FilterCriterion::Values { values: vec!["x".into(), "7.5".into()], blanks: true })]
+        vec![(0, FilterCriterion::Values { values: vec!["x".into(), "7.5".into()], blanks: true, identities: vec![] })]
     );
     assert!(report.warnings.iter().all(|w| !w.contains("AutoFilter")));
 }

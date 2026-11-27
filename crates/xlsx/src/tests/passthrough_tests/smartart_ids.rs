@@ -76,7 +76,7 @@ fn unpack(bytes: &[u8]) -> HashMap<String, String> {
             let mut f = z.by_index(i).unwrap();
             let mut v = vec![];
             f.read_to_end(&mut v).unwrap();
-            (f.name().to_string(), String::from_utf8_lossy(&v).into_owned())
+            (f.name().unwrap().to_string(), String::from_utf8_lossy(&v).into_owned())
         })
         .collect()
 }

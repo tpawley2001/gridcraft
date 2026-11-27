@@ -89,6 +89,8 @@ pub fn chart_series(sheet: &str, origin: CellRef, out: &Output) -> Vec<Series> {
                 invert_if_negative: false,
                 invert_color: None,
                 group_vary_colors: None,
+                number_format: None,
+                innermost_categories: false,
             })
         })
         .collect()

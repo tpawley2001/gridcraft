@@ -230,17 +230,20 @@ pub struct Font {
     /// or a size keep it. Takes precedence over `minor`.
     #[serde(default)]
     pub major: bool,
-    /// Outline effect (`<outline>`); `None` when the font does not state it, `Some(false)` when
+    /// Outlined (hollow) letters: an XLSX `<outline/>`. Kept and saved; GridCraft does not
+    /// draw it yet (the letters render solid). Always serialized, like the other flags, so a
+    /// whole style sent back through `home.formatCells` (the Format Cells dialog) clears it.
+    /// A differential format's stated-off `<outline val="0"/>` is [`DxfStated::outline`].
+    #[serde(default)]
+    pub outline: bool,
+    /// Shadow effect (`<shadow>`); `None` when the font does not state it, `Some(false)` when
     /// it is stated off (a differential format then clears the effect).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub outline: Option<bool>,
-    /// Shadow effect (`<shadow>`), stated or not like `outline`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shadow: Option<bool>,
-    /// Condensed spacing (`<condense>`), stated or not like `outline`.
+    /// Condensed spacing (`<condense>`), stated or not like `shadow`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condense: Option<bool>,
-    /// Extended spacing (`<extend>`), stated or not like `outline`.
+    /// Extended spacing (`<extend>`), stated or not like `shadow`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extend: Option<bool>,
 }
@@ -274,7 +277,7 @@ impl Default for Font {
             family: None,
             minor: true,
             major: false,
-            outline: None,
+            outline: false,
             shadow: None,
             condense: None,
             extend: None,
@@ -472,6 +475,17 @@ pub struct Alignment {
     /// Unspecified inherits in differential styles and uses context for ordinary cells.
     #[serde(default)]
     pub reading_order: Option<ReadingOrder>,
+    /// Space between the cell's edges and its text, left, right, top, bottom, in hundredths
+    /// of a point; `None` where the file stated none (the application's own). An OpenDocument
+    /// cell's padding; Excel has none. Not drawn yet.
+    #[serde(default, skip_serializing_if = "Alignment::no_padding")]
+    pub padding: [Option<u16>; 4],
+}
+
+impl Alignment {
+    fn no_padding(p: &[Option<u16>; 4]) -> bool {
+        p.iter().all(Option::is_none)
+    }
 }
 
 impl Alignment {
@@ -526,6 +540,9 @@ pub struct DxfStated {
     pub bold: bool,
     pub italic: bool,
     pub strike: bool,
+    /// Outlined letters turned off (`<outline val="0"/>`). Defaulted so JSON saved before it opens.
+    #[serde(default)]
+    pub outline: bool,
     pub underline: bool,
     pub size: bool,
     pub name: bool,
@@ -637,11 +654,11 @@ mod tests {
 
     #[test]
     fn font_effects_keep_stated_off_through_json_and_old_json_states_none() -> Result<(), serde_json::Error> {
-        let f = Font { outline: Some(true), shadow: Some(false), condense: Some(false), ..Font::default() };
+        let f = Font { outline: true, shadow: Some(false), condense: Some(false), ..Font::default() };
         let back: Font = serde_json::from_value(serde_json::to_value(&f)?)?;
-        assert_eq!((back.outline, back.shadow, back.condense, back.extend), (Some(true), Some(false), Some(false), None));
+        assert_eq!((back.outline, back.shadow, back.condense, back.extend), (true, Some(false), Some(false), None));
         let old = serde_json::to_value(Font::default())?;
-        assert!(old.get("outline").is_none());
+        assert!(old.get("shadow").is_none());
         assert_eq!(serde_json::from_value::<Font>(old)?, Font::default());
         Ok(())
     }
@@ -686,6 +703,49 @@ mod tests {
         assert_eq!(t.derive(bold, |s| s.font.bold = false), StyleId::DEFAULT);
         assert_eq!(t.len(), 2);
         assert!(!t.get(StyleId(999)).font.bold);
+    }
+
+    /// Two fonts differing only in outlined letters are different styles; JSON states the flag
+    /// even when off, and JSON saved before it existed reads as not outlined.
+    #[test]
+    fn outline_makes_a_distinct_style() -> Result<(), Box<dyn std::error::Error>> {
+        let mut t = StyleTable::default();
+        let outlined = t.derive(StyleId::DEFAULT, |s| s.font.outline = true);
+        assert_ne!(outlined, StyleId::DEFAULT);
+        assert_ne!(Font { outline: true, ..Font::default() }, Font::default());
+        assert_eq!(t.derive(outlined, |s| s.font.outline = false), StyleId::DEFAULT);
+        let mut json = serde_json::to_value(Font::default())?;
+        assert_eq!(json.get("outline"), Some(&serde_json::Value::Bool(false)));
+        assert!(json.as_object_mut().ok_or("none")?.remove("outline").is_some());
+        assert_eq!(serde_json::from_value::<Font>(json)?, Font::default());
+        let on = serde_json::to_value(Font { outline: true, ..Font::default() })?;
+        assert_eq!(on.get("outline"), Some(&serde_json::Value::Bool(true)));
+        let mut stated = serde_json::to_value(DxfStated::default())?;
+        assert!(stated.as_object_mut().ok_or("none")?.remove("outline").is_some());
+        assert_eq!(serde_json::from_value::<DxfStated>(stated)?, DxfStated::default());
+        Ok(())
+    }
+
+    #[test]
+    fn padding_keeps_styles_apart_and_survives_json() -> Result<(), Box<dyn std::error::Error>> {
+        let mut t = StyleTable::default();
+        let padded = t.derive(StyleId::DEFAULT, |s| s.align.padding = [Some(10), None, Some(0), Some(65535)]);
+        let other = t.derive(StyleId::DEFAULT, |s| s.align.padding = [Some(10), None, Some(0), Some(1)]);
+        assert_ne!(padded, StyleId::DEFAULT);
+        assert_ne!(padded, other);
+        assert_eq!(t.derive(StyleId::DEFAULT, |s| s.align.padding = [Some(10), None, Some(0), Some(65535)]), padded);
+        assert_eq!(t.derive(padded, |s| s.align.padding = [None; 4]), StyleId::DEFAULT);
+
+        let style = t.get(padded).clone();
+        let json = serde_json::to_string(&style)?;
+        assert!(json.contains("padding"), "{json}");
+        assert_eq!(serde_json::from_str::<Style>(&json)?, style);
+
+        // No padding: nothing written, and JSON written before the field existed still reads.
+        let plain = serde_json::to_string(&Alignment::default())?;
+        assert!(!plain.contains("padding"), "{plain}");
+        assert_eq!(serde_json::from_str::<Alignment>(&plain)?, Alignment::default());
+        Ok(())
     }
 
     #[test]

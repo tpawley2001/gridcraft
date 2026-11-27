@@ -3,8 +3,8 @@
 
 use std::fmt::Write as _;
 
-use gridcraft_core::{DateSystem, RangeRef, Value, category_levels};
-use gridcraft_formula::{Expr, SheetSel};
+use gridcraft_core::{CellRef, DateSystem, RangeRef, Value, category_levels};
+use gridcraft_formula::{BinOp, Expr, Reference, SheetSel};
 use gridcraft_model::{
     AxisCrosses, AxisScale, Chart, Chart3d, ChartKind, ChartLines, ChartScale, Color, DataPoint, DateAxis, DefinedName, DisplayUnit, DisplayUnits,
     ErrorAmount, ErrorBarDirection, ErrorBarSides, ErrorBars, LegendPos, LineDash, MarkerFormat, MarkerSymbol, OfPie, OfPieSplit, Series, TimeUnit,
@@ -17,6 +17,18 @@ use crate::xml::{El, esc, esc_attr, num};
 mod up_down;
 
 // ---------------------------------------------------------------- reading
+
+pub(crate) fn to_craft_el(e: &El) -> craft_xml::El {
+    let mut out = craft_xml::El::new(e.name.as_str());
+    out.attrs = e.attrs.clone();
+    for c in &e.children {
+        out.children.push(craft_xml::Node::El(to_craft_el(c)));
+    }
+    if !e.text.is_empty() {
+        out.children.push(craft_xml::Node::Text(e.text.clone()));
+    }
+    out
+}
 
 fn group_kind(g: &El) -> Option<ChartKind> {
     let grouping = g.child_val("grouping").unwrap_or("standard");
@@ -35,8 +47,17 @@ fn group_kind(g: &El) -> Option<ChartKind> {
             }
         }
         "lineChart" | "line3DChart" => {
-            if stacked || pct {
+            if stacked {
                 ChartKind::LineStacked
+            } else if pct {
+                // A 100% stacked line group is marked when its first series is (see `ser_kind`).
+                match g.kids("ser").next() {
+                    Some(first) if g.name == "lineChart" => ser_kind(g, ChartKind::LineStacked100Markers, first),
+                    None if g.name == "lineChart" && g.child_val("marker").is_none_or(|v| v == "1" || v == "true") => {
+                        ChartKind::LineStacked100Markers
+                    }
+                    _ => ChartKind::LineStacked100,
+                }
             } else if g.name == "line3DChart" {
                 // A 3-D line is a ribbon: it has no markers.
                 ChartKind::Line
@@ -172,6 +193,234 @@ fn data_ref(e: Option<&El>) -> Option<String> {
     None
 }
 
+const MAX_CHART_CACHED_POINTS: usize = 16_777_216;
+
+pub(crate) struct ChartReadBudget {
+    remaining: usize,
+    pub(crate) exceeded: bool,
+}
+
+impl ChartReadBudget {
+    pub(crate) fn new() -> Self {
+        Self { remaining: MAX_CHART_CACHED_POINTS, exceeded: false }
+    }
+}
+
+/// Excel's maximum worksheet row count bounds cache expansion while preserving declared trailing gaps.
+const MAX_CACHED_POINTS: usize = gridcraft_core::MAX_ROWS as usize;
+
+/// The points of a cache or literal (`c` holds `ptCount`, `pts` the `<c:pt>`s), by index; missing
+/// points are `None`. Points without a valid `idx` (schema-invalid, but some writers omit it) go
+/// in document order. A missing, unreadable or too small `ptCount` gives way to the points present.
+///
+/// The workbook-wide budget is checked before allocation. If the requested count would exceed the
+/// remaining budget, all present points are retained when they fit; only trailing gaps are
+/// clamped. If present points extend past the remaining budget, points beyond that boundary are
+/// dropped as well, and the caller is warned.
+fn cache_points<'a>(c: &El, pts: &'a El, budget: &mut ChartReadBudget) -> Option<Vec<Option<&'a str>>> {
+    let at = |i: usize, p: &El| p.attr("idx").and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(i);
+    let placed = || pts.kids("pt").enumerate().map(|(i, p)| (at(i, p), p)).filter(|(i, _)| *i < MAX_CACHED_POINTS);
+    let highest = placed().map(|(i, _)| i + 1).max().unwrap_or(0);
+    let requested =
+        c.child_val("ptCount").and_then(|v| v.trim().parse::<usize>().ok()).map(|n| n.min(MAX_CACHED_POINTS).max(highest)).unwrap_or(highest);
+    let count = if requested <= budget.remaining {
+        requested
+    } else {
+        budget.exceeded = true;
+        if highest <= budget.remaining { highest } else { budget.remaining }
+    };
+    budget.remaining = budget.remaining.saturating_sub(count);
+    if count == 0 {
+        return None;
+    }
+    let mut vals = vec![None; count];
+    for (i, p) in placed() {
+        if let (Some(slot), Some(v)) = (vals.get_mut(i), p.child("v")) {
+            *slot = Some(v.text.as_str());
+        }
+    }
+    Some(vals)
+}
+
+/// Points as an array constant. Missing points become `#N/A` (numbers) or `""` (text) so
+/// positions line up.
+fn literal<S: AsRef<str>>(points: &[Option<S>], numeric: bool) -> String {
+    let items: Vec<String> = points
+        .iter()
+        .map(|v| match (v.as_ref().map(AsRef::as_ref), numeric) {
+            (Some(t), true) => t.trim().parse::<f64>().ok().filter(|n| n.is_finite()).map_or_else(|| "#N/A".to_string(), num),
+            (None, true) => "#N/A".to_string(),
+            (Some(t), false) => format!("\"{}\"", t.replace('"', "\"\"")),
+            (None, false) => "\"\"".to_string(),
+        })
+        .collect();
+    format!("{{{}}}", items.join(","))
+}
+
+/// The points cached under a PivotChart series reference.
+#[derive(Clone, Debug)]
+struct CachedPoints {
+    points: Vec<Option<String>>,
+    numeric: bool,
+    /// A `multiLvlStrRef` of more than one level: one column (or row) of cells per level, the
+    /// innermost last. The cache holds the innermost level.
+    multi_level: bool,
+}
+
+/// What a PivotChart series saved with its references, plotted when the referenced cells don't
+/// hold it (see [`plot_cached`]).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PivotSeriesCache {
+    name: Option<String>,
+    categories: Option<CachedPoints>,
+    values: Option<CachedPoints>,
+    /// The values' `numCache` format code.
+    number_format: Option<String>,
+}
+
+/// `numCache`, `strCache`, or the innermost level of a `multiLvlStrCache`, under `cat` or `val`.
+fn cached_points(e: Option<&El>, budget: &mut ChartReadBudget) -> Option<CachedPoints> {
+    let e = e?;
+    let owned = |p: Vec<Option<&str>>| p.into_iter().map(|v| v.map(str::to_string)).collect();
+    if let Some(c) = e.path(&["numRef", "numCache"]) {
+        Some(CachedPoints { points: owned(cache_points(c, c, budget)?), numeric: true, multi_level: false })
+    } else if let Some(c) = e.path(&["strRef", "strCache"]) {
+        Some(CachedPoints { points: owned(cache_points(c, c, budget)?), numeric: false, multi_level: false })
+    } else {
+        let c = e.path(&["multiLvlStrRef", "multiLvlStrCache"])?;
+        let multi_level = c.kids("lvl").nth(1).is_some();
+        Some(CachedPoints { points: owned(cache_points(c, c.child("lvl")?, budget)?), numeric: false, multi_level })
+    }
+}
+
+fn pivot_series_cache(s: &El, budget: &mut ChartReadBudget) -> PivotSeriesCache {
+    PivotSeriesCache {
+        name: s.path(&["tx", "strRef", "strCache", "pt", "v"]).map(|v| v.text.clone()),
+        categories: cached_points(s.child("cat"), budget),
+        values: cached_points(s.child("val"), budget),
+        number_format: s
+            .path(&["val", "numRef", "numCache", "formatCode"])
+            .map(|c| c.text.trim())
+            .filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case("General"))
+            .map(str::to_string),
+    }
+}
+
+/// The references of a series formula: one area, or a union `(Sheet!$A$1:$A$3,Sheet!$A$5)`.
+fn ref_areas<'e>(e: &'e Expr, out: &mut Vec<&'e Reference>) -> bool {
+    match e {
+        Expr::Ref(r) => {
+            out.push(r);
+            true
+        }
+        Expr::Paren(x) => ref_areas(x, out),
+        Expr::Binary(BinOp::Union, a, b) => ref_areas(a, out) && ref_areas(b, out),
+        _ => false,
+    }
+}
+
+/// Whether a cell shows the cached point: numbers within rounding, text as is. A number cache
+/// leaves out cells that hold no number.
+fn point_matches(v: &Value, p: Option<&str>, numeric: bool) -> bool {
+    match (v, p) {
+        (Value::Number(n), Some(t)) => t.trim().parse::<f64>().is_ok_and(|c| c == *n || (c - n).abs() <= 1e-9 * c.abs().max(n.abs())),
+        (Value::Number(_), None) => false,
+        (_, None) => numeric || v.is_empty(),
+        (_, Some(_)) if numeric => false,
+        (Value::Text(s), Some(t)) => **s == *t,
+        (Value::Bool(b), Some(t)) => t.eq_ignore_ascii_case(if *b { "TRUE" } else { "FALSE" }),
+        (Value::Error(e), Some(t)) => e.as_str() == t,
+        (Value::Empty, Some(t)) => t.is_empty(),
+        (Value::Array(_), Some(_)) => false,
+    }
+}
+
+/// Whether the cells a series formula refers to (on sheet `home` when unqualified) hold the
+/// cached points, one cell per point. Of a multi-level block, the innermost level is compared.
+fn live_matches(wb: &Workbook, home: usize, f: &str, p: &CachedPoints) -> bool {
+    let Ok(e) = gridcraft_formula::parse(f) else { return false };
+    let mut refs = Vec::new();
+    if !ref_areas(&e, &mut refs) {
+        return false;
+    }
+    let mut areas = Vec::with_capacity(refs.len());
+    for r in refs {
+        let si = match &r.sheet {
+            SheetSel::Current => Some(home),
+            SheetSel::Named(n) => wb.sheet_index(n),
+            SheetSel::Span(..) => None,
+        };
+        let Some(sheet) = si.and_then(|i| wb.sheet(i)) else { return false };
+        areas.push((sheet, r.range()));
+    }
+    let n = p.points.len();
+    if p.multi_level {
+        // The last column of a block with a row per point, or the last row of one with a
+        // column per point.
+        let [(sheet, r)] = areas[..] else { return false };
+        let leaf = if r.height() as usize == n {
+            RangeRef::new(CellRef::new(r.start.row, r.end.col), r.end)
+        } else if r.width() as usize == n {
+            RangeRef::new(CellRef::new(r.end.row, r.start.col), r.end)
+        } else {
+            return false;
+        };
+        areas = vec![(sheet, leaf)];
+    }
+    if areas.iter().try_fold(0u64, |t, (_, r)| t.checked_add(r.count())) != Some(n as u64) {
+        return false;
+    }
+    areas.iter().flat_map(|(sheet, r)| r.iter().map(|c| sheet.value(c))).zip(&p.points).all(|(v, pt)| point_matches(&v, pt.as_deref(), p.numeric))
+}
+
+/// A PivotChart's `<c:f>` formulas only approximate its PivotTable: often just the table's corner
+/// cell, or a block that takes in the grand total row. Excel draws the chart from the PivotTable,
+/// and the cached points are what it shows. When the cells a series' categories or values refer
+/// to (on sheet `si`) don't hold their cached points, the series plots the cached points (and its
+/// cached name) instead; refreshing the PivotTable rebinds the chart to live cells. A live
+/// multi-level category block keeps its reference and draws only its innermost level.
+pub(crate) fn plot_cached(wb: &Workbook, si: usize, ch: &mut Chart, caches: &[PivotSeriesCache]) {
+    for (ser, c) in ch.series.iter_mut().zip(caches) {
+        let stale = |f: Option<&str>, p: &&CachedPoints| !f.is_some_and(|f| live_matches(wb, si, f, p));
+        let categories = c.categories.as_ref().filter(|p| stale(ser.categories.as_deref(), p)).map(|p| literal(&p.points, p.numeric));
+        let values = c.values.as_ref().filter(|p| stale(Some(&ser.values), p)).map(|p| literal(&p.points, p.numeric));
+        let name_stale = c.name.as_ref().is_some_and(|name| {
+            let cached = CachedPoints { points: vec![Some(name.clone())], numeric: false, multi_level: false };
+            !ser.name.as_deref().is_some_and(|f| live_matches(wb, si, f, &cached))
+        });
+        if categories.is_none() && c.categories.as_ref().is_some_and(|p| p.multi_level) {
+            ser.innermost_categories = true;
+        }
+        if categories.is_none() && values.is_none() && !name_stale {
+            continue;
+        }
+        if categories.is_some() {
+            ser.categories = categories;
+        }
+        if let Some(v) = values {
+            ser.values = v;
+            ser.number_format.clone_from(&c.number_format);
+        }
+        if name_stale && let Some(name) = &c.name {
+            ser.name = Some(format!("\"{}\"", name.replace('"', "\"\"")));
+        }
+    }
+}
+
+/// [`plot_cached`] for the PivotCharts read from a workbook (by chart id), once every sheet's
+/// cells are in.
+pub(crate) fn plot_pivot_caches(wb: &mut Workbook, pending: &[(u32, Vec<PivotSeriesCache>)]) {
+    for (id, caches) in pending {
+        let at = wb.sheets.iter().enumerate().find_map(|(si, sh)| sh.charts.iter().position(|c| c.id == *id).map(|ci| (si, ci)));
+        let Some((si, ci)) = at else { continue };
+        let Some(mut ch) = wb.sheet(si).and_then(|sh| sh.charts.get(ci)).cloned() else { continue };
+        plot_cached(wb, si, &mut ch, caches);
+        if let Some(slot) = wb.sheet_mut(si).and_then(|sh| sh.charts.get_mut(ci)) {
+            *slot = ch;
+        }
+    }
+}
+
 /// A series name the file stores as text (`<c:tx><c:v>`): quoted when it reads like a reference
 /// or a name (`Q1!A1`, `Total`). [`settle_literal_names`] takes the quotes off again where the
 /// workbook would read it as written anyway; saving writes the text without them.
@@ -277,6 +526,15 @@ fn read_series(s: &El) -> Series {
             .and_then(|e| e.path(&["invertSolidFillFmt", "spPr", "solidFill"]))
             .and_then(dml_color),
         group_vary_colors: None,
+        number_format: s
+            .child("val")
+            .or_else(|| s.child("yVal"))
+            .filter(|v| v.child("numRef").is_none())
+            .and_then(|v| v.path(&["numLit", "formatCode"]))
+            .map(|c| c.text.trim())
+            .filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case("General"))
+            .map(str::to_string),
+        innermost_categories: false,
     }
 }
 
@@ -552,6 +810,11 @@ fn ser_kind(g: &El, gk: ChartKind, s: &El) -> ChartKind {
             let none = s.path(&["marker", "symbol"]).and_then(|m| m.attr("val")) == Some("none");
             if !group_markers || none { ChartKind::Line } else { ChartKind::LineMarkers }
         }
+        ChartKind::LineStacked100 | ChartKind::LineStacked100Markers if g.name == "lineChart" => {
+            let group_markers = g.child_val("marker").is_none_or(|v| v == "1" || v == "true");
+            let none = s.path(&["marker", "symbol"]).and_then(|m| m.attr("val")) == Some("none");
+            if !group_markers || none { ChartKind::LineStacked100 } else { ChartKind::LineStacked100Markers }
+        }
         ChartKind::Scatter | ChartKind::ScatterLines => {
             let no_line = s.path(&["spPr", "ln"]).is_some_and(|l| l.child("noFill").is_some());
             if g.child_val("scatterStyle") == Some("marker") || no_line { ChartKind::Scatter } else { ChartKind::ScatterLines }
@@ -592,8 +855,17 @@ fn chart_style(root: &El) -> u32 {
         .unwrap_or(2)
 }
 
+/// A chart part (see [`read_chart_with_budget`]).
 pub fn read_chart(root: &El) -> Option<Chart> {
+    let mut budget = ChartReadBudget::new();
+    read_chart_with_budget(root, &mut budget).map(|(ch, _)| ch)
+}
+
+/// A chart part, with the cached points of each series when it is a PivotChart (empty
+/// otherwise); `budget` bounds the cached points kept across the workbook.
+pub(crate) fn read_chart_with_budget(root: &El, budget: &mut ChartReadBudget) -> Option<(Chart, Vec<PivotSeriesCache>)> {
     let chart = root.child("chart")?;
+    let pivot = root.path(&["pivotSource", "name"]).map(|n| strip_book(n.text.trim()).to_string()).filter(|n| !n.is_empty());
     let plot = chart.child("plotArea")?;
     let all_groups: Vec<(&El, ChartKind)> = plot.children.iter().filter_map(|g| group_kind(g).map(|k| (g, k))).collect();
     let (_, empty_kind) = *all_groups.first()?;
@@ -625,7 +897,7 @@ pub fn read_chart(root: &El) -> Option<Chart> {
     };
     let (primary_g, primary_kind) = groups.iter().find(|(g, _)| on_primary_side(g)).copied().unwrap_or((first, first_kind));
     let primary_axes = axis_ids(primary_g);
-    let mut read: Vec<(u64, Series, ChartKind, Option<bool>)> = vec![];
+    let mut read: Vec<(u64, Series, ChartKind, Option<bool>, Option<PivotSeriesCache>)> = vec![];
     for (g, k) in &groups {
         let vary = group_vary_colors(g);
         let ids = axis_ids(g);
@@ -635,13 +907,22 @@ pub fn read_chart(root: &El) -> Option<Chart> {
             ser.secondary = secondary;
             let pos = read.len() as u64;
             let order = s.child_val("order").and_then(|v| v.trim().parse::<u32>().ok()).map_or(u64::from(u32::MAX) + pos, u64::from);
-            read.push((order, ser, ser_kind(g, *k, s), vary));
+            // A PivotChart's series keep their cached points, sorted with them below.
+            let cache = pivot.is_some().then(|| pivot_series_cache(s, budget));
+            read.push((order, ser, ser_kind(g, *k, s), vary, cache));
         }
     }
     read.sort_by_key(|(o, ..)| *o);
-    let drawn: Vec<ChartKind> = read.iter().map(|(_, _, k, _)| *k).collect();
-    let varies: Vec<Option<bool>> = read.iter().map(|(.., v)| *v).collect();
-    let series: Vec<Series> = read.into_iter().map(|(_, s, ..)| s).collect();
+    let drawn: Vec<ChartKind> = read.iter().map(|(_, _, k, ..)| *k).collect();
+    let varies: Vec<Option<bool>> = read.iter().map(|(_, _, _, v, _)| *v).collect();
+    let mut caches = Vec::new();
+    let series: Vec<Series> = read
+        .into_iter()
+        .map(|(_, s, _, _, cache)| {
+            caches.extend(cache);
+            s
+        })
+        .collect();
     let show_val = |e: &El| e.child("dLbls").is_some_and(|d| bool_val(d, "showVal"));
     let data_labels = groups.iter().any(|(g, _)| show_val(g) || g.kids("ser").any(show_val));
     let val_axes: Vec<&El> = plot.kids("valAx").collect();
@@ -703,7 +984,12 @@ pub fn read_chart(root: &El) -> Option<Chart> {
         id: 0,
         kind: empty_kind,
         anchor: Default::default(),
-        title: chart.child("title").and_then(rich_title),
+        // No `<c:title>`: an automatic title (a lone series' name), unless the file deleted it.
+        title: match chart.child("title") {
+            Some(t) => rich_title(t),
+            None if chart.child("autoTitleDeleted").is_some_and(|d| d.flag("val", true)) => Some(String::new()),
+            None => None,
+        },
         series,
         legend,
         data_labels,
@@ -721,7 +1007,7 @@ pub fn read_chart(root: &El) -> Option<Chart> {
         y_title: y_ax.and_then(|a| a.child("title")).and_then(rich_title),
         source: None,
         by_rows: false,
-        pivot: root.path(&["pivotSource", "name"]).map(|n| strip_book(n.text.trim()).to_string()).filter(|n| !n.is_empty()),
+        pivot,
         of_pie: plot.child("ofPieChart").map(read_of_pie),
         scale: ChartScale {
             x: if scatter { x_ax.map(read_scale).unwrap_or_default() } else { AxisScale::default() },
@@ -753,7 +1039,7 @@ pub fn read_chart(root: &El) -> Option<Chart> {
             s.group_vary_colors = v;
         }
     }
-    Some(ch)
+    Some((ch, caches))
 }
 
 /// A chart's `c:printSettings` (§21.2.2.149). Damaged values are dropped, never an error.
@@ -1060,7 +1346,8 @@ enum G {
         three_d: bool,
     },
     Line {
-        stacked: bool,
+        /// `standard`, `stacked` or `percentStacked`.
+        grouping: &'static str,
         markers: bool,
     },
     Pie,
@@ -1095,9 +1382,11 @@ fn group_for(k: ChartKind) -> G {
         ChartKind::BarClustered => G::Bar { bar: true, grouping: "clustered", three_d: false },
         ChartKind::BarStacked => G::Bar { bar: true, grouping: "stacked", three_d: false },
         ChartKind::BarStacked100 => G::Bar { bar: true, grouping: "percentStacked", three_d: false },
-        ChartKind::Line => G::Line { stacked: false, markers: false },
-        ChartKind::LineMarkers => G::Line { stacked: false, markers: true },
-        ChartKind::LineStacked => G::Line { stacked: true, markers: false },
+        ChartKind::Line => G::Line { grouping: "standard", markers: false },
+        ChartKind::LineMarkers => G::Line { grouping: "standard", markers: true },
+        ChartKind::LineStacked => G::Line { grouping: "stacked", markers: false },
+        ChartKind::LineStacked100 => G::Line { grouping: "percentStacked", markers: false },
+        ChartKind::LineStacked100Markers => G::Line { grouping: "percentStacked", markers: true },
         ChartKind::Pie => G::Pie,
         ChartKind::PieOfPie => G::OfPie { bar: false },
         ChartKind::BarOfPie => G::OfPie { bar: true },
@@ -1272,16 +1561,35 @@ fn is_defined_name(wb: &Workbook, si: usize, f: &str) -> bool {
     chart_name(wb, si, f).is_some_and(|(_, _, d)| d.is_some())
 }
 
-fn num_data(tag: &str, f: Option<&str>, wb: &Workbook, si: usize) -> String {
+/// The items of an array constant (`{1,"a";#N/A,2}`), row-major; nothing for anything else.
+fn array_items(f: &str) -> Vec<Expr> {
+    match gridcraft_formula::parse(f) {
+        Ok(Expr::Array(rows)) => rows.into_iter().flatten().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `fmt` is the format code saved with literal values (`numLit`); references save their cells'.
+fn num_data(tag: &str, f: Option<&str>, fmt: Option<&str>, wb: &Workbook, si: usize) -> String {
     let f = f.unwrap_or("").trim();
     if f.is_empty() {
         return format!("<c:{tag}><c:numLit><c:ptCount val=\"0\"/></c:numLit></c:{tag}>");
     }
     if f.starts_with('{') {
-        let vals: Vec<&str> = f.trim_matches(|c| c == '{' || c == '}').split([',', ';']).collect();
-        let mut s = format!("<c:{tag}><c:numLit><c:formatCode>General</c:formatCode><c:ptCount val=\"{}\"/>", vals.len());
-        for (i, v) in vals.iter().enumerate() {
-            if let Ok(n) = v.trim().parse::<f64>() {
+        let items = array_items(f);
+        let fmt = esc(fmt.unwrap_or("General"));
+        let mut s = format!("<c:{tag}><c:numLit><c:formatCode>{fmt}</c:formatCode><c:ptCount val=\"{}\"/>", items.len());
+        for (i, e) in items.iter().enumerate() {
+            let n = match e {
+                Expr::Number(n) => Some(*n),
+                Expr::Unary(gridcraft_formula::UnOp::Neg, x) => match **x {
+                    Expr::Number(n) => Some(-n),
+                    _ => None,
+                },
+                _ => None,
+            };
+            // Anything else (`#N/A`, text) is a gap: its index is left out.
+            if let Some(n) = n {
                 let _ = write!(s, "<c:pt idx=\"{i}\"><c:v>{}</c:v></c:pt>", num(n));
             }
         }
@@ -1338,6 +1646,15 @@ fn split_array_items(inner: &str) -> Vec<String> {
     items
 }
 
+/// The text of a literal series name: a quoted formula literal (`"Sales ""East"""`) without its
+/// quotes and with `""` read as `"`; bare text as is.
+pub(crate) fn literal_text(n: &str) -> std::borrow::Cow<'_, str> {
+    match n.trim().strip_prefix('"').and_then(|t| t.strip_suffix('"')) {
+        Some(t) => t.replace("\"\"", "\"").into(),
+        None => n.into(),
+    }
+}
+
 fn str_data(tag: &str, f: &str, wb: &Workbook, si: usize) -> String {
     let f = f.trim();
     if f.starts_with('{') {
@@ -1376,7 +1693,7 @@ fn cat_data(f: &str, values: &str, wb: &Workbook, si: usize) -> String {
     let numeric = series_values(wb, si, f).is_some_and(|(vals, _)| {
         vals.iter().any(|v| matches!(v, Value::Number(_))) && vals.iter().all(|v| v.is_empty() || matches!(v, Value::Number(_)))
     });
-    if numeric { num_data("cat", Some(f), wb, si) } else { str_data("cat", f, wb, si) }
+    if numeric { num_data("cat", Some(f), None, wb, si) } else { str_data("cat", f, wb, si) }
 }
 
 fn multi_level_cat(f: &str, values: &str, wb: &Workbook, si: usize) -> Option<String> {
@@ -1421,8 +1738,7 @@ fn series_xml(s: &Series, idx: usize, g: G, wb: &Workbook, si: usize) -> String 
         if is_ref(n) || is_defined_name(wb, si, n) {
             x.push_str(&str_data("tx", n, wb, si));
         } else {
-            let lit = n.trim().strip_prefix('"').and_then(|t| t.strip_suffix('"')).map_or_else(|| n.clone(), |t| t.replace("\"\"", "\""));
-            let _ = write!(x, "<c:tx><c:v>{}</c:v></c:tx>", esc(&lit));
+            let _ = write!(x, "<c:tx><c:v>{}</c:v></c:tx>", esc(&literal_text(n)));
         }
     }
     let color = s.color.as_ref().and_then(|c: &Color| srgb(c, &wb.theme));
@@ -1484,11 +1800,11 @@ fn series_xml(s: &Series, idx: usize, g: G, wb: &Workbook, si: usize) -> String 
     match g {
         G::Scatter { .. } | G::Bubble => {
             if let Some(c) = &s.categories {
-                x.push_str(&num_data("xVal", Some(c), wb, si));
+                x.push_str(&num_data("xVal", Some(c), None, wb, si));
             }
-            x.push_str(&num_data("yVal", Some(&s.values), wb, si));
+            x.push_str(&num_data("yVal", Some(&s.values), s.number_format.as_deref(), wb, si));
             if g == G::Bubble {
-                x.push_str(&num_data("bubbleSize", s.bubble_sizes.as_deref().or(Some(&s.values)), wb, si));
+                x.push_str(&num_data("bubbleSize", s.bubble_sizes.as_deref().or(Some(&s.values)), None, wb, si));
                 x.push_str("<c:bubble3D val=\"0\"/>");
             } else {
                 let _ = write!(x, "<c:smooth val=\"{}\"/>", s.smooth as u8);
@@ -1498,7 +1814,7 @@ fn series_xml(s: &Series, idx: usize, g: G, wb: &Workbook, si: usize) -> String 
             if let Some(c) = &s.categories {
                 x.push_str(&cat_data(c, &s.values, wb, si));
             }
-            x.push_str(&num_data("val", Some(&s.values), wb, si));
+            x.push_str(&num_data("val", Some(&s.values), s.number_format.as_deref(), wb, si));
             if matches!(g, G::Line { .. }) {
                 let _ = write!(x, "<c:smooth val=\"{}\"/>", s.smooth as u8);
             }
@@ -1731,7 +2047,7 @@ fn error_bars_xml(e: &ErrorBars, bar: bool, wb: &Workbook, si: usize) -> String 
     if let ErrorAmount::Custom { plus, minus } = &e.amount {
         for (tag, f) in [("plus", plus), ("minus", minus)] {
             if let Some(f) = f.as_deref().filter(|f| custom_amount_ok(f)) {
-                x.push_str(&num_data(tag, Some(f), wb, si));
+                x.push_str(&num_data(tag, Some(f), None, wb, si));
             }
         }
     }
@@ -1757,7 +2073,7 @@ type Ser<'a> = (usize, &'a Series, ChartKind);
 /// own lines and a radar its own markers; otherwise as the group.
 fn ser_g(g: G, k: ChartKind) -> G {
     match (g, group_for(k)) {
-        (G::Line { stacked, .. }, G::Line { markers, .. }) => G::Line { stacked, markers },
+        (G::Line { grouping, .. }, G::Line { markers, .. }) => G::Line { grouping, markers },
         (G::Scatter { .. }, G::Scatter { lines }) => G::Scatter { lines },
         (G::Radar { filled: false, .. }, G::Radar { filled: false, markers }) => G::Radar { filled: false, markers },
         _ => g,
@@ -1796,13 +2112,12 @@ fn group_xml(g: G, series: &[Ser<'_>], ch: &Chart, axes: (u32, u32), vary: bool,
                 if bar { "bar" } else { "col" }
             )
         }
-        G::Line { stacked, markers } => {
+        G::Line { grouping, markers } => {
             // CT_LineChart: ..., dLbls, dropLines, hiLowLines, upDownBars, marker, ...; up/down
             // bars belong to the primary line group (the secondary one is on axes 3 and 4).
             let bars = ch.up_down_bars.filter(|_| primary).map(|u| up_down::up_down_bars_xml(&u, wb)).unwrap_or_default();
             format!(
-                "<c:lineChart><c:grouping val=\"{}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}{drop}{hilo}{bars}<c:marker val=\"{}\"/>{ax}</c:lineChart>",
-                if stacked { "stacked" } else { "standard" },
+                "<c:lineChart><c:grouping val=\"{grouping}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}{drop}{hilo}{bars}<c:marker val=\"{}\"/>{ax}</c:lineChart>",
                 u8::from(!empty || markers)
             )
         }
@@ -1856,7 +2171,7 @@ fn group_xml(g: G, series: &[Ser<'_>], ch: &Chart, axes: (u32, u32), vary: bool,
 /// columns and areas keep their grouping, axis-less and value-axis kinds are clustered columns.
 fn combo_group(k: ChartKind) -> G {
     match group_for(k) {
-        G::Line { stacked, .. } => G::Line { stacked, markers: false },
+        G::Line { grouping, .. } => G::Line { grouping, markers: false },
         G::Radar { filled: false, .. } => G::Radar { filled: false, markers: false },
         G::Bar { grouping, .. } => G::Bar { bar: false, grouping, three_d: false },
         g @ (G::Area { .. } | G::Radar { .. }) => g,
@@ -1948,10 +2263,9 @@ fn group_3d_xml(g: G, v: &Chart3d, series: &[Ser<'_>], ch: &Chart, vary: bool, w
                 if depth { "standard" } else { grouping }
             )
         }
-        G::Line { stacked, .. } => format!(
-            "<c:line3DChart><c:grouping val=\"{}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}{gap_depth}{ax}</c:line3DChart>",
-            if stacked { "stacked" } else { "standard" }
-        ),
+        G::Line { grouping, .. } => {
+            format!("<c:line3DChart><c:grouping val=\"{grouping}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}{gap_depth}{ax}</c:line3DChart>")
+        }
         G::Area { grouping } => {
             format!("<c:area3DChart><c:grouping val=\"{grouping}\"/><c:varyColors val=\"{vary}\"/>{sers}{dl}{gap_depth}{ax}</c:area3DChart>")
         }
@@ -2231,7 +2545,7 @@ fn combo_groups_xml(all: &[Ser<'_>], ch: &Chart, (p1, p2): (u32, u32), wb: &Work
                 v.extend(st);
                 v.sort_by_key(|(i, ..)| *i);
             }
-            None => groups.push((sec, G::Line { stacked: false, markers: false }, st)),
+            None => groups.push((sec, G::Line { grouping: "standard", markers: false }, st)),
         }
     }
     if groups.is_empty() {
@@ -2293,7 +2607,9 @@ pub fn write_chart(wb: &Workbook, si: usize, ch: &Chart, book_name: &str) -> Str
             s.push_str(&title_xml(t));
             s.push_str("<c:autoTitleDeleted val=\"0\"/>");
         }
-        _ => s.push_str("<c:autoTitleDeleted val=\"1\"/>"),
+        // `None` is the automatic title; an empty title is one that was turned off.
+        Some(_) => s.push_str("<c:autoTitleDeleted val=\"1\"/>"),
+        None => s.push_str("<c:autoTitleDeleted val=\"0\"/>"),
     }
     // `c:view3D` sits in `c:chart` before `c:plotArea` (CT_Chart).
     let surface = match group_for(ch.kind) {
@@ -2333,7 +2649,7 @@ pub fn write_chart(wb: &Workbook, si: usize, ch: &Chart, book_name: &str) -> Str
     } else {
         let g = match group_for(ch.kind) {
             // A stock chart has 3 or 4 series (high-low-close, open-high-low-close).
-            G::Stock if !(3..=4).contains(&ch.series.len()) => G::Line { stacked: false, markers: false },
+            G::Stock if !(3..=4).contains(&ch.series.len()) => G::Line { grouping: "standard", markers: false },
             g => g,
         };
         (g, single_kind_groups_xml(g, three_d, &all, ch, (p1, p2), wb, si))

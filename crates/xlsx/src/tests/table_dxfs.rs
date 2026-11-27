@@ -87,7 +87,7 @@ fn part(z: &mut zip::ZipArchive<std::io::Cursor<Vec<u8>>>, name: &str) -> El {
 fn round_trip(pkg: &[u8]) -> (El, El) {
     let out = write_xlsx(&read_xlsx(pkg).unwrap().0).unwrap();
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(out)).unwrap();
-    let name = z.file_names().find(|n| n.starts_with("xl/tables/table")).unwrap().to_string();
+    let name = z.file_names().filter_map(Result::ok).find(|n| n.starts_with("xl/tables/table")).unwrap().to_string();
     (part(&mut z, &name), part(&mut z, "xl/styles.xml"))
 }
 

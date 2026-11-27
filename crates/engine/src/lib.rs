@@ -216,6 +216,9 @@ pub struct DocState {
     /// Grouped sheets (Shift/Ctrl+click on tabs): indices in workbook order, the active sheet
     /// among them. Empty means no group. (Stub: wired up by the task.)
     pub grouped: Vec<usize>,
+    /// The file a read-only open came from (`readOnly` on a workbook with a password to modify).
+    /// Save never writes over it, so the reservation holds; Save As to another file still works.
+    pub read_only_source: Option<String>,
     /// Whether the scripts stored in this workbook may run (`automate.runScript`). A workbook
     /// that arrives already carrying scripts (opened from a file) starts untrusted until the
     /// user trusts it in this session (`automate.trustScripts`); one with no scripts starts
@@ -366,7 +369,11 @@ impl DocState {
         }
         let scripts_trusted = !cmd::extra::has_scripts(&wb);
         let wb = Arc::new(wb);
-        let sel = Selection::opening(wb.active());
+        let mut sel = Selection::at(wb.active().map(|s| s.view_active).unwrap_or_default());
+        // A merged active cell is selected whole, as a click on it selects it (#1348).
+        if let Some(sh) = wb.active() {
+            sel.expand_merges(sh);
+        }
         let resolved_path = path.as_deref().and_then(io::resolve_path);
         DocState {
             saved: wb.clone(),
@@ -383,6 +390,7 @@ impl DocState {
             unlocked_ranges: vec![],
             content_kind: None,
             grouped: vec![],
+            read_only_source: None,
             scripts_trusted,
             last_data_tables_recalculated: 0,
             trust,

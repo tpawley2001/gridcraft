@@ -210,5 +210,8 @@ fn invalid_tick_keeps_other_ticks_and_values() {
 #[test]
 fn values_block_without_dates_stays_values() {
     let (wb, _) = read(&[record(165, &u32s(&[1])), record(167, &wide("x")), record(166, &[])].concat());
-    assert_eq!(wb.sheets[0].autofilter.as_ref().unwrap().criteria, vec![(0, FilterCriterion::Values { values: vec!["x".into()], blanks: true })]);
+    assert_eq!(
+        wb.sheets[0].autofilter.as_ref().unwrap().criteria,
+        vec![(0, FilterCriterion::Values { values: vec!["x".into()], blanks: true, identities: vec![] })]
+    );
 }

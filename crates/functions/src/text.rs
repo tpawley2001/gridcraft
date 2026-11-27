@@ -64,11 +64,11 @@ fn piece(v: &Value) -> R<std::borrow::Cow<'_, str>> {
 fn concatenate(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let mut out = String::new();
     for x in a {
-        // Past the limit, later arguments are still converted so their errors propagate.
+        // Past the budget, later arguments are still converted so their errors propagate.
         let v = scalar(x);
-        let p = piece(&v)?;
+        let piece = piece(&v)?;
         if out.len() <= MAX_TEXT * 4 {
-            out.push_str(&p);
+            out.push_str(&piece);
         }
     }
     text_val(gridcraft_core::cap_text(out))
@@ -1345,7 +1345,7 @@ mod tests {
         // An error after the cut still propagates.
         let big = || t(&"x".repeat(32_767));
         is_err(ev("CONCATENATE", vec![big(), big(), big(), big(), big(), e(CellError::NA)]), CellError::NA);
-        let emoji = "\u{1F600}";
+        let emoji = "😀";
         is_err(ev("CONCAT", vec![t(&emoji.repeat(16_384))]), CellError::Calc);
         is_err(ev("TEXTJOIN", vec![t(""), b(false), t(&emoji.repeat(16_384))]), CellError::Calc);
         assert_eq!(ev("CONCATENATE", vec![t(&emoji.repeat(16_384))]), Value::text(emoji.repeat(16_383)));
@@ -1357,7 +1357,8 @@ mod tests {
 
     /// Security: TEXTJOIN builds its result piece by piece and stops at the text cap, rather
     /// than first copying every input (100,000 references to one 32,767-character text were
-    /// 3 GB of copies); past the cap it is `#CALC!`. Errors among the inputs still win, in argument order.
+    /// 3 GB of copies), giving `#CALC!` there as past the cell limit. Errors among the inputs still
+    /// win, in argument order.
     #[test]
     fn textjoin_stops_at_the_text_cap() {
         use gridcraft_core::Array;

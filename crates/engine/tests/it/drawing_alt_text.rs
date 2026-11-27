@@ -42,7 +42,7 @@ fn with_descr(bytes: &[u8], targets: &[(&str, &str)]) -> Vec<u8> {
     let mut w = zip::ZipWriter::new(&mut out);
     for i in 0..zip.len() {
         let mut f = zip.by_index(i).unwrap();
-        let name = f.name().to_string();
+        let name = f.name().unwrap().to_string();
         let mut body = Vec::new();
         f.read_to_end(&mut body).unwrap();
         if name == "xl/drawings/drawing1.xml" {

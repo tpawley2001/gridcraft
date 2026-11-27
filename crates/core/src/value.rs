@@ -651,8 +651,9 @@ fn tie_breaks(s: &str) -> impl Iterator<Item = (std::cmp::Reverse<usize>, u32)> 
 }
 
 /// Sorting order used by Sort (ascending): numbers, text, booleans, errors, then blanks last.
-/// Unlike [`compare`] (`=`, criteria), numbers order by their exact value, not at 15 significant
-/// digits: Excel sorts 0.3 before `=0.1+0.2`. 0 and -0 stay equal.
+/// Numbers compare exactly, not at the 15 digits of [`compare`]. Observed in Excel 365: SORT,
+/// SORTBY, Data > Sort, the AutoFilter sort and table sort all put 0.3 before `=0.1+0.2`
+/// (0.30000000000000004) ascending and after it descending, whatever the input order.
 pub fn sort_compare(a: &Value, b: &Value) -> Ordering {
     match (a, b) {
         (Value::Empty, Value::Empty) => Ordering::Equal,
@@ -902,13 +903,13 @@ mod tests {
     }
 
     #[test]
-    fn sort_orders_numbers_exactly_while_equality_uses_15_digits() {
-        let (exact, noisy) = (Value::Number(0.3), Value::Number(0.1 + 0.2));
-        assert_eq!(sort_compare(&exact, &noisy), Ordering::Less);
-        assert_eq!(sort_compare(&noisy, &exact), Ordering::Greater);
-        assert_eq!(compare(&exact, &noisy), Ordering::Equal);
-        assert_eq!(sort_compare(&Value::Number(100.0), &Value::Number(100.0 + 1e-14)), Ordering::Less);
-        assert_eq!(sort_compare(&Value::Number(0.0), &Value::Number(-0.0)), Ordering::Equal);
+    fn cap_text_uses_utf16_units_without_splitting_surrogate_pairs() {
+        let face = "😀";
+        assert_eq!(cap_text("x".repeat(MAX_TEXT_CHARS)), "x".repeat(MAX_TEXT_CHARS));
+        assert_eq!(cap_text("x".repeat(MAX_TEXT_CHARS + 1)), "x".repeat(MAX_TEXT_CHARS));
+        assert_eq!(cap_text(format!("{}{}", "x".repeat(MAX_TEXT_CHARS - 2), face)), format!("{}{}", "x".repeat(MAX_TEXT_CHARS - 2), face));
+        assert_eq!(cap_text(format!("{}{}", "x".repeat(MAX_TEXT_CHARS - 1), face)), "x".repeat(MAX_TEXT_CHARS - 1));
+        assert_eq!(cap_text(face.repeat(16_384)), face.repeat(16_383));
     }
 
     #[test]
@@ -1089,16 +1090,6 @@ mod tests {
     }
 
     #[test]
-    fn cap_text_uses_utf16_units_without_splitting_surrogate_pairs() {
-        let face = "\u{1F600}";
-        assert_eq!(cap_text("x".repeat(MAX_TEXT_CHARS)), "x".repeat(MAX_TEXT_CHARS));
-        assert_eq!(cap_text("x".repeat(MAX_TEXT_CHARS + 1)), "x".repeat(MAX_TEXT_CHARS));
-        assert_eq!(cap_text(format!("{}{}", "x".repeat(MAX_TEXT_CHARS - 2), face)), format!("{}{}", "x".repeat(MAX_TEXT_CHARS - 2), face));
-        assert_eq!(cap_text(format!("{}{}", "x".repeat(MAX_TEXT_CHARS - 1), face)), "x".repeat(MAX_TEXT_CHARS - 1));
-        assert_eq!(cap_text(face.repeat(16_384)), face.repeat(16_383));
-    }
-
-    #[test]
     fn errors() {
         for e in CellError::ALL {
             assert_eq!(CellError::parse(e.as_str()), Some(e));
@@ -1115,6 +1106,19 @@ mod tests {
         assert_ne!(compare(&num(0.1 + 0.2), &num(0.3)), Ordering::Greater);
         assert_eq!(compare(&num(1.0), &num(1.00000000000001)), Ordering::Less);
         assert_eq!(compare(&num(1.0), &num(2.0)), Ordering::Less);
+    }
+
+    #[test]
+    fn sort_orders_numbers_exactly() {
+        let num = Value::Number;
+        let e = 0.1 + 0.2;
+        assert_eq!(sort_compare(&num(0.3), &num(e)), Ordering::Less);
+        assert_eq!(sort_compare(&num(e), &num(0.3)), Ordering::Greater);
+        assert_eq!(sort_compare(&num(100.0), &num(100.0 + 1e-14)), Ordering::Less);
+        assert_eq!(sort_compare(&num(0.0), &num(-0.0)), Ordering::Equal);
+        assert_eq!(sort_compare(&num(1.0), &Value::from("a")), Ordering::Less);
+        // `=` keeps its 15-digit comparison.
+        assert_eq!(compare(&num(0.3), &num(e)), Ordering::Equal);
     }
 
     #[test]

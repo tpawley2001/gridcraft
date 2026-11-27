@@ -22,6 +22,7 @@ pub(super) enum Fam {
     Col100,
     Line,
     LineStack,
+    Line100,
     Area,
     AreaStack,
     Area100,
@@ -37,6 +38,7 @@ pub(super) fn family(k: ChartKind) -> Fam {
         ColumnStacked100 | BarStacked100 => Fam::Col100,
         Line | LineMarkers | Scatter | ScatterLines | Radar | RadarMarkers | Stock => Fam::Line,
         LineStacked => Fam::LineStack,
+        LineStacked100 | LineStacked100Markers => Fam::Line100,
         Area => Fam::Area,
         AreaStacked => Fam::AreaStack,
         AreaStacked100 => Fam::Area100,
@@ -46,7 +48,7 @@ pub(super) fn family(k: ChartKind) -> Fam {
 
 /// Families stacked to 100%: each category's values are shares of its total.
 fn is_100(f: Fam) -> bool {
-    matches!(f, Fam::Col100 | Fam::Area100)
+    matches!(f, Fam::Col100 | Fam::Line100 | Fam::Area100)
 }
 
 fn is_col(f: Fam) -> bool {
@@ -54,7 +56,12 @@ fn is_col(f: Fam) -> bool {
 }
 
 fn is_line(f: Fam) -> bool {
-    matches!(f, Fam::Line | Fam::LineStack)
+    matches!(f, Fam::Line | Fam::LineStack | Fam::Line100)
+}
+
+/// Line kinds that draw a marker at each point.
+fn has_markers(k: ChartKind) -> bool {
+    matches!(k, ChartKind::LineMarkers | ChartKind::LineStacked100Markers)
 }
 
 /// Bars that fall into one pixel column, merged: extent along the category axis (`a0..=a1`, the
@@ -70,6 +77,7 @@ struct BarRun {
 }
 
 impl BarRun {
+    /// Starts a single-bar run at `pos` spanning `lo..hi`.
     fn new(pos: f32, lo: f32, hi: f32) -> Self {
         BarRun { bucket: pos.floor(), a0: pos, a1: pos, lo, hi, merged: false }
     }
@@ -77,6 +85,7 @@ impl BarRun {
     fn touches(&self, lo: f32, hi: f32) -> bool {
         lo <= self.hi && hi >= self.lo
     }
+    /// Extends the merged run to cover `pos` and `lo..hi`.
     fn add(&mut self, pos: f32, lo: f32, hi: f32) {
         self.merged = true;
         self.a0 = self.a0.min(pos);
@@ -114,13 +123,15 @@ struct BarSink {
     /// column chart): see [`slots_flip`].
     flip: bool,
     color: Rgba,
+    stroke: Option<(Rgba, f32)>,
     nslots: f32,
     k: f32,
 }
 
 impl BarSink {
-    fn new(bw: f32, (horizontal, flip): (bool, bool), color: Rgba, nslots: f32, k: f32) -> Self {
-        BarSink { run: None, bw, horizontal, flip, color, nslots, k }
+    /// Creates a bar emitter for series slot `k` of `nslots`.
+    fn new(bw: f32, (horizontal, flip): (bool, bool), color: Rgba, stroke: Option<(Rgba, f32)>, nslots: f32, k: f32) -> Self {
+        BarSink { run: None, bw, horizontal, flip, color, stroke, nslots, k }
     }
     /// Start of this series' slot along the category axis, for the category centered at `c`.
     fn pos(&self, c: f32) -> f32 {
@@ -140,13 +151,13 @@ impl BarSink {
     fn bar(&mut self, ctx: &mut Ctx, merge: bool, c: f32, (lo, len): (f32, f32), look: (Rgba, Option<(Rgba, f32)>)) {
         let pos = self.pos(c);
         let band = self.band();
-        let (fill, stroke) = look;
-        if !merge || fill != self.color || stroke.is_some() {
-            if self.horizontal {
-                ctx.rect(lo, pos, len, self.bw, fill, stroke);
-            } else {
-                ctx.rect(pos, lo, self.bw, len, fill, stroke);
-            }
+        let (fill, own) = look;
+        if !merge || fill != self.color || own.is_some() {
+            let (x, y, w, h) = if self.horizontal { (lo, pos, len, self.bw) } else { (pos, lo, self.bw, len) };
+            // A point's own outline wins; the chart style's outline is omitted when a bar is no
+            // wider/taller than the stroke, so the inner fill never disappears.
+            let stroke = own.or_else(|| self.stroke.filter(|(_, sw)| w > *sw && h > *sw));
+            ctx.rect(x, y, w, h, fill, stroke);
             return;
         }
         match &mut self.run {
@@ -158,6 +169,7 @@ impl BarSink {
             }
         }
     }
+    /// Flushes any pending hairline bar run at the end of the series.
     fn finish(self, ctx: &mut Ctx) {
         let band = self.band();
         if let Some(m) = self.run {
@@ -308,7 +320,7 @@ fn draw_line_series(ctx: &mut Ctx, data: &ChartData, s: &SeriesData, pts: &[Opti
 }
 
 pub(super) fn series_spans(data: &ChartData, fams: &[Fam], sec: &[bool], ncat: usize) -> Vec<Vec<Option<(f64, f64)>>> {
-    // Totals for 100% stacking, per axis and family (100% columns and 100% areas stack apart).
+    // Totals for 100% stacking, per axis and family (100% columns, lines and areas stack apart).
     let mut totals: Vec<((bool, Fam), Vec<f64>)> = Vec::new();
     for (i, s) in data.series.iter().enumerate() {
         let fam = fams.get(i).copied().unwrap_or(Fam::Col);
@@ -339,7 +351,7 @@ pub(super) fn series_spans(data: &ChartData, fams: &[Fam], sec: &[bool], ncat: u
     for (i, s) in data.series.iter().enumerate() {
         let fam = fams.get(i).copied().unwrap_or(Fam::Col);
         let a = sec.get(i).copied().unwrap_or(false);
-        let stacked = matches!(fam, Fam::ColStack | Fam::Col100 | Fam::LineStack | Fam::AreaStack | Fam::Area100);
+        let stacked = matches!(fam, Fam::ColStack | Fam::Col100 | Fam::LineStack | Fam::Line100 | Fam::AreaStack | Fam::Area100);
         let key = (a, fam);
         let si = if stacked {
             match stacks.iter().position(|(k, _, _)| *k == key) {
@@ -368,7 +380,7 @@ pub(super) fn series_spans(data: &ChartData, fams: &[Fam], sec: &[bool], ncat: u
                 }),
                 (Some((_, pos, _)), _) => {
                     let v = v.unwrap_or(0.0);
-                    let v = if fam == Fam::Area100 { share(key, j, v) } else { v };
+                    let v = if is_100(fam) { share(key, j, v) } else { v };
                     pos.get_mut(j).map(|acc| {
                         let base = *acc;
                         *acc = clean(*acc + v);
@@ -474,6 +486,12 @@ fn column_slots(fams: &[Fam], sec: &[bool]) -> (Vec<usize>, f32) {
     (slot_of, slot_keys.len().max(1) as f32)
 }
 
+/// Renders Cartesian column, bar, line, area, and combination charts.
+///
+/// Resolves series families and their axes, calculates stacking and
+/// category positions, and draws the corresponding primitives.
+/// Explicit chart style 9 adds white outlines to column and bar
+/// rectangles, including stacked and 100%-stacked variants.
 pub(super) fn cartesian(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx, horizontal: bool) {
     let ncat = data.categories.len().max(data.series.iter().map(|s| s.values.len()).max().unwrap_or(0)).min(MAX_CATS);
     if ncat == 0 {
@@ -623,7 +641,8 @@ pub(super) fn cartesian(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx
                     let k = slot_of.get(i).copied().unwrap_or(0) as f32;
                     // Hairline bars are merged per pixel column (their envelope is what shows).
                     let cull = merge_hairlines(bw, labels_on);
-                    let mut sink = BarSink::new(bw, (horizontal, flip), s.color, nslots, k);
+                    let stroke = (chart.style == 9).then_some((WHITE, 1.0));
+                    let mut sink = BarSink::new(bw, (horizontal, flip), s.color, stroke, nslots, k);
                     for (j, sp) in row.iter().enumerate() {
                         let Some((b, t)) = *sp else { continue };
                         let b = bar_base(col_base, fam, sec.get(i).copied().unwrap_or(false), b);
@@ -662,7 +681,7 @@ pub(super) fn cartesian(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx
                 }
                 _ => {
                     let pts: Vec<Option<[f32; 2]>> = row.iter().enumerate().map(|(j, sp)| sp.map(|(_, t)| [center(j), vpos(t, ax)])).collect();
-                    let markers = kinds.get(i).copied().unwrap_or(ChartKind::Line) == ChartKind::LineMarkers && cw >= 3.0;
+                    let markers = has_markers(kinds.get(i).copied().unwrap_or(ChartKind::Line)) && cw >= 3.0;
                     draw_line_series(ctx, data, s, &pts, (plot, markers, cw >= 3.0, super::series_line_px(chart, s)));
                     if labels_on {
                         for (j, p) in pts.iter().enumerate() {

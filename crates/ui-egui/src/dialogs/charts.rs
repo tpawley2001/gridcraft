@@ -3,7 +3,7 @@ use super::show::ok_cancel;
 use super::{Color32, Dialog, Icon, Json, Sense, SheetApp, Stroke, StrokeKind, icons, json, vec2};
 
 /// Every chart type the All Charts tab offers: `(type, subtype, label)` for `insert.chart`.
-const ALL_CHARTS: [(&str, &str, &str); 27] = [
+const ALL_CHARTS: [(&str, &str, &str); 29] = [
     ("column", "", "Clustered Column"),
     ("column", "stacked", "Stacked Column"),
     ("column", "stacked100", "100% Stacked Column"),
@@ -13,6 +13,8 @@ const ALL_CHARTS: [(&str, &str, &str); 27] = [
     ("line", "", "Line"),
     ("line", "markers", "Line with Markers"),
     ("line", "stacked", "Stacked Line"),
+    ("line", "stacked100", "100% Stacked Line"),
+    ("line", "stacked100Markers", "100% Stacked Line with Markers"),
     ("pie", "", "Pie"),
     ("pie", "pieOfPie", "Pie of Pie"),
     ("pie", "barOfPie", "Bar of Pie"),

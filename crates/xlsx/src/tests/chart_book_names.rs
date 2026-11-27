@@ -51,6 +51,8 @@ fn series(name: &str, values: &str) -> Series {
         explosion: 0,
         bar_shape: None,
         quartiles: Default::default(),
+        number_format: None,
+        innermost_categories: false,
         ..Default::default()
     }
 }

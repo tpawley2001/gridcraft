@@ -70,7 +70,7 @@ pub(super) fn move_sheet(app: &SheetApp, ui: &mut egui::Ui, d: &mut Dialog, conf
     let book_label = ui.label(lang.tr("To book:"));
     let shown = if new_book { lang.tr("(new book)").to_string() } else { chosen.map(|(_, t, _)| t.clone()).unwrap_or_default() };
     let mut pick: Option<Json> = None;
-    craft_ui::ComboBox::from_id_salt("moveSheetBook")
+    egui::ComboBox::from_id_salt("moveSheetBook")
         .selected_text(shown)
         .width(300.0)
         .show_ui(ui, |ui| {

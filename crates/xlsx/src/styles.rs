@@ -116,6 +116,22 @@ fn stated_prop(e: &El, name: &str) -> Option<bool> {
     }
 }
 
+/// A font's `outline` as the shared SpreadsheetML font (`craft-xlsx`) reads it: `None` when the
+/// element is absent, `Some(false)` when it says `val="0"` (stated off, which a differential
+/// format keeps), `Some(true)` when on.
+fn shared_outline(e: &El) -> Option<bool> {
+    craft_xlsx::Font::read(&crate::chart::to_craft_el(e)).outline
+}
+
+/// The shared SpreadsheetML font's `outline` element for `outline`, written as it writes it:
+/// `<outline/>`, `<outline val="0"/>`, or nothing.
+fn push_shared_outline(s: &mut String, outline: Option<bool>) {
+    let font = craft_xlsx::Font { outline, ..Default::default() }.to_el("font", false);
+    for child in font.elements() {
+        child.write_xml(s);
+    }
+}
+
 const DEFAULT_FONT_FAMILY: u8 = 2;
 const MAX_FONT_FAMILY: u8 = 14;
 
@@ -136,7 +152,7 @@ pub fn read_font(e: &El, palette: &[u32]) -> Font {
     f.strike = bool_prop(e, "strike");
     f.condense = stated_prop(e, "condense");
     f.extend = stated_prop(e, "extend");
-    f.outline = stated_prop(e, "outline");
+    f.outline = shared_outline(e) == Some(true);
     f.shadow = stated_prop(e, "shadow");
     if let Some(u) = e.child("u") {
         f.underline = match u.attr("val").unwrap_or("single") {
@@ -317,6 +333,7 @@ fn read_alignment(a: &El) -> Alignment {
             Some(2) => Some(ReadingOrder::RightToLeft),
             _ => None,
         },
+        padding: [None; 4],
     };
     if let Some(r) = a.attr_i64("textRotation") {
         al.rotation = match r {
@@ -663,6 +680,7 @@ fn read_dxf<'a>(x: &'a El, palette: &[u32], fmts: &HashMap<u32, NumFmt>, inline_
         st.bold = e.child("b").is_some() && !f.bold;
         st.italic = e.child("i").is_some() && !f.italic;
         st.strike = e.child("strike").is_some() && !f.strike;
+        st.outline = shared_outline(e) == Some(false);
         st.underline = e.child("u").is_some() && f.underline == Underline::None;
         st.size = has_size && size == def.size;
         st.name = has_name && name == def.name;
@@ -730,17 +748,20 @@ fn font_xml(f: &Font, dxf: Option<&DxfStated>, scheme: Option<&str>) -> String {
         }
     }
     // Schema order: condense, extend, outline, shadow come between strike and u.
-    for (v, tag) in [(f.condense, "condense"), (f.extend, "extend"), (f.outline, "outline"), (f.shadow, "shadow")] {
-        match v {
-            Some(true) => {
-                let _ = write!(s, "<{tag}/>");
-            }
-            Some(false) => {
-                let _ = write!(s, "<{tag} val=\"0\"/>");
-            }
-            None => {}
+    let stated_xml = |s: &mut String, v: Option<bool>, tag: &str| match v {
+        Some(true) => {
+            let _ = write!(s, "<{tag}/>");
         }
-    }
+        Some(false) => {
+            let _ = write!(s, "<{tag} val=\"0\"/>");
+        }
+        None => {}
+    };
+    stated_xml(&mut s, f.condense, "condense");
+    stated_xml(&mut s, f.extend, "extend");
+    let outline = if f.outline { Some(true) } else { stated.outline.then_some(false) };
+    push_shared_outline(&mut s, outline);
+    stated_xml(&mut s, f.shadow, "shadow");
     match f.underline {
         Underline::None if stated.underline => s.push_str("<u val=\"none\"/>"),
         Underline::None => {}
@@ -867,7 +888,9 @@ fn diag_of(b: &Borders) -> BorderLine {
 }
 
 fn alignment_xml(a: &Alignment) -> Option<String> {
-    if *a == Alignment::default() {
+    // SpreadsheetML has no cell padding: it is not written, and a style that differs from the
+    // default only by padding writes no `<alignment>`.
+    if (Alignment { padding: [None; 4], ..*a }) == Alignment::default() {
         return None;
     }
     let mut s = String::from("<alignment");
@@ -1147,6 +1170,7 @@ pub fn dxf_xml(tag: &str, d: &Style, nf: &mut NumFmts) -> String {
     if d.font.bold
         || d.font.italic
         || d.font.strike
+        || d.font.outline
         || d.font.underline != Underline::None
         || d.font.color != Color::Auto
         || d.font.vert != VertAlign::Baseline
@@ -1156,11 +1180,11 @@ pub fn dxf_xml(tag: &str, d: &Style, nf: &mut NumFmts) -> String {
         || d.font.charset.is_some()
         || d.font.condense.is_some()
         || d.font.extend.is_some()
-        || d.font.outline.is_some()
         || d.font.shadow.is_some()
         || d.dxf_stated.bold
         || d.dxf_stated.italic
         || d.dxf_stated.strike
+        || d.dxf_stated.outline
         || d.dxf_stated.underline
         || d.dxf_stated.size
         || d.dxf_stated.name

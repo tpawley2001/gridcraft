@@ -62,13 +62,15 @@ fn a_new_table_unmerges_the_cells_it_covers_and_undo_brings_them_back() {
 }
 
 #[test]
-fn resizing_a_table_over_merged_cells_unmerges_them() {
+fn resizing_a_table_over_merged_cells_is_refused() {
+    // Upstream settled on Excel's refusal (storytold/gridcraft 91f9b8707); the merges stay.
     let mut s = base();
     s.execute("insert.table", json!({"range": "A1:B4", "name": "T"})).unwrap();
     s.execute("home.mergeCells", json!({"range": "C2:D2"})).unwrap();
     s.execute("home.mergeCells", json!({"range": "F2:G2"})).unwrap();
-    s.execute("table.resize", json!({"table": "T", "range": "A1:C4"})).unwrap();
-    assert_eq!(merges(&s), vec![r("F2:G2")]);
+    let e = s.execute("table.resize", json!({"table": "T", "range": "A1:C4"})).unwrap_err().to_string();
+    assert!(e.contains("can't overlap merged cells"), "{e}");
+    assert_eq!(merges(&s), vec![r("C2:D2"), r("F2:G2")]);
 }
 
 #[test]

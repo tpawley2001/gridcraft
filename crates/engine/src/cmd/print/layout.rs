@@ -10,23 +10,29 @@ pub(super) const DENSE_BLOCK: u64 = 60_000;
 
 // ---------------------------------------------------------------- paper
 
-/// Paper size in points (portrait) for a paper name; unknown names fall back to Letter.
+/// Paper size in points, as named (see `gridcraft_model::paper`); unknown names, and the empty
+/// name of a file that stated no paper, fall back to Letter.
 pub fn paper_size(name: &str) -> (f32, f32) {
     known_paper(name).unwrap_or((612.0, 792.0))
 }
 
-/// Paper sizes in points, portrait. `B4`/`B5`/`B6` are the **JIS** sizes Japanese Excel and its
-/// e-mail attachments use (257×364, 182×257 and 128×182 mm); the ISO B series stays reachable as
-/// `B4 (ISO)`/`B5 (ISO)`/`B6 (ISO)`. The Japanese postcards and envelopes are the JIS ones too.
+/// Paper sizes in points, portrait: the shared paper table ([`gridcraft_model::paper`]), then the
+/// further Excel papers print layout knows by name (Letter Small, A2, Folio, C/D/E sheets, the C
+/// envelopes...).
 pub(super) fn known_paper(name: &str) -> Option<(f32, f32)> {
-    // Spaces, hyphens, underscores and parentheses don't matter: `B5 (JIS)`, `b5-jis` and `b5`
-    // are one name.
+    if let Some(size) = gridcraft_model::paper::size_pt(name) {
+        return Some(size);
+    }
+    // Spaces, hyphens, underscores and parentheses don't matter: `Letter Small` and
+    // `letter-small` are one name. No paper name is long; a huge one is not worth folding.
+    if name.len() > 64 {
+        return None;
+    }
     let n = name.trim().to_ascii_lowercase().replace([' ', '-', '_', '(', ')'], "");
     Some(match n.as_str() {
         // Letter Small and Note are Letter-sized (ECMA-376 Part 1 §18.3.1.63).
-        "letter" | "usletter" | "lettersmall" | "note" => (612.0, 792.0),
-        "legal" | "uslegal" => (612.0, 1008.0),
-        "a4" | "a4small" => (595.28, 841.89),
+        "lettersmall" | "note" => (612.0, 792.0),
+        "a4small" => (595.28, 841.89),
         "a2" => (1190.55, 1683.78),
         "folio" => (612.0, 936.0),
         "quarto" => (609.45, 779.53),
@@ -37,25 +43,6 @@ pub(super) fn known_paper(name: &str) -> Option<(f32, f32)> {
         "envelopec4" => (649.13, 918.43),
         "envelopec5" => (459.21, 649.13),
         "envelopec6" => (323.15, 459.21),
-        "a3" => (841.89, 1190.55),
-        "a5" => (419.53, 595.28),
-        "a6" => (297.64, 419.53),
-        "tabloid" | "11x17" => (792.0, 1224.0),
-        "ledger" => (1224.0, 792.0),
-        "executive" => (522.0, 756.0),
-        "b4" | "b4jis" => (728.50, 1031.81),
-        "b5" | "b5jis" => (515.91, 728.50),
-        "b6" | "b6jis" => (362.83, 515.91),
-        "b4iso" => (708.66, 1000.63),
-        "b5iso" => (498.90, 708.66),
-        "b6iso" => (354.33, 498.90),
-        "japanesepostcard" | "postcard" => (283.46, 419.53),
-        "japanesedoublepostcard" | "doublepostcard" => (419.53, 566.93),
-        "japaneseenvelope#3" | "chou#3" => (340.16, 666.14),
-        // 長形4号 is 90×205 mm; 90×225 mm is 長形40号, a different envelope, so it stays out.
-        "japaneseenvelope#4" | "chou#4" => (255.12, 581.10),
-        "japaneseenvelopekaku#2" | "kaku#2" => (680.31, 941.10),
-        "japaneseenvelopekaku#3" | "kaku#3" => (612.28, 785.20),
         _ => return None,
     })
 }
@@ -170,7 +157,8 @@ impl SheetLayout {
 #[derive(Clone, Debug, Default)]
 pub struct PrintOptions {
     pub all_sheets: bool,
-    pub range: Option<RangeRef>,
+    /// Areas of the active sheet to print instead of its print area, in order (Print Selection).
+    pub ranges: Vec<RangeRef>,
     pub fit_to_page: Option<bool>,
 }
 
@@ -181,12 +169,33 @@ impl PrintOptions {
             Some("all") | Some("workbook") => true,
             Some(other) => return Err(bad(cmd, format!("`sheets` must be active or all, not `{other}`"))),
         };
-        let range = match str_param(p, "range").map(str::trim).filter(|r| !r.is_empty()) {
-            Some(r) => Some(RangeRef::parse(split_sheet(r).1).ok_or_else(|| bad(cmd, format!("not a range: `{r}`")))?),
-            None => None,
-        };
-        Ok(PrintOptions { all_sheets, range, fit_to_page: bool_param(p, "fitToPage") })
+        let mut ranges = Vec::new();
+        if let Some(r) = str_param(p, "range").map(str::trim).filter(|r| !r.is_empty()) {
+            for part in split_areas(r) {
+                ranges.push(RangeRef::parse(split_sheet(part.trim()).1.trim()).ok_or_else(|| bad(cmd, format!("not a range: `{r}`")))?);
+            }
+        }
+        Ok(PrintOptions { all_sheets, ranges, fit_to_page: bool_param(p, "fitToPage") })
     }
+}
+
+/// Splits a multi-area reference at the commas outside quoted sheet names, so each area keeps
+/// its own optional `Sheet!` prefix.
+fn split_areas(r: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let (mut start, mut quoted) = (0, false);
+    for (i, c) in r.char_indices() {
+        match c {
+            '\'' => quoted = !quoted,
+            ',' if !quoted => {
+                parts.push(&r[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&r[start..]);
+    parts
 }
 
 /// The range a sheet prints: its print area, else A1 to the end of what prints on the sheet
@@ -1193,9 +1202,9 @@ pub fn layouts(wb: &Workbook, opts: &PrintOptions) -> Vec<SheetLayout> {
         }
         let lay = match tab {
             Tab::Sheet(si) => {
-                let ovr = if si == wb.active_sheet() { opts.range } else { None };
-                if ovr.is_some() {
-                    layout_sheet(wb, si, opts, ovr).into_iter().collect()
+                // Print Selection: each selected area of the active sheet prints in turn.
+                if si == wb.active_sheet() && !opts.ranges.is_empty() {
+                    opts.ranges.iter().filter_map(|r| layout_sheet(wb, si, opts, Some(*r))).collect()
                 } else {
                     let ranges = wb.sheet(si).map(|sh| print_ranges(wb, sh)).unwrap_or_default();
                     if opts.all_sheets && ranges.is_empty() {

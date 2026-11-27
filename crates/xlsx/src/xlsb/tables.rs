@@ -133,7 +133,7 @@ impl FilterBuilder<'_> {
                 self.invalid_date = false;
             }
             END_FILTER_COLUMN => {
-                if self.invalid_date && matches!(&self.crit, Some(FilterCriterion::Values { values, blanks: false }) if values.is_empty()) {
+                if self.invalid_date && matches!(&self.crit, Some(FilterCriterion::Values { values, blanks: false, .. }) if values.is_empty()) {
                     self.crit = None;
                 }
                 if let (Some(col), Some(crit)) = (self.col.take(), self.crit.take()) {
@@ -147,7 +147,7 @@ impl FilterBuilder<'_> {
             BEGIN_FILTERS => {
                 self.in_filters = true;
                 let blanks = b.u32()? != 0;
-                self.crit = Some(FilterCriterion::Values { values: vec![], blanks });
+                self.crit = Some(FilterCriterion::Values { values: vec![], blanks, identities: vec![] });
             }
             END_FILTERS => self.in_filters = false,
             FILTER => {

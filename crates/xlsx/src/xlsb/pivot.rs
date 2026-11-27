@@ -755,7 +755,8 @@ fn table(v: &ViewIn, cache: &CacheIn, caches: &Caches, report: &mut ReadReport) 
             let Ok(i) = usize::try_from(i) else { continue };
             let Some((name, group)) = field_ref(cache, i, report) else { continue };
             let labels = labels_of(i);
-            let mut f = PivotField { source_col: name.clone(), date_group: group, sort: PivotSort::None, collapsed_items: vec![] };
+            let mut f =
+                PivotField { source_col: name.clone(), date_group: group, sort: PivotSort::None, collapsed_items: vec![], ..PivotField::default() };
             if let Some(e) = v.fields.get(i) {
                 f.sort = e.sort.unwrap_or(PivotSort::None);
                 let items = data_items(e);

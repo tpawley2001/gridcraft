@@ -163,6 +163,7 @@ pub(crate) fn build_params(d: &Dialog) -> Json {
                 v["range"] = json!(pick.applies_to);
             }
         }
+        "newFormattingRule" => v = super::cond_format_rules::rule_params(d),
         "series" => {
             if let Some(s) = d.values.get("stop").and_then(Json::as_str).and_then(|s| s.parse::<f64>().ok()) {
                 v["stop"] = json!(s);
@@ -221,7 +222,8 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
     let width = match d.name.as_str() {
         "formatCells" => 560.0,
         "about" => 820.0,
-        "insertFunction" | "functionArguments" | "commandSearch" | "nameManager" | "manageRules" | "journal" | "agents" | "equation" => 520.0,
+        "insertFunction" | "functionArguments" | "commandSearch" | "nameManager" | "manageRules" | "newFormattingRule" | "journal" | "agents"
+        | "equation" => 520.0,
         "macros" | "autoCorrect" => 480.0,
         "recommendedCharts" => 600.0,
         "analysisToolPak" => 420.0,
@@ -270,6 +272,7 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
                 "nameManager" => name_manager(app, ui, &mut d, &mut open),
                 "pasteName" => paste_name(app, ui, &mut d, &mut confirm, &mut open),
                 "manageRules" => manage_rules(app, ui),
+                "newFormattingRule" => super::cond_format_rules::new_formatting_rule(ui, &mut d, &mut confirm, &mut open),
                 "recommendedCharts" => recommended_charts(app, ui, &mut d, &mut confirm, &mut open),
                 "selectData" => select_data(app, ui, &mut d, &mut confirm, &mut open),
                 "commandSearch" => command_search(app, ui, &mut d, &mut confirm),
@@ -481,7 +484,7 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
             open_url(&u);
         }
     }
-    if ctx.input(|i| i.key_pressed(Key::Escape)) || !win_open {
+    if crate::framework::escape_pressed(ctx) || !win_open {
         // In Solver Options, Escape (or closing the window) cancels the options only.
         if in_solver_options(&d) {
             cancel_solver_options(&mut d);
@@ -585,9 +588,19 @@ fn command_failed(app: &mut SheetApp, ctx: &egui::Context, d: &mut Dialog, cmd: 
     if ask_unmerge(app, ctx, d, cmd, params, e) {
         return true;
     }
+    if d.name == "openPassword" && e.contains(gridcraft_engine::io::MODIFY_PASSWORD_REQUIRED) {
+        // The decryption password opened an encrypted, reserved workbook; ask for the modify password.
+        let mut again = Json::Object(d.values.clone());
+        again["modify"] = json!(true);
+        if let Some(next) = Dialog::open(app, "openPassword", again) {
+            *d = Dialog { back: d.back.take(), ..next };
+        }
+        return false;
+    }
     // A wrong password: say so, clear the field and stay open for another try.
     if d.name == "openPassword" {
-        d.values.insert("password".into(), json!(""));
+        let field = if d.values.contains_key("modifyPassword") { "modifyPassword" } else { "password" };
+        d.values.insert(field.into(), json!(""));
     }
     app.message = Some((d.title.clone(), crate::clean_error(e)));
     false
@@ -640,12 +653,13 @@ pub(super) fn open_confirmed_link(app: &mut SheetApp, d: &Dialog) -> Result<(), 
     r
 }
 
+/// Draws the standard OK and Cancel button row, consuming unmodified Enter on confirmation (#2189).
 pub(super) fn ok_cancel(ui: &mut egui::Ui, confirm: &mut bool, open: &mut bool) {
-    ok_cancel_enabled(ui, true, confirm, open);
+    ok_cancel_enabled(ui, confirm, open, true);
 }
 
-/// OK and Cancel, OK (and Enter) disabled while `enabled` is false.
-pub(super) fn ok_cancel_enabled(ui: &mut egui::Ui, enabled: bool, confirm: &mut bool, open: &mut bool) {
+/// Like [`ok_cancel`], but OK (and Enter) do nothing while `enabled` is false.
+pub(super) fn ok_cancel_enabled(ui: &mut egui::Ui, confirm: &mut bool, open: &mut bool, enabled: bool) {
     ui.add_space(8.0);
     // A row as tall as the buttons: a right-to-left layout straight in the window takes all the
     // height it is offered, which stretched every form dialog to the screen's height.
@@ -655,20 +669,22 @@ pub(super) fn ok_cancel_enabled(ui: &mut egui::Ui, enabled: bool, confirm: &mut 
             let t = crate::theme::Tokens::get(ui.ctx());
             let ok =
                 ui.add_enabled(enabled, egui::Button::new(egui::RichText::new(format!("   {}   ", lang.tr("OK"))).color(t.on_accent)).fill(t.accent));
-            if enabled && (ok.clicked() || ui.input(|i| i.key_pressed(Key::Enter))) {
+            // Consume Enter so a newly opened error message cannot dismiss itself (#2189).
+            let enter = enabled && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
+            if enabled && (ok.clicked() || enter) {
                 *confirm = true;
             }
             if ui.button(format!(" {} ", lang.tr("Cancel"))).clicked() {
                 *open = false;
             }
-        })
+        });
     });
 }
 
 fn form(app: &SheetApp, ui: &mut egui::Ui, d: &mut Dialog, confirm: &mut bool, open: &mut bool) {
     let activated = form_fields(app, ui, d);
     let ready = d.lists_ready();
-    ok_cancel_enabled(ui, ready, confirm, open);
+    ok_cancel_enabled(ui, confirm, open, ready);
     if activated && ready {
         *confirm = true;
     }
@@ -731,7 +747,7 @@ fn comment_box(ui: &mut egui::Ui, key: &str, s: &mut String) -> egui::Response {
 
 /// Keeps a picking formula box's caret, and gives it the keyboard back after a grid click put a
 /// reference in it (the click took the focus), its caret after the reference.
-fn track_pick(pick: &mut RefPick, r: &egui::Response, typed: bool) {
+pub(super) fn track_pick(pick: &mut RefPick, r: &egui::Response, typed: bool) {
     if typed {
         pick.point = None;
     }
@@ -826,7 +842,7 @@ pub(super) fn form_fields(app: &SheetApp, ui: &mut egui::Ui, d: &mut Dialog) -> 
                         // Long lists (validation types, filter conditions) are drop-downs; short ones radios.
                         if d.name == "dataValidation" || (d.name == "customAutoFilter" && key != "join") {
                             let selected = options.iter().find(|(val, _)| *val == cur).map(|(_, text)| lang.tr(text)).unwrap_or("");
-                            craft_ui::ComboBox::from_id_salt(("dataValidation", key))
+                            egui::ComboBox::from_id_salt(("dataValidation", key))
                                 .selected_text(selected)
                                 .width(300.0)
                                 .show_ui(ui, |ui| {

@@ -525,13 +525,18 @@ pub struct Workbook {
     pub props: DocProps,
     /// Workbook structure protection.
     pub protected_structure: bool,
-    /// Password of the structure protection (XLSX `workbookProtection`), never the password.
+    /// Hash of the structure protection's password, never the password. XLSX
+    /// `workbookProtection` writes its Excel form ([`crate::PasswordHash::excel`]); a digest
+    /// alone has none and is not written there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub structure_password: Option<crate::PasswordHash>,
     /// The rest of `workbookProtection`: window and revision locks and passwords that structure
     /// protection doesn't own, kept across an open + save (not enforced).
     #[serde(default, skip_serializing_if = "WorkbookLocks::is_default")]
     pub locks: WorkbookLocks,
+    /// "Password to modify" (XLSX `fileSharing`): the file opens read-only unless it is given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_reservation: Option<WriteReservation>,
     /// Custom fill lists (Options › Custom Lists) beyond the built-in ones.
     pub custom_lists: Vec<Vec<String>>,
     /// Named cell styles (Cell Styles gallery): name → style.
@@ -632,6 +637,15 @@ impl Default for Workbook {
     fn default() -> Self {
         Workbook::new()
     }
+}
+
+/// The write-reservation of a file (XLSX `fileSharing`): who reserved it, whether it asks to open
+/// read-only, and the hash of its password to modify, never the password.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WriteReservation {
+    pub user_name: String,
+    pub read_only_recommended: bool,
+    pub password: Option<crate::PasswordHash>,
 }
 
 /// The active sheet index of a [`Workbook`].
@@ -945,6 +959,7 @@ impl Workbook {
             protected_structure: false,
             structure_password: None,
             locks: WorkbookLocks::default(),
+            write_reservation: None,
             custom_lists: vec![],
             cell_styles: vec![],
             cell_style_ids: vec![],

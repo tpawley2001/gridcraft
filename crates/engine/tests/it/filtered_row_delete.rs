@@ -244,7 +244,7 @@ fn a_filtered_table_keeps_its_hidden_rows() {
         let d = s.doc_mut().unwrap();
         let wb = Arc::make_mut(&mut d.wb);
         let sh = wb.sheet_mut(0).unwrap();
-        sh.tables[0].filter = vec![(0, FilterCriterion::Values { values: vec!["b".into()], blanks: false })];
+        sh.tables[0].filter = vec![(0, FilterCriterion::Values { values: vec!["b".into()], blanks: false, identities: vec![] })];
         for r in [1u32, 3, 5] {
             sh.rows.entry(r).or_default().hidden = true;
         }

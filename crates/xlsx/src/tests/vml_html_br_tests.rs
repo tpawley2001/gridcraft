@@ -59,7 +59,7 @@ fn saved_vml(bytes: &[u8]) -> String {
     let mut out = String::new();
     for i in 0..zip.len() {
         let mut f = zip.by_index(i).unwrap();
-        if f.name().ends_with(".vml") {
+        if f.name().unwrap().ends_with(".vml") {
             f.read_to_string(&mut out).unwrap();
         }
     }

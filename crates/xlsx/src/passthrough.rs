@@ -28,7 +28,9 @@
 //! their sheet, the cache definition and records parts (with the cache's link to the other
 //! workbook's path) with the workbook and its `<pivotCache>` entry, its `cacheId` unchanged; a cache
 //! on a connection only when the connections are kept, and on the Data Model only when the model is
-//! kept. Caches unused by any PivotTable on import are kept with the workbook as well.
+//! kept. Caches unused by any PivotTable on import are kept with the workbook as well. Chart sheets
+//! are kept whole, and each embedded chart GridCraft reads keeps its original chart part with the
+//! style, colour and shape parts behind it, together with the chart as it was read.
 //!
 //! On write, kept parts get fresh part names where needed and new relationship ids; the `r:id`s in
 //! kept XML are rewritten to match (the kept relationships of a sheet's drawing keep their ids: a
@@ -43,6 +45,9 @@
 //!   A kept pivot cache no kept PivotTable uses any more is dropped with it.
 //!   Cell references inside kept parts (a control's linked cell, a query table's range, a cell
 //!   mapped to an XML element) are kept as they were, not adjusted to inserted or deleted rows.
+//! - An embedded chart's original XML is written back only while the model's chart still equals
+//!   what was read from it (its position aside) and every sheet its formulas name still exists;
+//!   otherwise GridCraft writes the chart from the model, as it does for charts it created.
 //! - Strict Open XML files are passed through as Transitional (what is saved): relationship types
 //!   and the namespace declarations of kept XML are translated on read, binary parts are kept byte
 //!   for byte, and a part holding values only Strict allows is dropped with a warning.
@@ -54,7 +59,9 @@ use std::fmt::Write as _;
 use std::path::{Component, Path};
 use std::sync::Arc;
 
-use gridcraft_model::{Preserved, PreservedAnchor, PreservedPart, PreservedRel, PreservedSheet, PreservedXml, Sheet, Visibility, Workbook};
+use gridcraft_model::{
+    Anchor, Chart, Preserved, PreservedAnchor, PreservedChart, PreservedPart, PreservedRel, PreservedSheet, PreservedXml, Sheet, Visibility, Workbook,
+};
 use quick_xml::events::attributes::Attribute;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::QName;
@@ -85,8 +92,8 @@ pub(crate) use write::keep_style_ids;
 #[cfg(test)]
 pub(crate) use write::sheet_names_in;
 pub use write::{
-    KeptOut, SheetIds, WorkbookKept, custom_view_guids, custom_workbook_views, finish_style_ids, workbook_elements, write_package_rels,
-    write_theme_relationships, write_workbook,
+    KeptOut, SheetIds, WorkbookKept, custom_view_guids, custom_workbook_views, finish_style_ids, kept_chart, workbook_elements, write_kept_chart,
+    write_package_rels, write_theme_relationships, write_workbook,
 };
 
 /// Most bytes kept for one workbook.
@@ -277,6 +284,10 @@ const KEPT_SHEET_GRAPH: &[&str] = &[
     "comments",
 ];
 
+/// Relationship kinds an embedded chart part reaches that are otherwise rewritten: its style,
+/// colour and user-shape parts are kept with it. A drawing or worksheet is never reached.
+const CHART_GRAPH: &[&str] = &["chart", "chartstyle", "chartcolorstyle", "chartusershapes"];
+
 /// Part-name prefixes (lower case) GridCraft's writer never produces: kept parts there keep their
 /// original names. Anything else is renamed so it can't collide with written parts.
 const OWN_DIRS: &[&str] = &[
@@ -433,6 +444,11 @@ fn is_package_root(r: &PreservedRel) -> bool {
 
 fn rewritten(r: &PreservedRel) -> bool {
     !r.external && REWRITTEN.contains(&kind(&r.rel_type).to_ascii_lowercase().as_str())
+}
+
+/// A chart without its id and position: what a kept chart is compared on.
+fn unplaced(ch: &Chart) -> Chart {
+    Chart { id: 0, anchor: Anchor::default(), ..ch.clone() }
 }
 
 pub(crate) fn rels_part_name(part: &str) -> String {

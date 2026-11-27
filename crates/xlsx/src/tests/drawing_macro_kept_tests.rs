@@ -74,7 +74,12 @@ fn saved_drawing(objects: &[String]) -> String {
     let (wb, _) = read_xlsx(&package(objects)).unwrap();
     let bytes = write_xlsx(&wb).unwrap();
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
-    let name = z.file_names().find(|n| n.starts_with("xl/drawings/") && n.ends_with(".xml") && !n.contains("_rels")).unwrap().to_string();
+    let name = z
+        .file_names()
+        .filter_map(Result::ok)
+        .find(|n| n.starts_with("xl/drawings/") && n.ends_with(".xml") && !n.contains("_rels"))
+        .unwrap()
+        .to_string();
     let mut xml = String::new();
     z.by_name(&name).unwrap().read_to_string(&mut xml).unwrap();
     xml

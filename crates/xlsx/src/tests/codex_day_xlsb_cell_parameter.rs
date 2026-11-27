@@ -102,7 +102,7 @@ fn connection_xml(bytes: &[u8]) -> El {
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     for i in 0..z.len() {
         let mut f = z.by_index(i).unwrap();
-        if f.name().ends_with(".xml") {
+        if f.name().unwrap().ends_with(".xml") {
             let mut b = Vec::new();
             f.read_to_end(&mut b).unwrap();
             let x = parse(&b).unwrap();

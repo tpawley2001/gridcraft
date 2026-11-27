@@ -105,7 +105,7 @@ fn saved_text(bytes: &[u8]) -> String {
         let mut f = z.by_index(i).unwrap();
         let mut s = String::new();
         if std::io::Read::read_to_string(&mut f, &mut s).is_ok() {
-            all.push_str(f.name());
+            all.push_str(&f.name().unwrap());
             all.push('\n');
             all.push_str(&s);
             all.push('\n');

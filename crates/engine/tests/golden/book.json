@@ -190,7 +190,8 @@
           "charset": null,
           "family": null,
           "minor": true,
-          "major": false
+          "major": false,
+          "outline": false
         },
         "fill": {
           "pattern": "None",
@@ -253,6 +254,7 @@
           "bold": false,
           "italic": false,
           "strike": false,
+          "outline": false,
           "underline": false,
           "size": false,
           "name": false,
@@ -273,7 +275,8 @@
           "charset": null,
           "family": null,
           "minor": true,
-          "major": false
+          "major": false,
+          "outline": false
         },
         "fill": {
           "pattern": "None",
@@ -336,6 +339,7 @@
           "bold": false,
           "italic": false,
           "strike": false,
+          "outline": false,
           "underline": false,
           "size": false,
           "name": false,
@@ -356,7 +360,8 @@
           "charset": null,
           "family": null,
           "minor": true,
-          "major": false
+          "major": false,
+          "outline": false
         },
         "fill": {
           "pattern": "None",
@@ -419,6 +424,7 @@
           "bold": false,
           "italic": false,
           "strike": false,
+          "outline": false,
           "underline": false,
           "size": false,
           "name": false,

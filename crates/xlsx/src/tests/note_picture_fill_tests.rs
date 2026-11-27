@@ -43,7 +43,7 @@ fn part(bytes: &[u8], name: &str) -> Option<Vec<u8>> {
 
 fn names(bytes: &[u8]) -> Vec<String> {
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
-    (0..z.len()).map(|i| z.by_index(i).unwrap().name().to_string()).collect()
+    (0..z.len()).map(|i| z.by_index(i).unwrap().name().unwrap().to_string()).collect()
 }
 
 fn text(bytes: &[u8], name: &str) -> String {

@@ -64,7 +64,7 @@ fn hidden(columns: &str) -> Vec<u8> {
 fn saved_table(pkg: &[u8]) -> El {
     let out = write_xlsx(&read_xlsx(pkg).unwrap().0).unwrap();
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(out)).unwrap();
-    let name = z.file_names().find(|n| n.starts_with("xl/tables/table")).unwrap().to_string();
+    let name = z.file_names().filter_map(Result::ok).find(|n| n.starts_with("xl/tables/table")).unwrap().to_string();
     let mut s = String::new();
     z.by_name(&name).unwrap().read_to_string(&mut s).unwrap();
     xml::parse(s.as_bytes()).unwrap()

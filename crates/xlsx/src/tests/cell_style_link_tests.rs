@@ -70,7 +70,7 @@ fn part(z: &mut zip::ZipArchive<std::io::Cursor<Vec<u8>>>, name: &str) -> El {
 fn round_trip(pkg: &[u8]) -> (Vec<u8>, El, El) {
     let out = write_xlsx(&read_xlsx(pkg).unwrap().0).unwrap();
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(out.clone())).unwrap();
-    let name = z.file_names().find(|n| n.starts_with("xl/worksheets/sheet")).unwrap().to_string();
+    let name = z.file_names().filter_map(Result::ok).find(|n| n.starts_with("xl/worksheets/sheet")).unwrap().to_string();
     let (sh, st) = (part(&mut z, &name), part(&mut z, "xl/styles.xml"));
     (out, sh, st)
 }
@@ -153,7 +153,7 @@ fn same_look_different_style_stays_two_formats() {
     wb.sheet_mut(0).unwrap().set_style(CellRef::new(5, 0), id);
     let out = write_xlsx(&wb).unwrap();
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(out)).unwrap();
-    let name = z.file_names().find(|n| n.starts_with("xl/worksheets/sheet")).unwrap().to_string();
+    let name = z.file_names().filter_map(Result::ok).find(|n| n.starts_with("xl/worksheets/sheet")).unwrap().to_string();
     let (sheet, styles) = (part(&mut z, &name), part(&mut z, "xl/styles.xml"));
     assert_eq!(saved_style_name("A3", &sheet, &styles).as_deref(), Some("Good"));
     assert_eq!(saved_style_name("A6", &sheet, &styles).as_deref(), Some("Normal"));
@@ -169,7 +169,7 @@ fn unknown_style_name_saves_as_normal() {
     wb.sheet_mut(0).unwrap().set_style(CellRef::new(5, 0), id);
     let out = write_xlsx(&wb).unwrap();
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(out)).unwrap();
-    let name = z.file_names().find(|n| n.starts_with("xl/worksheets/sheet")).unwrap().to_string();
+    let name = z.file_names().filter_map(Result::ok).find(|n| n.starts_with("xl/worksheets/sheet")).unwrap().to_string();
     let (sheet, styles) = (part(&mut z, &name), part(&mut z, "xl/styles.xml"));
     assert_eq!(saved_style_name("A6", &sheet, &styles).as_deref(), Some("Normal"));
 }

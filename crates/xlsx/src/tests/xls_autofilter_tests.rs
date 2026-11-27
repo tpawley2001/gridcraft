@@ -155,7 +155,10 @@ fn xls_autofilter_top_n() {
 fn xls_autofilter_blanks_and_non_blanks() {
     let blanks = auto_filter(0, 0, &doper(0x0C, 0, &[0; 8]), &no_doper(), &[]);
     let (af, _) = autofilter(&xls_file(&filter_database(1, A1_C10), &cat(&[&filter_info(3), &blanks])));
-    assert_eq!(af.expect("the sheet has an AutoFilter").criteria, vec![(0, FilterCriterion::Values { values: vec![], blanks: true })]);
+    assert_eq!(
+        af.expect("the sheet has an AutoFilter").criteria,
+        vec![(0, FilterCriterion::Values { values: vec![], blanks: true, identities: vec![] })]
+    );
     let non_blanks = auto_filter(0, 0, &doper(0x0E, 0, &[0; 8]), &no_doper(), &[]);
     let (af, _) = autofilter(&xls_file(&filter_database(1, A1_C10), &cat(&[&filter_info(3), &non_blanks])));
     let want = from_xlsx(
@@ -309,7 +312,7 @@ fn criteria(records: &[&[u8]]) -> (Vec<(u32, FilterCriterion)>, Vec<String>) {
 }
 
 fn values(v: &[&str], blanks: bool) -> FilterCriterion {
-    FilterCriterion::Values { values: v.iter().map(|s| s.to_string()).collect(), blanks }
+    FilterCriterion::Values { values: v.iter().map(|s| s.to_string()).collect(), blanks, identities: vec![] }
 }
 
 #[test]

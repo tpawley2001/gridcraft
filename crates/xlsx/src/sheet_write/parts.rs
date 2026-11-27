@@ -62,6 +62,9 @@ fn filter_operator(op: &str) -> &'static str {
     }
 }
 
+const GC_FILTER_EXT_URI: &str = "{D7C4E9A1-2943-4B8E-9A11-6F8B2C4D5E01}";
+const GC_FILTER_NS: &str = "https://gridcraft.app/ns/spreadsheetml/2026/filter";
+
 /// An `<autoFilter>`: one `<filterColumn>` per column with a criterion or a hidden arrow
 /// (`hidden` offsets within `range`), in column order.
 pub(super) fn autofilter_xml(range: RangeRef, criteria: &[(u32, FilterCriterion)], hidden: &[u32], out: &mut Out) -> String {
@@ -89,6 +92,24 @@ pub(super) fn autofilter_xml(range: RangeRef, criteria: &[(u32, FilterCriterion)
             None => s.push_str("/>"),
         }
     }
+    let ext_cols: Vec<(u32, &[String])> = criteria
+        .iter()
+        .filter_map(|(col, c)| match c {
+            FilterCriterion::Values { identities, .. } if !identities.is_empty() => Some((*col, identities.as_slice())),
+            _ => None,
+        })
+        .collect();
+    if !ext_cols.is_empty() {
+        let _ = write!(s, "<extLst><ext uri=\"{GC_FILTER_EXT_URI}\" xmlns:gc=\"{GC_FILTER_NS}\"><gc:identities>");
+        for (col, ids) in ext_cols {
+            let _ = write!(s, "<gc:col colId=\"{col}\">");
+            for id in ids {
+                let _ = write!(s, "<gc:i v=\"{}\"/>", esc_attr(id));
+            }
+            s.push_str("</gc:col>");
+        }
+        s.push_str("</gc:identities></ext></extLst>");
+    }
     s.push_str("</autoFilter>");
     s
 }
@@ -96,7 +117,7 @@ pub(super) fn autofilter_xml(range: RangeRef, criteria: &[(u32, FilterCriterion)
 /// The criterion element inside a `<filterColumn>`.
 fn criterion_xml(s: &mut String, c: &FilterCriterion, out: &mut Out) {
     match c {
-        FilterCriterion::Values { values, blanks } => {
+        FilterCriterion::Values { values, blanks, .. } => {
             let _ = write!(s, "<filters{}>", if *blanks { " blank=\"1\"" } else { "" });
             for v in values {
                 let _ = write!(s, "<filter val=\"{}\"/>", esc_attr(v));
@@ -581,7 +602,11 @@ pub(super) fn threaded_xml(sheet: &Sheet, ids: &BTreeMap<CellRef, Vec<String>>, 
 /// [`crate::sheet_read::read_password`]).
 pub(crate) fn password_attrs(h: &gridcraft_model::PasswordHash, prefix: &str) -> String {
     let name = |base: &str| crate::sheet_read::password_attr(prefix, base);
+    // A SHA-256 digest alone (OpenDocument's form) has no Excel form: the protection is kept
+    // without its password. A password set in GridCraft writes its Excel form.
+    let Some(h) = h.excel() else { return String::new() };
     match h {
+        gridcraft_model::PasswordHash::Sha256Digest(_) | gridcraft_model::PasswordHash::Both { .. } => String::new(),
         gridcraft_model::PasswordHash::Legacy(h) => format!(" {}=\"{h:04X}\"", name("password")),
         gridcraft_model::PasswordHash::Iterated { algorithm, hash, salt, spin_count } => format!(
             " {}=\"{}\" {}=\"{}\" {}=\"{}\" {}=\"{spin_count}\"",

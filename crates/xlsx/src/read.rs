@@ -47,6 +47,11 @@ pub struct Ctx<'a> {
     pub mdx: crate::mdx_metadata::MdxIn,
     /// x14 conditional-format ids of the current sheet's data bars, with the index of the rule in `cond_formats`.
     pub cf_ext_ids: Vec<(String, usize)>,
+    /// PivotCharts (by chart id) and their series' cached points, checked against the cells once
+    /// every sheet is read.
+    pub pivot_charts: Vec<(u32, Vec<crate::chart::PivotSeriesCache>)>,
+    /// Shared point-expansion budget across all charts in the workbook.
+    pub chart_budget: crate::chart::ChartReadBudget,
     /// Kept extensions of the current sheet's `<extLst>` (URI, rebuilt XML), until attached.
     pub sheet_exts: Vec<(String, String)>,
     /// URIs of the current sheet's extensions that were dropped.
@@ -67,6 +72,9 @@ pub struct Ctx<'a> {
     pub theme_colors: [u32; 12],
     /// The workbook theme's format scheme, for shapes styled by reference to it.
     pub format_scheme: crate::drawing::shape_style::FormatScheme,
+    /// The current sheet's charts read from chart parts: (model chart id, chart part name). Their
+    /// original XML is kept for saving (see `passthrough`).
+    pub chart_parts: Vec<(u32, String)>,
     /// Cell elements read so far, across every sheet (capped by `sheet_read::MAX_CELLS`).
     pub cells: u64,
     /// Warnings raised so far, repeats included: a reader compares it before and after a part to
@@ -97,6 +105,8 @@ impl<'a> Ctx<'a> {
             cell_pictures: vec![],
             mdx: Default::default(),
             cf_ext_ids: vec![],
+            pivot_charts: vec![],
+            chart_budget: crate::chart::ChartReadBudget::new(),
             sheet_exts: vec![],
             sheet_exts_dropped: vec![],
             legacy_formulas: vec![],
@@ -105,6 +115,7 @@ impl<'a> Ctx<'a> {
             python: Default::default(),
             theme_colors: gridcraft_model::Theme::default().colors,
             format_scheme: Default::default(),
+            chart_parts: vec![],
             cells: 0,
             warned: 0,
         }
@@ -430,6 +441,14 @@ fn read_workbook_properties(cx: &mut Ctx<'_>, wb: &mut Workbook, xml: &El) {
         };
         wb.structure_password = if wb.protected_structure { workbook_password } else { None };
     }
+    if let Some(f) = xml.child("fileSharing") {
+        // The iterated hash has bare attribute names; the legacy one is `reservationPassword`.
+        wb.write_reservation = Some(gridcraft_model::WriteReservation {
+            user_name: f.attr("userName").unwrap_or("").to_string(),
+            read_only_recommended: f.flag("readOnlyRecommended", false),
+            password: crate::sheet_read::read_password(f, "").or_else(|| crate::sheet_read::read_password(f, "reservation")),
+        });
+    }
 }
 
 /// The window position and size a `<workbookView>` stores (`xWindow`, `yWindow`, `windowWidth`,
@@ -591,6 +610,7 @@ pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(W
             crate::passthrough::merge_preserved(&mut sheet.preserved, Some(std::sync::Arc::new(pivots)));
         }
         sheet.file_id = se.attr_u32("sheetId").unwrap_or(0);
+        kept.charts(&mut cx, &mut sheet);
         sheet.visibility = visibility(se);
         file_to_model.push(Some(wb.sheets.len()));
         wb.sheets.push(Arc::new(sheet));
@@ -611,6 +631,8 @@ pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(W
         _ => None,
     };
     wb.set_active_sheet(active_model);
+    // PivotChart series whose references don't hold their cached points plot the cache.
+    crate::chart::plot_pivot_caches(&mut wb, &cx.pivot_charts);
 
     wb.external_books = Arc::new(crate::external::read(&mut cx, &wb_xml, &wb_rels)?);
 

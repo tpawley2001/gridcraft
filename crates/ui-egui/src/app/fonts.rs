@@ -86,7 +86,7 @@ impl SheetApp {
             return;
         }
         if self.prepared_fonts {
-            ctx.set_fonts(theme::pinned_font_definitions());
+            craft_ui::fonts::load(ctx, theme::pinned_font_definitions());
             theme::apply(ctx, self.ui.dark);
         } else {
             SheetApp::setup_context_for_language(ctx, self.ui.dark, self.ui.language);
@@ -121,7 +121,7 @@ impl SheetApp {
         let defs = theme::font_definitions_with(self.ui.language, &used);
         self.fonts_bound_next = Some(fonts::bound_families());
         fonts::set_bound(active);
-        ctx.set_fonts(defs);
+        craft_ui::fonts::load(ctx, defs);
         self.fonts_bound = used;
         self.fonts_rebind = true;
         ctx.request_repaint();

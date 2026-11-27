@@ -46,7 +46,7 @@ fn sheet_xml(bytes: &[u8]) -> String {
         let mut f = zip.by_index(i).unwrap();
         let mut s = String::new();
         if f.read_to_string(&mut s).is_ok() {
-            parts.insert(f.name().to_string(), s);
+            parts.insert(f.name().unwrap().to_string(), s);
         }
     }
     parts.remove("xl/worksheets/sheet1.xml").expect("sheet1.xml")

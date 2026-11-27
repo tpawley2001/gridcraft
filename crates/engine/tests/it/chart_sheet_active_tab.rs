@@ -161,7 +161,12 @@ fn worksheet_part(bytes: &[u8], name: &str) -> String {
 
 fn chart_sheet_part(bytes: &[u8]) -> String {
     let z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
-    let name = z.file_names().find(|n| n.starts_with("xl/chartsheets/") && n.ends_with(".xml")).expect("chart sheet kept").to_string();
+    let name = z
+        .file_names()
+        .filter_map(Result::ok)
+        .find(|n| n.starts_with("xl/chartsheets/") && n.ends_with(".xml"))
+        .expect("chart sheet kept")
+        .to_string();
     part(bytes, &name)
 }
 

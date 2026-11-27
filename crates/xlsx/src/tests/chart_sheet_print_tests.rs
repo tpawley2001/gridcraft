@@ -85,7 +85,7 @@ fn unzip(bytes: &[u8]) -> HashMap<String, Vec<u8>> {
         let mut f = z.by_index(i).unwrap();
         let mut data = vec![];
         f.read_to_end(&mut data).unwrap();
-        out.insert(f.name().to_string(), data);
+        out.insert(f.name().unwrap().to_string(), data);
     }
     out
 }

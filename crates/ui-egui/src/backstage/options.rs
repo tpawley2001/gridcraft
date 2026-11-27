@@ -108,7 +108,7 @@ fn general_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
             "dark" => "Dark",
             _ => "Light",
         };
-        craft_ui::ComboBox::from_id_salt("backstage_theme")
+        egui::ComboBox::from_id_salt("backstage_theme")
             .width(160.0)
             .selected_text(lang.tr(current))
             .show_ui(ui, |ui| {
@@ -122,7 +122,7 @@ fn general_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
             .labelled_by(label.id);
         ui.end_row();
         let label = ui.label(lang.tr("Interface language"));
-        craft_ui::ComboBox::from_id_salt("backstage_language")
+        egui::ComboBox::from_id_salt("backstage_language")
             .width(160.0)
             .selected_text(lang.name())
             .show_ui(ui, |ui| {
@@ -196,7 +196,7 @@ fn new_workbook_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
     let sheets = app.session.prefs.new_workbook_sheets();
     egui::Grid::new("backstage_options_new_workbooks").num_columns(2).spacing(vec2(18.0, 10.0)).show(ui, |ui| {
         let label = ui.label(lang.tr("Use this as the default font"));
-        craft_ui::ComboBox::from_id_salt("backstage_default_font")
+        egui::ComboBox::from_id_salt("backstage_default_font")
             .width(200.0)
             .selected_text(font.name.clone())
             .show_ui(ui, |ui| {
@@ -211,7 +211,7 @@ fn new_workbook_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
         ui.end_row();
         let label = ui.label(lang.tr("Font size"));
         let size_text = |v: f32| if v.fract() == 0.0 { format!("{}", v as i32) } else { format!("{v}") };
-        craft_ui::ComboBox::from_id_salt("backstage_default_font_size")
+        egui::ComboBox::from_id_salt("backstage_default_font_size")
             .width(80.0)
             .selected_text(size_text(font.size))
             .show_ui(ui, |ui| {

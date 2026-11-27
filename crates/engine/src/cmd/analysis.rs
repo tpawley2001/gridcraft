@@ -1822,6 +1822,8 @@ fn chart_series(name: &str, values: String, categories: Option<String>, cumulati
         invert_color: None,
         group_vary_colors: None,
         bar_shape: None,
+        number_format: None,
+        innermost_categories: false,
     }
 }
 

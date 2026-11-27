@@ -12,7 +12,7 @@ fn saved(sheet_pr: &str, views: &str) -> El {
     let body = format!(r#"{sheet_pr}{views}<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>"#);
     let out = write_xlsx(&read_xlsx(&minimal(&body, &[], "", "")).unwrap().0).unwrap();
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(out)).unwrap();
-    let name = z.file_names().find(|n| n.starts_with("xl/worksheets/sheet")).unwrap().to_string();
+    let name = z.file_names().filter_map(Result::ok).find(|n| n.starts_with("xl/worksheets/sheet")).unwrap().to_string();
     let mut s = String::new();
     z.by_name(&name).unwrap().read_to_string(&mut s).unwrap();
     xml::parse(s.as_bytes()).unwrap()

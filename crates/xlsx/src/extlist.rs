@@ -39,7 +39,7 @@ const NS_MX: &str = "http://schemas.microsoft.com/office/mac/excel/2008/main";
 
 /// The workbook extension listing the calculation features the saved values were computed with.
 /// Excel needs it, with `<fileVersion>`, to trust the saved values (#799).
-const CALC_FEATURES_URI: &str = "{B58B0392-4F1F-4190-BB64-5DF3571DCE5F}";
+pub(crate) const CALC_FEATURES_URI: &str = "{B58B0392-4F1F-4190-BB64-5DF3571DCE5F}";
 const NS_CALC_FEATURES: &str = "http://schemas.microsoft.com/office/spreadsheetml/2018/calcfeatures";
 
 /// Kept workbook extensions.
@@ -150,7 +150,7 @@ fn warn_dropped(cx: &mut Ctx<'_>, owner: &str, list: &[String]) {
 /// `<extLst>`), in source order, as elements of slot `"ext"` of `p`; warns about the others.
 pub(crate) fn keep_workbook(cx: &mut Ctx<'_>, ext_lst: Option<&El>, p: &mut Preserved) {
     let Some(list) = ext_lst else { return };
-    let mut kept: Vec<&str> = vec![];
+    let mut kept: Vec<String> = vec![];
     let mut lost = vec![];
     for ext in list.kids("ext") {
         let u = uri(ext);
@@ -160,7 +160,7 @@ pub(crate) fn keep_workbook(cx: &mut Ctx<'_>, ext_lst: Option<&El>, p: &mut Pres
         let x = if u.eq_ignore_ascii_case(CALC_FEATURES_URI) { calc_features(ext) } else { rebuild(ext, WORKBOOK) };
         match x {
             Some(x) => {
-                kept.push(u);
+                kept.push(u.to_string());
                 p.elements.push(PreservedXml { slot: "ext".into(), xml: x });
             }
             None => dropped(&mut lost, u),

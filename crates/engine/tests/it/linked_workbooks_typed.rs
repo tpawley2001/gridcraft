@@ -69,7 +69,7 @@ fn saved(s: &Session) -> std::collections::HashMap<String, String> {
             let mut f = z.by_index(i).unwrap();
             let mut t = String::new();
             f.read_to_string(&mut t).unwrap_or_default();
-            (f.name().to_string(), t)
+            (f.name().unwrap().to_string(), t)
         })
         .collect()
 }

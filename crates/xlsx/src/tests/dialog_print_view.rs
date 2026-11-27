@@ -40,7 +40,7 @@ fn detached_controls_are_inert_and_original_vml_is_preserved() {
     let saved = write_xlsx(&wb).unwrap();
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&saved)).unwrap();
     // Pass-through allocates collision-free part names on save.
-    let vml_parts: Vec<_> = zip.file_names().filter(|name| name.ends_with(".vml")).map(str::to_owned).collect();
+    let vml_parts: Vec<_> = zip.file_names().filter_map(Result::ok).filter(|name| name.ends_with(".vml")).map(|n| n.to_string()).collect();
     assert_eq!(vml_parts.len(), 1);
     let mut bytes = Vec::new();
     zip.by_name(&vml_parts[0]).unwrap().read_to_end(&mut bytes).unwrap();

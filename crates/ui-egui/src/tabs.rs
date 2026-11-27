@@ -295,7 +295,7 @@ pub fn sheet_tabs(app: &mut SheetApp, ui: &mut Ui) {
                                             ed.request_focus();
                                         }
                                         if ed.lost_focus() {
-                                            let cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                                            let cancelled = crate::framework::escape_pressed(ui.ctx());
                                             let kept =
                                                 !cancelled && text != name && !app.run_or_alert_ok("sheet.rename", json!({"sheet": i, "name": text}));
                                             if kept {
@@ -458,6 +458,23 @@ fn click_tab(app: &mut SheetApp, i: usize, m: egui::Modifiers, visible: &[usize]
     }
 }
 
+/// How many statistics, given their widths left to right, fit when drawn from the right end of
+/// `room` points with `gap` points of space after each. The leftmost (lowest-priority) labels are
+/// the ones left out; a label wider than the whole room leaves none.
+fn fitting_statistics(widths: &[f32], room: f32, gap: f32) -> usize {
+    let mut used = 0.0;
+    let mut kept = 0;
+    for w in widths.iter().rev() {
+        let need = w + gap;
+        if used + need > room {
+            break;
+        }
+        used += need;
+        kept += 1;
+    }
+    kept
+}
+
 /// Draws status mode/messages, zoom controls/view-mode buttons and selection statistics.
 /// The status bar's left end, translated: the mode (Ready, Enter, Edit, Point), then "Fixed
 /// Decimal" while File › Options › Automatically insert a decimal point is on.
@@ -470,6 +487,10 @@ pub fn status_modes(app: &SheetApp) -> Vec<String> {
         gridcraft_engine::Mode::Point => "Point",
     };
     let mut parts = vec![lang.tr(mode).to_string()];
+    // F8 / Shift+F8 selection mode.
+    if let Some(label) = app.grid.selection_mode.status_text() {
+        parts.push(lang.tr(label).to_string());
+    }
     if app.session.prefs.fixed_decimal {
         parts.push(lang.tr("Fixed Decimal").to_string());
     }
@@ -569,16 +590,19 @@ pub fn status_bar(app: &mut SheetApp, ui: &mut Ui) {
                         }
                     }
                     ui.add_space(16.0);
-                    // The layout runs right to left, so the last statistic is drawn first. Only the rightmost
-                    // statistics that fit between the mode text (plus a gap) and the controls are drawn, so on a
-                    // narrow window the leftmost ones are left out instead of painting over the mode text.
+                    // The layout runs right to left, so the last statistic is drawn first.
                     // Clicking a statistic copies its value (without the label) to the clipboard.
-                    let stats: Vec<String> = selection_statistics(app).into_iter().rev().collect();
-                    let widths: Vec<f32> =
-                        stats.iter().map(|p| ui.painter().layout_no_wrap(p.clone(), theme::ui_font(12.5), t.text_dim).size().x).collect();
-                    let room = ui.available_width() - STAT_MODE_GAP;
-                    let keep = fitting_statistics(&widths, room, STAT_GAP + ui.spacing().item_spacing.x);
-                    for p in stats.into_iter().take(keep) {
+                    // Only the rightmost statistics that fit are drawn: on a narrow window the rest
+                    // would paint over the mode text such as "Ready" at the left end (#4187).
+                    let stats = selection_statistics(app);
+                    let font = theme::ui_font(12.5);
+                    let widths: Vec<f32> = stats.iter().map(|p| ui.painter().layout_no_wrap(p.clone(), font.clone(), t.text_dim).size().x).collect();
+                    // Each label is followed by egui's automatic item spacing as well as the
+                    // explicit 10 points of `add_space` below.
+                    let gap = 10.0 + ui.spacing().item_spacing.x;
+                    let keep = fitting_statistics(&widths, ui.available_width(), gap);
+                    let span = stats.len();
+                    for p in stats.into_iter().skip(span - keep).rev() {
                         let value = p.split_once(": ").map_or(p.as_str(), |(_, v)| v).to_owned();
                         let resp = ui.add(
                             egui::Label::new(egui::RichText::new(p).font(theme::ui_font(12.5)).color(t.text_dim))
@@ -591,30 +615,12 @@ pub fn status_bar(app: &mut SheetApp, ui: &mut Ui) {
                         }
                         // The label senses clicks, so it also has to open the statistics menu on right-click.
                         resp.context_menu(|ui| status_bar_menu(app, ui));
-                        ui.add_space(STAT_GAP);
+                        ui.add_space(10.0);
                     }
                 });
             });
         },
     );
-}
-
-/// The explicit gap after each status-bar statistic.
-const STAT_GAP: f32 = 10.0;
-/// The least room kept between the mode text and the leftmost statistic.
-const STAT_MODE_GAP: f32 = 12.0;
-
-/// How many statistics fit in `room`, taking them in drawing order (rightmost first): each costs its text
-/// width plus `gap`, and the first one that does not fit ends the run, so the ones left out are the leftmost.
-fn fitting_statistics(widths: &[f32], room: f32, gap: f32) -> usize {
-    let mut used = 0.0;
-    widths
-        .iter()
-        .take_while(|w| {
-            used += *w + gap;
-            used <= room
-        })
-        .count()
 }
 
 /// The statistics the status bar shows for a selection of more than one cell, left to right: Average, Count,
@@ -728,12 +734,13 @@ mod tests {
     }
 
     #[test]
-    fn status_bar_statistics_that_do_not_fit_are_left_out_from_the_left() {
-        let widths = [30.0, 50.0, 40.0];
-        assert_eq!(super::fitting_statistics(&widths, 1000.0, 10.0), widths.len(), "all fit with room to spare");
-        assert_eq!(super::fitting_statistics(&widths, 100.0, 10.0), 2, "the rightmost two fit, the leftmost is left out");
-        assert!(super::fitting_statistics(&widths, 99.0, 10.0) < 2, "the gap counts toward the width");
-        assert_eq!(super::fitting_statistics(&widths, -5.0, 10.0), 0, "no room draws nothing");
+    fn statistics_that_do_not_fit_are_left_out() {
+        // Widths left to right (Average, Count, Sum), 10 points of gap after each. Only a suffix fits.
+        let widths = [60.0, 50.0, 40.0];
+        assert_eq!(super::fitting_statistics(&widths, 300.0, 10.0), 3);
+        assert_eq!(super::fitting_statistics(&widths, 159.0, 10.0), 2);
+        assert_eq!(super::fitting_statistics(&widths, 100.0, 10.0), 1);
+        assert_eq!(super::fitting_statistics(&widths, 49.0, 10.0), 0);
     }
 
     #[test]

@@ -24,7 +24,7 @@ fn book(ext_attrs: Option<&str>) -> Vec<u8> {
 /// The saved table part.
 fn saved_table(bytes: &[u8]) -> String {
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
-    let names: Vec<String> = z.file_names().map(str::to_string).collect();
+    let names: Vec<String> = z.file_names().filter_map(Result::ok).map(|n| n.to_string()).collect();
     let name = names.iter().find(|n| n.starts_with("xl/tables/") && n.ends_with(".xml")).expect("a table part is saved").clone();
     let mut s = String::new();
     z.by_name(&name).unwrap().read_to_string(&mut s).unwrap();

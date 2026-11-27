@@ -63,7 +63,7 @@ fn book(history: bool, log_target: &str, with_log: bool) -> Vec<u8> {
 
 fn names(bytes: &[u8]) -> Vec<String> {
     let z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
-    z.file_names().map(str::to_string).collect()
+    z.file_names().filter_map(Result::ok).map(|n| n.to_string()).collect()
 }
 
 fn part(bytes: &[u8], name: &str) -> El {
@@ -153,7 +153,7 @@ fn header_naming_no_log_relationship_drops_the_history() {
             let mut f = z.by_index(i).unwrap();
             let mut b = Vec::new();
             f.read_to_end(&mut b).unwrap();
-            let name = f.name().to_string();
+            let name = f.name().unwrap().to_string();
             if name.ends_with("revisionHeaders.xml.rels") {
                 b = String::from_utf8(b).unwrap().replace("Id=\"log\"", "Id=\"other\"").into_bytes();
             }

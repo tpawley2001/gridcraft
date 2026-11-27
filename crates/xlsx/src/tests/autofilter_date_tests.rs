@@ -57,7 +57,7 @@ fn date_group_with_values_and_blanks() {
 #[test]
 fn plain_values_are_unchanged() {
     let (c, _) = read(CASES[2]);
-    assert_eq!(c, FilterCriterion::Values { values: vec!["a".into()], blanks: false });
+    assert_eq!(c, FilterCriterion::Values { values: vec!["a".into()], blanks: false, identities: vec![] });
 }
 
 #[test]

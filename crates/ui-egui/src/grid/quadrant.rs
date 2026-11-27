@@ -1,8 +1,9 @@
 use super::active_row::paint_active_row;
 use super::baseline;
 use super::cell_paint::{
-    Look, MergedArea, cell_text_y_slack, center_across_end, col32, display_text, fold_wrap_width, galley_baseline_bounds, glyph_slack, look,
-    merged_edges, paint_border, paint_cf_icon, painted_halign, rotated_text_pos, row_baseline, shrink_font, text_insets, wrapped_cell_text_y_slack,
+    Look, MergedArea, cell_job, cell_text_y_slack, center_across_end, col32, display_text, fold_wrap_width, galley_baseline_bounds, glyph_slack,
+    look, merged_edges, paint_border, paint_cell_galley, paint_cf_icon, painted_halign, rotated_text_pos, row_baseline, shrink_font, text_insets,
+    wrapped_cell_text_y_slack,
 };
 use super::geo::Geo;
 use super::tables::{filter_button_rect, paint_filter_button};
@@ -394,6 +395,11 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
     let size = st.font.size * 96.0 / 72.0 * z;
     let fam = theme::cell_family(&st.font.name, st.font.bold, st.font.italic);
     let font = FontId::new(size, fam);
+    let slant = st.font.italic && crate::fonts::is_slanted(&st.font.name, st.font.bold);
+    let embolden = st.font.bold && crate::fonts::is_emboldened(&st.font.name, st.font.italic);
+    // How far the second impression of imitated bold sits from the first, by the size painted.
+    let ppp = p.ctx().pixels_per_point();
+    let bold_dx = |size: f32| if embolden { (size / 36.0).max(1.0 / ppp) } else { 0.0 };
     // Digits fit by the cell's own font and size, not the default 11pt (9pt marks in narrow columns).
     let char_w = p.layout_no_wrap("0".to_string(), font.clone(), Color32::PLACEHOLDER).size().x.max(1.0);
     let avail_w = rect.right() - text_left;
@@ -426,7 +432,7 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         let wrap_w = fold_wrap_width(*rect, pad, indent);
         let rich = runs_job(false);
         let has_runs = rich.is_some();
-        let mut job = rich.unwrap_or_else(|| egui::text::LayoutJob::simple(text.clone(), font.clone(), color, wrap_w));
+        let mut job = rich.unwrap_or_else(|| cell_job(text.clone(), font.clone(), color, wrap_w, slant));
         job.wrap.max_width = wrap_w;
         job.direction = direction;
         job.halign_min_is_start = false;
@@ -452,7 +458,7 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
                 Decoration { color, size: font.size, underline: st.font.underline, strike: st.font.strike },
             );
         }
-        cp.galley(pos2(x, y), galley, color);
+        paint_cell_galley(&cp, pos2(x, y), galley, color, bold_dx(size));
         return;
     }
     // Wrap Text off: Excel ignores the line breaks and draws the whole string on one line.
@@ -467,7 +473,7 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
     let shrunk = small.is_some();
     let font = small.unwrap_or(font);
     let layout = |text: String| {
-        let mut job = egui::text::LayoutJob::simple(text, font.clone(), color, f32::INFINITY);
+        let mut job = cell_job(text, font.clone(), color, f32::INFINITY, slant);
         job.direction = direction;
         job.halign_min_is_start = false;
         p.layout_job(job)
@@ -575,8 +581,7 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         // Upright (±90°) wrapped text wraps to the row height: lines then stack across the column.
         let galley = if st.align.folds() && st.align.rotation.abs() == 90 {
             let wrap_h = (rect.height() - 2.0 * pad).max(4.0);
-            let mut job =
-                runs_job(false).filter(|_| runs_drawn).unwrap_or_else(|| egui::text::LayoutJob::simple(text.clone(), font.clone(), color, wrap_h));
+            let mut job = runs_job(false).filter(|_| runs_drawn).unwrap_or_else(|| cell_job(text.clone(), font.clone(), color, wrap_h, slant));
             job.wrap.max_width = wrap_h;
             job.direction = direction;
             p.layout_job(job)
@@ -584,17 +589,28 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
             galley.clone()
         };
         let pos = rotated_text_pos(*rect, galley.size(), angle, halign, st.align.v, pad, indent);
-        let mut shape = egui::epaint::TextShape::new(pos, galley, color);
-        shape.angle = angle;
-        cp.add(shape);
+        paint_rotated_galley(&cp, pos, galley, color, angle, bold_dx(font.size));
     } else {
-        cp.galley(pos2(x, y), galley.clone(), color);
+        paint_cell_galley(&cp, pos2(x, y), galley.clone(), color, bold_dx(font.size));
     }
     // A runs galley carries each run's own underline and strikethrough. Rotated text keeps a
     // horizontal decoration under its unrotated layout.
     if !runs_drawn {
         paint_text_decorations(&cp, &galley, pos2(x, y), Decoration { color, size: font.size, underline: st.font.underline, strike: st.font.strike });
     }
+}
+
+/// Paints rotated cell text; `bold_dx` > 0 first paints it that far along the text's own
+/// direction, the second impression of imitated bold.
+fn paint_rotated_galley(cp: &Painter, pos: Pos2, galley: std::sync::Arc<egui::Galley>, color: Color32, angle: f32, bold_dx: f32) {
+    if bold_dx > 0.0 {
+        let mut thick = egui::epaint::TextShape::new(pos + bold_dx * egui::vec2(angle.cos(), angle.sin()), galley.clone(), color);
+        thick.angle = angle;
+        cp.add(thick);
+    }
+    let mut shape = egui::epaint::TextShape::new(pos, galley, color);
+    shape.angle = angle;
+    cp.add(shape);
 }
 
 /// Where General alignment puts a value: numbers right, logicals and errors centred, and text

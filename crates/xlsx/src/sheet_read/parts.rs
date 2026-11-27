@@ -131,8 +131,26 @@ fn date_group_item(x: &El) -> Option<DateGroup> {
     })
 }
 
+const GC_FILTER_EXT_URI: &str = "{D7C4E9A1-2943-4B8E-9A11-6F8B2C4D5E01}";
+
+/// Parses an `<autoFilter>` element into model criteria, restoring any GridCraft checklist identity extension.
 pub fn read_autofilter(cx: &mut Ctx<'_>, e: &El) -> Option<AutoFilter> {
     let range = e.attr("ref").and_then(RangeRef::parse)?;
+    let mut ext_identities: std::collections::HashMap<u32, Vec<String>> = std::collections::HashMap::new();
+    for col_el in e
+        .kids("extLst")
+        .flat_map(|ext_lst| ext_lst.kids("ext"))
+        .filter(|ext| ext.attr("uri") == Some(GC_FILTER_EXT_URI))
+        .filter_map(|ext| ext.child("identities"))
+        .flat_map(|ids| ids.kids("col"))
+    {
+        if let Some(col_id) = col_el.attr_u32("colId") {
+            let ids: Vec<String> = col_el.kids("i").filter_map(|item| item.attr("v")).map(str::to_string).collect();
+            if !ids.is_empty() {
+                ext_identities.insert(col_id, ids);
+            }
+        }
+    }
     let mut criteria = vec![];
     let mut hidden_buttons = vec![];
     for fc in e.kids("filterColumn") {
@@ -141,7 +159,10 @@ pub fn read_autofilter(cx: &mut Ctx<'_>, e: &El) -> Option<AutoFilter> {
         if fc.flag("hiddenButton", false) && col < range.width() {
             hidden_buttons.push(col);
         }
-        if let Some(crit) = filter_criterion(cx, fc) {
+        if let Some(mut crit) = filter_criterion(cx, fc) {
+            if let FilterCriterion::Values { identities, .. } = &mut crit {
+                *identities = ext_identities.remove(&col).unwrap_or_default();
+            }
             criteria.push((col, crit));
         }
     }
@@ -157,7 +178,7 @@ fn filter_criterion(cx: &mut Ctx<'_>, fc: &El) -> Option<FilterCriterion> {
         let blanks = f.flag("blank", false);
         let items: Vec<&El> = f.kids("dateGroupItem").collect();
         if items.is_empty() {
-            FilterCriterion::Values { values, blanks }
+            FilterCriterion::Values { values, blanks, identities: vec![] }
         } else {
             let groups: Vec<DateGroup> = items.into_iter().filter_map(date_group_item).collect();
             if groups.len() < f.kids("dateGroupItem").count() {

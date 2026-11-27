@@ -224,15 +224,23 @@ pub(super) fn part_rels_xml(rels: &[PreservedRel], names: &NameMap, part: &str) 
 }
 
 pub(super) fn write_parts(out: &mut Out, parts: &[PreservedPart]) -> NameMap {
-    write_parts_with_media(out, parts, false, &HashSet::new())
+    write_parts_with_media(out, parts, false, &HashSet::new(), NameMap::new())
+}
+
+/// [`write_parts`] with some parts' new names already chosen in `names`.
+fn write_parts_named(out: &mut Out, parts: &[PreservedPart], names: NameMap) -> NameMap {
+    write_parts_with_media(out, parts, false, &HashSet::new(), names)
 }
 
 /// Writes kept parts; `third_party` (normalized names) are the parts reached through third-party
-/// relationships, which keep their source names where they can.
-fn write_parts_with_media(out: &mut Out, parts: &[PreservedPart], theme_media: bool, third_party: &HashSet<String>) -> NameMap {
-    let mut names = NameMap::new();
+/// relationships, which keep their source names where they can. Parts whose new names are already
+/// chosen in `names` keep them.
+fn write_parts_with_media(out: &mut Out, parts: &[PreservedPart], theme_media: bool, third_party: &HashSet<String>, mut names: NameMap) -> NameMap {
     for p in parts {
         let key = normalize(&p.name);
+        if names.contains_key(&key) {
+            continue;
+        }
         let known = out.kept.names.get(&key).and_then(|v| v.iter().find(|(part, _)| part == p)).map(|(_, name)| name.clone());
         let name = match known {
             Some(name) => name,
@@ -283,7 +291,7 @@ fn write_parts_with_media(out: &mut Out, parts: &[PreservedPart], theme_media: b
 /// Theme XML retains its source relationship ids; only package target names may change.
 pub fn write_theme_relationships(theme: &gridcraft_model::Theme, out: &mut Out) {
     let Some(p) = &theme.preserved else { return };
-    let names = write_parts_with_media(out, &p.parts, true, &HashSet::new());
+    let names = write_parts_with_media(out, &p.parts, true, &HashSet::new(), NameMap::new());
     if !p.rels.is_empty() {
         out.part("xl/theme/_rels/theme1.xml.rels", None, part_rels_xml(&p.rels, &names, "xl/theme/theme1.xml").into_bytes());
     }
@@ -439,6 +447,23 @@ fn reachable(p: &Preserved, root: &PreservedRel) -> HashSet<String> {
     seen
 }
 
+/// The sheet names the formulas of a kept chart-kind part refer to; `None` when its XML doesn't
+/// parse. Parts without formulas (styles, colours) give none.
+fn plotted_sheets(q: &PreservedPart) -> Option<Vec<String>> {
+    if !q.content_type.contains("chart") {
+        return Some(vec![]);
+    }
+    let x = xml::parse(&q.data).ok()?;
+    let mut formulas = vec![];
+    chart_formulas(&x, &mut formulas);
+    Some(formulas.iter().flat_map(|f| sheet_names_in(f)).collect())
+}
+
+/// Sheet names as Excel compares them: the first 31 characters, ignoring ASCII case.
+fn same_sheet(a: &str, b: &str) -> bool {
+    a.chars().take(31).collect::<String>().eq_ignore_ascii_case(&b.chars().take(31).collect::<String>())
+}
+
 /// Every formula (`<c:f>`) of a chart part, depth first.
 fn chart_formulas(el: &xml::El, out: &mut Vec<String>) {
     if el.name == "f" && !el.text.trim().is_empty() {
@@ -522,6 +547,28 @@ fn kept_sheet_usable(wb: &Workbook, p: &Preserved, s: &PreservedSheet, macros: b
     })
 }
 
+/// The kept original of the embedded chart `ch` of `sheet`, when it can be written in place of
+/// GridCraft's chart part: the chart is unchanged since it was read (moving or resizing it only
+/// changes the drawing, which GridCraft writes), every sheet the kept formulas name still exists
+/// under the same name (a rename or delete would leave them pointing at nothing), and the kept
+/// XML still parses. `None` means: write the chart from the model.
+pub fn kept_chart<'a>(wb: &Workbook, sheet: &'a Sheet, ch: &Chart) -> Option<&'a PreservedChart> {
+    let k = sheet.preserved.as_deref()?.charts.iter().find(|k| k.id == ch.id)?;
+    if unplaced(ch) != k.chart || !k.parts.iter().any(|q| normalize(&q.name) == normalize(&k.part)) {
+        return None;
+    }
+    let names: Vec<Vec<String>> = k.parts.iter().map(plotted_sheets).collect::<Option<_>>()?;
+    names.iter().flatten().all(|n| wb.sheets.iter().any(|w| same_sheet(&w.name, n))).then_some(k)
+}
+
+/// Writes a kept chart (see [`kept_chart`]): the chart part as `name` (the name GridCraft's writer
+/// gives that chart), the parts behind it under fresh names. Returns the id of the drawing's new
+/// relationship to it.
+pub fn write_kept_chart(k: &PreservedChart, name: &str, drawing_rels: &mut Rels, out: &mut Out) -> String {
+    write_parts_named(out, &k.parts, NameMap::from([(normalize(&k.part), name.to_string())]));
+    drawing_rels.add("chart", &format!("/{name}"))
+}
+
 /// Writes the workbook's kept parts and relationships. Kept sheets that can't be written back
 /// (see [`kept_sheet_usable`]; `macros`: the package is macro-enabled) are left out with the parts
 /// only they reach.
@@ -598,7 +645,7 @@ pub fn write_workbook(wb: &Workbook, wb_rels: &mut Rels, out: &mut Out, macros: 
     }
     let rels: Vec<PreservedRel> = p.rels.iter().filter(|r| !dropped_ids.contains(r.id.as_str())).cloned().collect();
     let third_party: HashSet<String> = rels.iter().filter(|r| !r.external && is_third_party(&r.rel_type)).flat_map(|r| reachable(p, r)).collect();
-    let names = write_parts_with_media(out, &parts, false, &third_party);
+    let names = write_parts_with_media(out, &parts, false, &third_party, NameMap::new());
     let ids = attach(wb_rels, &rels, &names, "xl");
     for r in &p.package_rels {
         if let Some(target) = rel_target(r, &names, "") {

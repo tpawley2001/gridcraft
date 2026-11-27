@@ -63,7 +63,7 @@ fn page_rows(normal: &str, normal_size: f32, cell_font: &str, cell_size: f64, n:
     let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for i in 0..z.len() {
         let mut f = z.by_index(i).unwrap();
-        let name = f.name().to_string();
+        let name = f.name().unwrap().to_string();
         let mut data = Vec::new();
         f.read_to_end(&mut data).unwrap();
         if name == "xl/worksheets/sheet1.xml" {

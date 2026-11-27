@@ -1,7 +1,9 @@
 //! PDF 1.7 drawing for GridCraft print/export, with shared object and xref framing.
 //!
 //! - The 14 standard fonts (no embedding) with WinAnsiEncoding, plus approximate width tables
-//!   ([`text_width`]) so callers can measure, align and wrap text. Characters outside
+//!   ([`text_width`]) so callers can measure, align and wrap text. Latin Extended-A letters
+//!   WinAnsiEncoding lacks (ő, ű, ł, č, …) are set in the same face through a second resource with
+//!   a `/Differences` encoding of standard glyph names. Other characters outside
 //!   WinAnsiEncoding (CJK and other scripts) are set in a predefined, non-embedded Adobe-GB1 CID
 //!   font with the `UniGB-UTF16-H` CMap instead of being replaced by `?`. Symbol uses its own
 //!   built-in encoding ([`symbol_code`]), for Greek letters and mathematical operators.
@@ -10,7 +12,9 @@
 //!   set in the cell's own font at Latin width.
 //! - Arabic is shaped and set in embedded Type3 subsets, with exact shaped advances.
 //! - Vector drawing: rectangles, lines (solid or dashed), polygons, circles (Bézier), clipping.
-//! - RGBA images as RGB image XObjects with a soft mask for alpha (run-length encoded).
+//! - RGBA images as RGB image XObjects with a soft mask for alpha (run-length encoded). The
+//!   decoded image bytes one document keeps across all its pages are capped
+//!   ([`MAX_DOC_IMAGE_BYTES`]); images past the cap are left out.
 //!   An image added to the document ([`PdfDoc::add_image`]) is written once and shared by every
 //!   page that draws it ([`Page::image_shared`]).
 //! - Coordinates are points with a **top-left origin** (y grows down); text `y` is the baseline.
@@ -329,10 +333,70 @@ pub fn win_ansi(c: char) -> u8 {
     }
 }
 
+/// Objects a font resource takes: the CID font also has its descendant font and font descriptor,
+/// a Latin Extended-A face its font descriptor.
+fn font_objects(slot: usize) -> u32 {
+    if slot == CID_FONT {
+        3
+    } else if slot >= EXT_FONT {
+        2
+    } else {
+        1
+    }
+}
+
+/// Writes the Latin Extended-A resource of `face` as object `id`, with its font descriptor as
+/// `id + 1`.
+fn write_ext_font(out: &mut craft_pdf::classic::Writer, id: u32, face: Font) -> Result<(), Error> {
+    let names: Vec<&str> = metrics::LATIN_EXT_A.iter().map(|(name, _)| *name).collect();
+    // Not every glyph name here is in the standard fonts' metrics (Ccircumflex
+    // isn't), so the resource states each width: without one a reader can give
+    // the glyph no advance and set the next letter on top of it. The PDF reference
+    // asks for /FirstChar, /LastChar, /Widths and /FontDescriptor together.
+    let widths: Vec<String> = (0x100u32..0x180).map(|u| char::from_u32(u).map_or(0, |c| face.char_width(c)).to_string()).collect();
+    let last = 127 + widths.len();
+    let desc_id = id + 1;
+    out.object(
+        id,
+        &format!(
+            "<< /Type /Font /Subtype /Type1 /BaseFont /{} /Encoding << /Type /Encoding /Differences [128 /{}] >> /FirstChar 128 /LastChar {last} /Widths [{}] /FontDescriptor {desc_id} 0 R >>",
+            face.base_name(),
+            names.join(" /"),
+            widths.join(" ")
+        ),
+    )?;
+    out.object(desc_id, &font_descriptor(face))?;
+    Ok(())
+}
+
+/// The font descriptor of a standard face (values from its Adobe AFM), for a resource that states
+/// its own widths.
+fn font_descriptor(face: Font) -> String {
+    // (flags, bbox, italic angle, ascent, descent, cap height, StemV)
+    let (flags, bbox, italic, ascent, descent, cap, stem) = match face {
+        Font::Helvetica => (32, "-166 -225 1000 931", 0.0, 718, -207, 718, 88),
+        Font::HelveticaOblique => (96, "-170 -225 1116 931", -12.0, 718, -207, 718, 88),
+        Font::HelveticaBold => (32, "-170 -228 1003 962", 0.0, 718, -207, 718, 140),
+        Font::HelveticaBoldOblique => (96, "-174 -228 1114 962", -12.0, 718, -207, 718, 140),
+        Font::TimesRoman => (34, "-168 -218 1000 898", 0.0, 683, -217, 662, 84),
+        Font::TimesBold => (34, "-168 -218 1000 935", 0.0, 683, -217, 676, 139),
+        Font::TimesItalic => (98, "-169 -217 1010 883", -15.5, 683, -217, 653, 76),
+        Font::TimesBoldItalic => (98, "-200 -218 996 921", -15.0, 683, -217, 669, 121),
+        Font::Courier => (35, "-23 -250 715 805", 0.0, 629, -157, 562, 51),
+        Font::CourierBold => (35, "-113 -250 749 801", 0.0, 629, -157, 562, 106),
+        Font::CourierOblique => (99, "-27 -250 849 805", -12.0, 629, -157, 562, 51),
+        Font::CourierBoldOblique => (99, "-57 -250 869 801", -12.0, 629, -157, 562, 106),
+        Font::Symbol => (4, "-180 -293 1090 1010", 0.0, 1010, -293, 1010, 85),
+    };
+    format!(
+        "<< /Type /FontDescriptor /FontName /{} /Flags {flags} /FontBBox [{bbox}] /ItalicAngle {italic} /Ascent {ascent} /Descent {descent} /CapHeight {cap} /StemV {stem} >>",
+        face.base_name()
+    )
+}
+
 /// Index of the CID font in a page's font flags (after the [`Font::ALL`] faces).
 const CID_FONT: usize = Font::ALL.len();
-/// Index of the first Latin Extended-A twin (after the CID font): one per [`Font::ALL`] face,
-/// the same base font with a `/Differences` encoding of codes 128..=255 to U+0100..=U+017F.
+/// Index of the first Latin Extended-A face (one per [`Font::ALL`] face, after the CID font).
 const EXT_FONT: usize = CID_FONT + 1;
 /// Number of font resources a page can use.
 const FONT_SLOTS: usize = EXT_FONT + Font::ALL.len();
@@ -346,49 +410,38 @@ fn needs_cid(c: char) -> bool {
     !c.is_control() && c != '?' && win_ansi(c) == b'?' && ext_code(c).is_none()
 }
 
-/// Byte of a Latin Extended-A letter that WinAnsiEncoding lacks, in the face's Latin
-/// Extended-A twin (`0x80 + (c - U+0100)`).
+/// The byte of `c` in the Latin Extended-A encoding (U+0100..=U+017F at 0x80..=0xFF), for
+/// characters WinAnsiEncoding lacks. These are set in the standard face with a `/Differences`
+/// encoding of standard glyph names, not in the CID font.
 fn ext_code(c: char) -> Option<u8> {
-    let offset = u8::try_from((c as u32).checked_sub(0x100)?).ok()?;
-    (offset < 0x80 && win_ansi(c) == b'?').then_some(0x80 + offset)
+    let u = c as u32;
+    ((0x100..=0x17F).contains(&u) && win_ansi(c) == b'?').then(|| (u - 0x80) as u8)
 }
 
-/// How a run of text is encoded in [`Page::text`].
+/// How a character is encoded in a text run.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum RunKind {
-    /// WinAnsiEncoding (or Symbol's own encoding) in the face itself.
+enum Run {
     Ansi,
-    /// Latin Extended-A in the face's `/Differences` twin.
     Ext,
-    /// UTF-16 in the CID font.
     Cid,
 }
 
-/// Font dictionary of standard-face resource `slot`: a [`Font::ALL`] face in WinAnsiEncoding
-/// (Symbol in its own encoding), or its Latin Extended-A twin with a `/Differences` encoding.
-fn type1_font_dict(slot: usize) -> String {
-    if let Some(face) = slot.checked_sub(EXT_FONT).and_then(|f| Font::ALL.get(f)) {
-        let mut differences = String::from("128");
-        for (glyph, _) in metrics::LATIN_EXT_A {
-            differences.push_str(" /");
-            differences.push_str(glyph);
-        }
-        return format!(
-            "<< /Type /Font /Subtype /Type1 /BaseFont /{} /Encoding << /Type /Encoding /Differences [{differences}] >> >>",
-            face.base_name()
-        );
+fn run_kind(c: char) -> Run {
+    if ext_code(c).is_some() {
+        Run::Ext
+    } else if needs_cid(c) {
+        Run::Cid
+    } else {
+        Run::Ansi
     }
-    let name = Font::ALL.get(slot).copied().unwrap_or_default().base_name();
-    let enc = if name.starts_with("Symbol") { "" } else { " /Encoding /WinAnsiEncoding" };
-    format!("<< /Type /Font /Subtype /Type1 /BaseFont /{name}{enc} >>")
 }
 
-/// A PDF hex string `< … >` of `text` in a Latin Extended-A twin's encoding.
+/// A PDF hex string `< … >` of `text` in the Latin Extended-A encoding of [`ext_code`].
 fn pdf_ext_string(text: &str) -> String {
-    let mut s = String::with_capacity(text.len() + 2);
+    let mut s = String::with_capacity(text.len() * 2 + 2);
     s.push('<');
-    for code in text.chars().filter_map(ext_code) {
-        let _ = write!(s, "{code:02X}");
+    for c in text.chars() {
+        let _ = write!(s, "{:02X}", ext_code(c).unwrap_or(b'?'));
     }
     s.push('>');
     s
@@ -639,6 +692,11 @@ pub struct Page {
     shared: Vec<usize>,
     /// The document the page belongs to (see [`ImageId`]).
     doc: u64,
+    /// Image bytes this page may still keep before the document's image budget is spent. Set by
+    /// [`PdfDoc::add_page`] and [`PdfDoc::page_mut`], which hand out one page at a time.
+    image_room: u64,
+    /// Bytes of image data this page keeps, counted as images are added.
+    image_kept: u64,
     /// Indexes into `images`, by content hash; a hash match is confirmed with [`ImageData::same`].
     image_index: HashMap<u64, Vec<usize>>,
     /// Pixel comparisons made while looking up duplicate pictures (test instrumentation).
@@ -661,6 +719,10 @@ pub struct Page {
 const MAX_PAGE_CONTENT: usize = 64 * 1024 * 1024;
 /// Largest image (pixels) embedded.
 const MAX_IMAGE_PIXELS: u64 = 40_000_000;
+/// Most bytes of image data (RGB plus alpha planes) one document keeps across all its pages.
+/// Each [`Page::image_rgba`] call keeps its own copy, so a picture repeated on every page of a
+/// long export would otherwise grow without bound; images past the budget are left out.
+pub const MAX_DOC_IMAGE_BYTES: u64 = 512 * 1024 * 1024;
 /// Deepest `q` nesting a PDF consumer must support (the PDF specification's implementation limits).
 const MAX_SAVE_DEPTH: usize = 28;
 /// Line join styles, as the `j` operator takes them.
@@ -682,6 +744,22 @@ impl Page {
     fn full(&self) -> bool {
         self.content.len() > MAX_PAGE_CONTENT
     }
+
+    /// Bytes of image data this page may still add before the document's image budget
+    /// ([`MAX_DOC_IMAGE_BYTES`]) is spent. An image of `pw`×`ph` pixels needs up to `pw * ph * 4`;
+    /// callers can skip decoding pictures that cannot fit (the room never grows back while a
+    /// document is built).
+    pub fn image_room(&self) -> u64 {
+        self.image_room
+    }
+
+    /// Bytes of image data kept by this page, summed from its images (tests check the running
+    /// [`Page::image_kept`] count against it).
+    #[cfg(test)]
+    fn image_bytes(&self) -> u64 {
+        self.images.iter().fold(0u64, |acc, i| acc.saturating_add(i.rgb.len() as u64).saturating_add(i.alpha.as_ref().map_or(0, |a| a.len() as u64)))
+    }
+
     fn op(&mut self, s: &str) {
         if !self.full() {
             self.content.push_str(s);
@@ -1071,7 +1149,8 @@ impl Page {
                 return;
             }
         };
-        for slot in [Some(font.index()), self.arabic.uses_cid.then_some(CID_FONT)].into_iter().flatten() {
+        let ext = self.arabic.uses_ext.get(font.index()).copied().unwrap_or(false).then_some(EXT_FONT + font.index());
+        for slot in [Some(font.index()), self.arabic.uses_cid.then_some(CID_FONT), ext].into_iter().flatten() {
             if let Some(f) = self.fonts.get_mut(slot) {
                 *f = true;
             }
@@ -1100,26 +1179,16 @@ impl Page {
         // the text position, so the runs follow each other on the baseline.
         // Symbol text is one run in Symbol's own encoding (the CID font has no maths symbols).
         let symbol = font == Font::Symbol;
-        let kind = |c: char| {
-            if symbol {
-                RunKind::Ansi
-            } else if ext_code(c).is_some() {
-                RunKind::Ext
-            } else if needs_cid(c) {
-                RunKind::Cid
-            } else {
-                RunKind::Ansi
-            }
-        };
+        let kind_of = |c: char| if symbol { Run::Ansi } else { run_kind(c) };
         let mut rest: &str = &visual;
         while let Some(first) = rest.chars().next() {
-            let run_kind = kind(first);
-            let end = rest.char_indices().find(|(_, c)| kind(*c) != run_kind).map_or(rest.len(), |(i, _)| i);
+            let kind = kind_of(first);
+            let end = rest.char_indices().find(|(_, c)| kind_of(*c) != kind).map_or(rest.len(), |(i, _)| i);
             let (run, tail) = rest.split_at(end);
-            let (slot, string) = match run_kind {
-                RunKind::Cid => (CID_FONT, pdf_utf16_string(run)),
-                RunKind::Ext => (EXT_FONT + fi, pdf_ext_string(run)),
-                RunKind::Ansi => (fi, pdf_string_in(run, symbol)),
+            let (slot, string) = match kind {
+                Run::Cid => (CID_FONT, pdf_utf16_string(run)),
+                Run::Ext => (EXT_FONT + fi, pdf_ext_string(run)),
+                Run::Ansi => (fi, pdf_string_in(run, symbol)),
             };
             if let Some(f) = self.fonts.get_mut(slot) {
                 *f = true;
@@ -1148,7 +1217,8 @@ impl Page {
     }
 
     /// Draws an RGBA image (`pw`×`ph` pixels, row-major, straight alpha) into the box
-    /// `(x, y, w, h)`. Malformed or oversized buffers are ignored.
+    /// `(x, y, w, h)`. Malformed or oversized buffers are ignored, and so are images that do not
+    /// fit in what is left of the document's image budget ([`Page::image_room`]).
     pub fn image_rgba(&mut self, destination: Rect, rgba: &[u8], pixel_size: [u32; 2]) {
         let Rect { x, y, width: w, height: h } = destination;
         let [pw, ph] = pixel_size;
@@ -1158,6 +1228,16 @@ impl Page {
         }
         // The image is drawn inside its own q/Q, which counts towards the nesting limit.
         if self.saved.len() >= MAX_SAVE_DEPTH {
+            return;
+        }
+        // Room for the worst case (RGB plus an alpha plane) is checked before anything is
+        // allocated, so the document's image bytes stay bounded however many pages it has. Past
+        // the budget, a picture this page already holds can still be drawn again: it is only
+        // built for the lookup when the page holds one of the same size, so the temporary copy
+        // made to compare is bounded by pixel dimensions the page already accepted (up to
+        // `px * 4` bytes) and is dropped when nothing matches.
+        let over_budget = px * 4 > self.image_room;
+        if over_budget && !self.images.iter().any(|o| o.width == pw && o.height == ph) {
             return;
         }
         let px = px as usize;
@@ -1178,23 +1258,33 @@ impl Page {
             }
         }
         let img = ImageData::new(pw, ph, rgb, alpha);
-        // The same picture drawn again on this page shares one XObject.
-        let candidates = self.image_index.entry(img.hash).or_default();
+        // The same picture drawn again on this page shares one XObject. The lookup does not
+        // insert: only an accepted picture gets an index entry, so refused pictures past the
+        // budget don't grow the index.
         #[cfg(test)]
         let comparisons = &mut self.image_comparisons;
-        let known = candidates.iter().copied().find(|&i| {
-            #[cfg(test)]
-            {
-                *comparisons += 1;
-            }
-            self.images.get(i).is_some_and(|o| o.same(&img))
+        let images = &self.images;
+        let known = self.image_index.get(&img.hash).and_then(|candidates| {
+            candidates.iter().copied().find(|&i| {
+                #[cfg(test)]
+                {
+                    *comparisons += 1;
+                }
+                images.get(i).is_some_and(|o| o.same(&img))
+            })
         });
         let idx = match known {
             Some(i) => i,
+            None if over_budget => return,
             None => {
-                candidates.push(self.images.len());
+                // Only a picture this page doesn't hold yet spends the document's image budget.
+                let kept = (img.rgb.len() as u64).saturating_add(img.alpha.as_ref().map_or(0, |a| a.len() as u64));
+                self.image_room = self.image_room.saturating_sub(kept);
+                self.image_kept = self.image_kept.saturating_add(kept);
+                let idx = self.images.len();
+                self.image_index.entry(img.hash).or_default().push(idx);
                 self.images.push(img);
-                self.images.len() - 1
+                idx
             }
         };
         let s = format!("q {} 0 0 {} {} {} cm /Im{} Do Q", n(w), n(h), n(x), n(self.y(y + h)), idx + 1);
@@ -1238,6 +1328,14 @@ pub struct PdfDoc {
     /// Identifies the document (0 until first needed, see [`ImageId`]).
     id: u64,
     pub info: Info,
+    /// Image budget lowered by [`PdfDoc::set_image_budget`]; `None` = [`MAX_DOC_IMAGE_BYTES`].
+    image_budget: Option<u64>,
+    /// Image bytes kept by every page except [`PdfDoc::open_page`], kept up to date as pages are
+    /// handed out so the remaining room is found without scanning every page.
+    image_used: u64,
+    /// The page last handed out by [`PdfDoc::add_page`] or [`PdfDoc::page_mut`], whose images
+    /// may have grown since; its bytes are folded into `image_used` when another page is handed out.
+    open_page: Option<usize>,
 }
 
 /// PackBits-style run-length encoding (PDF `RunLengthDecode`).
@@ -1294,6 +1392,9 @@ impl PdfDoc {
         let width = if width_pt.is_finite() { width_pt.clamp(3.0, 14_400.0) } else { 612.0 };
         let height = if height_pt.is_finite() { height_pt.clamp(3.0, 14_400.0) } else { 792.0 };
         let doc = self.id();
+        self.close_open_page();
+        let image_room = self.image_room(0);
+        self.open_page = Some(self.pages.len());
         self.pages.push(Page {
             width,
             height,
@@ -1302,6 +1403,8 @@ impl PdfDoc {
             images: Vec::new(),
             shared: Vec::new(),
             doc,
+            image_room,
+            image_kept: 0,
             image_index: HashMap::new(),
             #[cfg(test)]
             image_comparisons: 0,
@@ -1317,13 +1420,44 @@ impl PdfDoc {
         &mut self.pages[i]
     }
 
+    /// Lowers the bytes of image data the whole document keeps (never above
+    /// [`MAX_DOC_IMAGE_BYTES`], nor above a budget set before); images drawn past it are left out.
+    pub fn set_image_budget(&mut self, bytes: u64) {
+        let cap = self.image_budget.unwrap_or(MAX_DOC_IMAGE_BYTES);
+        self.image_budget = Some(bytes.min(cap));
+    }
+
+    /// Image bytes the document may still keep: its budget minus what every closed page holds
+    /// and the `open_kept` bytes of the page being handed out.
+    fn image_room(&self, open_kept: u64) -> u64 {
+        self.image_budget.unwrap_or(MAX_DOC_IMAGE_BYTES).saturating_sub(self.image_used.saturating_add(open_kept))
+    }
+
+    /// Folds the images the open page added since it was handed out into the document's count.
+    fn close_open_page(&mut self) {
+        if let Some(kept) = self.open_page.take().and_then(|i| self.pages.get(i)).map(|p| p.image_kept) {
+            self.image_used = self.image_used.saturating_add(kept);
+        }
+    }
+
     pub fn page_count(&self) -> usize {
         self.pages.len()
     }
 
     /// The page at `i`, to keep drawing on it.
     pub fn page_mut(&mut self, i: usize) -> Option<&mut Page> {
-        self.pages.get_mut(i)
+        if i >= self.pages.len() {
+            return None;
+        }
+        self.close_open_page();
+        let kept = self.pages.get(i)?.image_kept;
+        // Page `i` is open again: its bytes leave the closed count until the next hand-out.
+        self.image_used = self.image_used.saturating_sub(kept);
+        let room = self.image_room(kept);
+        self.open_page = Some(i);
+        let page = self.pages.get_mut(i)?;
+        page.image_room = room;
+        Some(page)
     }
 
     /// Whether some Arabic text was set in the standard and CID fonts, which have no Arabic glyphs,
@@ -1367,8 +1501,9 @@ impl PdfDoc {
         for (i, u) in used.iter().enumerate() {
             if *u {
                 font_ids[i] = next;
-                // The CID font also needs its descendant font and font descriptor.
-                next += if i == CID_FONT { 3 } else { 1 };
+                // The CID font also needs its descendant font and font descriptor; a Latin
+                // Extended-A face its font descriptor.
+                next += font_objects(i);
             }
         }
         // Page contents are moved out so each one is freed as soon as it is in the output.
@@ -1403,7 +1538,13 @@ impl PdfDoc {
                     )?;
                     continue;
                 }
-                out.object(*id, &type1_font_dict(i))?;
+                if let Some(face) = i.checked_sub(EXT_FONT).and_then(|f| Font::ALL.get(f)) {
+                    write_ext_font(&mut out, *id, *face)?;
+                    continue;
+                }
+                let name = Font::ALL.get(i).copied().unwrap_or_default().base_name();
+                let enc = if name.starts_with("Symbol") { "" } else { " /Encoding /WinAnsiEncoding" };
+                out.object(*id, &format!("<< /Type /Font /Subtype /Type1 /BaseFont /{name}{enc} >>"))?;
             }
         }
         // Shared images some page draws, once each; object numbers by index (0: no page draws it).

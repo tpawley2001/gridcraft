@@ -93,8 +93,8 @@ pub fn legend_entries(chart: &Chart, data: &ChartData) -> Vec<(String, Rgba, Swa
 
 fn swatch_of(k: ChartKind) -> Swatch {
     match k {
-        ChartKind::Line | ChartKind::LineStacked | ChartKind::Radar | ChartKind::ScatterLines => Swatch::Line,
-        ChartKind::LineMarkers | ChartKind::RadarMarkers => Swatch::LineMarker,
+        ChartKind::Line | ChartKind::LineStacked | ChartKind::LineStacked100 | ChartKind::Radar | ChartKind::ScatterLines => Swatch::Line,
+        ChartKind::LineMarkers | ChartKind::LineStacked100Markers | ChartKind::RadarMarkers => Swatch::LineMarker,
         ChartKind::Scatter | ChartKind::Bubble => Swatch::Marker,
         _ => Swatch::Box,
     }

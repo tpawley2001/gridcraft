@@ -573,7 +573,7 @@ pub(super) fn solver(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, conf
     ui.horizontal(|ui| {
         ref_edit(app, ui, d, "newLhs", RefLabel::Named("Constraint Cell Reference"), 130.0);
         let op = text(d, "newOp");
-        craft_ui::ComboBox::from_id_salt("solverOp")
+        egui::ComboBox::from_id_salt("solverOp")
             .selected_text(op.clone())
             .width(60.0)
             .show_ui(ui, |ui| {
@@ -619,7 +619,7 @@ pub(super) fn solver(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, conf
             "evolutionary" => "Evolutionary",
             _ => "GRG Nonlinear",
         };
-        craft_ui::ComboBox::from_id_salt("solverMethod")
+        egui::ComboBox::from_id_salt("solverMethod")
             .selected_text(label(&method))
             .show_ui(ui, |ui| {
                 for m in ["grg", "simplex", "evolutionary"] {
@@ -865,7 +865,7 @@ pub(super) fn consolidate(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog,
     let mut function = d.values.get("function").and_then(Json::as_str).unwrap_or("sum").to_string();
     let l = ui.label(lang.tr("Function:"));
     let shown = CONSOLIDATE_FUNCTIONS.iter().find(|(id, _)| *id == function).map_or("Sum", |(_, label)| label);
-    let r = craft_ui::ComboBox::from_id_salt("consolidateFunction").selected_text(lang.tr(shown)).width(200.0).show_ui(ui, |ui| {
+    let r = egui::ComboBox::from_id_salt("consolidateFunction").selected_text(lang.tr(shown)).width(200.0).show_ui(ui, |ui| {
         for (id, label) in CONSOLIDATE_FUNCTIONS {
             ui.selectable_value(&mut function, (*id).to_string(), lang.tr(label));
         }

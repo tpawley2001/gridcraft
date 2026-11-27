@@ -64,148 +64,150 @@ pub(crate) const TIMES_BOLD: [u16; 95] = [
     394, 220, 394, 520, // '{'..'~'
 ];
 
-/// Latin Extended-A (U+0100..=U+017F) in code point order: each letter's Adobe glyph name, as
-/// used in a `/Differences` encoding, and an ASCII character of similar width for measuring.
+/// Latin Extended-A (U+0100..=U+017F): the standard (Adobe Glyph List) glyph name of each
+/// character and an ASCII character of similar width.
 pub(crate) const LATIN_EXT_A: [(&str, char); 128] = [
-    ("Amacron", 'A'),       // U+0100 Ā
-    ("amacron", 'a'),       // U+0101 ā
-    ("Abreve", 'A'),        // U+0102 Ă
-    ("abreve", 'a'),        // U+0103 ă
-    ("Aogonek", 'A'),       // U+0104 Ą
-    ("aogonek", 'a'),       // U+0105 ą
-    ("Cacute", 'C'),        // U+0106 Ć
-    ("cacute", 'c'),        // U+0107 ć
-    ("Ccircumflex", 'C'),   // U+0108 Ĉ
-    ("ccircumflex", 'c'),   // U+0109 ĉ
-    ("Cdotaccent", 'C'),    // U+010A Ċ
-    ("cdotaccent", 'c'),    // U+010B ċ
-    ("Ccaron", 'C'),        // U+010C Č
-    ("ccaron", 'c'),        // U+010D č
-    ("Dcaron", 'D'),        // U+010E Ď
-    ("dcaron", 'd'),        // U+010F ď
-    ("Dcroat", 'D'),        // U+0110 Đ
-    ("dcroat", 'd'),        // U+0111 đ
-    ("Emacron", 'E'),       // U+0112 Ē
-    ("emacron", 'e'),       // U+0113 ē
-    ("Ebreve", 'E'),        // U+0114 Ĕ
-    ("ebreve", 'e'),        // U+0115 ĕ
-    ("Edotaccent", 'E'),    // U+0116 Ė
-    ("edotaccent", 'e'),    // U+0117 ė
-    ("Eogonek", 'E'),       // U+0118 Ę
-    ("eogonek", 'e'),       // U+0119 ę
-    ("Ecaron", 'E'),        // U+011A Ě
-    ("ecaron", 'e'),        // U+011B ě
-    ("Gcircumflex", 'G'),   // U+011C Ĝ
-    ("gcircumflex", 'g'),   // U+011D ĝ
-    ("Gbreve", 'G'),        // U+011E Ğ
-    ("gbreve", 'g'),        // U+011F ğ
-    ("Gdotaccent", 'G'),    // U+0120 Ġ
-    ("gdotaccent", 'g'),    // U+0121 ġ
-    ("Gcommaaccent", 'G'),  // U+0122 Ģ
-    ("gcommaaccent", 'g'),  // U+0123 ģ
-    ("Hcircumflex", 'H'),   // U+0124 Ĥ
-    ("hcircumflex", 'h'),   // U+0125 ĥ
-    ("Hbar", 'H'),          // U+0126 Ħ
-    ("hbar", 'h'),          // U+0127 ħ
-    ("Itilde", 'I'),        // U+0128 Ĩ
-    ("itilde", 'i'),        // U+0129 ĩ
-    ("Imacron", 'I'),       // U+012A Ī
-    ("imacron", 'i'),       // U+012B ī
-    ("Ibreve", 'I'),        // U+012C Ĭ
-    ("ibreve", 'i'),        // U+012D ĭ
-    ("Iogonek", 'I'),       // U+012E Į
-    ("iogonek", 'i'),       // U+012F į
-    ("Idotaccent", 'I'),    // U+0130 İ
-    ("dotlessi", 'i'),      // U+0131 ı
-    ("IJ", 'N'),            // U+0132 Ĳ
-    ("ij", 'x'),            // U+0133 ĳ
-    ("Jcircumflex", 'J'),   // U+0134 Ĵ
-    ("jcircumflex", 'j'),   // U+0135 ĵ
-    ("Kcommaaccent", 'K'),  // U+0136 Ķ
-    ("kcommaaccent", 'k'),  // U+0137 ķ
-    ("kgreenlandic", 'k'),  // U+0138 ĸ
-    ("Lacute", 'L'),        // U+0139 Ĺ
-    ("lacute", 'l'),        // U+013A ĺ
-    ("Lcommaaccent", 'L'),  // U+013B Ļ
-    ("lcommaaccent", 'l'),  // U+013C ļ
-    ("Lcaron", 'L'),        // U+013D Ľ
-    ("lcaron", 'l'),        // U+013E ľ
-    ("Ldot", 'L'),          // U+013F Ŀ
-    ("ldot", 'l'),          // U+0140 ŀ
-    ("Lslash", 'L'),        // U+0141 Ł
-    ("lslash", 'l'),        // U+0142 ł
-    ("Nacute", 'N'),        // U+0143 Ń
-    ("nacute", 'n'),        // U+0144 ń
-    ("Ncommaaccent", 'N'),  // U+0145 Ņ
-    ("ncommaaccent", 'n'),  // U+0146 ņ
-    ("Ncaron", 'N'),        // U+0147 Ň
-    ("ncaron", 'n'),        // U+0148 ň
-    ("napostrophe", 'n'),   // U+0149 ŉ
-    ("Eng", 'N'),           // U+014A Ŋ
-    ("eng", 'n'),           // U+014B ŋ
-    ("Omacron", 'O'),       // U+014C Ō
-    ("omacron", 'o'),       // U+014D ō
-    ("Obreve", 'O'),        // U+014E Ŏ
-    ("obreve", 'o'),        // U+014F ŏ
-    ("Ohungarumlaut", 'O'), // U+0150 Ő
-    ("ohungarumlaut", 'o'), // U+0151 ő
-    ("OE", 'W'),            // U+0152 Œ
-    ("oe", 'm'),            // U+0153 œ
-    ("Racute", 'R'),        // U+0154 Ŕ
-    ("racute", 'r'),        // U+0155 ŕ
-    ("Rcommaaccent", 'R'),  // U+0156 Ŗ
-    ("rcommaaccent", 'r'),  // U+0157 ŗ
-    ("Rcaron", 'R'),        // U+0158 Ř
-    ("rcaron", 'r'),        // U+0159 ř
-    ("Sacute", 'S'),        // U+015A Ś
-    ("sacute", 's'),        // U+015B ś
-    ("Scircumflex", 'S'),   // U+015C Ŝ
-    ("scircumflex", 's'),   // U+015D ŝ
-    ("Scedilla", 'S'),      // U+015E Ş
-    ("scedilla", 's'),      // U+015F ş
-    ("Scaron", 'S'),        // U+0160 Š
-    ("scaron", 's'),        // U+0161 š
-    ("Tcommaaccent", 'T'),  // U+0162 Ţ
-    ("tcommaaccent", 't'),  // U+0163 ţ
-    ("Tcaron", 'T'),        // U+0164 Ť
-    ("tcaron", 't'),        // U+0165 ť
-    ("Tbar", 'T'),          // U+0166 Ŧ
-    ("tbar", 't'),          // U+0167 ŧ
-    ("Utilde", 'U'),        // U+0168 Ũ
-    ("utilde", 'u'),        // U+0169 ũ
-    ("Umacron", 'U'),       // U+016A Ū
-    ("umacron", 'u'),       // U+016B ū
-    ("Ubreve", 'U'),        // U+016C Ŭ
-    ("ubreve", 'u'),        // U+016D ŭ
-    ("Uring", 'U'),         // U+016E Ů
-    ("uring", 'u'),         // U+016F ů
-    ("Uhungarumlaut", 'U'), // U+0170 Ű
-    ("uhungarumlaut", 'u'), // U+0171 ű
-    ("Uogonek", 'U'),       // U+0172 Ų
-    ("uogonek", 'u'),       // U+0173 ų
-    ("Wcircumflex", 'W'),   // U+0174 Ŵ
-    ("wcircumflex", 'w'),   // U+0175 ŵ
-    ("Ycircumflex", 'Y'),   // U+0176 Ŷ
-    ("ycircumflex", 'y'),   // U+0177 ŷ
-    ("Ydieresis", 'Y'),     // U+0178 Ÿ
-    ("Zacute", 'Z'),        // U+0179 Ź
-    ("zacute", 'z'),        // U+017A ź
-    ("Zdotaccent", 'Z'),    // U+017B Ż
-    ("zdotaccent", 'z'),    // U+017C ż
-    ("Zcaron", 'Z'),        // U+017D Ž
-    ("zcaron", 'z'),        // U+017E ž
-    ("longs", 'f'),         // U+017F ſ
+    ("Amacron", 'A'),
+    ("amacron", 'a'),
+    ("Abreve", 'A'),
+    ("abreve", 'a'),
+    ("Aogonek", 'A'),
+    ("aogonek", 'a'),
+    ("Cacute", 'C'),
+    ("cacute", 'c'),
+    ("Ccircumflex", 'C'),
+    ("ccircumflex", 'c'),
+    ("Cdotaccent", 'C'),
+    ("cdotaccent", 'c'),
+    ("Ccaron", 'C'),
+    ("ccaron", 'c'),
+    ("Dcaron", 'D'),
+    ("dcaron", 'd'),
+    ("Dcroat", 'D'),
+    ("dcroat", 'd'),
+    ("Emacron", 'E'),
+    ("emacron", 'e'),
+    ("Ebreve", 'E'),
+    ("ebreve", 'e'),
+    ("Edotaccent", 'E'),
+    ("edotaccent", 'e'),
+    ("Eogonek", 'E'),
+    ("eogonek", 'e'),
+    ("Ecaron", 'E'),
+    ("ecaron", 'e'),
+    ("Gcircumflex", 'G'),
+    ("gcircumflex", 'g'),
+    ("Gbreve", 'G'),
+    ("gbreve", 'g'),
+    ("Gdotaccent", 'G'),
+    ("gdotaccent", 'g'),
+    ("Gcommaaccent", 'G'),
+    ("gcommaaccent", 'g'),
+    ("Hcircumflex", 'H'),
+    ("hcircumflex", 'h'),
+    ("Hbar", 'H'),
+    ("hbar", 'h'),
+    ("Itilde", 'I'),
+    ("itilde", 'i'),
+    ("Imacron", 'I'),
+    ("imacron", 'i'),
+    ("Ibreve", 'I'),
+    ("ibreve", 'i'),
+    ("Iogonek", 'I'),
+    ("iogonek", 'i'),
+    ("Idotaccent", 'I'),
+    ("dotlessi", 'i'),
+    ("IJ", 'N'),
+    ("ij", 'x'),
+    ("Jcircumflex", 'J'),
+    ("jcircumflex", 'j'),
+    ("Kcommaaccent", 'K'),
+    ("kcommaaccent", 'k'),
+    ("kgreenlandic", 'k'),
+    ("Lacute", 'L'),
+    ("lacute", 'l'),
+    ("Lcommaaccent", 'L'),
+    ("lcommaaccent", 'l'),
+    ("Lcaron", 'L'),
+    ("lcaron", 'l'),
+    ("Ldot", 'L'),
+    ("ldot", 'l'),
+    ("Lslash", 'L'),
+    ("lslash", 'l'),
+    ("Nacute", 'N'),
+    ("nacute", 'n'),
+    ("Ncommaaccent", 'N'),
+    ("ncommaaccent", 'n'),
+    ("Ncaron", 'N'),
+    ("ncaron", 'n'),
+    ("napostrophe", 'n'),
+    ("Eng", 'N'),
+    ("eng", 'n'),
+    ("Omacron", 'O'),
+    ("omacron", 'o'),
+    ("Obreve", 'O'),
+    ("obreve", 'o'),
+    ("Ohungarumlaut", 'O'),
+    ("ohungarumlaut", 'o'),
+    ("OE", 'W'),
+    ("oe", 'm'),
+    ("Racute", 'R'),
+    ("racute", 'r'),
+    ("Rcommaaccent", 'R'),
+    ("rcommaaccent", 'r'),
+    ("Rcaron", 'R'),
+    ("rcaron", 'r'),
+    ("Sacute", 'S'),
+    ("sacute", 's'),
+    ("Scircumflex", 'S'),
+    ("scircumflex", 's'),
+    ("Scedilla", 'S'),
+    ("scedilla", 's'),
+    ("Scaron", 'S'),
+    ("scaron", 's'),
+    ("Tcommaaccent", 'T'),
+    ("tcommaaccent", 't'),
+    ("Tcaron", 'T'),
+    ("tcaron", 't'),
+    ("Tbar", 'T'),
+    ("tbar", 't'),
+    ("Utilde", 'U'),
+    ("utilde", 'u'),
+    ("Umacron", 'U'),
+    ("umacron", 'u'),
+    ("Ubreve", 'U'),
+    ("ubreve", 'u'),
+    ("Uring", 'U'),
+    ("uring", 'u'),
+    ("Uhungarumlaut", 'U'),
+    ("uhungarumlaut", 'u'),
+    ("Uogonek", 'U'),
+    ("uogonek", 'u'),
+    ("Wcircumflex", 'W'),
+    ("wcircumflex", 'w'),
+    ("Ycircumflex", 'Y'),
+    ("ycircumflex", 'y'),
+    ("Ydieresis", 'Y'),
+    ("Zacute", 'Z'),
+    ("zacute", 'z'),
+    ("Zdotaccent", 'Z'),
+    ("zdotaccent", 'z'),
+    ("Zcaron", 'Z'),
+    ("zcaron", 'z'),
+    ("longs", 'f'),
 ];
 
-/// Glyph name and ASCII width stand-in of a Latin Extended-A letter.
+/// The [`LATIN_EXT_A`] entry of `c`, if it is in that block.
 pub(crate) fn latin_ext_a(c: char) -> Option<(&'static str, char)> {
-    let i = (c as u32).checked_sub(0x100)?;
-    LATIN_EXT_A.get(usize::try_from(i).ok()?).copied()
+    LATIN_EXT_A.get((c as u32).checked_sub(0x100)? as usize).copied()
 }
 
 /// Maps a non-ASCII character to an ASCII character of similar width, or `None` to use the
 /// font's default width.
 pub(crate) fn fold(c: char) -> Option<char> {
+    if let Some((_, base)) = latin_ext_a(c) {
+        return Some(base);
+    }
     Some(match c {
         'À'..='Å' => 'A',
         'Æ' => 'W',

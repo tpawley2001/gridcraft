@@ -92,7 +92,9 @@ pub fn indexed_color(palette: &[u32], index: usize) -> gridcraft_model::Color {
 /// Paper sizes (`pageSetup paperSize`, ECMA-376 Part 1 §18.3.1.63) we name. ID 12/13 are the JIS
 /// B4/B5 that `pageLayout.pageSetup` calls `B4`/`B5`; 42 is ISO B4, and 43–88 are the Japanese
 /// postcards, envelopes and B6. Same-sized papers (10 and 9, 17 and 3) keep distinct names so
-/// their ids survive a save. The engine's `known_paper` uses the same names and sizes.
+/// their ids survive a save. The sizes of the shared ones are in `gridcraft_model::paper`, under
+/// the same names; the engine's `known_paper` sizes the rest. 34 is ECMA-376's "B5 envelope
+/// (176 mm by 250 mm)": the ISO B5 size, so it reads as `B5 (ISO)`.
 const PAPERS: [(u32, &str); 37] = [
     (1, "Letter"),
     (2, "Letter Small"),
@@ -120,7 +122,7 @@ const PAPERS: [(u32, &str); 37] = [
     (28, "Envelope C5"),
     (30, "Envelope C4"),
     (31, "Envelope C6"),
-    (34, "Envelope B5"),
+    (34, "B5 (ISO)"),
     (42, "B4 (ISO)"),
     (43, "Japanese Postcard"),
     (66, "A2"),
@@ -146,28 +148,21 @@ pub fn paper_name(id: u32) -> Option<String> {
     Some(PAPERS.iter().find(|(i, _)| *i == id).map_or_else(|| format!("{UNNAMED_PAPER}{id}"), |(_, n)| (*n).to_string()))
 }
 
-/// The file ID for a paper name. Spelling is loose like `known_paper`'s — spaces, hyphens,
-/// underscores and parentheses don't matter, and the JIS/ISO and Japanese-envelope spellings the
-/// page-setup commands take are folded onto the name in [`PAPERS`].
+/// The file ID for a paper name, spelled any way [`gridcraft_model::paper::canonical`] takes.
 pub fn paper_id(name: &str) -> Option<u32> {
     let norm = |s: &str| s.trim().to_ascii_lowercase().replace([' ', '-', '_', '(', ')'], "");
-    let normalized = norm(name);
-    let alias = match normalized.as_str() {
-        "b4jis" => "b4",
-        "b5jis" => "b5",
-        "b6jis" => "b6",
-        "postcard" => "japanesepostcard",
-        "doublepostcard" => "japanesedoublepostcard",
-        "chou#3" => "japaneseenvelope#3",
-        "chou#4" => "japaneseenvelope#4",
-        "kaku#2" => "japaneseenvelopekaku#2",
-        "kaku#3" => "japaneseenvelopekaku#3",
-        other => other,
-    };
-    PAPERS.iter().find(|(_, n)| norm(n) == alias).map(|(i, _)| *i).or_else(|| {
-        // `Paper N`, the name [`paper_name`] keeps for an id without a name.
-        name.trim().strip_prefix(UNNAMED_PAPER).and_then(|n| n.parse::<u32>().ok()).filter(|&id| id != 0)
-    })
+    let key = norm(name);
+    // This table's own names first (same-sized papers such as `11x17` keep their own id), then
+    // the shared table's spellings and aliases.
+    PAPERS
+        .iter()
+        .find(|(_, n)| norm(n) == key)
+        .or_else(|| gridcraft_model::paper::canonical(name).and_then(|c| PAPERS.iter().find(|(_, n)| *n == c)))
+        .map(|(i, _)| *i)
+        .or_else(|| {
+            // `Paper N`, the name [`paper_name`] keeps for an id without a name.
+            name.trim().strip_prefix(UNNAMED_PAPER).and_then(|n| n.parse::<u32>().ok()).filter(|&id| id != 0)
+        })
 }
 
 /// Functions introduced after Excel 2007 that files store with the `_xlfn.` prefix. Entries with
@@ -401,6 +396,20 @@ pub const EMU_PER_PX: f64 = 9525.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every paper in the shared table saves with an XLSX id, so it reopens as itself. ECMA-376
+    /// has no upright ISO B6 id (35 is the B6 envelope stated wide), so `B6 (ISO)` alone has none.
+    #[test]
+    fn every_shared_paper_has_an_xlsx_id() {
+        for (name, _, _) in gridcraft_model::paper::PAPERS {
+            let id = paper_id(name);
+            if name == "B6 (ISO)" {
+                assert_eq!(id, None);
+            } else {
+                assert_eq!(id.and_then(paper_name).as_deref(), Some(name), "{name}");
+            }
+        }
+    }
 
     #[test]
     fn widths() {

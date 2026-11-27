@@ -44,7 +44,7 @@ fn rebuilt(bytes: &[u8], replace: &[(&str, &str)]) -> Vec<u8> {
     let mut replaced = 0;
     for i in 0..src.len() {
         let mut f = src.by_index(i).unwrap();
-        let part = f.name().to_string();
+        let part = f.name().unwrap().to_string();
         let mut body = Vec::new();
         f.read_to_end(&mut body).unwrap();
         if let Some((_, new)) = replace.iter().find(|(n, _)| *n == part) {

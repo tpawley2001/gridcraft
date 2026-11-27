@@ -599,6 +599,9 @@ fn read_cols(cx: &Ctx<'_>, e: &El, sheet: &mut Sheet, remaining: &mut u64) -> Re
         // A width without `customWidth` that equals the default is just the default.
         if let Some(w) = c.attr_f64("width") {
             let px = col_width_to_px(w, dw);
+            // Excel writes customWidth for every width it stores, and bestFit as well for one that
+            // AutoFit or a number format sized: only customWidth without bestFit was set by hand.
+            info.custom = c.flag("customWidth", false) && !c.flag("bestFit", false);
             if c.flag("customWidth", false) || px != sheet.default_col_width {
                 info.size = Some(px);
             }
@@ -996,6 +999,11 @@ fn read_formula_text(cx: &mut Ctx<'_>, st: &mut RowState, f: &El, pos: CellRef, 
 /// `+05:30`, `-0800`, `-03`) is dropped and the wall-clock time kept, since serials carry no
 /// zone; a malformed offset gives `None`.
 pub fn parse_iso_datetime(s: &str, sys: DateSystem) -> Option<f64> {
+    parse_iso_datetime_with(s, |y, m, d| serial_from_ymd(sys, y, m, d))
+}
+
+/// [`parse_iso_datetime`] with `ymd` turning the date part (year, month 1–12, day 1–31) into a serial.
+pub(crate) fn parse_iso_datetime_with(s: &str, ymd: impl Fn(i64, i64, i64) -> Option<f64>) -> Option<f64> {
     let s = s.trim_end_matches('Z');
     let (date, time) = match s.split_once('T') {
         Some((d, t)) => (d, Some(t)),
@@ -1011,7 +1019,7 @@ pub fn parse_iso_datetime(s: &str, sys: DateSystem) -> Option<f64> {
         if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
             return None;
         }
-        serial = serial_from_ymd(sys, y, m, d)?;
+        serial = ymd(y, m, d)?;
     }
     if let Some(t) = time {
         let t = strip_utc_offset(t)?;
