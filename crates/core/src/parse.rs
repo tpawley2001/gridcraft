@@ -710,8 +710,15 @@ mod tests {
     #[test]
     fn seconds_of_sixty_or_more_carry_over() {
         assert_eq!(parse_number_text("0:0:90"), Some(90.0 / 86_400.0));
-        // The minutes field still stops at 59.
-        assert_eq!(parse_number_text("0:60:00"), None);
+        // Without AM/PM, minutes carry into hours just as seconds carry into minutes.
+        assert_eq!(parse_number_text("0:60:00"), parse_number_text("1:00:00"));
+        assert_eq!(p("0:60:00").value, p("1:00:00").value);
+        assert_eq!(parse_number_text("0:60:00 AM"), None);
+        assert_eq!(parse_number_text("0:60:00 PM"), None);
+        for text in ["0:100:00", "0:0:86400", "1::2", "1:2:", ":30"] {
+            assert_eq!(parse_number_text(text), None, "{text}");
+            assert_eq!(p(text).value, Value::text(text), "{text}");
+        }
     }
 
     #[test]
