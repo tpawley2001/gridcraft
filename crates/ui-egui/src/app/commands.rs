@@ -346,6 +346,7 @@ impl SheetApp {
                 for (key, flag) in [
                     ("twoInitialCaps", &mut options.two_initial_caps),
                     ("dayNames", &mut options.day_names),
+                    ("sentenceCaps", &mut options.sentence_caps),
                     ("capsLock", &mut options.caps_lock),
                     ("replaceText", &mut options.replace_text),
                 ] {
@@ -356,6 +357,7 @@ impl SheetApp {
                 Ok(json!({
                     "twoInitialCaps": options.two_initial_caps,
                     "dayNames": options.day_names,
+                    "sentenceCaps": options.sentence_caps,
                     "capsLock": options.caps_lock,
                     "replaceText": options.replace_text,
                 }))
@@ -408,6 +410,28 @@ impl SheetApp {
             "options.autoCorrectException.delete" => {
                 let word = p.get("word").and_then(Json::as_str);
                 let words = &mut self.ui.auto_correct.two_caps_exceptions;
+                let Some(index) = words.iter().position(|w| Some(w.as_str()) == word) else {
+                    return Some(Err("No exception is exactly that word.".into()));
+                };
+                words.remove(index);
+                Ok(json!(words))
+            }
+            "options.autoCorrectFirstLetterExceptions" => Ok(json!(self.ui.auto_correct.first_letter_exceptions)),
+            "options.autoCorrectFirstLetterException.add" => {
+                let word = p.get("word").and_then(Json::as_str).unwrap_or("");
+                if word.is_empty() || word.chars().any(char::is_whitespace) {
+                    return Some(Err("The word must be nonempty and contain no whitespace.".into()));
+                }
+                let words = &mut self.ui.auto_correct.first_letter_exceptions;
+                if !words.iter().any(|w| w == word) {
+                    words.push(word.into());
+                    crate::sort_auto_correct_exceptions(words);
+                }
+                Ok(json!(words))
+            }
+            "options.autoCorrectFirstLetterException.delete" => {
+                let word = p.get("word").and_then(Json::as_str);
+                let words = &mut self.ui.auto_correct.first_letter_exceptions;
                 let Some(index) = words.iter().position(|w| Some(w.as_str()) == word) else {
                     return Some(Err("No exception is exactly that word.".into()));
                 };

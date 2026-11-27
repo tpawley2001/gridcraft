@@ -38,6 +38,7 @@ pub(super) fn options(app: &mut SheetApp, ui: &mut Ui) {
     section(ui, lang, "Options|Proofing");
     for (key, mut on, label) in [
         ("twoInitialCaps", app.ui.auto_correct.two_initial_caps, "Correct TWo INitial CApitals"),
+        ("sentenceCaps", app.ui.auto_correct.sentence_caps, "Capitalize first letter of sentences"),
         ("dayNames", app.ui.auto_correct.day_names, "Capitalize names of days"),
         ("capsLock", app.ui.auto_correct.caps_lock, "Correct accidental use of cAPS LOCK key"),
         ("replaceText", app.ui.auto_correct.replace_text, "Replace text as you type"),

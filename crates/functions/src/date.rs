@@ -41,6 +41,9 @@ fn weekday0(sys: DateSystem, serial: i64) -> usize {
     }
 }
 
+/// Largest day argument DATE honours; larger positive days are capped to it.
+const DATE_MAX_DAY: i64 = 32_767;
+
 fn date(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let y = to_int(num(a, 0)?)?;
     let m = to_int(num(a, 1)?)?;
@@ -48,6 +51,10 @@ fn date(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     if !(0..10000).contains(&y) || m.abs() > 1_000_000 || d.abs() > 100_000_000 {
         return Err(CellError::Num);
     }
+    // Excel caps a large positive day argument at 32767 days past the start
+    // of the normalized month (measured: DATE(2024,1,10000000) equals
+    // DATE(2024,1,32767)); smaller and negative days normalize as usual.
+    let d = d.min(DATE_MAX_DAY);
     num_val(ymd_serial(c.date_system(), y, m, d)? as f64)
 }
 
@@ -167,6 +174,9 @@ fn months_arg(a: &[Arg], i: usize) -> R<i64> {
 }
 
 fn edate(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
+    if matches!(scalar(arg(a, 0)?), Value::Bool(_)) {
+        return Err(CellError::Value);
+    }
     let sys = c.date_system();
     let d = dt(sys, day_arg(a, 0, sys)? as f64)?;
     let m = months_arg(a, 1)?;
@@ -221,8 +231,8 @@ fn datedif(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
         "YD" => {
             let later = (d1.month, d1.day) > (d2.month, d2.day);
             let y = if later { d2.year - 1 } else { d2.year };
-            let dd = d1.day.min(days_in_month(y, d1.month).max(1));
-            let shifted = ymd_serial(sys, y as i64, d1.month as i64, dd as i64)?;
+            // A February 29 anniversary rolls into March in a non-leap year.
+            let shifted = ymd_serial(sys, y as i64, d1.month as i64, d1.day as i64)?;
             e - shifted
         }
         _ => return Err(CellError::Num),
@@ -247,10 +257,7 @@ fn parsed_text(a: &[Arg], c: &mut dyn Ctx) -> R<(f64, &'static str)> {
 
 fn datevalue(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let (n, f) = parsed_text(a, c)?;
-    if !f.contains(['d', 'y']) {
-        return Err(CellError::Value);
-    }
-    num_val(n.floor())
+    num_val(if f.contains(['d', 'y']) { n.floor() } else { 0.0 })
 }
 
 fn timevalue(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
@@ -267,6 +274,12 @@ fn last_of_feb(d: &DateTime) -> bool {
     d.month == 2 && d.day == days_in_month(d.year, 2)
 }
 
+/// February's last day for the US DAYS360 method. The 1900 date system keeps the
+/// fictitious 29 February 1900 (serial 60), so in 1900 only day 29 ends February.
+fn days360_feb_end(d: &DateTime) -> bool {
+    if d.year == 1900 { d.month == 2 && d.day == 29 } else { last_of_feb(d) }
+}
+
 fn days360(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let sys = c.date_system();
     let d1 = dt(sys, day_arg(a, 0, sys)? as f64)?;
@@ -281,7 +294,7 @@ fn days360_core(d1: &DateTime, d2: &DateTime, european: bool) -> i64 {
         a = a.min(30);
         b = b.min(30);
     } else {
-        if a == 31 || last_of_feb(d1) {
+        if a == 31 || days360_feb_end(d1) {
             a = 30;
         }
         if b == 31 && a >= 30 {
@@ -403,18 +416,19 @@ fn advance(sys: DateSystem, start: i64, n: i64, dir: i64, mask: &[bool; 7], per_
 fn workday_core(a: &[Arg], c: &mut dyn Ctx, mask: [bool; 7], hol: Option<&Arg>) -> R<Value> {
     let sys = c.date_system();
     let start = day_arg(a, 0, sys)?;
-    let days = num(a, 1)?.trunc();
+    // WORKDAY offsets round down: a negative fraction moves one extra working day.
+    let days = num(a, 1)?.floor();
     if days.abs() > 1e7 {
         return Err(CellError::Num);
     }
     let days = days as i64;
     let hs = holidays(hol, sys)?;
+    if days == 0 {
+        return num_val(start as f64);
+    }
     let per_week = mask.iter().filter(|w| !**w).count() as i64;
     if per_week == 0 {
         return Err(CellError::Value);
-    }
-    if days == 0 {
-        return num_val(start as f64);
     }
     // The holidays on working days, still sorted (`holidays` sorts them), so each step counts
     // the ones it passed with two binary searches rather than a scan of every holiday: a run of
@@ -806,6 +820,10 @@ mod tests {
         close(ev("DAYS360", vec![n(d(2011.0, 1.0, 30.0)), n(d(2011.0, 12.0, 31.0)), b(true)]), 330.0);
         close(ev("DAYS360", vec![n(d(2011.0, 2.0, 28.0)), n(d(2011.0, 3.0, 31.0))]), 30.0);
         close(ev("DAYS360", vec![n(d(2011.0, 1.0, 1.0)), n(d(2011.0, 1.0, 31.0))]), 30.0);
+        // The fictitious 29 February 1900 (serial 60) ends February; the 28th does not.
+        close(ev("DAYS360", vec![n(59.0), n(61.0)]), 3.0);
+        close(ev("DAYS360", vec![n(60.0), n(61.0)]), 1.0);
+        close(ev("DAYS360", vec![n(60.0), n(61.0), b(true)]), 2.0);
     }
 
     #[test]

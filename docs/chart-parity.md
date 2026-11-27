@@ -181,6 +181,7 @@ column chart draws and saves its forecast series as columns, not lines.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-25 | minor | Horizontal bar and scatter/bubble charts draw a secondary value axis for series plotted on it: bars along the top of the plot, scatter on the right, each auto-scaled from its own series (storytold/gridcraft#4704). No readiness score change. |
 | 2026-11-25 | minor | G0691: drop lines and high-low lines (`c:dropLines` §21.2.2.53, `c:hiLowLines` §21.2.2.80) of a line, area or stock chart's primary group kept on XLSX open and save in schema order with their line format, and drawn: drop lines from each point to the category axis, high-low lines per category from the highest to the lowest value; a stock chart keeps its own high-low line format and its up/down bars, and one without high-low lines is saved without them. No readiness score change. |
 | 2026-11-24 | minor | G0676: line charts keep their up/down bars (`c:upDownBars`, §21.2.2.218) on XLSX open and save: gap width (default 150, at most 500), fills with opacity, outlines and inner shadows of up and down bars, on the primary line group; drawn behind the lines from the first to the last line series per category (from storytold/gridcraft#3659). No readiness score change. |
 | 2026-11-24 | trivial | A line, scatter or radar series keeps its line width (`c:spPr/a:ln@w`): drawn at it, or at the chart style's default as Excel, and saved back instead of 2.25 pt (from storytold/gridcraft#3688 by Morzilla). No readiness score change. |

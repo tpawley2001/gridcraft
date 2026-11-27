@@ -258,13 +258,24 @@ pub(crate) struct Series {
 
 impl Series {
     /// Position of a time stamp relative to the last point (0 = last point, 1 = next step).
+    ///
+    /// Targets at or after the last point are forecasts. A target on the first point of the
+    /// timeline is also accepted (horizon `1 - n`), as observed in Excel; other historical
+    /// targets, and any target before the first point, are `#NUM!`.
     pub fn horizon(&self, t: f64) -> R<f64> {
         let p = self.axis.position(t).ok_or(CellError::Num)?;
-        let h = p - (self.y.len() as f64 - 1.0);
-        if !h.is_finite() || h < -1e-9 {
+        let last = self.y.len() as f64 - 1.0;
+        let h = p - last;
+        if !h.is_finite() {
             return Err(CellError::Num);
         }
-        Ok(h.max(0.0))
+        if h >= -1e-9 {
+            return Ok(h.max(0.0));
+        }
+        if p.abs() <= 1e-9 {
+            return Ok(-last);
+        }
+        Err(CellError::Num)
     }
 }
 
@@ -497,7 +508,10 @@ pub(crate) fn detect_season(y: &[f64]) -> usize {
     if !(var.is_finite() && var > 1e-20 * scale.max(f64::MIN_POSITIVE)) {
         return 0;
     }
-    let max_lag = (n / 2).min(MAX_SEASON);
+    // The lag-m correlation pairs n - m points; a season needs those pairs to span at least
+    // two full cycles (m <= n / 3), so a single repeat of a long lag, such as one smooth wave
+    // seen twice, is not taken as a season.
+    let max_lag = (n / 3).min(MAX_SEASON);
     let acf: Vec<f64> = (0..=max_lag.saturating_add(1).min(n.saturating_sub(1)))
         .map(|k| r.iter().skip(k).zip(r.iter()).map(|(a, b)| a * b).sum::<f64>() / var)
         .collect();
@@ -1046,6 +1060,14 @@ mod tests {
     }
 
     #[test]
+    fn long_season_needs_three_cycles() {
+        let wave = [0.0, 6.0, 11.0, 14.0, 12.0, 7.0, 1.0, -5.0, -10.0, -13.0, -11.0, -6.0];
+        let ys = |len: usize| -> Vec<f64> { (0..len).map(|t| 100.0 + t as f64 + wave[t % 12]).collect() };
+        close(ev("FORECAST.ETS.SEASONALITY", vec![range(&ys(36)), range(&timeline(36))]), 12.0);
+        close(ev("FORECAST.ETS.SEASONALITY", vec![range(&ys(24)), range(&timeline(24))]), 0.0);
+    }
+
+    #[test]
     fn noisy_series_statistics_are_consistent() {
         // A seasonal series with deterministic pseudo-noise.
         let ys: Vec<f64> = seasonal(48).iter().enumerate().map(|(i, v)| v + ((i * 37 % 11) as f64 - 5.0) * 0.4).collect();
@@ -1107,6 +1129,9 @@ mod tests {
         let ets = |args: Vec<Arg>| ev("FORECAST.ETS", args);
         // Target before the end of the timeline.
         is_err(ets(vec![n(5.0), range(&ys), range(&ts)]), CellError::Num);
+        // ...except the first point of the timeline, which is accepted; before it is still an error.
+        assert!(matches!(ets(vec![n(1.0), range(&ys), range(&ts)]), Value::Number(v) if v.is_finite()));
+        is_err(ets(vec![n(0.0), range(&ys), range(&ts)]), CellError::Num);
         // Timeline and values of different sizes.
         is_err(ets(vec![n(13.0), range(&ys), range(&ts[..11])]), CellError::NA);
         // No constant step.

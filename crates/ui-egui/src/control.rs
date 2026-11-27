@@ -275,7 +275,7 @@ pub fn handle(app: &mut SheetApp, ctx: &egui::Context, method: &str, p: &Json) -
                 (
                     "options.autoCorrect",
                     "AutoCorrect typed text (File > Options > Proofing)",
-                    "{twoInitialCaps?: bool, dayNames?: bool, capsLock?: bool, replaceText?: bool} → current options",
+                    "{twoInitialCaps?: bool, sentenceCaps?: bool, dayNames?: bool, capsLock?: bool, replaceText?: bool} → current options",
                 ),
                 ("options.autoCorrectEntries", "AutoCorrect replacement list", "{} → [[replace, with], ...]"),
                 (
@@ -288,6 +288,13 @@ pub fn handle(app: &mut SheetApp, ctx: &egui::Context, method: &str, p: &Json) -
                 ("options.autoCorrectExceptions", "AutoCorrect INitial CAps exceptions", "{} → [word, ...]"),
                 ("options.autoCorrectException.add", "Add an INitial CAps exception", "{word: nonempty token} → exception list"),
                 ("options.autoCorrectException.delete", "Delete an INitial CAps exception", "{word: exact string} → exception list"),
+                ("options.autoCorrectFirstLetterExceptions", "AutoCorrect First Letter exceptions", "{} → [abbreviation, ...]"),
+                (
+                    "options.autoCorrectFirstLetterException.add",
+                    "Add a First Letter exception",
+                    "{word: nonempty token, e.g. \"approx.\"} → exception list",
+                ),
+                ("options.autoCorrectFirstLetterException.delete", "Delete a First Letter exception", "{word: exact string} → exception list"),
                 ("options.autoComplete", "Enable AutoComplete for cell values", "{on?: bool} (toggles without it) → {on}"),
                 ("options.pirateSpeak", "Pirate speak (flavour text)", "{on?: bool} (toggles without it) → {on}"),
                 ("options.highlightActiveRow", "Highlight the active cell's row", "{on?: bool} (toggles without it) → {on}"),

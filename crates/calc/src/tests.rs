@@ -965,6 +965,29 @@ fn lambda_helpers_check_shapes_and_parameters() {
 }
 
 #[test]
+fn lambda_arithmetic_errors_spill_by_row_and_column() {
+    let mut t = T::new();
+    let error = Value::Error(CellError::Value);
+    t.set("A1", "=BYROW({5,1;1,2;9,3},LAMBDA(r,(r*2)))");
+    for at in ["A1", "A2", "A3"] {
+        assert_eq!(t.get(at), error);
+    }
+    assert_eq!((t.get("B1"), t.get("A4")), (Value::Empty, Value::Empty));
+    t.set("D1", "=BYCOL({5,1;1,2;9,3},LAMBDA(c,c*2))");
+    assert_eq!((t.get("D1"), t.get("E1")), (error.clone(), error));
+    assert_eq!((t.get("F1"), t.get("D2")), (Value::Empty, Value::Empty));
+}
+
+#[test]
+fn lambda_reduce_passes_array_accumulators_to_the_next_call() {
+    let mut t = T::new();
+    t.set("A1", "=REDUCE({0,0},{1,2,3},LAMBDA(a,x,a+x))");
+    // Both elements must accumulate all three inputs, rather than scalarizing between calls.
+    assert_eq!((t.num("A1"), t.num("B1")), (6.0, 6.0));
+    assert_eq!((t.get("C1"), t.get("A2")), (Value::Empty, Value::Empty));
+}
+
+#[test]
 fn lambda_calls_spend_one_work_budget_per_cell() {
     // #2382: lambda nesting multiplies invocations, and the budget meters every one of them.
     // Exhaustion itself is tested on a mock host in `eval::fuel_tests` (burning the real 16M
@@ -2932,7 +2955,11 @@ fn analysis_toolpak_value_params_reject_multi_cell_references() {
         ("=EOMONTH(A1:A3 A2:C2,0)", 45046.0),
         ("=EOMONTH(@A1:A3,0)", 45046.0),
         ("=WORKDAY(A1,1,A1:A3)", 45001.0),
-        ("=XNPV(0,B1:B3,A1:A3)", 6.0),
+        // XNPV is #NUM! for a rate at or below zero, so the range check uses a positive rate.
+        ("=XNPV(0.1,B1:B3,A1:A3)", {
+            let g = 1.0 + 0.1f64;
+            1.0 / g.powf(0.0) + 2.0 / g.powf(31.0 / 365.0) + 3.0 / g.powf(61.0 / 365.0)
+        }),
     ] {
         t.set("H2", f);
         assert_eq!(t.num("H2"), want, "{f}");
@@ -4135,4 +4162,41 @@ fn criteria_function_loops_iterate() {
     t.calc.recalc_all(&mut t.wb);
     assert!((t.num("A1") - 10.0).abs() < 1e-4, "{}", t.num("A1"));
     assert!(t.calc.circular.is_empty());
+}
+
+#[test]
+fn short_concat_chain_has_no_cap_signal() {
+    let mut t = T::new();
+    let chain = ["\"ab\""; 100].join("&");
+    t.set("A1", &format!("={chain}"));
+    assert_eq!(t.get("A1"), Value::from("ab".repeat(100)));
+    t.set("A2", &format!("=ERROR.TYPE({chain})"));
+    assert_eq!(t.get("A2"), Value::Error(CellError::NA));
+}
+
+#[test]
+fn capped_concat_signal_is_distinct_from_text_at_the_limit() {
+    let mut t = T::new();
+    for formula in [
+        "=ERROR.TYPE(\"short\")",
+        "=ERROR.TYPE(REPT(\"x\",32767))",
+        "=ERROR.TYPE(REPT(\"x\",32766)&\"y\")",
+        "=ERROR.TYPE(CONCATENATE(REPT(\"x\",32767),\"\"))",
+        "=ERROR.TYPE(TRIM(REPT(\"x\",32767)))",
+        "=ERROR.TYPE(LEFT(REPT(\"x\",20000)&REPT(\"x\",20000),5))",
+    ] {
+        t.set("A1", formula);
+        assert_eq!(t.get("A1"), Value::Error(CellError::NA), "{formula}");
+    }
+    // Additional joins must keep the source signal even when nothing more is appended.
+    for formula in [
+        "=ERROR.TYPE((REPT(\"x\",32767)&\"y\")&\"\")",
+        "=ERROR.TYPE(CONCATENATE(REPT(\"x\",32767)&\"y\",\"\"))",
+        "=ERROR.TYPE(TRIM(CONCATENATE(REPT(\"x\",32767),\"y\")))",
+    ] {
+        t.set("A1", formula);
+        assert_eq!(t.get("A1"), Value::Number(3.0), "{formula}");
+    }
+    t.set("A1", "=LEN(TEXT(REPT(\"x\",32767),\"@\"))");
+    assert_eq!(t.get("A1"), Value::Number(32767.0));
 }

@@ -27,6 +27,23 @@ pub use parts::{read_autofilter, read_table};
 use parts::{read_comments, read_hyperlinks, read_query_table};
 use rules::{read_cf, read_validation, read_x14_cf};
 
+/// The quoted-item form (`x12ac:list`, `Validation::list_quoted`) of a literal list's choices, or
+/// `None` when no choice contains a comma and the plain comma-joined list says it all. A choice
+/// with a comma, a quote or leading/trailing whitespace is quoted, with its quotes doubled.
+pub(crate) fn quoted_list(items: &[&str]) -> Option<String> {
+    if !items.iter().any(|item| item.contains(',')) {
+        return None;
+    }
+    let quoted: Vec<String> = items
+        .iter()
+        .map(|item| {
+            let edge = item.starts_with(char::is_whitespace) || item.ends_with(char::is_whitespace);
+            if edge || item.contains([',', '"']) { format!("\"{}\"", item.replace('"', "\"\"")) } else { (*item).to_string() }
+        })
+        .collect();
+    Some(quoted.join(","))
+}
+
 struct Shared {
     anchor: CellRef,
     expr: Option<Expr>,

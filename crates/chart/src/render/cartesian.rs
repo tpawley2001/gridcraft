@@ -500,7 +500,7 @@ pub(super) fn cartesian(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx
     let kinds: Vec<ChartKind> = data.series.iter().map(|s| if horizontal { chart.kind } else { s.kind }).collect();
     let fams: Vec<Fam> = kinds.iter().map(|k| family(*k)).collect();
     let any_primary = data.series.iter().any(|s| !s.secondary);
-    let sec: Vec<bool> = data.series.iter().map(|s| s.secondary && any_primary && !horizontal).collect();
+    let sec: Vec<bool> = data.series.iter().map(|s| s.secondary && any_primary).collect();
 
     let spans = series_spans(data, &fams, &sec, ncat);
     let err_segs = cartesian_error_segments(data, &kinds, &fams, &spans, ncat);
@@ -534,11 +534,12 @@ pub(super) fn cartesian(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx
         data.category_levels.iter().map(|l| (0..ncat_slots).map(|j| l.get(j).cloned().unwrap_or_default()).collect()).collect();
     // The plot's margins as the frame lays them out, for the table's columns. Columns: the value
     // labels on the left, a secondary axis's on the right. Bars: the category labels on the left,
-    // half the last value label on the right.
+    // half the last value label (of either value axis) on the right.
     let widest = |a: &ValAxis| a.labels().iter().map(|(_, t)| ctx.tw(t, LABEL_SIZE)).fold(0.0f32, f32::max) + 6.0;
     let margins = if horizontal {
         let names = labels.iter().take(2000).map(|t| ctx.tw(t, LABEL_SIZE)).fold(0.0f32, f32::max) + 6.0;
-        let last = y1.labels().last().map_or(0.0, |(_, t)| ctx.tw(t, LABEL_SIZE) / 2.0);
+        let half_last = |a: &ValAxis| a.labels().last().map_or(0.0, |(_, t)| ctx.tw(t, LABEL_SIZE) / 2.0);
+        let last = half_last(&y1).max(y2.as_ref().map_or(0.0, half_last));
         (names.min(area.w * 0.35), last.min(area.w * 0.2) + 2.0)
     } else {
         (widest(&y1), y2.as_ref().map_or(4.0, |a| widest(a).min(area.w * 0.3)))
@@ -857,22 +858,35 @@ pub(super) fn scatter(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) 
             xhi = xhi.max(hi + max_forward(s));
         }
     }
-    let Some((mut ylo, mut yhi)) = value_range(all.iter().flatten().flatten().map(|p| p.1)) else { return };
-    // Error bars, X and Y, widen the axes to their ends.
+    // Series on the secondary axis get their own Y scale when some series stay on the primary one.
+    let any_primary = data.series.iter().any(|s| !s.secondary);
+    let sec: Vec<bool> = data.series.iter().map(|s| s.secondary && any_primary).collect();
+    let on = |i: usize| sec.get(i).copied().unwrap_or(false);
     let err = scatter_error_bars(data, &all, chart.kind == ChartKind::Bubble);
+    // Each axis's Y range: its series' points, widened by their Y error bars.
+    let y_range = |axis: bool| -> Option<(f64, f64)> {
+        let pts = all.iter().enumerate().filter(|(i, _)| on(*i) == axis).flat_map(|(_, p)| p.iter().flatten().map(|p| p.1));
+        let bars = err
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| on(*i) == axis)
+            .flat_map(|(_, b)| b.iter())
+            .filter(|(dir, _, _)| *dir != ErrorBarDirection::X)
+            .flat_map(|(_, _, segs)| segs.iter().flat_map(|e| [e.lo, e.hi]));
+        value_range(pts.chain(bars))
+    };
+    let Some((ylo, yhi)) = y_range(false) else { return };
+    // X error bars widen the X axis to their ends.
     for (dir, _, segs) in err.iter().flatten() {
-        if let Some((lo, hi)) = value_range(segs.iter().flat_map(|e| [e.lo, e.hi])) {
-            if *dir == ErrorBarDirection::X {
-                xlo = xlo.min(lo);
-                xhi = xhi.max(hi);
-            } else {
-                ylo = ylo.min(lo);
-                yhi = yhi.max(hi);
-            }
+        if let Some((lo, hi)) = value_range(segs.iter().flat_map(|e| [e.lo, e.hi])).filter(|_| *dir == ErrorBarDirection::X) {
+            xlo = xlo.min(lo);
+            xhi = xhi.max(hi);
         }
     }
     let xs = with_fixed(nice_scale(xlo, xhi, false), &chart.scale.x);
     let ys = with_fixed(nice_scale(ylo, yhi, false), &chart.scale.y);
+    // The chart's fixed bounds belong to the primary axis; the secondary one is automatic.
+    let ys2 = if sec.iter().any(|s| *s) { y_range(true).map(|(lo, hi)| nice_scale(lo, hi, false)) } else { None };
     let fx = Fmt::new("General");
     let fy = Fmt::new(data.series.first().map(|s| s.number_format.as_str()).unwrap_or("General"));
     // The X axis crosses the Y axis at `x.crosses` (a Y value), the Y axis the X axis at `y.crosses`.
@@ -885,14 +899,25 @@ pub(super) fn scatter(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) 
         cat_reverse: xrev,
         ..ValAxis::new(ys, &fy)
     };
-    let plot = frame(ctx, area, CatAxis::Numeric(xs, &fx), &y_axis, None, false, chart.gridlines);
+    let fy2 = Fmt::new(data.series.iter().zip(&sec).find(|(_, s)| **s).map(|(s, _)| s.number_format.as_str()).unwrap_or("General"));
+    let y2_axis = ys2.map(|s| ValAxis { cat_reverse: xrev, ..ValAxis::new(s, &fy2) });
+    let plot = frame(ctx, area, CatAxis::Numeric(xs, &fx), &y_axis, y2_axis.as_ref(), false, chart.gridlines);
     if !plot.ok() {
         return;
     }
-    let map = |(x, y): (f64, f64)| [plot.x + mirror(xs.frac(x), xrev) * plot.w, plot.bottom() - mirror(ys.frac(y), yrev) * plot.h];
+    // A series' Y scale and whether it runs reversed (the secondary axis never does).
+    let yscale = |i: usize| match ys2.filter(|_| on(i)) {
+        Some(s) => (s, false),
+        None => (ys, yrev),
+    };
+    let map_on = |i: usize| {
+        let (ys, yrev) = yscale(i);
+        move |(x, y): (f64, f64)| [plot.x + mirror(xs.frac(x), xrev) * plot.w, plot.bottom() - mirror(ys.frac(y), yrev) * plot.h]
+    };
     let bubble = chart.kind == ChartKind::Bubble;
     let rmax = plot.w.min(plot.h) * 0.12;
-    for (s, pts) in data.series.iter().zip(&all) {
+    for (i, (s, pts)) in data.series.iter().zip(&all).enumerate() {
+        let map = map_on(i);
         let px: Vec<Option<[f32; 2]>> = pts.iter().map(|p| p.map(map)).collect();
         if bubble {
             let sizes = s.sizes.as_deref().unwrap_or(&[]);
@@ -929,10 +954,11 @@ pub(super) fn scatter(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) 
         }
     }
     let mut trend_labels = Vec::new();
-    for (s, pts) in data.series.iter().zip(&all) {
+    for (i, (s, pts)) in data.series.iter().zip(&all).enumerate() {
         if s.trendlines.is_empty() {
             continue;
         }
+        let (ys, yrev) = yscale(i);
         let pts: Vec<(f64, f64)> = pts.iter().flatten().copied().collect();
         let frac = |x: f64, y: f64| ((x - xs.min) / (xs.max - xs.min), (y - ys.min) / (ys.max - ys.min));
         let px = |(fx, fy): (f64, f64)| [plot.x + mirror(fx as f32, xrev) * plot.w, plot.bottom() - mirror(fy as f32, yrev) * plot.h];
@@ -940,7 +966,8 @@ pub(super) fn scatter(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) 
     }
     draw_trend_labels(ctx, plot, &trend_labels);
     let mut budget = MAX_ERR_BARS;
-    for (pts, bars) in all.iter().zip(&err) {
+    for (i, (pts, bars)) in all.iter().zip(&err).enumerate() {
+        let map = map_on(i);
         for (dir, eb, segs) in bars {
             let n = segs.len().min(budget);
             budget = budget.saturating_sub(n);

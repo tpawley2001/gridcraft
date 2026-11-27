@@ -8,6 +8,7 @@ mod auto_row_height_on_open;
 mod autocorrect;
 mod autocorrect_boundaries;
 mod autocorrect_exceptions;
+mod autocorrect_sentence_caps;
 mod autofit_filter_buttons;
 mod big_clipboard_copy;
 mod border_style_names;

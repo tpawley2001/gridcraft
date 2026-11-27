@@ -400,7 +400,9 @@ pub(super) fn tdist_legacy(a: &[Arg], _: C) -> R<Value> {
 pub(super) fn t_inv(a: &[Arg], _: C) -> R<Value> {
     let p = num(a, 0)?;
     let v = df_arg(a, 1)?;
-    if p == 0.0 {
+    // Measured Excel behaviour: a zero probability is #DIV/0! only with one degree of
+    // freedom (after truncation); two or more give #NUM!.
+    if p == 0.0 && v == 1.0 {
         return Err(CellError::Div0);
     }
     if !(p > 0.0 && p < 1.0) {
@@ -412,10 +414,22 @@ pub(super) fn t_inv(a: &[Arg], _: C) -> R<Value> {
 pub(super) fn t_inv_2t(a: &[Arg], _: C) -> R<Value> {
     let p = num(a, 0)?;
     let v = df_arg(a, 1)?;
-    if !(p > 0.0 && p <= 1.0) {
+    // Measured Excel behaviour: a zero probability with one degree of freedom is #DIV/0!
+    // (other degrees stay #NUM!), and a probability just above one keeps the signed two-tailed
+    // relation P(T > t) = p / 2, giving a negative t. Probabilities of two or more stay #NUM!.
+    if p == 0.0 && v == 1.0 {
+        return Err(CellError::Div0);
+    }
+    if !(p > 0.0 && p < 2.0) {
         return Err(CellError::Num);
     }
-    num_val(t_inv_upper(p / 2.0, v))
+    if p <= 1.0 {
+        return num_val(t_inv_upper(p / 2.0, v));
+    }
+    // Above one, solve P(|T| < |t|) = p - 1 directly (exact for p near 1) instead of the upper
+    // tail near one half, which would lose digits for t close to zero.
+    let central = |t: f64| reg_inc_beta(t * t / (v + t * t), 0.5, v / 2.0);
+    num_val(-invert(central, p - 1.0, 0.0, 1.0, 1e60))
 }
 
 pub(super) fn t_test(a: &[Arg], _: C) -> R<Value> {

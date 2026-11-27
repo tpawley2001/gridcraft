@@ -14,6 +14,7 @@ mod autocomplete_defined_names;
 mod autocorrect_entries;
 mod autocorrect_entry;
 mod autocorrect_exceptions;
+mod autocorrect_first_letter;
 mod autosave_persist;
 mod autosum_edit;
 mod borders;

@@ -62,8 +62,34 @@ impl Cx {
             return if n > 0.0 { Ok(Cx::new(0.0, 0.0)) } else { Err(CellError::Num) };
         }
         let r = self.abs().powf(n);
-        let t = self.arg() * n;
-        Ok(Cx::new(r * t.cos(), r * t.sin()))
+        let arg = self.arg();
+        let t = arg * n;
+        // Carry the product rounding into reduction before evaluating the kernels.
+        let t_tail = arg.mul_add(n, -t);
+        let (sin, cos) = power_sin_cos(t, t_tail);
+        Ok(Cx::new(r * cos, r * sin))
+    }
+}
+
+/// Reduce power angles using pi/2 rounded to a 64-bit significand, matching the
+/// polar residual convention used by IMSQRT. Its exact split is FRAC_PI_2 + 565*2^-63
+/// (the rounded significand is 0xc90fdaa22168c235). Keep the tail separate so it
+/// survives cancellation near an axis. Quadrant reconstruction follows the addition
+/// identities https://dlmf.nist.gov/4.21.E2 and https://dlmf.nist.gov/4.21.E3.
+fn power_sin_cos(angle: f64, angle_tail: f64) -> (f64, f64) {
+    let quarter_turns = (angle / std::f64::consts::FRAC_PI_2).round();
+    // Beyond consecutive binary64 integers, leave full argument reduction to libm.
+    if !quarter_turns.is_finite() || quarter_turns.abs() >= 4_503_599_627_370_496.0 {
+        return angle.sin_cos();
+    }
+    let tail = 565.0 * 2.0_f64.powi(-63);
+    let reduced = ((-quarter_turns).mul_add(std::f64::consts::FRAC_PI_2, angle) + angle_tail) - quarter_turns * tail;
+    let (sin, cos) = reduced.sin_cos();
+    match (quarter_turns as i64).rem_euclid(4) {
+        0 => (sin, cos),
+        1 => (cos, -sin),
+        2 => (-sin, -cos),
+        _ => (-cos, sin),
     }
 }
 
@@ -236,16 +262,7 @@ pub(super) fn imsub(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 pub(super) fn impower(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let (z, s) = cx_arg(a, 0)?;
     let n = num(a, 1)?;
-    // Integer powers by repeated multiplication are exact for small Gaussian integers.
-    let r = if n == n.trunc() && n.abs() <= 64.0 && !(z.re == 0.0 && z.im == 0.0) {
-        let mut acc = ONE;
-        for _ in 0..(n.abs() as u32) {
-            acc = acc.mul(z);
-        }
-        if n < 0.0 { ONE.div(acc)? } else { acc }
-    } else {
-        z.powf(n)?
-    };
+    let r = z.powf(n)?;
     fmt_complex(r, s.unwrap_or('i'))
 }
 
@@ -272,4 +289,36 @@ pub(super) fn imsum(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 
 pub(super) fn improduct(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     im_fold(a, ONE, Cx::mul)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn polar_power_residual_scales_and_conjugates() {
+        let unit = Cx::new(0.0, 1.0).powf(2.0).unwrap();
+        let scaled = Cx::new(0.0, 3.0).powf(2.0).unwrap();
+        let conjugate = Cx::new(0.0, -1.0).powf(2.0).unwrap();
+        assert!(unit.im > 0.0);
+        assert_eq!(scaled.im, 9.0 * unit.im);
+        assert_eq!(conjugate.re, unit.re);
+        assert_eq!(conjugate.im, -unit.im);
+        let reciprocal = Cx::new(0.0, 1.0).powf(-2.0).unwrap();
+        assert_eq!(reciprocal, conjugate);
+        // A fractional exponent reaches the same polar angle by a different route.
+        let fractional = Cx::new(-1.0, 0.0).powf(0.5).unwrap();
+        assert!(fractional.re > 0.0);
+        assert_eq!(fractional.re * 2.0, unit.im);
+    }
+
+    #[test]
+    fn polar_power_keeps_zero_base_rules() {
+        let zero = Cx::new(0.0, 0.0);
+        assert_eq!(zero.powf(2.0), Ok(zero));
+        assert_eq!(zero.powf(0.5), Ok(zero));
+        assert_eq!(zero.powf(0.0), Err(CellError::Num));
+        assert_eq!(zero.powf(-2.0), Err(CellError::Num));
+        assert_eq!(Cx::new(2.0, 3.0).powf(0.0), Ok(ONE));
+    }
 }

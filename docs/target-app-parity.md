@@ -351,6 +351,11 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0723: capped scalar concatenation keeps its overflow signal through TRIM for ERROR.TYPE and TEXT while LEN/LEFT/RIGHT read capped text (P02-159/P02-160); calculation depth only, no frozen-score change. |
+| 2026-11-27 | minor | G0719: MROUND preserves measured decimal midpoint results (`6.05,0.1` → `6`; `1.15,0.1` → `1.2000000000000002`), integer ties away from zero, sign errors and zero multiples; ROUND is unchanged. No score change. |
+| 2026-11-27 | minor | G0718: IMPOWER uses polar evaluation for integer powers, retaining the measured small component in `IMPOWER("i",2)`; complex suffixes, zero-base errors and other IM functions are preserved. Calculation depth only; no score change. |
+| 2026-11-27 | minor | G0717: ACCRINT TRUE Actual/Actual retains the measured first-coupon period denominator across the first coupon; Actual/360 and Actual/365 controls remain unchanged. Synthetic calculation probes cover the regression; no score change. |
+| 2026-11-26 | minor | G0711: TEXT and cell date formats recognize explicit Korean `[$-412]` / `[$-ko-KR]` weekday and month names, plus `aaa` / `aaaa` weekday tokens; quoted and escaped letters stay literal (P02-135, P02-136; no score change). |
 | 2026-11-25 | minor | Advanced Filter and Consolidate compare cell values, not formatted text: criteria headers match list headers by their unformatted value, numeric criteria match exactly (no tolerance), Unique and Consolidate group by typed value (a number formatted alike or hidden stays a number), and a criterion formula returning empty text matches text values only (from storytold/gridcraft#4246, #3936, #4173; issue #4175); no score change |
 | 2026-11-25 | minor | Advanced Filter: a repeat copy to the same place clears the rows and columns a shorter result no longer fills, recorded in the hidden `_xlnm.Extract` name and kept in XLSX (#4313); no score change |
 | 2026-11-25 | minor | Print and PDF: `&P` in headers and footers starts at a sheet's First page number and otherwise carries on from the previous sheet's last page; `&N` stays the job's page count, odd/even headers follow the printed number (port of storytold/gridcraft#4487; no score change) |

@@ -1089,6 +1089,7 @@ pub fn evaluate_bounded(wb: &Workbook, sheet: usize, at: CellRef, formula: &str,
     match r {
         crate::eval::Ev::R(areas) => Bounded::Areas(areas),
         crate::eval::Ev::V(v) => Bounded::Value(v),
+        crate::eval::Ev::CappedText(t) => Bounded::Value(Value::Text(t)),
         crate::eval::Ev::L(_) => Bounded::Value(Value::Error(CellError::Calc)),
     }
 }

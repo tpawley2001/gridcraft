@@ -5,6 +5,8 @@
 Excel's worksheet functions, category by category, against GridCraft's function library. Part of
 [target-app-parity.md](target-app-parity.md); gaps feed [gaps.md](gaps.md).
 
+WORKDAY floors fractional day offsets: from 2024-03-01, +1.9 returns serial 45355 and -1.9 returns 45350. WORKDAY.INTL with zero days and `"1111111"` returns the start; a nonzero offset with that mask returns `#VALUE!`. Invalid numeric weekend codes still return `#NUM!`. These calculation regressions are covered by original synthetic formulas specified from saved probes (P02-145/P02-146); function counts and parity scores are unchanged.
+
 ## How this is measured
 
 - **Excel's list (523):** Microsoft's "Excel functions (alphabetical)" support page, fetched and
@@ -60,6 +62,15 @@ linear work in the completed timeline length (#1042). Interpolation values, near
 endpoint handling, zero-fill mode and the existing 30% missing-point limit are unchanged.
 This improves series preparation; it does not change the model-fitting or seasonality algorithms.
 
+Automatic season detection only considers lengths that repeat at least three times in the
+series, so 24 monthly points with one smooth yearly wave report no season (0), as Excel does.
+
+FORECAST.ETS and FORECAST.ETS.CONFINT accept a target on the first point of the timeline, as
+observed in Excel; other targets before the last point, and targets before the first, stay `#NUM!`.
+The historical value itself is not yet matched digit for digit.
+EDATE rejects a logical start date with `#VALUE!`. Numeric serials and month offsets still
+truncate, with destination-month day clamping and the existing serial 0/60 handling
+(`day_edate_logical_start.rs`). This adds measured calculation depth; no frozen-score change is claimed.
 ### Scope of what's missing
 
 PERCENTOF and TRIMRANGE are implemented. The CLI lists 514 Excel names (excluding
@@ -70,7 +81,7 @@ FORECAST is Statistical.
 | Function(s) | In scope? | Estimate | Note |
 |---|---|---|---|
 | FORECAST.ETS family (4) | yes | 4–6 h | AAA exponential smoothing with seasonality detection; needed for Forecast Sheet too |
-| ODDFPRICE, ODDFYIELD, ODDLPRICE, ODDLYIELD | yes | 2–4 h | Odd first/last period bond maths |
+| ODDFPRICE, ODDFYIELD, ODDLPRICE, ODDLYIELD | yes | 2–4 h | Odd first/last period bond maths; measured first-coupon validation and February quasi-period schedules (bases 0/1/4); February ODDFYIELD convergence still differs |
 | Generate GetPivotData | done | — | Clicking a PivotTable value cell while typing a formula inserts GETPIVOTDATA (`pivot.getPivotDataFormula`; File ▸ Options ▸ Formulas toggles it) |
 | IMAGE | yes | 3–5 h | Pictures in cells (see PR #105); fetching URLs needs a privacy decision |
 | CUBE* (7), WEBSERVICE, FILTERXML | partly | 4–8 h | FILTERXML can work offline; CUBE needs an OLAP/data-model source |
@@ -79,8 +90,11 @@ FORECAST is Statistical.
 
 ## Formula language
 
+ANCHORARRAY with one cell-range argument uses spill evaluation: multi-cell and blank anchors return `#REF!`, while a scalar formula anchor remains 1×1 (G0722; calculation depth only, no frozen-score change).
+
 | Feature | Status |
 |---|---|
+| Capped concatenation | `&` and CONCATENATE retain the overflow signal through TRIM: ERROR.TYPE reports 3 and TEXT returns `#VALUE!`; LEN/LEFT/RIGHT read capped text. At-limit strings remain ordinary text; CONCAT/TEXTJOIN overflow is `#CALC!` (P02-159/P02-160). |
 | A1 and R1C1 references, absolute/relative/mixed, F4 cycling | done |
 | 3-D references (`Sheet1:Sheet3!A1`) | done; deleting a span's end sheet keeps the rest (#140) |
 | Structured references (`Table1[Col]`, `[#Totals]`, `@`; the unbracketed `[[#This Row],Col]` some writers emit) | done |
@@ -120,6 +134,7 @@ FORECAST is Statistical.
 | BINOM.DIST / BINOM.DIST.RANGE | Trial count is truncated, then must be at most 2,147,483,646; larger trials return `#NUM!`. |
 | BETA.DIST | Density mode returns `#NUM!` at the lower or upper interval endpoint when the corresponding shape parameter is less than or equal to 1; cumulative endpoint results remain 0 and 1. |
 | HARMEAN | Returns `#N/A` when arrays and references contain no numeric observations; zero and negative numeric observations still return `#NUM!`. |
+| DATE | A positive day argument above 32,767 counts as 32,767 days into the normalized month (`DATE(2024,1,10000000)` = `DATE(2024,1,32767)`); month and negative-day normalization and the year 0..9999 bounds are unchanged. |
 | CELL | Without a reference, describes the active sheet's active cell when the sheet calculates (an edit or Calculate Now; a selection alone recalculates nothing), as Excel; with a reference, that cell. |
 
 **~82% ready.** The library is broad and has 96 test functions in `crates/functions` with many
@@ -168,6 +183,28 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0730: VALUE, TIMEVALUE and typed entry accept minute carry, h:, leading percent and grouped exponents; reject long time fields, dotted short dates and attached one-letter hour suffixes. DATEVALUE returns 0 for time-only text. |
+| 2026-11-27 | minor | G0723: oversized scalar `&` and CONCATENATE retain capped text for LEN/LEFT/RIGHT and an overflow signal for ERROR.TYPE (3) and TEXT (`#VALUE!`); TRIM preserves the signal, extraction clears it, and exactly-at-limit text remains ordinary text. CONCAT/TEXTJOIN still return `#CALC!`. Synthetic observations P02-159/P02-160; calculation depth only, no frozen-score change. |
+| 2026-11-27 | minor | FORECAST.ETS automatic season detection needs a season to repeat at least three times: 24 monthly points with a yearly wave report no season (0) as Excel, where a 12-point season was detected |
+| 2026-11-27 | minor | G0724: positive fractional POWER and `^` use `sqrt(x)` for exponent 0.5 and `exp(y * ln(x))` otherwise, matching measured residuals while retaining differences from SQRT and nested SQRT; integer powers, negative-base odd roots and zero-base errors are unchanged. Calculation depth only; no frozen-score improvement. |
+| 2026-11-27 | minor | FORECAST.ETS and .CONFINT accept a target on the first timeline point (was `#NUM!`); other historical targets stay `#NUM!` |
+| 2026-11-26 | minor | G0704: odd-first bonds reject the measured off-schedule coupon months and regular first period; odd-first and odd-last bonds preserve February quasi-period dates and individual basis 0/1/4 denominators (`day_odd_coupon_schedules.rs`, #4052). Function counts and parity scores unchanged. |
+| 2026-11-27 | minor | G0720: BYROW/BYCOL keep one `#VALUE!` per input row/column when arithmetic returns several values; a directly returned multi-cell reference or literal array still gives `#CALC!`. REDUCE returns its final result whole (array accumulators keep working, SUM reads a returned range), and a REDUCE given directly to a scalar parameter reads a returned reference by implicit intersection (`ERROR.TYPE` sees `#VALUE!`). MAP, SCAN and MAKEARRAY still require scalar results. No frozen-score improvement claimed. |
+| 2026-11-27 | minor | G0722: ANCHORARRAY over a multi-cell range returns `#REF!` through spill evaluation; scalar formula anchors remain 1×1 and blank anchors return `#REF!`. No frozen-score change. |
+| 2026-11-27 | minor | G0731: T.INV(0, df) is `#DIV/0!` only when df truncates to 1 and `#NUM!` for df >= 2 (#4488); DAYS360's US method treats the fictitious 29 February 1900 as February's end (#4252); TBILLPRICE and TBILLEQ return 0 at the zero-price boundary (#4466). Function counts and parity scores unchanged. |
+| 2026-11-27 | minor | G0721: EDATE rejects a logical start date before numeric date conversion; numeric truncation, serials 0/60 and leap-day clamping are unchanged. No frozen-score improvement claimed. |
+| 2026-11-27 | minor | G0719: MROUND preserves measured decimal midpoint results (`6.05,0.1` → `6`; `1.15,0.1` → `1.2000000000000002`), integer ties away from zero, sign errors and zero multiples; ROUND is unchanged. No score change. |
+| 2026-11-27 | minor | G0716: WORKDAY floors fractional day offsets; WORKDAY.INTL with zero days returns its start even with every day marked as weekend. Nonzero all-weekend requests still return `#VALUE!`; no score change. |
+| 2026-11-27 | minor | G0715: DATEDIF YD rolls a February 29 anniversary to March 1 in a non-leap year: 2024-02-29 to 2025-03-01 returns 0; an end date of 2025-02-28 still returns 365. MD and other units are unchanged (`day_datedif_leap_anniversary.rs`); function counts and parity estimates are unchanged. |
+| 2026-11-27 | minor | G0729: XMATCH and XLOOKUP binary search (search mode 2 / -2) run a plain bisection that stops at the first equal entry it lands on, and next smaller / larger take the final bound, as measured in Excel; unsorted data, data sorted the other way and runs of equal values now match (P02-169/P02-170; `day_xmatch_binary_bisection.rs`) |
+| 2026-11-27 | minor | DATE caps a large positive day argument at 32,767, as measured in Excel (`day_date_large_day.rs`) |
+| 2026-11-27 | minor | XNPV gives #NUM! for a discount rate of zero or below, as Excel documents; positive rates are unchanged (`day_xnpv_rate_domain.rs`) |
+| 2026-11-27 | minor | G0712: SUMSQ and MEDIAN also return the first error of a computed argument (`-E2`, `1/0`, `N(E2)`) before an error read from a reference, like Excel (`SUMSQ(<#REF!>,-<#VALUE!>)` is `#VALUE!`); bare and parenthesized references and `IF(TRUE,E2)` keep the first error in order |
+| 2026-11-26 | minor | G0711: TEXT and cell date formats recognize explicit Korean `[$-412]` / `[$-ko-KR]` weekday and month names, plus `aaa` / `aaaa` weekday tokens; quoted and escaped letters stay literal (P02-135, P02-136; no score change). |
+| 2026-11-26 | minor | G0708: linear approximate XMATCH/XLOOKUP rank text (including empty text) above numbers; next-smaller text lookups over `{1,2,3}` select 3 and its return value. Protected synthetic regressions use the operator-supplied calcprobes1125b observations (P02-129/P02-130); no score or denominator change. |
+| 2026-11-26 | minor | AMORLINC and AMORDEGRC reject a negative fractional period (`-0.5`) with #NUM! before truncating; a period between 0 and 1 is not the purchase period: AMORLINC answers as period 1 and AMORDEGRC answers 0, as measured in Excel (storytold/gridcraft#4069; `day_amor_fractional_period.rs`) |
+| 2026-11-26 | minor | G0706: COUPDAYBS, COUPDAYS, COUPDAYSNC, COUPNCD and COUPPCD accept a 1900-system schedule whose previous coupon date is 31 December 1899 (serial 0): settlement 1 to a 30 June maturity, semiannual basis 0, gives 1, 180, 179, 182 and 0. COUPNUM still returns `#NUM!` there (`day_coupon_epoch_boundary.rs`) |
+| 2026-11-26 | minor | G0705: TBILLPRICE, TBILLYIELD and TBILLEQ reject maturity 367 at settlement 0 and accept maturity 426 at settlement 60 in the 1900 system; accepted values use the full 366-day difference, including a negative yield above par (P02-123, P02-124; calcprobes1125b, 2026-11-25/26). No score or denominator change. |
 | 2026-11-24 | minor | VSTACK and HSTACK keep an error read from a cell or held in an array as one element of the result; only a direct scalar error argument (`NA()`, `1/0`) gives that single error. IFERROR and IFNA with an array fallback over an array value pick the fallback element by element (#4130) |
 | 2026-11-24 | minor | Financial edges as Excel: YEARFRAC/ACCRINTM actual/actual count 1900 as 365 days and year 9999 in full; PRICEMAT/YIELDMAT US 30/360 count settlement to maturity as DIM - A; an omitted required argument of DISC, INTRATE, PRICEDISC, RECEIVED is #N/A; an overflowing intermediate no longer gives #NUM! (`financial_edges_excel.rs`, ports of storytold/gridcraft#4157, #4172, #4154, #4191, #4181, #4177) |
 | 2026-11-24 | minor | CELL without a reference describes the active cell when the sheet calculates (an edit, Calculate Now, or opening the file), not the formula's own cell, as Excel, so the highlight-the-active-row rule `CELL("row")=CELL("row",A1)` works (from storytold/gridcraft#3662 by Morzilla) |
@@ -191,6 +228,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 | 2026-11-22 | minor | Number literals as Excel stores them: a typed number (cell entry or a literal in a typed formula) keeps its first 15 significant digits, cut not rounded (`=12345678901234567890-12345678901234500000` is 0); formula literals must be 0 or from 1E-309 to 9.99999999999999E+307 (`=1E+308` and `=1E-310` are refused, literals below the smallest normal number read as 0); formulas read from files keep every digit (ports of storytold/gridcraft#2781 and #2957) (`typed_numbers_15_digits.rs`, `number_literals_excel.rs`). |
 | 2026-11-22 | minor | SUMIF, SUMIFS, COUNTIFS, AVERAGEIF(S), MAXIFS and MINIFS over references read the first criteria range in full, later criteria ranges only where earlier pairs matched, and the target range only where every pair matched, as Excel does (observed with synthetic workbooks). A formula in an unselected cell that refers back to the function is no longer a false circular reference; selected cells that lead back are still circular. COUNTIF, and SUMIF/AVERAGEIF without a sum range, read their whole range as before (from #1344) |
 | 2026-11-22 | minor | Text is capped at 32,767 UTF-16 code units like Excel: `&` and CONCATENATE cut (`LEN(REPT("x",20000)&REPT("x",20000))` is 32767), CONCAT and TEXTJOIN give `#CALC!` (were `#VALUE!`), `cell.set`, `range.setValues` and CSV/TSV fields cut longer text; REPT counts UTF-16 units (from storytold/gridcraft#2656) |
+| 2026-11-26 | minor | T.INV.2T and TINV: probability zero with one degree of freedom returns `#DIV/0!` (other degrees stay `#NUM!`); probabilities above one and below two return the negative t whose upper tail is half the probability, as Excel computes them |
 | 2026-11-16 | minor | G0475: Generate GetPivotData done: in formula point mode a click on a PivotTable value, subtotal or grand total cell inserts `GETPIVOTDATA("<data field>",<report corner>,"<field>",<item>,...)` (`pivot.getPivotDataFormula`; option `options.generateGetPivotData`, on by default) (`pivot_generate_getpivotdata.rs`, `formula_point_getpivotdata.rs`). |
 | 2026-11-16 | minor | IFS and SWITCH return the number 0 for an omitted chosen result or default (`=IFS(TRUE,)&"x"` is `0x`), and COUNT counts the empty value of an omitted IF branch (`=COUNT(IF(TRUE,))` is 1), as measured in Excel; IF, CHOOSE, IFERROR, IFNA and LET still return an empty value (`switch_ifs_omitted_result_tests.rs`) |
 | 2026-11-15 | minor | G0428: NOW() and TODAY() (and the `&D`/`&T` header fields, "Today" conditional formats, Ctrl+; and the year for dates typed without one) read the computer's local wall clock with daylight saving, as Excel does, instead of UTC (`crates/calc/tests/local_clock.rs`). |

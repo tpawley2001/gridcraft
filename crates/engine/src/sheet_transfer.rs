@@ -500,17 +500,13 @@ fn plan(src: &Workbook, i: usize, dst: Option<&Workbook>, copy: bool) -> Result<
     Ok(Plan { sheet, names, labels })
 }
 
-/// `Name (2)`, shortened so the suffix fits in 31 characters, when the destination has `base`.
+/// `Name (2)`, shortened so the suffix fits in 31 UTF-16 units, when the destination has `base`.
 fn unique_name(dst: &Workbook, base: &str) -> String {
     if dst.sheet_index(base).is_none() {
         return base.to_string();
     }
     (2..1000)
-        .map(|k| {
-            let suffix = format!(" ({k})");
-            let keep = 31usize.saturating_sub(suffix.chars().count());
-            format!("{}{suffix}", base.chars().take(keep).collect::<String>().trim_end())
-        })
+        .map(|k| gridcraft_model::sheet_name_with_suffix(base, &format!(" ({k})")))
         .find(|nm| dst.sheet_index(nm).is_none())
         .unwrap_or_else(|| base.to_string())
 }

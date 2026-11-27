@@ -14,6 +14,7 @@ mod data_table;
 mod drop_hi_low_lines;
 mod of_pie;
 mod pie_explosion;
+mod secondary_axis_bar_scatter;
 mod surface;
 mod text_size_points;
 mod three_d;

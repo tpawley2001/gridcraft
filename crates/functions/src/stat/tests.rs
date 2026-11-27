@@ -790,7 +790,14 @@ fn t_inv_zero_probability_returns_div0() {
     is_err(ev("T.INV", vec![n(1.0), n(1.0)]), CellError::Num);
     is_err(ev("T.INV", vec![n(1.1), n(1.0)]), CellError::Num);
     is_err(ev("T.INV", vec![n(0.0), n(0.0)]), CellError::Num);
-    is_err(ev("T.INV.2T", vec![n(0.0), n(1.0)]), CellError::Num);
+    // From storytold/gridcraft#4488: #DIV/0! only when the degrees truncate to one.
+    is_err(ev("T.INV", vec![n(0.0), n(1.9)]), CellError::Div0);
+    is_err(ev("T.INV", vec![n(0.0), n(2.0)]), CellError::Num);
+    is_err(ev("T.INV", vec![n(0.0), n(5.0)]), CellError::Num);
+    // Measured Excel behaviour: the two-tailed inverse at zero is #DIV/0! only for one degree.
+    is_err(ev("T.INV.2T", vec![n(0.0), n(1.0)]), CellError::Div0);
+    is_err(ev("T.INV.2T", vec![n(0.0), n(2.0)]), CellError::Num);
+    is_err(ev("T.INV.2T", vec![n(2.0), n(2.0)]), CellError::Num);
 }
 
 #[test]

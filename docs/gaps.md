@@ -108,6 +108,13 @@ No alpha blockers: every core workflow passes the [alpha gate](roadmap.md#alpha-
 - **Estimate:** 12–20 h. [localization-parity.md](localization-parity.md)
 
 ### 6. Calculation correctness bugs (F)
+- **Progress (2026-11-27):** capped scalar concatenation retains its measured overflow signal through TRIM for ERROR.TYPE and TEXT while LEN/LEFT/RIGHT consume the capped text (G0723; no frozen-score change).
+- Odd-coupon bond pricing and yields share February quasi-period schedules and their individual day-count denominators; the measured off-schedule and regular first coupons return `#NUM!` (`day_odd_coupon_schedules.rs`, G0704). The measured February ODDFYIELD convergence remains unresolved: the price equation gives 0.04367432769601587 versus the specified 0.04367432759646277.
+- **Progress (2026-11-27):** BYROW/BYCOL retain the row/column shape of arithmetic errors, and REDUCE returns a final array or reference whole, read by implicit intersection only under a scalar parameter (G0720, synthetic probes P02-153, P02-154). No frozen-score improvement claimed.
+- ANCHORARRAY over a multi-cell range returns `#REF!`; scalar formula anchors remain 1×1 and blank anchors return `#REF!` (G0722; calculation depth only, no frozen-score change).
+- **Progress (2026-11-27):** EDATE rejects a logical start date with `#VALUE!`, preserving numeric serial/month truncation and day clamping (G0721; measured calculation depth, no frozen-score improvement claimed).
+- ACCRINT TRUE Actual/Actual uses the scheduled first-coupon period denominator when settlement crosses the first coupon; Actual/360 and Actual/365 retain their measured results.
+- **Progress (2026-11-27):** WORKDAY rounds negative fractional offsets down; WORKDAY.INTL accepts zero days with an all-weekend mask (G0716).
 - IF omitted scalar result arguments join as empty text in CONCATENATE; a cell showing the result still stores 0.
 - **Missing:** nothing known. The four this entry tracked have landed: 15-significant-digit
   equality (#57, so `=0.1+0.2=0.3` is TRUE and MATCH and COUNTIF agree), spill updates after
@@ -180,10 +187,10 @@ No alpha blockers: every core workflow passes the [alpha gate](roadmap.md#alpha-
 ### 9. Keyboard-first users: key tips, shortcuts, context menus (U)
 - Paste Options now redoes copied-cell pastes in one undo step. Transpose uses existing Paste
   Special semantics: copying `A1:A2` with `A2 = =A1*3` to `C1` gives `D1 = =#REF!*3`.
-  Relative formula references still shift normally instead of following cells within the transposed block.
 - AutoCorrect typed entries now supports two initial capitals, day names, accidental Caps Lock and
   token replacements, with four persisted Proofing options and an editable, persisted replacement
-  list in AutoCorrect Options (G0201). Sentence capitalization, exceptions and AutoFormat As You Type remain.
+  list in AutoCorrect Options (G0201), INitial CAps exceptions, and Capitalize first letter of
+  sentences with its First Letter exceptions list. AutoFormat As You Type remains.
 - Next/previous sheet navigation now skips Hidden and VeryHidden worksheets without activating a
   hidden sheet at the workbook boundary. Other keyboard gaps below remain.
 - **Evidence:** #33, #49 (key tips: initial Home-tab support landed in #43 on 10-10, the rest of the ribbon not yet), #110, #28 (selection),
@@ -245,6 +252,9 @@ Whole-workbook output includes visible Excel 5 dialog sheets in tab order, drawi
   Margins are dragged on the rulers (#792). Remaining: pictures in headers/footers, Different First Page / Odd & Even pages. Desktop now submits directly through craft-print with printer choice, copies, duplex and grayscale; browser printing stays available. Print Selection landed (File › Print › Settings); Set Print Area is in Page Layout. Driver tray/options UI remains. **Estimate:** 5–10 h.
 
 ### 15. Remaining functions and an oracle suite (F)
+- **Progress (2026-11-26):** TEXT supports explicit Korean locale tags and `aaa` / `aaaa` weekday tokens (G0711); the default locale remains English.
+- **Progress (2026-11-26):** linear approximate XMATCH/XLOOKUP include numeric candidates below text needles, including empty text (G0708, P02-129/P02-130).
+- **Progress (2026-11-26):** Treasury bill numeric maturity limits match the measured serial-zero and fictitious-leap-day cases; price and yield use the actual serial difference (G0705).
 - 9 missing, 9 stubs; no Excel-computed oracle corpus; #137, #138. **Estimate:** 15–25 h.
   [function-parity.md](function-parity.md)
 
@@ -319,6 +329,22 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | §9: AutoCorrect capitalizes the first letter of sentences, with First Letter exceptions; dropped a stale Transpose note |
+| 2026-11-27 | minor | G0730: shared text coercion matches measured minute carry, leading percent, grouped exponents and date/time rejection edges; DATEVALUE accepts time-only text as 0. Calculation depth only; no score change. |
+| 2026-11-27 | minor | G0723: capped scalar concatenation keeps its overflow signal through TRIM for ERROR.TYPE and TEXT while LEN/LEFT/RIGHT read capped text (P02-159/P02-160); calculation depth only, no frozen-score change. |
+| 2026-11-27 | minor | G0724: positive fractional POWER and `^` use `sqrt(x)` for exponent 0.5 and `exp(y * ln(x))` otherwise, matching measured residuals while retaining differences from SQRT and nested SQRT; integer powers, negative-base odd roots and zero-base errors are unchanged. Calculation depth only; no frozen-score improvement. |
+| 2026-11-26 | minor | G0704: odd-first bonds reject the measured off-schedule coupon months and regular first period; odd-first and odd-last bonds preserve February quasi-period dates and individual basis 0/1/4 denominators (`day_odd_coupon_schedules.rs`, #4052). Function counts and parity scores unchanged. |
+| 2026-11-27 | minor | G0720: BYROW/BYCOL arithmetic failures preserve per-row/per-column error shape; REDUCE keeps array and reference results, intersecting a reference only for a scalar parameter. Scalar-only MAP/SCAN/MAKEARRAY refusals are unchanged. |
+| 2026-11-27 | minor | G0722: normalize a one-argument ANCHORARRAY cell range to spill evaluation so a multi-cell anchor returns `#REF!` instead of `#NAME?`; no frozen-score change. |
+| 2026-11-27 | minor | G0721: EDATE rejects logical start dates; numeric month arithmetic is unchanged, with no frozen-score improvement claimed. |
+| 2026-11-27 | minor | G0719: MROUND preserves measured decimal midpoint results (`6.05,0.1` → `6`; `1.15,0.1` → `1.2000000000000002`), integer ties away from zero, sign errors and zero multiples; ROUND is unchanged. No score change. |
+| 2026-11-27 | minor | G0718: IMPOWER uses polar evaluation for integer powers, retaining the measured small component in `IMPOWER("i",2)`; complex suffixes, zero-base errors and other IM functions are preserved. Calculation depth only; no score change. |
+| 2026-11-27 | minor | G0717: ACCRINT TRUE Actual/Actual retains the measured first-coupon period denominator across the first coupon; Actual/360 and Actual/365 controls remain unchanged. Synthetic calculation probes cover the regression; no score change. |
+| 2026-11-27 | minor | G0716: WORKDAY floors fractional day offsets; WORKDAY.INTL with zero days returns its start even with every day marked as weekend. Nonzero all-weekend requests still return `#VALUE!`; no score change. |
+| 2026-11-27 | minor | G0715: DATEDIF YD rolls a February 29 anniversary to March 1 in a non-leap year: 2024-02-29 to 2025-03-01 returns 0; an end date of 2025-02-28 still returns 365. MD and other units are unchanged (`day_datedif_leap_anniversary.rs`); function counts and parity estimates are unchanged. |
+| 2026-11-26 | minor | G0711: TEXT and cell date formats recognize explicit Korean `[$-412]` / `[$-ko-KR]` weekday and month names, plus `aaa` / `aaaa` weekday tokens; quoted and escaped letters stay literal (P02-135, P02-136; no score change). |
+| 2026-11-26 | minor | G0708: linear approximate XMATCH/XLOOKUP rank text (including empty text) above numbers; next-smaller text lookups over `{1,2,3}` select 3 and its return value. Protected synthetic regressions use the operator-supplied calcprobes1125b observations (P02-129/P02-130); no score or denominator change. |
+| 2026-11-26 | minor | G0705: TBILLPRICE, TBILLYIELD and TBILLEQ reject maturity 367 at settlement 0 and accept maturity 426 at settlement 60 in the 1900 system; accepted values use the full 366-day difference, including a negative yield above par (P02-123, P02-124; calcprobes1125b, 2026-11-25/26). No score or denominator change. |
 | 2026-11-25 | minor | G0698: XLSX keeps a list validation whose choices contain commas (`x12ac:list` in `mc:AlternateContent`, with its `formula1` fallback) on open and save, and lists and checks those choices, so other values stay refused, as Excel (from storytold/gridcraft#4496). |
 | 2026-11-24 | minor | G0666: a form dialog of several fields (Page Setup) opens with the keyboard in its first field; a comment or note box takes Shift, Alt or Ctrl+Enter as a new line and Enter alone saves it, while other text fields (Insert Hyperlink's Display, the "text that contains" rule) stay one line; clicking a locked checkbox on a protected sheet shows the protection message, as Excel (from storytold/gridcraft#4613 by TaiyoRay, #4615 by BurkhalterY, #4624 by MMexicann). |
 | 2026-11-24 | minor | A cut pastes only with a plain Paste onto one cell or an area its size: Paste Special options, a larger area and rows the filter hides are refused and the cut stays pending, so no cut cells are lost; a hidden sheet beside the last visible one can be deleted, as Excel (from storytold/gridcraft#4699, #4735). |

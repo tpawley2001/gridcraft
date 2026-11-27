@@ -95,7 +95,8 @@ fn f2_and_double_click_edit_the_existing_merged_content() {
     assert_eq!(editor.text, "before!");
     text(&mut h, " again");
     click_cell(&mut h, "D4");
-    assert_eq!(value(&h, "A1"), Value::from("before! again"));
+    // AutoCorrect capitalizes the word after "! " (Capitalize first letter of sentences).
+    assert_eq!(value(&h, "A1"), Value::from("before! Again"));
     assert_eq!(value(&h, "B2"), Value::Empty);
 }
 

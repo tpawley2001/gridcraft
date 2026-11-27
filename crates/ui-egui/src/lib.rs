@@ -98,6 +98,11 @@ pub struct AutoCorrectOptions {
     /// Words the TWo INitial CApitals rule leaves as typed (Exceptions > INitial CAps).
     #[serde(deserialize_with = "deserialize_auto_correct_exceptions")]
     pub two_caps_exceptions: Vec<String>,
+    /// Capitalize first letter of sentences (never the cell's first word).
+    pub sentence_caps: bool,
+    /// Abbreviations after which no capital is forced (Exceptions > First Letter).
+    #[serde(deserialize_with = "deserialize_auto_correct_exceptions")]
+    pub first_letter_exceptions: Vec<String>,
 }
 
 impl Default for AutoCorrectOptions {
@@ -109,6 +114,8 @@ impl Default for AutoCorrectOptions {
             replace_text: true,
             entries: default_auto_correct_entries(),
             two_caps_exceptions: Vec::new(),
+            sentence_caps: true,
+            first_letter_exceptions: Vec::new(),
         }
     }
 }
@@ -150,6 +157,8 @@ impl AutoCorrectOptions {
             replace_text: self.replace_text,
             entries: self.entries.clone(),
             two_caps_exceptions: self.two_caps_exceptions.clone(),
+            sentence_caps: self.sentence_caps,
+            first_letter_exceptions: self.first_letter_exceptions.clone(),
         }
         .correct(text)
     }

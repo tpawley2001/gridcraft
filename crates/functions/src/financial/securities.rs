@@ -47,12 +47,15 @@ pub(super) fn accrint(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
         3 => 365.0 / freq,
         _ => 360.0 / freq,
     };
-    // Excel splits the accrual at the coupon date `pcd`: before settlement on or after
+    // TRUE Actual/Actual keeps the period ending at first_interest as the denominator
+    // for the accrual through settlement, even when settlement crosses that coupon.
+    // Earlier quasi-coupon periods still contribute their own ratios in the bounded walk below.
+    // Other cases split the accrual at the coupon date `pcd`: before settlement on or after
     // first_interest that is the coupon date on or before settlement; otherwise it is the
     // quasi-coupon date one period before first_interest, and the span from `pcd` to
     // settlement is then negative. The part after `pcd` is one ratio over that period's
     // length; the periods from issue up to `pcd` are each counted as their own ratio.
-    let pcd_index = if settle > first { index_of(settle)? } else { -1 };
+    let pcd_index = if settle > first && !(calc_method && basis == 1) { index_of(settle)? } else { -1 };
     let (pcd, ncd) = (cd(pcd_index)?, cd(pcd_index + 1)?);
     if !calc_method && settle > first {
         return num_val(par * rate / freq * day_count(sys, pcd, settle, basis)? / period_len(pcd, ncd));
@@ -164,9 +167,15 @@ fn tbill_args(a: &[Arg], sys: DateSystem) -> R<(f64, f64)> {
     if s >= m || x <= 0.0 {
         return Err(CellError::Num);
     }
-    // At most one year after settlement.
-    let (y, mo, d) = ymd(sys, s)?;
-    let limit = shift_months(sys, (y, mo, d), 12, false)?;
+    // The two synthetic dates in the 1900 system have a 366-day maturity limit.
+    // Keep this validation separate from the actual serial difference used below:
+    // ymd clamps day zero, and shift_months clamps the fictitious leap day.
+    let limit = if sys == DateSystem::D1900 && (s == 0.0 || s == 60.0) {
+        s + 366.0
+    } else {
+        let (y, mo, d) = ymd(sys, s)?;
+        shift_months(sys, (y, mo, d), 12, false)?
+    };
     if m > limit {
         return Err(CellError::Num);
     }
@@ -176,7 +185,8 @@ fn tbill_args(a: &[Arg], sys: DateSystem) -> R<(f64, f64)> {
 pub(super) fn tbillprice(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let (dsm, d) = tbill_args(a, c.date_system())?;
     let p = 100.0 * (1.0 - d * dsm / 360.0);
-    if p <= 0.0 {
+    // Excel returns the zero price at the exact boundary (discount * DSM = 360).
+    if p < 0.0 {
         return Err(CellError::Num);
     }
     num_val(p)
@@ -189,15 +199,20 @@ pub(super) fn tbillyield(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
 
 pub(super) fn tbilleq(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let (dsm, d) = tbill_args(a, c.date_system())?;
-    // A discount that leaves no positive price has no equivalent yield, on either branch.
+    // A discount that leaves a negative price has no equivalent yield, on either branch.
     let price = 100.0 * (1.0 - d * dsm / 360.0);
-    if price <= 0.0 {
+    if price < 0.0 {
         return Err(CellError::Num);
+    }
+    // At the exact zero-price boundary (discount * DSM = 360) Excel returns 0.
+    if price == 0.0 {
+        return num_val(0.0);
     }
     if dsm <= 182.0 {
         return num_val(365.0 * d / (360.0 - d * dsm));
     }
-    let t = dsm / 365.0;
+    // A permitted span longer than 365 days uses a leap-year denominator.
+    let t = dsm / if dsm > 365.0 { 366.0 } else { 365.0 };
     let disc = t * t - (2.0 * t - 1.0) * (1.0 - 100.0 / price);
     if disc < 0.0 {
         return Err(CellError::Num);
@@ -400,18 +415,29 @@ pub(super) fn mduration(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
 /// Most quasi-coupon periods an odd period may span (the date range allows ~32,400 quarters).
 const MAX_QUASI: i64 = 40_000;
 
-/// Normal length of the coupon period `[start, end]` under a basis (COUPDAYS semantics).
-fn normal_length(start: f64, end: f64, freq: f64, basis: u32) -> f64 {
+/// Odd-bond periods use their own endpoints for actual/actual and 30/360 lengths.
+/// Date adjustments follow ECMA-376 18.17.7.241–244 and [MS-OI29500]
+/// 2.1.1008–1011; the measured February schedules are covered by
+/// `day_odd_coupon_schedules` (calcprobes1125b, 2026-11-25/26).
+fn normal_length(sys: DateSystem, start: f64, end: f64, freq: f64, basis: u32) -> R<f64> {
     match basis {
-        1 => end - start,
-        3 => 365.0 / freq,
-        _ => 360.0 / freq,
+        0 | 4 => odd_days(sys, start, end, basis),
+        _ => Ok(match basis {
+            1 => end - start,
+            3 => 365.0 / freq,
+            _ => 360.0 / freq,
+        }),
     }
+}
+
+/// The US end-31 adjustment precedes the February-start adjustment for odd bonds.
+fn odd_days(sys: DateSystem, from: f64, to: f64, basis: u32) -> R<f64> {
+    if basis == 0 { days360_us_written(sys, from, to) } else { day_count(sys, from, to, basis) }
 }
 
 /// Days of `[from, to]` under a basis, or 0 when the span is empty.
 fn span(sys: DateSystem, from: f64, to: f64, basis: u32) -> R<f64> {
-    if to > from { day_count(sys, from, to, basis) } else { Ok(0.0) }
+    if to > from { odd_days(sys, from, to, basis) } else { Ok(0.0) }
 }
 
 /// The odd-first-period terms that ODDFPRICE and ODDFYIELD share.
@@ -420,7 +446,7 @@ struct OddFirst {
     n: f64,
     /// Whole quasi-coupon periods between settlement and the first coupon.
     nq: f64,
-    /// DSC / NL of the quasi-period holding settlement.
+    /// Discount days to the first coupon, divided by the settlement period length.
     frac: f64,
     /// Σ DCi / NLi over the odd period.
     dc: f64,
@@ -434,9 +460,21 @@ fn odd_first(sys: DateSystem, settle: f64, mat: f64, issue: f64, first: f64, fre
         return Err(CellError::Num);
     }
     let anchor = ymd(sys, first)?;
-    let eom = anchor.2 == days_in_month(anchor.0, anchor.1);
+    let maturity = ymd(sys, mat)?;
     let step = (12.0 / freq) as i64;
+    // Validate the coupon months against maturity. Do not impose additional day-of-month
+    // restrictions beyond the measured off-schedule cases.
+    let months = i64::from(maturity.0 - anchor.0) * 12 + i64::from(maturity.1) - i64::from(anchor.1);
+    if months % step != 0 {
+        return Err(CellError::Num);
+    }
+    // Quasi-period accrual retains the first coupon's original day, including February.
+    let eom = matches!(basis, 2 | 3) && anchor.2 == days_in_month(anchor.0, anchor.1);
     let quasi = |k: i64| shift_months(sys, anchor, -k * step, eom);
+    let previous = quasi(1)?;
+    if issue == previous {
+        return Err(CellError::Num);
+    }
     let (mut dc, mut acc) = (0.0, 0.0);
     let (mut nq, mut frac) = (None, 0.0);
     // Walk back from the first coupon: period k runs from quasi(k + 1) to quasi(k).
@@ -446,7 +484,7 @@ fn odd_first(sys: DateSystem, settle: f64, mat: f64, issue: f64, first: f64, fre
             return Err(CellError::Num);
         }
         let (end, start) = (quasi(k)?, quasi(k + 1)?);
-        let nl = normal_length(start, end, freq, basis);
+        let nl = normal_length(sys, start, end, freq, basis)?;
         if nl <= 0.0 {
             return Err(CellError::Num);
         }
@@ -463,6 +501,13 @@ fn odd_first(sys: DateSystem, settle: f64, mat: f64, issue: f64, first: f64, fre
         k += 1;
     }
     let nq = nq.ok_or(CellError::Num)?;
+    if issue < previous && matches!(basis, 0 | 1 | 4) {
+        // In a long first period the discount days run to the first real coupon,
+        // while the denominator is the regular period containing settlement.
+        let regular = coupons(sys, settle, first, freq)?;
+        let e = if basis == 1 { regular.ncd - regular.pcd } else { coup_days(&regular, freq, basis) };
+        frac = if basis == 0 { regular.num - coup_daybs(sys, &regular, settle, basis)? / e } else { span(sys, settle, first, basis)? / e };
+    }
     let n = coupons(sys, first, mat, freq)?.num;
     Ok(OddFirst { n, nq, frac, dc, acc, freq })
 }
@@ -544,7 +589,7 @@ fn odd_last(sys: DateSystem, settle: f64, mat: f64, last: f64, freq: f64, basis:
             return Err(CellError::Num);
         }
         let end = shift_months(sys, anchor, k * step, eom)?;
-        let nl = normal_length(start, end, freq, basis);
+        let nl = normal_length(sys, start, end, freq, basis)?;
         if nl <= 0.0 {
             return Err(CellError::Num);
         }

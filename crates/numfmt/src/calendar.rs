@@ -1,5 +1,5 @@
 //! Calendars a format section can show dates in: the `B1` (Gregorian) and `B2` (Hijri) prefixes,
-//! and the Gregorian calendar with Thai names under a Thai locale tag.
+//! and the Gregorian calendar with Thai or Korean names under explicit locale tags.
 
 use gridcraft_core::date::{DateTime, MONTHS, WEEKDAYS, days_from_civil, days_in_month};
 
@@ -12,6 +12,8 @@ pub(crate) enum Calendar {
     Hijri,
     /// Gregorian, with Thai month and weekday names (a `[$-41E]` or `[$-th-TH]` tag).
     GregorianThai,
+    /// Gregorian, with Korean names (`[$-412]` or `[$-ko-KR]`).
+    GregorianKorean,
 }
 
 /// Arabic names of the Hijri months, Muharram first. Two-word names are joined by a no-break
@@ -42,6 +44,12 @@ const THAI_MONTHS_SHORT: [&str; 12] = ["ม.ค.", "ก.พ.", "มี.ค.", "�
 const THAI_WEEKDAYS: [&str; 7] = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์"];
 const THAI_WEEKDAYS_SHORT: [&str; 7] = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
 
+/// Korean month names, January first; abbreviated and full forms are the same.
+const KOREAN_MONTHS: [&str; 12] = ["1월", "2월", "3월", "4월", "5월", "6월", "7월", "8월", "9월", "10월", "11월", "12월"];
+/// Korean weekday names, Sunday first.
+const KOREAN_WEEKDAYS: [&str; 7] = ["일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일"];
+const KOREAN_WEEKDAYS_SHORT: [&str; 7] = ["일", "월", "화", "수", "목", "금", "토"];
+
 /// Year, month and day of a date in a section's calendar, with the month and weekday names.
 pub(crate) struct CalendarDate {
     pub year: i64,
@@ -66,8 +74,19 @@ impl Calendar {
             Calendar::Hijri => hijri_date(dt),
             Calendar::Gregorian => Some(gregorian_date(dt)),
             Calendar::GregorianThai => Some(thai_names(gregorian_date(dt), dt)),
+            Calendar::GregorianKorean => Some(korean_names(gregorian_date(dt), dt)),
         }
     }
+}
+
+fn korean_names(mut date: CalendarDate, dt: &DateTime) -> CalendarDate {
+    let m = (dt.month as usize).wrapping_sub(1);
+    let w = dt.weekday as usize;
+    date.month_name = KOREAN_MONTHS.get(m).copied().unwrap_or("");
+    date.month_short = date.month_name;
+    date.day_name = KOREAN_WEEKDAYS.get(w).copied().unwrap_or("");
+    date.day_short = KOREAN_WEEKDAYS_SHORT.get(w).copied().unwrap_or("");
+    date
 }
 
 fn thai_names(mut date: CalendarDate, dt: &DateTime) -> CalendarDate {

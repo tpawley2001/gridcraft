@@ -285,6 +285,13 @@ impl<'h> Evaluator<'h> {
                 }
             }
             Ev::V(Value::Error(e)) => err(e),
+            Ev::CappedText(t) => {
+                if row <= 1 && col <= 1 {
+                    Ev::V(Value::Text(t))
+                } else {
+                    err(CellError::Ref)
+                }
+            }
             Ev::V(v) => {
                 if row <= 1 && col <= 1 {
                     Ev::V(v)
@@ -331,7 +338,7 @@ impl<'h> Evaluator<'h> {
                         }
                     }
                 }
-                let mut ctx = FnCtx { ev: self, criteria: None, lambda: None };
+                let mut ctx = FnCtx { ev: self, criteria: None, lambda: None, capped_text: false };
                 return match gridcraft_functions::call(spec, &xargs, &mut ctx) {
                     Value::Number(p) if p >= 1.0 => {
                         let k = p as u32 - 1;
@@ -488,6 +495,14 @@ impl<'h> Evaluator<'h> {
                     }
                 }
                 // AGGREGATE 1-13 take references only: a literal or computed value is #VALUE!.
+                Ev::CappedText(_) if name == "AGGREGATE" && func < 14 => return err(CellError::Value),
+                Ev::CappedText(t) => {
+                    budget = match budget.checked_sub(1) {
+                        Some(left) => left,
+                        None => return err(CellError::Num),
+                    };
+                    inputs.push(Input::Values(Value::Text(t)));
+                }
                 Ev::V(v) if name == "AGGREGATE" && func < 14 && !v.is_error() => return err(CellError::Value),
                 Ev::V(v) => {
                     let n = match &v {

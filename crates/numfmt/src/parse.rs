@@ -298,6 +298,8 @@ impl SystemTag {
 struct LocaleTag {
     /// A Thai locale (`th`, `th-TH`, or an LCID whose low 16 bits are `041E`).
     thai: bool,
+    /// An explicit Korean locale (`ko-KR` or LCID `0412`).
+    korean: bool,
     system: Option<SystemTag>,
 }
 
@@ -308,12 +310,14 @@ impl LocaleTag {
         match lc.as_str() {
             "x-sysdate" => self.system = Some(SystemTag::LongDate),
             "x-systime" => self.system = Some(SystemTag::LongTime),
+            "ko-kr" => self.korean = true,
             "th" => self.thai = true,
             _ if lc.starts_with("th-") => self.thai = true,
             _ => match u64::from_str_radix(&lc, 16).map(|n| n & 0xFFFF) {
                 Ok(0xF800) => self.system = Some(SystemTag::LongDate),
                 Ok(0xF400) => self.system = Some(SystemTag::LongTime),
                 Ok(0x041E) => self.thai = true,
+                Ok(0x0412) => self.korean = true,
                 _ => {}
             },
         }
@@ -486,6 +490,10 @@ fn tokenize(src: &str) -> Raw {
                 i += 3;
                 continue;
             }
+            'A' | 'a' => {
+                i += weekday_alias(&cs, i, toks);
+                continue;
+            }
             'y' | 'Y' | 'm' | 'M' | 'd' | 'D' | 'h' | 'H' | 's' | 'S' | 'e' | 'E' => {
                 let lc = c.to_ascii_lowercase();
                 let mut n = 0usize;
@@ -519,8 +527,23 @@ fn tokenize(src: &str) -> Raw {
         raw.calendar = Calendar::Hijri;
     } else if raw.locale.thai {
         raw.calendar = Calendar::GregorianThai;
+    } else if raw.locale.korean {
+        raw.calendar = Calendar::GregorianKorean;
     }
     raw
+}
+
+/// Reads an unescaped run of `a` letters; only `aaa` and `aaaa` are weekday aliases.
+fn weekday_alias(cs: &[char], start: usize, toks: &mut Vec<Tok>) -> usize {
+    let n = cs.iter().skip(start).take_while(|c| c.eq_ignore_ascii_case(&'a')).count();
+    if matches!(n, 3 | 4) {
+        toks.push(Tok::Date(DatePart::Day(n as u8)));
+    } else {
+        for c in cs.iter().skip(start).take(n) {
+            push_lit(toks, c.encode_utf8(&mut [0; 4]));
+        }
+    }
+    n
 }
 
 /// The text of a quoted literal whose opening `"` is at `*i`; moves `*i` past the closing quote

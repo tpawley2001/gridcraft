@@ -124,6 +124,7 @@ pub fn read_ods_with(bytes: &[u8], known_function: &dyn Fn(&str) -> bool) -> Res
     let mut import = Import::new();
     import.lines = crate::ods_page::content_line_styles(&content);
     import.parse(&content)?;
+    import.name_sheets();
     import.settle_formulas(known_function);
     if import.wb.sheets.is_empty() {
         return Err(IoError::Format("ODS contains no worksheets".into()));
@@ -378,6 +379,29 @@ struct Import {
 }
 
 impl Import {
+    /// Names the sheets once all are read, as the XLSX reader does: a sheet whose name is already
+    /// valid keeps it, so a name an earlier sheet is repaired to can't take it (#4454).
+    fn name_sheets(&mut self) {
+        let originals: Vec<String> = self.wb.sheets.iter().map(|s| s.name.clone()).collect();
+        let trimmed: Vec<&str> = originals.iter().map(|n| n.trim_matches('\'')).collect();
+        let mut names = crate::read::SheetNames::default();
+        let owners = names.reserve_valid(trimmed.iter().map(|n| Some(*n)));
+        for (i, (sheet, base)) in self.wb.sheets.iter_mut().zip(&trimmed).enumerate() {
+            let mut name = names.keep_or_repair(&owners, base, i);
+            if name.eq_ignore_ascii_case("History") {
+                // Valid in form but reserved by Excel: the first `SheetN` no other sheet has.
+                name = (1..).map(|n| format!("Sheet{n}")).find(|n| names.insert(n)).unwrap_or_else(|| "Sheet".into());
+            }
+            if name != sheet.name {
+                self.renamed = true;
+                Arc::make_mut(sheet).name = name;
+            }
+        }
+        if self.renamed {
+            self.report.warn("Some ODS sheet names were shortened or renamed to valid, unique XLSX sheet names.");
+        }
+    }
+
     fn new() -> Self {
         let mut wb = Workbook::new();
         wb.sheets.clear();
@@ -474,15 +498,8 @@ impl Import {
                 if self.wb.sheets.len() >= MAX_SHEETS {
                     return Err(IoError::TooLarge("ODS contains more than 1024 sheets".into()));
                 }
-                let original = attr(reader, e, TABLE, b"name")?.unwrap_or_default();
-                let mut name = crate::read::SheetNames::of(&self.wb).unique(original.trim_matches('\''), self.wb.sheets.len());
-                if self.wb.check_sheet_name(&name, None).is_err() {
-                    name = self.wb.next_sheet_name();
-                }
-                if name != original {
-                    self.renamed = true;
-                    self.report.warn("Some ODS sheet names were shortened or renamed to valid, unique XLSX sheet names.");
-                }
+                // The name as written; `name_sheets` makes it valid once every sheet is read.
+                let name = attr(reader, e, TABLE, b"name")?.unwrap_or_default();
                 let style = attr(reader, e, TABLE, b"style-name")?;
                 self.sheet = Some(SheetDraft {
                     sheet: Sheet::new(name),
