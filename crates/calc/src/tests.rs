@@ -965,6 +965,29 @@ fn lambda_helpers_check_shapes_and_parameters() {
 }
 
 #[test]
+fn lambda_arithmetic_errors_spill_by_row_and_column() {
+    let mut t = T::new();
+    let error = Value::Error(CellError::Value);
+    t.set("A1", "=BYROW({5,1;1,2;9,3},LAMBDA(r,(r*2)))");
+    for at in ["A1", "A2", "A3"] {
+        assert_eq!(t.get(at), error);
+    }
+    assert_eq!((t.get("B1"), t.get("A4")), (Value::Empty, Value::Empty));
+    t.set("D1", "=BYCOL({5,1;1,2;9,3},LAMBDA(c,c*2))");
+    assert_eq!((t.get("D1"), t.get("E1")), (error.clone(), error));
+    assert_eq!((t.get("F1"), t.get("D2")), (Value::Empty, Value::Empty));
+}
+
+#[test]
+fn lambda_reduce_passes_array_accumulators_to_the_next_call() {
+    let mut t = T::new();
+    t.set("A1", "=REDUCE({0,0},{1,2,3},LAMBDA(a,x,a+x))");
+    // Both elements must accumulate all three inputs, rather than scalarizing between calls.
+    assert_eq!((t.num("A1"), t.num("B1")), (6.0, 6.0));
+    assert_eq!((t.get("C1"), t.get("A2")), (Value::Empty, Value::Empty));
+}
+
+#[test]
 fn lambda_calls_spend_one_work_budget_per_cell() {
     // #2382: lambda nesting multiplies invocations, and the budget meters every one of them.
     // Exhaustion itself is tested on a mock host in `eval::fuel_tests` (burning the real 16M

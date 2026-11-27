@@ -121,7 +121,7 @@ impl<'h> Evaluator<'h> {
                 }
             }
             // A LAMBDA that is not called is a value of its own kind (TYPE 128), not an error.
-            "TYPE" | "ERROR.TYPE" | "ISERROR" | "ISERR" if args.len() == 1 => match self.eval(&args[0]) {
+            "TYPE" | "ERROR.TYPE" | "ISERROR" | "ISERR" if args.len() == 1 => match self.eval_param(name, 0, &args[0]) {
                 Ev::L(_) => match name {
                     "TYPE" => Ev::V(Value::Number(128.0)),
                     "ERROR.TYPE" => err(CellError::NA),
@@ -428,7 +428,7 @@ impl<'h> Evaluator<'h> {
         let mut state = ArgState::default();
         let mut evaluated = Vec::with_capacity(args.len());
         for (i, a) in args.iter().enumerate() {
-            let ev = self.eval(a);
+            let ev = self.eval_param(spec.name, i, a);
             if let Some(refused) = self.refused_reference(spec.name, i, &ev, a) {
                 return refused;
             }
@@ -440,6 +440,22 @@ impl<'h> Evaluator<'h> {
     }
 
     /// A one-argument worksheet function whose argument `args[0]` is already evaluated to `ev`.
+    /// Evaluates argument `i` of the worksheet function `name`. A REDUCE given directly to a
+    /// scalar parameter learns so, as its final result is then consumed as one value.
+    fn eval_param(&mut self, name: &str, i: usize, a: &Expr) -> Ev {
+        let mut inner = a;
+        while let Expr::Paren(x) = inner {
+            inner = x;
+        }
+        let reduce = matches!(inner, Expr::Call(n, _) if n == "REDUCE");
+        if reduce && gridcraft_functions::lookup(name).is_some_and(|spec| spec.is_scalar_arg(i)) {
+            self.scalar_reduce = true;
+        }
+        let ev = self.eval(a);
+        self.scalar_reduce = false;
+        ev
+    }
+
     fn builtin_evaluated(&mut self, name: &str, args: &[Expr], ev: Ev) -> Ev {
         let Some(spec) = gridcraft_functions::lookup(name) else { return err(CellError::Name) };
         if args.len() < spec.min_args || args.len() > spec.max_args {

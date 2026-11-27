@@ -184,6 +184,10 @@ pub struct Evaluator<'h> {
     /// Set by `eval_root` just before it evaluates a root `+`/`-`: that operation (and only it)
     /// snaps a near-cancellation to 0. `binary` takes it before evaluating its operands.
     snap_root: bool,
+    /// Set just before a REDUCE call that is directly the argument of a scalar parameter; REDUCE
+    /// takes it, and a multi-cell reference its LAMBDA returns is then read by implicit
+    /// intersection rather than handed on whole.
+    scalar_reduce: bool,
 }
 
 struct FnCtx<'a, 'h> {
@@ -239,6 +243,7 @@ impl Ctx for FnCtx<'_, '_> {
             exhausted: false,
             active_criteria: std::mem::take(&mut self.ev.active_criteria),
             snap_root: false,
+            scalar_reduce: false,
         };
         ev.active_criteria.push((area.sheet, at));
         let v = matches!(ev.value(&shifted).scalar().to_bool(), Ok(true));
@@ -284,6 +289,7 @@ impl<'h> Evaluator<'h> {
             exhausted: false,
             active_criteria: Vec::new(),
             snap_root: false,
+            scalar_reduce: false,
         }
     }
 
@@ -776,15 +782,8 @@ impl<'h> Evaluator<'h> {
         if op == UnOp::At {
             let ev = self.eval(x);
             return match ev {
-                Ev::R(areas) => match areas.as_slice() {
-                    [a] => match self.implicit_intersect(a) {
-                        Some(c) => Ev::V(self.cell(a.sheet, c)),
-                        None => err(CellError::Value),
-                    },
-                    _ => err(CellError::Value),
-                },
                 Ev::V(v) => Ev::V(v.scalar()),
-                l => l,
+                ev => self.intersect_ev(ev),
             };
         }
         let v = self.value(x);
@@ -800,6 +799,20 @@ impl<'h> Evaluator<'h> {
             op == UnOp::Plus,
             sys,
         ))
+    }
+
+    /// A reference read at the formula's cell by implicit intersection (`@`); other values pass.
+    fn intersect_ev(&mut self, ev: Ev) -> Ev {
+        match ev {
+            Ev::R(areas) => match areas.as_slice() {
+                [a] => match self.implicit_intersect(a) {
+                    Some(c) => Ev::V(self.cell(a.sheet, c)),
+                    None => err(CellError::Value),
+                },
+                _ => err(CellError::Value),
+            },
+            ev => ev,
+        }
     }
 
     fn implicit_intersect(&self, a: &Area) -> Option<CellRef> {
