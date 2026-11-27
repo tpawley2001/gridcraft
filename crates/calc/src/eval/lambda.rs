@@ -1,6 +1,7 @@
 use super::MAX_LAMBDA_CALLS;
 use super::array::{broadcast_len, single};
 use super::{Array, CellError, Ev, Evaluator, Expr, Lambda, MAX_CELLS, Value, err};
+use gridcraft_formula::{BinOp, UnOp};
 use std::sync::Arc;
 
 impl<'h> Evaluator<'h> {
@@ -115,7 +116,7 @@ impl<'h> Evaluator<'h> {
                 if args.len() != 3 {
                     return err(CellError::Value);
                 }
-                let mut acc = self.value(&args[0]);
+                let mut acc = self.eval(&args[0]);
                 let arr = as_array(self.value(&args[1]));
                 let Some(l) = self.lambda_arg(args.get(2), 2) else { return err(CellError::Value) };
                 if l.params.len() != 2 {
@@ -123,18 +124,19 @@ impl<'h> Evaluator<'h> {
                 }
                 let mut scan = Vec::with_capacity(arr.data.len());
                 for v in arr.data.iter() {
-                    let bound = vec![(l.params[0].clone(), Ev::V(acc.clone())), (l.params[1].clone(), Ev::V(v.clone()))];
-                    let r = self.call_lambda_values(&l, bound);
-                    acc = self.deref(r);
+                    let bound = vec![(l.params[0].clone(), acc.clone()), (l.params[1].clone(), Ev::V(v.clone()))];
+                    // REDUCE keeps arrays and references, including their scalar-consumption
+                    // rules. Only SCAN must fit each intermediate result into one output cell.
+                    acc = self.call_lambda_values(&l, bound);
                     if name == "SCAN" {
-                        let Some(one) = single(acc.clone()) else { return err(CellError::Calc) };
+                        let Some(one) = single(self.deref(acc.clone())) else { return err(CellError::Calc) };
                         scan.push(one);
                     }
                 }
                 if name == "SCAN" {
                     Ev::V(Array::new(arr.rows, arr.cols, scan).map(Value::from).unwrap_or(Value::Error(CellError::Calc)))
                 } else {
-                    Ev::V(acc)
+                    acc
                 }
             }
             "BYROW" | "BYCOL" => {
@@ -148,6 +150,15 @@ impl<'h> Evaluator<'h> {
                     return err(CellError::Value);
                 }
                 let by_row = name == "BYROW";
+                let mut body = &l.body;
+                while let Expr::Paren(inner) = body {
+                    body = inner;
+                }
+                let arithmetic = matches!(
+                    body,
+                    Expr::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Pow, _, _)
+                        | Expr::Unary(UnOp::Neg | UnOp::Plus | UnOp::Percent, _)
+                );
                 let n = if by_row { arr.rows } else { arr.cols };
                 let mut out = Vec::with_capacity(n);
                 for i in 0..n {
@@ -158,7 +169,13 @@ impl<'h> Evaluator<'h> {
                     };
                     let a = if by_row { Array::row(slice) } else { Array::column(slice) };
                     let r = self.call_lambda_values(&l, vec![(p.clone(), Ev::V(a.into()))]);
-                    let Some(one) = single(self.deref(r)) else { return err(CellError::Calc) };
+                    let one = match single(self.deref(r)) {
+                        Some(one) => one,
+                        // A multi-value arithmetic result fails within this row/column;
+                        // a directly returned array or reference still fails the whole helper.
+                        None if arithmetic => Value::Error(CellError::Value),
+                        None => return err(CellError::Calc),
+                    };
                     out.push(one);
                 }
                 let a = if by_row { Array::column(out) } else { Array::row(out) };
