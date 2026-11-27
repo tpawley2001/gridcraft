@@ -491,19 +491,7 @@ fn tokenize(src: &str) -> Raw {
                 continue;
             }
             'A' | 'a' => {
-                let mut n = 1usize;
-                while cs.get(i + n).is_some_and(|d| d.eq_ignore_ascii_case(&c)) {
-                    n += 1;
-                }
-                // Weekday aliases are tokens, so quoted and escaped letters stay literal.
-                if matches!(n, 3 | 4) {
-                    toks.push(Tok::Date(DatePart::Day(n as u8)));
-                } else {
-                    for d in cs.iter().skip(i).take(n) {
-                        push_lit(toks, d.encode_utf8(&mut [0; 4]));
-                    }
-                }
-                i += n;
+                i += weekday_alias(&cs, i, toks);
                 continue;
             }
             'y' | 'Y' | 'm' | 'M' | 'd' | 'D' | 'h' | 'H' | 's' | 'S' | 'e' | 'E' => {
@@ -543,6 +531,19 @@ fn tokenize(src: &str) -> Raw {
         raw.calendar = Calendar::GregorianKorean;
     }
     raw
+}
+
+/// Reads an unescaped run of `a` letters; only `aaa` and `aaaa` are weekday aliases.
+fn weekday_alias(cs: &[char], start: usize, toks: &mut Vec<Tok>) -> usize {
+    let n = cs.iter().skip(start).take_while(|c| c.eq_ignore_ascii_case(&'a')).count();
+    if matches!(n, 3 | 4) {
+        toks.push(Tok::Date(DatePart::Day(n as u8)));
+    } else {
+        for c in cs.iter().skip(start).take(n) {
+            push_lit(toks, c.encode_utf8(&mut [0; 4]));
+        }
+    }
+    n
 }
 
 /// The text of a quoted literal whose opening `"` is at `*i`; moves `*i` past the closing quote
