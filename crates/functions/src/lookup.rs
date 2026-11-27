@@ -124,35 +124,45 @@ fn bsearch_last(x: &Value, hay: &[Value], desc: bool) -> Option<usize> {
 }
 
 /// Order of an entry relative to the needle for XLOOKUP / XMATCH binary search (search mode ±2):
-/// Excel's sort order over all types (numbers < text < logicals < errors), reversed for
-/// descending data, with blanks always last like a sort leaves them. Unlike the legacy
+/// Excel's sort order over all types (numbers < text < logicals < errors), with a blank above
+/// every value, all reversed for descending data (so a descending search steps past a blank
+/// toward the end; measured: `XMATCH(11, {1;2;3;4;;6;7;8;9;10}, -1, -2)` is 6). Unlike the legacy
 /// approximate match no entry is skipped (observed: `XLOOKUP(46523, {9700;"xyz";"xyz";160726;
 /// 204100;510300}, …, 0, 1, 2)` returns the row of the first "xyz").
 fn binary_order(v: &Value, x: &Value, desc: bool) -> Ordering {
-    match v {
+    let o = match v {
         Value::Empty => Ordering::Greater,
-        _ if desc => lookup_order(v, x).reverse(),
         _ => lookup_order(v, x),
-    }
+    };
+    if desc { o.reverse() } else { o }
 }
 
-/// XLOOKUP / XMATCH binary search (search mode ±2): a plain bisection over 1-based positions
-/// that stops as soon as it lands on an equal entry. On unsorted data or runs of equal values this
-/// differs from a lower/upper-bound search; the path is measured from Excel's results. Returns the
-/// 0-based hit, or the final 1-based `(lo, hi)` bounds when nothing equal was visited.
+/// XLOOKUP / XMATCH binary search (search mode ±2): a bound-style bisection over 1-based
+/// positions with `mid = (lo + hi) / 2` rounded down. An equal entry is remembered and the search
+/// goes on: toward the start for search mode 2 (so a sorted run gives its first entry) and toward
+/// the end for -2 (its last entry). Measured in Excel over runs of equal values and over data
+/// sorted the other way, where the remembered hit is the last equal entry on the path. Returns the
+/// 0-based hit, or the final 1-based `(lo, hi)` bounds (`hi == lo - 1`) when nothing equal was
+/// visited.
 fn bisect(x: &Value, hay: &[Value], desc: bool) -> Result<usize, (usize, usize)> {
     // `hi` is kept one past the 1-based upper bound so it never goes below zero.
     let (mut lo, mut hi_end) = (1usize, hay.len() + 1);
+    let mut hit = None;
     while lo < hi_end {
         let mid = (lo + hi_end - 1) / 2;
         let Some(v) = hay.get(mid - 1) else { break };
-        match binary_order(v, x, desc) {
-            Ordering::Equal => return Ok(mid - 1),
-            Ordering::Less => lo = mid + 1,
-            Ordering::Greater => hi_end = mid,
+        let o = binary_order(v, x, desc);
+        if o == Ordering::Equal {
+            hit = Some(mid - 1);
+        }
+        // On equal, mode 2 keeps the lower half and mode -2 the upper half.
+        if o == Ordering::Less || (o == Ordering::Equal && desc) {
+            lo = mid + 1;
+        } else {
+            hi_end = mid;
         }
     }
-    Err((lo, hi_end - 1))
+    hit.ok_or((lo, hi_end - 1))
 }
 
 /// A 1-D view of an array (row or column), `None` when it is 2-D.
