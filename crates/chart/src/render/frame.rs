@@ -246,7 +246,7 @@ pub(super) fn wrapped_rows(wrapped: Option<&[Vec<String>]>) -> usize {
 
 /// Draws gridlines, axis labels and the category axis line; returns the plot rectangle.
 pub(super) fn frame(ctx: &mut Ctx, area: Bx, cat: CatAxis, y: &ValAxis, y2: Option<&ValAxis>, horizontal: bool, grid: bool) -> Bx {
-    if horizontal { frame_horizontal(ctx, area, cat, y, grid) } else { frame_vertical(ctx, area, cat, y, y2, grid) }
+    if horizontal { frame_horizontal(ctx, area, cat, y, y2, grid) } else { frame_vertical(ctx, area, cat, y, y2, grid) }
 }
 
 fn max_label_w(ctx: &Ctx, l: &[(f64, String)]) -> f32 {
@@ -485,8 +485,9 @@ fn vertical_cat_labels(ctx: &mut Ctx, cat: CatAxis, plot: Bx, (base, far): (f32,
     }
 }
 
-/// Bar charts: categories up the left (or where the category axis crosses), values along the bottom.
-fn frame_horizontal(ctx: &mut Ctx, area: Bx, cat: CatAxis, y: &ValAxis, grid: bool) -> Bx {
+/// Bar charts: categories up the left (or where the category axis crosses), values along the bottom,
+/// a secondary value axis `y2` along the top (the bottom when the primary one is at the top).
+fn frame_horizontal(ctx: &mut Ctx, area: Bx, cat: CatAxis, y: &ValAxis, y2: Option<&ValAxis>, grid: bool) -> Bx {
     let ls = LABEL_SIZE;
     let lh = ls * 1.4;
     let ylabels = y.labels();
@@ -504,14 +505,19 @@ fn frame_horizontal(ctx: &mut Ctx, area: Bx, cat: CatAxis, y: &ValAxis, grid: bo
     let level_w: Vec<f32> =
         outer.iter().map(|l| (l.iter().take(2000).map(|t| ctx.tw(t, ls)).fold(0.0f32, f32::max) + 6.0).min(area.w * 0.15)).collect();
     let levels_w: f32 = level_w.iter().sum();
-    let mut right = ylabels.last().map(|(_, t)| ctx.tw(t, ls) / 2.0).unwrap_or(0.0).min(area.w * 0.2) + 2.0;
+    let y2labels = y2.map(ValAxis::labels);
+    let half_last = |l: &[(f64, String)]| l.last().map(|(_, t)| ctx.tw(t, ls) / 2.0).unwrap_or(0.0);
+    let half = half_last(&ylabels).max(y2labels.as_deref().map_or(0.0, half_last));
+    let mut right = half.min(area.w * 0.2) + 2.0;
     let mut left = (lw + levels_w).max(stub);
     if cat_far {
         std::mem::swap(&mut left, &mut right);
     }
     let vh = lh + 6.0 + unit_w;
-    let top = if val_far { vh - 2.0 } else { 2.0 };
-    let plot = Bx { x: area.x + left, y: area.y + top, w: area.w - left - right, h: area.h - vh };
+    // The secondary axis's labels take a row on the side away from the primary ones.
+    let vh2 = if y2.is_some() { lh + 4.0 } else { 0.0 };
+    let top = if val_far { vh - 2.0 } else { 2.0 + vh2 };
+    let plot = Bx { x: area.x + left, y: area.y + top, w: area.w - left - right, h: area.h - vh - vh2 };
     if !plot.ok() {
         return plot;
     }
@@ -520,6 +526,14 @@ fn frame_horizontal(ctx: &mut Ctx, area: Bx, cat: CatAxis, y: &ValAxis, grid: bo
     // `k` category slots from the start of the axis: up from the bottom, down from the top when reversed.
     let at = |k: f32| if y.cat_reverse { plot.y + k * ch } else { plot.bottom() - k * ch };
     horizontal_value_labels(ctx, plot, y, &ylabels, cross_slot(y.at, n).map(at), grid, val_far);
+    if let (Some(a), Some(l)) = (y2, &y2labels) {
+        let (ly, valign) = if val_far { (plot.bottom() + 3.0, VAlign::Top) } else { (plot.y - 3.0, VAlign::Bottom) };
+        let slot = plot.w / l.len().max(1) as f32;
+        let k = (((max_label_w(ctx, l) + 6.0) / slot.max(1e-3)).ceil() as usize).max(1);
+        for (v, t) in l.iter().step_by(k) {
+            ctx.text(plot.x + a.frac(*v) * plot.w, ly, t, ls, TEXT, (HAlign::Center, valign));
+        }
+    }
     let (cv, moved) = cat_axis_value(y);
     let x0 = plot.x + y.frac(cv) * plot.w;
     ctx.vline(x0, plot.y, plot.bottom(), AXIS, 0.75);
