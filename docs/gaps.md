@@ -317,6 +317,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0718: IMPOWER uses polar evaluation for integer powers, retaining the measured small component in `IMPOWER("i",2)`; complex suffixes, zero-base errors and other IM functions are preserved. Calculation depth only; no score change. |
 | 2026-11-27 | minor | G0717: ACCRINT TRUE Actual/Actual retains the measured first-coupon period denominator across the first coupon; Actual/360 and Actual/365 controls remain unchanged. Synthetic calculation probes cover the regression; no score change. |
 | 2026-11-27 | minor | G0716: WORKDAY floors fractional day offsets; WORKDAY.INTL with zero days returns its start even with every day marked as weekend. Nonzero all-weekend requests still return `#VALUE!`; no score change. |
 | 2026-11-27 | minor | G0715: DATEDIF YD rolls a February 29 anniversary to March 1 in a non-leap year: 2024-02-29 to 2025-03-01 returns 0; an end date of 2025-02-28 still returns 365. MD and other units are unchanged (`day_datedif_leap_anniversary.rs`); function counts and parity estimates are unchanged. |
