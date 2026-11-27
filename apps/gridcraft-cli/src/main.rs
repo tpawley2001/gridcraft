@@ -6,10 +6,10 @@
 //! gridcraft-cli eval <formula> [--in FILE] [--sheet S] [--cell A1] [--json]
 //! gridcraft-cli cat <file> [--range A1:D20] [--sheet S] [--formulas] [--csv]
 //! gridcraft-cli check <file-or-dir>... [--json] [--tolerance 1e-9] [--max-report N]
-//! gridcraft-cli run [--in FILE | --sample NAME] [--cmd 'id={json}']... [--script FILE.jsonl] [--out FILE] [--print RANGE] [--quiet]
+//! gridcraft-cli run [--in FILE [--modify-password PW] | --sample NAME] [--cmd 'id={json}']... [--script FILE.jsonl] [--out FILE] [--print RANGE] [--quiet]
 //! gridcraft-cli commands [--json] [--search X]
 //! gridcraft-cli functions [--json] [--search X] [--category C]
-//! gridcraft-cli mcp [--connect PORT] [--in FILE | --sample NAME]
+//! gridcraft-cli mcp [--connect PORT] [--in FILE [--modify-password PW] | --sample NAME]
 //! gridcraft-cli send <port> <method> [json]
 //! gridcraft-cli sandbox-check [--read PATH]... [--exec PATH]... [-- PROGRAM ARGS...]
 //! gridcraft-cli version | --version
@@ -43,17 +43,19 @@ const USAGE: &str = "usage:
   gridcraft-cli cat <file> [--range A1:D20] [--sheet S] [--formulas] [--csv]
   gridcraft-cli check <file-or-dir>... [--json] [--tolerance 1e-9] [--max-report N]
                      cached-value calc oracle + XLSX round-trip fidelity (exit 1 on any difference)
-  gridcraft-cli run [--in FILE | --sample NAME] [--cmd 'id={json}']... [--script FILE.jsonl]
-                     [--out FILE] [--print RANGE] [--quiet]
+  gridcraft-cli run [--in FILE [--modify-password PW] | --sample NAME] [--cmd 'id={json}']...
+                     [--script FILE.jsonl] [--out FILE] [--print RANGE] [--quiet]
                      a script line is id={json} or {\"command\": \"id\", \"params\": {…}};
                      blank lines and lines starting with # or // are skipped
   gridcraft-cli commands [--json] [--search X]
   gridcraft-cli functions [--json] [--search X] [--category C]
-  gridcraft-cli mcp [--connect PORT] [--in FILE | --sample NAME]
+  gridcraft-cli mcp [--connect PORT] [--in FILE [--modify-password PW] | --sample NAME]
   gridcraft-cli send <port> <method> [json]
   gridcraft-cli sandbox-check [--read PATH]... [--exec PATH]... [-- PROGRAM ARGS...]
                      whether this system confines programs (no program: a confined self-test)
-  gridcraft-cli version";
+  gridcraft-cli version
+a workbook reserved with a password to modify opens read-only; run and mcp take
+--modify-password to open it for saving in place";
 
 /// stdout went away. A reader that stopped early (a closed pipe) ends the program quietly; any
 /// other write error is reported.
@@ -199,8 +201,21 @@ fn exec(s: &mut Session, id: &str, params: Value) -> Result<Value, String> {
 }
 
 fn open(path: &str) -> Result<Session, String> {
+    open_with(path, None)
+}
+
+/// Opens `path`. A workbook reserved with a password to modify opens read-only, as Excel's Read
+/// Only choice does, unless `modify_password` is given; then a wrong password fails the open.
+fn open_with(path: &str, modify_password: Option<&str>) -> Result<Session, String> {
     let mut s = Session::new();
-    exec(&mut s, "file.open", json!({"path": path}))?;
+    let p = match modify_password {
+        Some(pw) => json!({"path": path, "modifyPassword": pw}),
+        None => json!({"path": path, "readOnly": true}),
+    };
+    exec(&mut s, "file.open", p)?;
+    if s.active().is_some_and(|d| d.read_only_source.is_some()) {
+        eprintln!("Note: '{path}' is reserved by its author; opened read-only.");
+    }
     Ok(s)
 }
 
@@ -445,11 +460,11 @@ fn parse_command(text: &str) -> Result<Option<(String, Value)>, String> {
 }
 
 fn run(args: &[String]) -> Result<(), String> {
-    let a = Args::parse(args, &["in", "sample", "cmd", "script", "out", "print", "sheet"], &["quiet", "csv", "formulas"])?;
+    let a = Args::parse(args, &["in", "sample", "cmd", "script", "out", "print", "sheet", "modify-password"], &["quiet", "csv", "formulas"])?;
     a.no_extra(0)?;
     let mut s = match (a.opt("in"), a.opt("sample")) {
         (Some(_), Some(_)) => return Err("give --in or --sample, not both".into()),
-        (Some(p), None) => open(p)?,
+        (Some(p), None) => open_with(p, a.opt("modify-password"))?,
         (None, Some(name)) => {
             let mut s = Session::new();
             exec(&mut s, "file.new", json!({"sample": name}))?;
@@ -559,7 +574,7 @@ fn functions(args: &[String]) -> Result<(), String> {
 /// started with `gridcraft --control PORT`). JSON-RPC on stdin/stdout; logs on stderr.
 fn mcp(args: &[String]) -> Result<(), String> {
     use gridcraft_mcp::{Backend, Headless, Remote, Server, control_addr};
-    let a = Args::parse(args, &["connect", "in", "sample"], &[])?;
+    let a = Args::parse(args, &["connect", "in", "sample", "modify-password"], &[])?;
     a.no_extra(0)?;
     let backend: Box<dyn Backend> =
         match a.opt("connect") {
@@ -571,7 +586,7 @@ fn mcp(args: &[String]) -> Result<(), String> {
             }
             None => {
                 let session = match (a.opt("in"), a.opt("sample")) {
-                    (Some(p), _) => open(p)?,
+                    (Some(p), _) => open_with(p, a.opt("modify-password"))?,
                     (None, Some(name)) => {
                         let mut s = Session::new();
                         exec(&mut s, "file.new", json!({"sample": name}))?;
