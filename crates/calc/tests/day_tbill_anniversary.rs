@@ -49,7 +49,9 @@ fn serial_sixty_accepts_366_days() {
         let expected: f64 = 94.91666666666667;
         let actual = eval(formula);
         match actual {
-            Value::Number(n) => assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}"),
+            Value::Number(n) => {
+                assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}")
+            }
             other => panic!("{formula}: expected {expected}, got {other:?}"),
         }
     }
@@ -58,7 +60,9 @@ fn serial_sixty_accepts_366_days() {
         let expected: f64 = 0.05176876617773943;
         let actual = eval(formula);
         match actual {
-            Value::Number(n) => assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}"),
+            Value::Number(n) => {
+                assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}")
+            }
             other => panic!("{formula}: expected {expected}, got {other:?}"),
         }
     }
@@ -67,7 +71,9 @@ fn serial_sixty_accepts_366_days() {
         let expected: f64 = -0.009738678785911378;
         let actual = eval(formula);
         match actual {
-            Value::Number(n) => assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}"),
+            Value::Number(n) => {
+                assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}")
+            }
             other => panic!("{formula}: expected {expected}, got {other:?}"),
         }
     }
@@ -76,9 +82,10 @@ fn serial_sixty_accepts_366_days() {
         let expected: f64 = 0.05285727770682813;
         let actual = eval(formula);
         match actual {
-            Value::Number(n) => assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}"),
+            Value::Number(n) => {
+                assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}")
+            }
             other => panic!("{formula}: expected {expected}, got {other:?}"),
         }
     }
 }
-
