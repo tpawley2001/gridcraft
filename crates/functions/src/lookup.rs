@@ -23,6 +23,29 @@ fn needle(args: &[Arg], i: usize) -> R<Value> {
     }
 }
 
+/// The lookup value of XLOOKUP and XMATCH. Unlike the older lookups, a blank lookup value stays
+/// blank rather than numeric zero, whether it is a reference to a blank cell or a written empty
+/// argument (`XMATCH(, array)`): it matches a blank entry and nothing else (#4044). Measured in
+/// Excel 365: with M1:M3 = 0, 1, 3 and Z1 blank, `XMATCH(Z1,M1:M3)` and `XMATCH(,M1:M3)` are #N/A
+/// while `MATCH(Z1,M1:M3,0)` is 1.
+fn xneedle(args: &[Arg], i: usize) -> R<Value> {
+    match arg(args, i)?.value.scalar() {
+        Value::Error(e) => Err(e),
+        v => Ok(v),
+    }
+}
+
+/// Order of an entry against the XLOOKUP / XMATCH needle. A blank needle ranks above every
+/// non-blank entry and equals only a blank one: measured in Excel 365 with M1:M3 = 0, 1, 3 and Z1
+/// blank, `XMATCH(Z1,M1:M3,1)` is #N/A and `XMATCH(Z1,M1:M3,-1)` is 3.
+fn xorder(v: &Value, x: &Value) -> Ordering {
+    match (v, x) {
+        (Value::Empty, Value::Empty) => Ordering::Equal,
+        (_, Value::Empty) => Ordering::Less,
+        _ => lookup_order(v, x),
+    }
+}
+
 /// Order of two values for the approximate and binary searches: [`compare`], except that numbers
 /// compare exactly. Excel's `=` treats numbers equal to 15 significant digits as equal, but its
 /// lookups don't. Observed in Excel 365 with A1 holding
@@ -281,7 +304,18 @@ fn xsearch(x: &Value, hay: &[Value], match_mode: i64, search_mode: i64) -> R<Opt
     if !matches!(match_mode, -1..=2) || !matches!(search_mode, -2 | -1 | 1 | 2) {
         return Err(CellError::Value);
     }
-    if search_mode.abs() == 2 {
+    if search_mode.abs() == 2 && matches!(x, Value::Empty) {
+        // A blank needle only matches a blank entry; the bisection would read it as numeric
+        // zero. Blanks sort last in both directions, so the first blank entry is the only
+        // possible exact match, and no entry is larger than a blank.
+        let p = hay.partition_point(|v| !matches!(v, Value::Empty));
+        if matches!(hay.get(p), Some(Value::Empty)) {
+            return Ok(Some(p));
+        }
+        if match_mode != -1 {
+            return Ok(None);
+        }
+    } else if search_mode.abs() == 2 {
         let desc = search_mode == -2;
         let (lo, hi) = match bisect(x, hay, desc) {
             Ok(p) => return Ok(Some(p)),
@@ -309,7 +343,7 @@ fn xsearch(x: &Value, hay: &[Value], match_mode: i64, search_mode: i64) -> R<Opt
     let mut best: Option<usize> = None;
     for i in order {
         let Some(v) = hay.get(i) else { continue };
-        let o = lookup_order(v, x);
+        let o = xorder(v, x);
         let candidate = if match_mode == -1 { o == Ordering::Less } else { o == Ordering::Greater };
         if !candidate {
             continue;
@@ -329,7 +363,7 @@ fn xsearch(x: &Value, hay: &[Value], match_mode: i64, search_mode: i64) -> R<Opt
 }
 
 fn xlookup(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let x = needle(args, 0)?;
+    let x = xneedle(args, 0)?;
     let lv = &arg(args, 1)?.value;
     if let Value::Error(e) = lv {
         return Err(*e);
@@ -375,7 +409,7 @@ fn xlookup(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 
 fn xmatch(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let x = needle(args, 0)?;
+    let x = xneedle(args, 0)?;
     let lv = &arg(args, 1)?.value;
     if let Value::Error(e) = lv {
         return Err(*e);
@@ -598,6 +632,7 @@ pub(crate) fn specs() -> Vec<FnSpec> {
 mod tests {
     use gridcraft_core::{CellError, Value};
 
+    use crate::Arg;
     use crate::util::testutil::*;
 
     fn table() -> Value {
@@ -812,6 +847,40 @@ mod tests {
         close(ev("VLOOKUP", vec![n(1.0), rf(Value::Number(1.0)), n(1.0)]), 1.0);
         close(ev("HLOOKUP", vec![n(1.0), rf(Value::Number(1.0)), n(1.0)]), 1.0);
         close(ev("MATCH", vec![n(1.0), av(arr(vec![vec![Value::Number(1.0)]]))]), 1.0);
+    }
+
+    /// A blank lookup value is blank, not numeric zero, for XMATCH and XLOOKUP: it finds a blank
+    /// entry and misses numbers, whether it is a reference to a blank cell or a written empty
+    /// argument (measured in Excel 365). MATCH keeps Excel's zero coercion (#4044).
+    #[test]
+    fn xmatch_and_xlookup_treat_a_blank_reference_as_blank() {
+        let numbers = || av(row(&[0.0, 1.0, 3.0]));
+        let blank = || Arg::reference(Value::Empty);
+        is_err(ev("XMATCH", vec![blank(), numbers()]), CellError::NA);
+        close(ev("XMATCH", vec![blank(), rf(arr(vec![vec![Value::Empty], vec![nv(2.0)]]))]), 1.0);
+        let keys = || rf(col(&[0.0, 1.0, 3.0]));
+        let values = || av(col(&[10.0, 20.0, 30.0]));
+        close(ev("XLOOKUP", vec![blank(), keys(), values(), n(999.0), n(0.0)]), 999.0);
+        // Binary exact search (search mode 2 ascending, -2 descending) does not coerce the blank
+        // needle to zero either: {0} has no blank entry, {0;blank} has one last.
+        let zero = || rf(col(&[0.0]));
+        let zero_then_blank = || rf(arr(vec![vec![nv(0.0)], vec![Value::Empty]]));
+        let just_blank = || rf(arr(vec![vec![Value::Empty]]));
+        for mode in [2.0, -2.0] {
+            is_err(ev("XMATCH", vec![blank(), zero(), n(0.0), n(mode)]), CellError::NA);
+            close(ev("XMATCH", vec![blank(), zero_then_blank(), n(0.0), n(mode)]), 2.0);
+            close(ev("XMATCH", vec![blank(), just_blank(), n(0.0), n(mode)]), 1.0);
+            close(ev("XLOOKUP", vec![blank(), zero(), av(col(&[10.0])), n(999.0), n(0.0), n(mode)]), 999.0);
+            close(ev("XLOOKUP", vec![blank(), just_blank(), av(col(&[10.0])), n(999.0), n(0.0), n(mode)]), 10.0);
+        }
+        // Controls: numeric zero is still a key; a written blank is blank too (measured
+        // `XMATCH(,M1:M3)` = #N/A); MATCH reads a blank as zero.
+        close(ev("XMATCH", vec![n(0.0), numbers()]), 1.0);
+        close(ev("XLOOKUP", vec![n(0.0), keys(), values(), n(999.0), n(0.0)]), 10.0);
+        is_err(ev("XMATCH", vec![n(0.0), just_blank(), n(0.0), n(2.0)]), CellError::NA);
+        is_err(ev("XMATCH", vec![empty(), zero(), n(0.0), n(2.0)]), CellError::NA);
+        close(ev("MATCH", vec![blank(), numbers(), n(0.0)]), 1.0);
+        is_err(ev("XMATCH", vec![empty(), numbers()]), CellError::NA);
     }
 
     #[test]
