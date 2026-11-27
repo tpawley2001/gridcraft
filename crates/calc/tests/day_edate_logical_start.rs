@@ -28,9 +28,7 @@ fn check(formula: &str, kind: &str, expected: &str) {
 
 #[test]
 fn case_1() {
-    for (formula, kind, expected) in [("=EDATE(TRUE,1)", "error", "#VALUE!")] {
-        check(formula, kind, expected);
-    }
+    check("=EDATE(TRUE,1)", "error", "#VALUE!");
 }
 
 #[test]
