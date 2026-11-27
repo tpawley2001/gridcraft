@@ -389,7 +389,9 @@ pub fn power_of(x: f64, y: f64) -> R<f64> {
         let r = -(-x).powf(y);
         return if r.is_finite() { Ok(r) } else { Err(CellError::Num) };
     }
-    let r = x.powf(y);
+    // Match the measured logarithm-exponential rounding for positive fractional powers.
+    // Keep integer powers on their existing path, including exactly representable results.
+    let r = if x > 0.0 && y.fract() != 0.0 { (y * x.ln()).exp() } else { x.powf(y) };
     if r.is_finite() { Ok(r) } else { Err(CellError::Num) }
 }
 fn power(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
