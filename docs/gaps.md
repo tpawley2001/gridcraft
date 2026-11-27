@@ -103,7 +103,7 @@ No alpha blockers: every core workflow passes the [alpha gate](roadmap.md#alpha-
 - **Estimate:** 12–20 h. [localization-parity.md](localization-parity.md)
 
 ### 6. Calculation correctness bugs (F)
-- **Progress (2026-11-27):** BYROW/BYCOL retain the row/column shape of arithmetic errors; REDUCE keeps array results and their reference consumption rules (G0720, synthetic probes P02-153/P02-154). No frozen-score improvement claimed.
+- **Progress (2026-11-27):** BYROW/BYCOL retain the row/column shape of arithmetic errors (G0720, synthetic probe P02-153). P02-154 remains open: REDUCE preserves arrays, but ERROR.TYPE lifts over a final numeric array and returns `#N/A` instead of the measured 3. No frozen-score improvement claimed.
 - IF omitted scalar result arguments join as empty text in CONCATENATE; a cell showing the result still stores 0.
 - **Missing:** nothing known. The four this entry tracked have landed: 15-significant-digit
   equality (#57, so `=0.1+0.2=0.3` is TRUE and MATCH and COUNTIF agree), spill updates after
@@ -313,7 +313,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
-| 2026-11-27 | minor | G0720: higher-order lambda arithmetic failures preserve per-row/per-column error shape, and REDUCE preserves array results and final references; direct nested arrays and scalar-only helper refusals remain covered by the protected synthetic tests. |
+| 2026-11-27 | minor | G0720 (partial): BYROW/BYCOL arithmetic failures preserve per-row/per-column error shape; direct nested arrays and scalar-only helper refusals are unchanged. REDUCE scalar consumption remains unresolved within the higher_order-only boundary. |
 | 2026-11-25 | minor | G0698: XLSX keeps a list validation whose choices contain commas (`x12ac:list` in `mc:AlternateContent`, with its `formula1` fallback) on open and save, and lists and checks those choices, so other values stay refused, as Excel (from storytold/gridcraft#4496). |
 | 2026-11-24 | minor | G0666: a form dialog of several fields (Page Setup) opens with the keyboard in its first field; a comment or note box takes Shift, Alt or Ctrl+Enter as a new line and Enter alone saves it, while other text fields (Insert Hyperlink's Display, the "text that contains" rule) stay one line; clicking a locked checkbox on a protected sheet shows the protection message, as Excel (from storytold/gridcraft#4613 by TaiyoRay, #4615 by BurkhalterY, #4624 by MMexicann). |
 | 2026-11-24 | minor | A cut pastes only with a plain Paste onto one cell or an area its size: Paste Special options, a larger area and rows the filter hides are refused and the cut stays pending, so no cut cells are lost; a hidden sheet beside the last visible one can be deleted, as Excel (from storytold/gridcraft#4699, #4735). |

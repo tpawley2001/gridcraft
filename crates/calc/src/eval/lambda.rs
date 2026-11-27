@@ -116,7 +116,7 @@ impl<'h> Evaluator<'h> {
                 if args.len() != 3 {
                     return err(CellError::Value);
                 }
-                let mut acc = self.eval(&args[0]);
+                let mut acc = self.value(&args[0]);
                 let arr = as_array(self.value(&args[1]));
                 let Some(l) = self.lambda_arg(args.get(2), 2) else { return err(CellError::Value) };
                 if l.params.len() != 2 {
@@ -124,19 +124,18 @@ impl<'h> Evaluator<'h> {
                 }
                 let mut scan = Vec::with_capacity(arr.data.len());
                 for v in arr.data.iter() {
-                    let bound = vec![(l.params[0].clone(), acc.clone()), (l.params[1].clone(), Ev::V(v.clone()))];
-                    // REDUCE keeps arrays and references, including their scalar-consumption
-                    // rules. Only SCAN must fit each intermediate result into one output cell.
-                    acc = self.call_lambda_values(&l, bound);
+                    let bound = vec![(l.params[0].clone(), Ev::V(acc.clone())), (l.params[1].clone(), Ev::V(v.clone()))];
+                    let r = self.call_lambda_values(&l, bound);
+                    acc = self.deref(r);
                     if name == "SCAN" {
-                        let Some(one) = single(self.deref(acc.clone())) else { return err(CellError::Calc) };
+                        let Some(one) = single(acc.clone()) else { return err(CellError::Calc) };
                         scan.push(one);
                     }
                 }
                 if name == "SCAN" {
                     Ev::V(Array::new(arr.rows, arr.cols, scan).map(Value::from).unwrap_or(Value::Error(CellError::Calc)))
                 } else {
-                    acc
+                    Ev::V(acc)
                 }
             }
             "BYROW" | "BYCOL" => {
