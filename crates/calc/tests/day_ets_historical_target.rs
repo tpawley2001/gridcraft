@@ -76,14 +76,10 @@ fn check(formula: &str, kind: &str, expected: &str) {
 
 #[test]
 fn case_1() {
-    for (formula, kind, expected) in [("=SIGN(FORECAST.ETS(45292,E1:E24,F1:F24))", "number", "1")] {
-        check(formula, kind, expected);
-    }
+    check("=SIGN(FORECAST.ETS(45292,E1:E24,F1:F24))", "number", "1");
 }
 
 #[test]
 fn case_2() {
-    for (formula, kind, expected) in [("=SIGN(FORECAST.ETS(45292+30*24,E1:E24,F1:F24,0))", "number", "1")] {
-        check(formula, kind, expected);
-    }
+    check("=SIGN(FORECAST.ETS(45292+30*24,E1:E24,F1:F24,0))", "number", "1");
 }
