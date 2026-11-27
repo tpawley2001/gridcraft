@@ -21,7 +21,7 @@ fn eval(formula: &str) -> Value {
 }
 
 #[test]
-fn measured_regressions_and_controls() {
+fn sumsq_computed_errors_and_controls() {
     {
         let formula = "=SUMSQ(E5,-E2)";
         match eval(formula) {
@@ -99,6 +99,10 @@ fn measured_regressions_and_controls() {
             other => panic!("{formula}: expected #VALUE!, got {other:?}"),
         }
     }
+}
+
+#[test]
+fn median_computed_errors_and_controls() {
     {
         let formula = "=MEDIAN(E5,-E2)";
         match eval(formula) {
