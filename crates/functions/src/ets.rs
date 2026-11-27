@@ -508,10 +508,11 @@ pub(crate) fn detect_season(y: &[f64]) -> usize {
     if !(var.is_finite() && var > 1e-20 * scale.max(f64::MIN_POSITIVE)) {
         return 0;
     }
-    // The lag-m correlation pairs n - m points; a season needs those pairs to span at least
-    // two full cycles (m <= n / 3), so a single repeat of a long lag, such as one smooth wave
-    // seen twice, is not taken as a season.
-    let max_lag = (n / 3).min(MAX_SEASON);
+    // A candidate lag m must leave at least three points past a second full cycle
+    // (2m + 3 <= n): a pattern seen exactly twice, such as one smooth wave repeated, is not a
+    // season, while one seen about two and a half times is. This bound reproduces Excel on
+    // periodic series of period 4, 6 and 12 seen 2, 2.5, 3 and 4 times.
+    let max_lag = (n.saturating_sub(3) / 2).min(MAX_SEASON);
     let acf: Vec<f64> = (0..=max_lag.saturating_add(1).min(n.saturating_sub(1)))
         .map(|k| r.iter().skip(k).zip(r.iter()).map(|(a, b)| a * b).sum::<f64>() / var)
         .collect();

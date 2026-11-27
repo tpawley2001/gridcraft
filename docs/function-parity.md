@@ -183,6 +183,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | FORECAST.ETS automatic season detection takes a season seen about 2.5 times (lag m with 2m + 3 <= n, was m <= n/3): 30 monthly points with a yearly wave report 12 as Excel; a season seen exactly twice still reports 0 |
 | 2026-11-27 | minor | G0730: VALUE, TIMEVALUE and typed entry accept minute carry, h:, leading percent and grouped exponents; reject long time fields, dotted short dates and attached one-letter hour suffixes. DATEVALUE returns 0 for time-only text. |
 | 2026-11-27 | minor | G0723: oversized scalar `&` and CONCATENATE retain capped text for LEN/LEFT/RIGHT and an overflow signal for ERROR.TYPE (3) and TEXT (`#VALUE!`); TRIM preserves the signal, extraction clears it, and exactly-at-limit text remains ordinary text. CONCAT/TEXTJOIN still return `#CALC!`. Synthetic observations P02-159/P02-160; calculation depth only, no frozen-score change. |
 | 2026-11-27 | minor | FORECAST.ETS automatic season detection needs a season to repeat at least three times: 24 monthly points with a yearly wave report no season (0) as Excel, where a 12-point season was detected |
