@@ -280,11 +280,7 @@ fn last_of_feb(d: &DateTime) -> bool {
 /// February's last day for the US DAYS360 method. The 1900 date system keeps the
 /// fictitious 29 February 1900 (serial 60), so in 1900 only day 29 ends February.
 fn days360_feb_end(d: &DateTime) -> bool {
-    if d.year == 1900 {
-        d.month == 2 && d.day == 29
-    } else {
-        last_of_feb(d)
-    }
+    if d.year == 1900 { d.month == 2 && d.day == 29 } else { last_of_feb(d) }
 }
 
 fn days360(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
