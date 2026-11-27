@@ -299,6 +299,8 @@ pub fn computed_error_first(name: &str) -> bool {
             | "TEXTJOIN"
             | "CONCAT"
             | "NPV"
+            | "SUMSQ"
+            | "MEDIAN"
     )
 }
 
