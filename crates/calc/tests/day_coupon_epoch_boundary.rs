@@ -23,7 +23,9 @@ fn early_coupon_day_counts() {
         let expected: f64 = 1.0;
         let actual = eval(formula);
         match actual {
-            Value::Number(n) => assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}"),
+            Value::Number(n) => {
+                assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}")
+            }
             other => panic!("{formula}: expected {expected}, got {other:?}"),
         }
     }
@@ -32,7 +34,9 @@ fn early_coupon_day_counts() {
         let expected: f64 = 180.0;
         let actual = eval(formula);
         match actual {
-            Value::Number(n) => assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}"),
+            Value::Number(n) => {
+                assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}")
+            }
             other => panic!("{formula}: expected {expected}, got {other:?}"),
         }
     }
@@ -41,7 +45,9 @@ fn early_coupon_day_counts() {
         let expected: f64 = 179.0;
         let actual = eval(formula);
         match actual {
-            Value::Number(n) => assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}"),
+            Value::Number(n) => {
+                assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}")
+            }
             other => panic!("{formula}: expected {expected}, got {other:?}"),
         }
     }
@@ -50,7 +56,9 @@ fn early_coupon_day_counts() {
         let expected: f64 = 180.0;
         let actual = eval(formula);
         match actual {
-            Value::Number(n) => assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}"),
+            Value::Number(n) => {
+                assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}")
+            }
             other => panic!("{formula}: expected {expected}, got {other:?}"),
         }
     }
@@ -64,7 +72,9 @@ fn early_coupon_dates_and_num_guard() {
         let expected: f64 = 182.0;
         let actual = eval(formula);
         match actual {
-            Value::Number(n) => assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}"),
+            Value::Number(n) => {
+                assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}")
+            }
             other => panic!("{formula}: expected {expected}, got {other:?}"),
         }
     }
@@ -73,7 +83,9 @@ fn early_coupon_dates_and_num_guard() {
         let expected: f64 = 0.0;
         let actual = eval(formula);
         match actual {
-            Value::Number(n) => assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}"),
+            Value::Number(n) => {
+                assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}")
+            }
             other => panic!("{formula}: expected {expected}, got {other:?}"),
         }
     }
@@ -85,4 +97,3 @@ fn early_coupon_dates_and_num_guard() {
         }
     }
 }
-
