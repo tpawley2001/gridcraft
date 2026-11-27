@@ -298,6 +298,8 @@ impl SystemTag {
 struct LocaleTag {
     /// A Thai locale (`th`, `th-TH`, or an LCID whose low 16 bits are `041E`).
     thai: bool,
+    /// An explicit Korean locale (`ko-KR` or LCID `0412`).
+    korean: bool,
     system: Option<SystemTag>,
 }
 
@@ -308,12 +310,14 @@ impl LocaleTag {
         match lc.as_str() {
             "x-sysdate" => self.system = Some(SystemTag::LongDate),
             "x-systime" => self.system = Some(SystemTag::LongTime),
+            "ko-kr" => self.korean = true,
             "th" => self.thai = true,
             _ if lc.starts_with("th-") => self.thai = true,
             _ => match u64::from_str_radix(&lc, 16).map(|n| n & 0xFFFF) {
                 Ok(0xF800) => self.system = Some(SystemTag::LongDate),
                 Ok(0xF400) => self.system = Some(SystemTag::LongTime),
                 Ok(0x041E) => self.thai = true,
+                Ok(0x0412) => self.korean = true,
                 _ => {}
             },
         }
@@ -486,6 +490,22 @@ fn tokenize(src: &str) -> Raw {
                 i += 3;
                 continue;
             }
+            'A' | 'a' => {
+                let mut n = 1usize;
+                while cs.get(i + n).is_some_and(|d| d.eq_ignore_ascii_case(&c)) {
+                    n += 1;
+                }
+                // Weekday aliases are tokens, so quoted and escaped letters stay literal.
+                if matches!(n, 3 | 4) {
+                    toks.push(Tok::Date(DatePart::Day(n as u8)));
+                } else {
+                    for d in cs.iter().skip(i).take(n) {
+                        push_lit(toks, d.encode_utf8(&mut [0; 4]));
+                    }
+                }
+                i += n;
+                continue;
+            }
             'y' | 'Y' | 'm' | 'M' | 'd' | 'D' | 'h' | 'H' | 's' | 'S' | 'e' | 'E' => {
                 let lc = c.to_ascii_lowercase();
                 let mut n = 0usize;
@@ -519,6 +539,8 @@ fn tokenize(src: &str) -> Raw {
         raw.calendar = Calendar::Hijri;
     } else if raw.locale.thai {
         raw.calendar = Calendar::GregorianThai;
+    } else if raw.locale.korean {
+        raw.calendar = Calendar::GregorianKorean;
     }
     raw
 }
