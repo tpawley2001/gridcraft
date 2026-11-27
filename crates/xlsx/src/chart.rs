@@ -156,6 +156,9 @@ pub(crate) fn chart_ref_from_file(text: &str) -> String {
 /// Most points kept of a literal list in a file (hostile `ptCount` and `idx` are cut here).
 const MAX_LITERAL: usize = 65_536;
 
+/// An error bar amount's reference or literal. Literal points keep their `idx` and the list its
+/// `ptCount`: a point the file leaves out becomes `""`, which reads back as no value and is
+/// skipped again on save, so later points stay on their own index.
 fn data_ref(e: Option<&El>) -> Option<String> {
     let e = e?;
     for k in ["numRef", "strRef", "multiLvlStrRef"] {
@@ -163,9 +166,6 @@ fn data_ref(e: Option<&El>) -> Option<String> {
             return Some(chart_ref_from_file(&f.text));
         }
     }
-    // Literal values become an array constant. Points keep their `idx` and the list its
-    // `ptCount`: a point the file leaves out becomes `""`, which reads back as no value and is
-    // skipped again on save, so later points stay on their own index.
     for k in ["numLit", "strLit"] {
         if let Some(l) = e.child(k) {
             let mut pts: Vec<Option<String>> = Vec::new();
@@ -188,6 +188,26 @@ fn data_ref(e: Option<&El>) -> Option<String> {
             }
             let pts: Vec<String> = pts.into_iter().map(|v| v.unwrap_or_else(|| "\"\"".into())).collect();
             return Some(format!("{{{}}}", pts.join(",")));
+        }
+    }
+    None
+}
+
+/// A series' categories, values or bubble sizes: a reference, or literal points as an array
+/// constant, read within the workbook's cached-point `budget`.
+fn data_ref_within(e: Option<&El>, budget: &mut ChartReadBudget) -> Option<String> {
+    let e = e?;
+    for k in ["numRef", "strRef", "multiLvlStrRef"] {
+        if let Some(f) = e.child(k).and_then(|r| r.child("f")) {
+            return Some(chart_ref_from_file(&f.text));
+        }
+    }
+    // Literal values become an array constant. Points keep their `idx` and the list its
+    // `ptCount` (see [`cache_points`]): a number the file leaves out becomes `#N/A` and a text
+    // `""`, which are skipped again on save, so later points stay on their own index.
+    for k in ["numLit", "strLit"] {
+        if let Some(l) = e.child(k) {
+            return cache_points(l, l, budget).map(|p| literal(&p, k == "numLit"));
         }
     }
     None
@@ -455,7 +475,8 @@ pub(crate) fn settle_literal_names(wb: &mut Workbook) {
     let unquoted = |t: &str| t.trim().strip_prefix('"').and_then(|q| q.strip_suffix('"')).map(|q| q.replace("\"\"", "\""));
     let mut changes: Vec<(usize, usize, usize, String)> = Vec::new();
     for (si, sh) in wb.sheets.iter().enumerate() {
-        for (ci, ch) in sh.charts.iter().enumerate() {
+        // A PivotChart's cached names stay quoted, as plotting them left them.
+        for (ci, ch) in sh.charts.iter().enumerate().filter(|(_, ch)| ch.pivot.is_none()) {
             for (k, se) in ch.series.iter().enumerate() {
                 if let Some(plain) = se.name.as_deref().and_then(unquoted)
                     && !reads_as_reference(wb, si, &plain)
@@ -489,7 +510,7 @@ pub(crate) fn settle_literal_names(wb: &mut Workbook) {
     }
 }
 
-fn read_series(s: &El) -> Series {
+fn read_series(s: &El, budget: &mut ChartReadBudget) -> Series {
     let name = s.child("tx").and_then(|tx| {
         tx.path(&["strRef", "f"]).map(|f| chart_ref_from_file(&f.text)).or_else(|| tx.child("v").map(|v| literal_series_name(&v.text)))
     });
@@ -505,9 +526,9 @@ fn read_series(s: &El) -> Series {
         line_width: read_ln(s).1.map(|w| w.min(MAX_LINE_PT)),
         error_bars: read_series_error_bars(s),
         name,
-        categories: data_ref(s.child("cat")).or_else(|| data_ref(s.child("xVal"))),
-        values: data_ref(s.child("val")).or_else(|| data_ref(s.child("yVal"))).unwrap_or_default(),
-        bubble_sizes: data_ref(s.child("bubbleSize")),
+        categories: data_ref_within(s.child("cat"), budget).or_else(|| data_ref_within(s.child("xVal"), budget)),
+        values: data_ref_within(s.child("val"), budget).or_else(|| data_ref_within(s.child("yVal"), budget)).unwrap_or_default(),
+        bubble_sizes: data_ref_within(s.child("bubbleSize"), budget),
         color,
         secondary: false,
         kind: None,
@@ -908,7 +929,7 @@ pub(crate) fn read_chart_with_budget(root: &El, budget: &mut ChartReadBudget) ->
         let ids = axis_ids(g);
         let secondary = !ids.is_empty() && ids != primary_axes;
         for s in g.kids("ser") {
-            let mut ser = read_series(s);
+            let mut ser = read_series(s, budget);
             ser.secondary = secondary;
             let pos = read.len() as u64;
             let order = s.child_val("order").and_then(|v| v.trim().parse::<u32>().ok()).map_or(u64::from(u32::MAX) + pos, u64::from);
