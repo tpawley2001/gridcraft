@@ -358,7 +358,8 @@ fn xnpv_calc(rate: f64, v: &[f64], d: &[f64]) -> f64 {
 
 pub(super) fn xnpv(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let rate = num(a, 0)?;
-    if rate <= -1.0 {
+    // Excel documents XNPV as #NUM! for any rate at or below zero.
+    if rate <= 0.0 {
         return Err(CellError::Num);
     }
     let (v, d) = dated_flows(&a.get(1).ok_or(CellError::Value)?.value, &a.get(2).ok_or(CellError::Value)?.value)?;

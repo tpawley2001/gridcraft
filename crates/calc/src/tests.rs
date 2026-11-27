@@ -2770,7 +2770,11 @@ fn analysis_toolpak_value_params_reject_multi_cell_references() {
         ("=EOMONTH(A1:A3 A2:C2,0)", 45046.0),
         ("=EOMONTH(@A1:A3,0)", 45046.0),
         ("=WORKDAY(A1,1,A1:A3)", 45001.0),
-        ("=XNPV(0,B1:B3,A1:A3)", 6.0),
+        // XNPV is #NUM! for a rate at or below zero, so the range check uses a positive rate.
+        ("=XNPV(0.1,B1:B3,A1:A3)", {
+            let g = 1.0 + 0.1f64;
+            1.0 / g.powf(0.0) + 2.0 / g.powf(31.0 / 365.0) + 3.0 / g.powf(61.0 / 365.0)
+        }),
     ] {
         t.set("H2", f);
         assert_eq!(t.num("H2"), want, "{f}");

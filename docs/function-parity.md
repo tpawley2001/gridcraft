@@ -168,6 +168,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | XNPV gives #NUM! for a discount rate of zero or below, as Excel documents; positive rates are unchanged (`day_xnpv_rate_domain.rs`) |
 | 2026-11-27 | minor | G0712: SUMSQ and MEDIAN also return the first error of a computed argument (`-E2`, `1/0`, `N(E2)`) before an error read from a reference, like Excel (`SUMSQ(<#REF!>,-<#VALUE!>)` is `#VALUE!`); bare and parenthesized references and `IF(TRUE,E2)` keep the first error in order |
 | 2026-11-26 | minor | G0711: TEXT and cell date formats recognize explicit Korean `[$-412]` / `[$-ko-KR]` weekday and month names, plus `aaa` / `aaaa` weekday tokens; quoted and escaped letters stay literal (P02-135, P02-136; no score change). |
 | 2026-11-26 | minor | G0708: linear approximate XMATCH/XLOOKUP rank text (including empty text) above numbers; next-smaller text lookups over `{1,2,3}` select 3 and its return value. Protected synthetic regressions use the operator-supplied calcprobes1125b observations (P02-129/P02-130); no score or denominator change. |
