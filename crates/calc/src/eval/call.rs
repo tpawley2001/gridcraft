@@ -28,7 +28,7 @@ impl<'h> Evaluator<'h> {
                     },
                     Ev::V(Value::Array(arr)) => Ev::V(Value::number(if is_rows { arr.rows } else { arr.cols } as f64)),
                     Ev::V(Value::Error(e)) => err(e),
-                    Ev::V(_) => Ev::V(Value::Number(1.0)),
+                    Ev::V(_) | Ev::CappedText(_) => Ev::V(Value::Number(1.0)),
                     Ev::L(_) => err(CellError::Value),
                 }
             }
@@ -67,7 +67,8 @@ impl<'h> Evaluator<'h> {
                 if args.len() != 2 {
                     return err(CellError::Value);
                 }
-                let v = self.arg_val(args, 0).unwrap_or_default();
+                let source = self.arg_ev(args, 0).unwrap_or(Ev::V(Value::Empty));
+                let v = if matches!(source, Ev::CappedText(_)) { Value::Error(CellError::Value) } else { self.deref(source) };
                 let f = self.arg_val(args, 1).unwrap_or_default();
                 let sys = self.host.workbook().date_system;
                 let one = |v: &Value, f: &Value| -> Value {
@@ -127,6 +128,7 @@ impl<'h> Evaluator<'h> {
                     "ERROR.TYPE" => err(CellError::NA),
                     _ => Ev::V(Value::Bool(false)),
                 },
+                Ev::CappedText(_) if name == "ERROR.TYPE" => Ev::V(Value::Number(CellError::Value.code() as f64)),
                 ev => self.builtin_evaluated(name, args, ev),
             },
             "NOW" | "TODAY" | "RAND" | "RANDBETWEEN" | "RANDARRAY" => {
@@ -283,7 +285,7 @@ impl<'h> Evaluator<'h> {
             for argument in &args[1..] {
                 evaluated.push(Arg::val(self.value(argument)));
             }
-            let mut context = FnCtx { ev: self, criteria: None, lambda: None };
+            let mut context = FnCtx { ev: self, criteria: None, lambda: None, capped_text: false };
             return gridcraft_functions::call(spec, &evaluated, &mut context).pipe(Ev::V);
         }
         let index = match index.to_number() {
@@ -436,7 +438,15 @@ impl<'h> Evaluator<'h> {
             evaluated.push(arg);
         }
         let (criteria, lambda) = (state.criteria, state.lambda);
-        Ev::V(self.call_builtin(spec, &evaluated, criteria, lambda))
+        let result = self.call_builtin_result(spec, &evaluated, criteria, lambda);
+        if state.capped_text
+            && matches!(name, "TRIM" | "CONCATENATE")
+            && let Ev::V(Value::Text(t)) = result
+        {
+            Ev::CappedText(t)
+        } else {
+            result
+        }
     }
 
     /// A one-argument worksheet function whose argument `args[0]` is already evaluated to `ev`.
@@ -470,6 +480,7 @@ impl<'h> Evaluator<'h> {
     /// One evaluated argument of a worksheet function, read into the value the function gets.
     fn builtin_arg(&mut self, spec: &gridcraft_functions::FnSpec, n_args: usize, i: usize, mut ev: Ev, missing: bool, state: &mut ArgState) -> Arg {
         let name = spec.name;
+        state.capped_text |= matches!(ev, Ev::CappedText(_));
         let lambda_at = match name {
             "GROUPBY" => Some(2),
             "PIVOTBY" => Some(3),
@@ -527,21 +538,33 @@ impl<'h> Evaluator<'h> {
 
     /// Calls a worksheet function with its evaluated arguments.
     fn call_builtin(&mut self, spec: &gridcraft_functions::FnSpec, evaluated: &[Arg], criteria: Option<Area>, lambda: Option<Arc<Lambda>>) -> Value {
+        let result = self.call_builtin_result(spec, evaluated, criteria, lambda);
+        self.deref(result)
+    }
+
+    fn call_builtin_result(
+        &mut self,
+        spec: &gridcraft_functions::FnSpec,
+        evaluated: &[Arg],
+        criteria: Option<Area>,
+        lambda: Option<Arc<Lambda>>,
+    ) -> Ev {
         // The function may go through every value it is given (a SUM inside each call of a
         // LAMBDA over a large array): the values count against the cell's work.
         let values = evaluated.iter().fold(0u64, |n, a| n.saturating_add(if let Value::Array(x) = &a.value { x.data.len() as u64 } else { 1 }));
         if !self.spend(values) {
-            return Value::Error(CellError::Calc);
+            return err(CellError::Calc);
         }
         let database = criteria.is_some();
-        let mut ctx = FnCtx { ev: self, criteria, lambda };
+        let mut ctx = FnCtx { ev: self, criteria, lambda, capped_text: false };
         let v = gridcraft_functions::call(spec, evaluated, &mut ctx);
+        let capped_text = ctx.capped_text;
         // A computed criterion that ran out of work counted as not met: the result leaves
         // records out.
         if database && self.exhausted {
-            return Value::Error(CellError::Calc);
+            return err(CellError::Calc);
         }
-        v
+        if capped_text && let Value::Text(t) = v { Ev::CappedText(t) } else { Ev::V(v) }
     }
 
     /// SUMIF, COUNTIF, AVERAGEIF and the *IFS functions. A range given as `INDIRECT` of an array
@@ -800,13 +823,13 @@ impl<'h> Evaluator<'h> {
         };
         let args = [Arg { value, from_ref, blank_value, trimmed_blanks: 0 }];
         if kind != Agg::Count {
-            match gridcraft_functions::call(sum, &args, &mut FnCtx { ev: self, criteria: None, lambda: None }) {
+            match gridcraft_functions::call(sum, &args, &mut FnCtx { ev: self, criteria: None, lambda: None, capped_text: false }) {
                 Value::Number(n) => acc.sum.add(n),
                 other => return Err(Ev::V(other)),
             }
         }
         if kind != Agg::Sum {
-            match gridcraft_functions::call(count, &args, &mut FnCtx { ev: self, criteria: None, lambda: None }) {
+            match gridcraft_functions::call(count, &args, &mut FnCtx { ev: self, criteria: None, lambda: None, capped_text: false }) {
                 Value::Number(n) => acc.count = acc.count.saturating_add(n as u64),
                 other => return Err(Ev::V(other)),
             }
@@ -849,6 +872,7 @@ impl<'h> Evaluator<'h> {
 /// What `builtin_arg` carries from one argument to the next.
 #[derive(Default)]
 struct ArgState {
+    capped_text: bool,
     /// SUMIF/AVERAGEIF: the size of the criteria range (argument 1), which the sum range takes.
     criteria_shape: Option<(u32, u32)>,
     /// Database functions: the criteria range (argument 2), whose formulas are computed criteria.

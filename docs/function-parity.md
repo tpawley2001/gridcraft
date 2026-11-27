@@ -81,6 +81,7 @@ FORECAST is Statistical.
 
 | Feature | Status |
 |---|---|
+| Capped concatenation | `&` and CONCATENATE retain the overflow signal through TRIM: ERROR.TYPE reports 3 and TEXT returns `#VALUE!`; LEN/LEFT/RIGHT read capped text. At-limit strings remain ordinary text; CONCAT/TEXTJOIN overflow is `#CALC!` (P02-159/P02-160). |
 | A1 and R1C1 references, absolute/relative/mixed, F4 cycling | done |
 | 3-D references (`Sheet1:Sheet3!A1`) | done; deleting a span's end sheet keeps the rest (#140) |
 | Structured references (`Table1[Col]`, `[#Totals]`, `@`; the unbracketed `[[#This Row],Col]` some writers emit) | done |
@@ -168,6 +169,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0723: oversized scalar `&` and CONCATENATE retain capped text for LEN/LEFT/RIGHT and an overflow signal for ERROR.TYPE (3) and TEXT (`#VALUE!`); TRIM preserves the signal, extraction clears it, and exactly-at-limit text remains ordinary text. CONCAT/TEXTJOIN still return `#CALC!`. Synthetic observations P02-159/P02-160; calculation depth only, no frozen-score change. |
 | 2026-11-24 | minor | VSTACK and HSTACK keep an error read from a cell or held in an array as one element of the result; only a direct scalar error argument (`NA()`, `1/0`) gives that single error. IFERROR and IFNA with an array fallback over an array value pick the fallback element by element (#4130) |
 | 2026-11-24 | minor | Financial edges as Excel: YEARFRAC/ACCRINTM actual/actual count 1900 as 365 days and year 9999 in full; PRICEMAT/YIELDMAT US 30/360 count settlement to maturity as DIM - A; an omitted required argument of DISC, INTRATE, PRICEDISC, RECEIVED is #N/A; an overflowing intermediate no longer gives #NUM! (`financial_edges_excel.rs`, ports of storytold/gridcraft#4157, #4172, #4154, #4191, #4181, #4177) |
 | 2026-11-24 | minor | CELL without a reference describes the active cell when the sheet calculates (an edit, Calculate Now, or opening the file), not the formula's own cell, as Excel, so the highlight-the-active-row rule `CELL("row")=CELL("row",A1)` works (from storytold/gridcraft#3662 by Morzilla) |

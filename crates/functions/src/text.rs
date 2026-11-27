@@ -61,17 +61,27 @@ fn piece(v: &Value) -> R<std::borrow::Cow<'_, str>> {
 }
 
 /// CONCATENATE cuts at the cell limit like `&`; CONCAT and TEXTJOIN give `#CALC!` past it.
-fn concatenate(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
+fn concatenate(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let mut out = String::new();
+    let mut units = 0usize;
+    let mut overflow = false;
     for x in a {
-        // Past the limit, later arguments are still converted so their errors propagate.
+        // Still convert later arguments so their errors propagate after the cap.
         let v = scalar(x);
         let p = piece(&v)?;
-        if out.len() <= MAX_TEXT * 4 {
-            out.push_str(&p);
+        for ch in p.chars() {
+            units = units.saturating_add(ch.len_utf16());
+            if units > MAX_TEXT {
+                overflow = true;
+                break;
+            }
+            out.push(ch);
         }
     }
-    text_val(gridcraft_core::cap_text(out))
+    if overflow {
+        c.note_capped_text();
+    }
+    text_val(out)
 }
 
 fn concat(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
