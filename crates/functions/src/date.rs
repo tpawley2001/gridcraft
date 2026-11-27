@@ -277,6 +277,12 @@ fn last_of_feb(d: &DateTime) -> bool {
     d.month == 2 && d.day == days_in_month(d.year, 2)
 }
 
+/// February's last day for the US DAYS360 method. The 1900 date system keeps the
+/// fictitious 29 February 1900 (serial 60), so in 1900 only day 29 ends February.
+fn days360_feb_end(d: &DateTime) -> bool {
+    if d.year == 1900 { d.month == 2 && d.day == 29 } else { last_of_feb(d) }
+}
+
 fn days360(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let sys = c.date_system();
     let d1 = dt(sys, day_arg(a, 0, sys)? as f64)?;
@@ -291,7 +297,7 @@ fn days360_core(d1: &DateTime, d2: &DateTime, european: bool) -> i64 {
         a = a.min(30);
         b = b.min(30);
     } else {
-        if a == 31 || last_of_feb(d1) {
+        if a == 31 || days360_feb_end(d1) {
             a = 30;
         }
         if b == 31 && a >= 30 {
@@ -808,6 +814,10 @@ mod tests {
         close(ev("DAYS360", vec![n(d(2011.0, 1.0, 30.0)), n(d(2011.0, 12.0, 31.0)), b(true)]), 330.0);
         close(ev("DAYS360", vec![n(d(2011.0, 2.0, 28.0)), n(d(2011.0, 3.0, 31.0))]), 30.0);
         close(ev("DAYS360", vec![n(d(2011.0, 1.0, 1.0)), n(d(2011.0, 1.0, 31.0))]), 30.0);
+        // The fictitious 29 February 1900 (serial 60) ends February; the 28th does not.
+        close(ev("DAYS360", vec![n(59.0), n(61.0)]), 3.0);
+        close(ev("DAYS360", vec![n(60.0), n(61.0)]), 1.0);
+        close(ev("DAYS360", vec![n(60.0), n(61.0), b(true)]), 2.0);
     }
 
     #[test]

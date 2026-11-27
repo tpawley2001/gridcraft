@@ -500,3 +500,12 @@ fn tbilleq_rejects_non_positive_price_on_short_branch() {
     close_tol(ev("TBILLEQ", vec![d(2023, 1, 1), d(2023, 6, 30), n(1.0)]), 2.0277777777777777, 1e-12);
     close_tol(ev("TBILLEQ", vec![d(2008, 3, 31), d(2008, 6, 1), n(0.0914)]), 0.094151, 1e-6);
 }
+
+/// From storytold/gridcraft#4466: at discount * DSM = 360 the price is exactly zero and
+/// both TBILLPRICE and TBILLEQ return 0 rather than #NUM!.
+#[test]
+fn tbill_zero_price_boundary_returns_zero() {
+    close(ev("TBILLPRICE", vec![d(2023, 1, 1), d(2023, 6, 30), n(2.0)]), 0.0);
+    close(ev("TBILLEQ", vec![d(2023, 1, 1), d(2023, 6, 30), n(2.0)]), 0.0);
+    is_err(ev("TBILLPRICE", vec![d(2023, 1, 1), d(2023, 7, 1), n(2.0)]), CellError::Num);
+}
