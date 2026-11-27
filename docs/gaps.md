@@ -238,6 +238,7 @@ Whole-workbook output includes visible Excel 5 dialog sheets in tab order, drawi
   Margins are dragged on the rulers (#792). Different First Page and Odd & Even Pages headers/footers print, show in Page Layout view and round-trip through `.xlsx`, `.xls` and `.xlsb`. Pictures in headers/footers (`&G`) kept from an `.xlsx` file print and export to PDF at their section, at the VML shape's size (#1257). Remaining: Page Layout view doesn't draw them and the Header & Footer tab can't insert one. Desktop now submits directly through craft-print with printer choice, copies, duplex and grayscale; browser printing stays available. Print ranges and driver tray/options UI remain. **Estimate:** 5–10 h.
 
 ### 15. Remaining functions and an oracle suite (F)
+- **Progress (2026-11-26):** linear approximate XMATCH/XLOOKUP include numeric candidates below text needles, including empty text (G0708, P02-129/P02-130).
 - **Progress (2026-11-26):** Treasury bill numeric maturity limits match the measured serial-zero and fictitious-leap-day cases; price and yield use the actual serial difference (G0705).
 - 9 missing, 9 stubs; no Excel-computed oracle corpus; #137, #138. **Estimate:** 15–25 h.
   [function-parity.md](function-parity.md)
@@ -313,6 +314,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-26 | minor | G0708: linear approximate XMATCH/XLOOKUP rank text (including empty text) above numbers; next-smaller text lookups over `{1,2,3}` select 3 and its return value. Protected synthetic regressions use the operator-supplied calcprobes1125b observations (P02-129/P02-130); no score or denominator change. |
 | 2026-11-26 | minor | G0705: TBILLPRICE, TBILLYIELD and TBILLEQ reject maturity 367 at settlement 0 and accept maturity 426 at settlement 60 in the 1900 system; accepted values use the full 366-day difference, including a negative yield above par (P02-123, P02-124; calcprobes1125b, 2026-11-25/26). No score or denominator change. |
 | 2026-11-25 | minor | G0698: XLSX keeps a list validation whose choices contain commas (`x12ac:list` in `mc:AlternateContent`, with its `formula1` fallback) on open and save, and lists and checks those choices, so other values stay refused, as Excel (from storytold/gridcraft#4496). |
 | 2026-11-24 | minor | G0666: a form dialog of several fields (Page Setup) opens with the keyboard in its first field; a comment or note box takes Shift, Alt or Ctrl+Enter as a new line and Enter alone saves it, while other text fields (Insert Hyperlink's Display, the "text that contains" rule) stay one line; clicking a locked checkbox on a protected sheet shows the protection message, as Excel (from storytold/gridcraft#4613 by TaiyoRay, #4615 by BurkhalterY, #4624 by MMexicann). |
