@@ -1332,3 +1332,22 @@ fn system_date_time_tags_preserve_text_sections_and_ordinary_lcids() {
     assert_eq!(f("[$-F801]0.00", 12.5), "12.50");
     assert_eq!(f("[$-1F800]0", 45574.0), "Wednesday, October 9, 2024");
 }
+
+/// Original synthetic formats guard literal handling and the shared cell/TEXT parser.
+#[test]
+fn korean_weekday_tokens_preserve_literals_and_sections() {
+    // Monday 6 April 2026 in the 1900 date system.
+    let serial = 46118.0;
+    for (code, expected) in [
+        (r#"[$-0412]aaa "aaa" \a"#, "월 aaa a"),
+        ("[$-KO-kr]aaaa mmmm", "월요일 4월"),
+        ("aaaa", "Monday"),
+        ("aaa h:mm AM/PM", "Mon 12:00 AM"),
+        (r#""aaa" \a yyyy"#, "aaa a 2026"),
+        ("[$₩-412]0", "₩46118"),
+        ("[$-412]dddd;0;0;@", "월요일"),
+    ] {
+        assert_eq!(f(code, serial), expected, "cell: {code}");
+        assert_eq!(text_function(&Value::Number(serial), code, S).as_deref(), Ok(expected), "TEXT: {code}");
+    }
+}
