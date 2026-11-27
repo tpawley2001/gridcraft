@@ -1763,10 +1763,8 @@ fn hundred_percent_stacked_lines_end_each_category_at_its_total() {
         let line = |color: Rgba| {
             p.iter()
                 .find_map(|p| match p {
-                    // The series line is 2.25 wide; its legend swatch is 2.0.
-                    Prim::Line { pts, color: c, width, .. } if *c == color && *width > 2.1 => {
-                        Some(pts.iter().map(|q| frac(q[1])).collect::<Vec<f32>>())
-                    }
+                    // The series line has a point per category; its legend swatch has two.
+                    Prim::Line { pts, color: c, .. } if *c == color && pts.len() > 2 => Some(pts.iter().map(|q| frac(q[1])).collect::<Vec<f32>>()),
                     _ => None,
                 })
                 .unwrap_or_default()
