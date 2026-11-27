@@ -150,3 +150,37 @@ fn not_a_loss_shared_strings_a_cell_uses_still_count() {
     assert_eq!(examples("t.xlsx", &source, "package"), ["lost relationship madeUp"]);
     assert_eq!(examples("t.xlsx", &source, "values"), Vec::<String>::new());
 }
+
+// ---------------------------------------------------------------- embedded packages in binary sources
+
+/// Original synthetic input: an MS-CFB signature and padding followed by our own ZIP parts.
+/// It exercises package checking directly because `.xls` export is import-only.
+fn binary_with_embedded_package() -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (part, body) in [
+        ("_rels/.rels", r#"<Relationships><Relationship Id="rId1" Type="madeUp" Target="xl/workbook.xml"/></Relationships>"#),
+        ("xl/workbook.xml", r#"<workbook><calcPr fullCalcOnLoad="1"/></workbook>"#),
+    ] {
+        zip.start_file(part, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(body.as_bytes()).unwrap();
+    }
+    let mut source = vec![0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+    source.resize(512, 0);
+    source.extend(zip.finish().unwrap().into_inner());
+    source
+}
+
+#[test]
+fn not_a_loss_relationships_in_a_binary_sources_embedded_zip() {
+    let source = binary_with_embedded_package();
+    assert!(relationship_kinds(&source).unwrap().contains_key("madeup"), "zip accepts the embedded package");
+    let result = round_trip_as(&book(&[], false), &source, "roundtrip.xlsx", &Options::default());
+    assert!(result.error.is_none(), "{:?}", result.error);
+    let package = result.categories.iter().find(|c| c.name == "package").unwrap();
+    assert!(!package.examples.iter().any(|e| e.contains("lost relationship")), "{:?}", package.examples);
+}
+
+#[test]
+fn embedded_zip_does_not_mark_binary_source_cache_stale() {
+    assert!(!full_calc_on_load(&binary_with_embedded_package()));
+}

@@ -135,6 +135,7 @@ Ranked; estimates in Opus 5.5 agent-hours. Detail and the full beta-gate list in
 
 | Date | What landed |
 |---|---|
+| 2026-11-27 | G0740: CLI check compares relationship losses only for source OPC ZIP packages and ignores embedded ZIP calculation flags in binary files; measurement correction, no workbook feature change. |
 | 2026-11-27 | G0721: EDATE rejects logical start dates with `#VALUE!` while preserving numeric serial/month truncation, serials 0/60 and leap-day clamping; measured calculation depth only, no frozen-score improvement claimed. |
 | 2026-11-26 | G0708: linear approximate XMATCH/XLOOKUP compare text needles, including empty text, with numeric candidates using the existing lookup ordering (P02-129/P02-130); no score change. |
 | 2026-11-23 | Chart point formats: a point's fill, line colour, marker and pie explosion (`c:dPt`), Invert if Negative with its inverted fill (c14 extension), and vary colors by point (`c:varyColors`, kept as read) are read, written in schema order and drawn as Excel draws them (white outlined negative bars, palette colours for a single series, one legend entry per point); Format Data Point is `chart.formatSelection` with `point` (from storytold/gridcraft#1952 by Harrison-Booth) |
@@ -306,6 +307,7 @@ Ranked; estimates in Opus 5.5 agent-hours. Detail and the full beta-gate list in
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | trivial | G0740: CLI package checks ignore ZIPs embedded in binary sources; measurement correction only. |
 | 2026-11-27 | minor | G0716: WORKDAY floors fractional day offsets; WORKDAY.INTL with zero days returns its start even with every day marked as weekend. Nonzero all-weekend requests still return `#VALUE!`; no score change. |
 | 2026-11-16 | minor | Progress log: chart data outline in three colours, dragged from its corners (#4389, #4390) |
 | 2026-11-16 | minor | G0476: EMF and WMF text runs draw at their saved angle on screen. |

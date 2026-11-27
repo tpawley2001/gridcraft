@@ -1,4 +1,4 @@
-use gridcraft_engine::io::has_macro_only_names;
+use gridcraft_engine::io::{Format, has_macro_only_names, sniff};
 use gridcraft_engine::model::{BorderLine, BorderStyle, CfRule};
 
 use super::calc::formula_text;
@@ -47,7 +47,10 @@ pub(super) fn round_trip_as(wb: &Workbook, source: &[u8], name: &str, opts: &Opt
         Ok(issues) => issues.into_iter().for_each(|i| package.push(|| i)),
         Err(e) => package.push(|| e),
     }
-    if let (Ok(before), Ok(after)) = (relationship_kinds(source), relationship_kinds(&bytes)) {
+    // A binary workbook can carry an embedded ZIP whose relationships are not its own.
+    if matches!(sniff(source), Format::Xlsx | Format::Xlsb)
+        && let (Ok(before), Ok(after)) = (relationship_kinds(source), relationship_kinds(&bytes))
+    {
         for (key, kind) in &before {
             if !after.contains_key(key) && !REBUILT_KINDS.contains(&key.as_str()) {
                 package.push(|| format!("lost relationship {kind}"));
