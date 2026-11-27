@@ -1,4 +1,4 @@
-use super::day_count::{basis_arg, date, year_frac, ymd};
+use super::day_count::{basis_arg, date, days360_us_written, year_frac, ymd};
 use super::{Arg, CellError, Ctx, R, Value, num, num_val, opt_bool, opt_num};
 
 // ---------------------------------------------------------------------------------------------
@@ -136,6 +136,9 @@ fn amor_basis_arg(a: &[Arg], i: usize) -> R<u32> {
 /// actual day count (measured: a purchase on 29 February gives the same first period as one on 28 February).
 fn amor_first_frac(c: &dyn Ctx, purchased: f64, first: f64, basis: u32) -> R<f64> {
     let sys = c.date_system();
+    if basis == 0 {
+        return Ok(days360_us_written(sys, purchased, first)? / 360.0);
+    }
     let mut start = purchased;
     if matches!(basis, 1 | 3) && first > purchased && purchased >= 1.0 {
         let (_, m, d) = ymd(sys, purchased)?;
