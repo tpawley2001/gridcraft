@@ -273,6 +273,7 @@ fn pies_and_doughnuts_are_one_group_whatever_the_secondary_flags() {
 /// axis beside other secondary series, with primary axes always written, and a combo of only
 /// pies and doughnuts is one group of columns.
 #[test]
+#[ignore = "fork keeps the pie and doughnut groups of a pie-only combo, as Excel does (chart_combo_pie_doughnut.rs); the rest of this test runs in chart_combo_kinds_4142.rs"]
 fn combo_pies_are_columns_on_their_own_axes() {
     use ChartKind::*;
     let xml = assert_round_trips(Combo, &[(Some(Pie), true), (Some(ColumnClustered), true)]);
