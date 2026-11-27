@@ -76,14 +76,10 @@ fn check(formula: &str, kind: &str, expected: &str) {
 
 #[test]
 fn case_1() {
-    for (formula, kind, expected) in [("=FORECAST.ETS.SEASONALITY(E1:E24,F1:F24)", "number", "0")] {
-        check(formula, kind, expected);
-    }
+    check("=FORECAST.ETS.SEASONALITY(E1:E24,F1:F24)", "number", "0");
 }
 
 #[test]
 fn case_2() {
-    for (formula, kind, expected) in [("=FORECAST.ETS.STAT(E1:E24,F1:F24,8)", "number", "30")] {
-        check(formula, kind, expected);
-    }
+    check("=FORECAST.ETS.STAT(E1:E24,F1:F24,8)", "number", "30");
 }
