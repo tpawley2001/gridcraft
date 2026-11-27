@@ -25,6 +25,38 @@ fn mround_decimal_midpoints_and_extreme_scales() {
 }
 
 #[test]
+fn mround_measured_excel_ties() {
+    // Excel 365 results for binary near-ties (count a unit or two in the last place below a half).
+    let rows: &[(f64, f64, f64)] = &[
+        (0.95, 0.1, 1.0),
+        (2.505, 0.01, 2.5),
+        (0.05, 0.1, 0.1),
+        (0.25, 0.1, 0.30000000000000004),
+        (2.05, 0.1, 2.1),
+        (3.15, 0.1, 3.2),
+        (3.55, 0.1, 3.5),
+        (4.35, 0.1, 4.3),
+        (4.75, 0.1, 4.800000000000001),
+        (6.55, 0.1, 6.6000000000000005),
+        (8.45, 0.1, 8.4),
+        (9.55, 0.1, 9.600000000000001),
+        (9.95, 0.1, 9.9),
+        (2.545, 0.01, 2.5500000000000003),
+        (2.665, 0.01, 2.67),
+        (2.995, 0.01, 3.0),
+        (0.125, 0.05, 0.15000000000000002),
+        (0.45, 0.3, 0.6),
+        (123456789.05, 0.1, 123456789.10000001),
+        (0.000000123, 0.0000001, 1e-7),
+        (1e20, 3.0, 1e20),
+    ];
+    for &(x, m, want) in rows {
+        assert_eq!(ev2("MROUND", x, m), Value::Number(want), "MROUND({x},{m})");
+        assert_eq!(ev2("MROUND", -x, -m), Value::Number(-want), "MROUND(-{x},-{m})");
+    }
+}
+
+#[test]
 fn percentof() {
     // SUM(subset) / SUM(all): text, booleans and blanks inside ranges are skipped like SUM.
     let all = arr(vec![vec![nv(10.0)], vec![nv(30.0)], vec![tv("x")], vec![Value::Empty], vec![nv(60.0)]]);

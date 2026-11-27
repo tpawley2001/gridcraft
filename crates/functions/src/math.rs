@@ -213,15 +213,20 @@ fn int_fn(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     })
 }
 
-/// MROUND (ECMA-376 Part 1, 18.17.7). Rule: the quotient `x / m` is computed in binary,
-/// rounded to 16 significant decimal digits, rounded half away from zero to a whole count, and
-/// the count is multiplied by `m` with no further cleanup.
+/// MROUND (ECMA-376 Part 1, 18.17.7). Rule: the count `x / m` is computed in binary, rounded
+/// to 14 decimal places, rounded half away from zero to a whole count, and the count is
+/// multiplied by `m` with no further cleanup.
 ///
-/// Why 16 digits: binary quotients of decimal near-ties sit a few units in the last place below
-/// the half. At 16 digits `1.15/0.1` (11.499999999999998), `0.15/0.1` (1.4999999999999998) become
-/// exact halves and round up, while `6.05/0.1` (60.49999999999999) stays below the half and rounds
-/// down, as Excel does; 15 digits would round 6.05 up and 17 would round 1.15 down. The final
-/// product is left raw because Excel returns `12*0.1` = 1.2000000000000002 for `MROUND(1.15,0.1)`.
+/// Why 14 places: the binary quotient of a decimal near-tie lands a unit or two in the last place
+/// below the half, so the result depends on how far below the half Excel still treats as a tie.
+/// Measured ties put that limit at an absolute distance on the count between 3.6e-15 (still a tie:
+/// `3.15/0.1` = 31.499999999999996, `0.95/0.1` = 9.499999999999998, `1.15/0.1`) and 7.1e-15 (no
+/// longer a tie: `6.05/0.1` = 60.49999999999999, `3.55/0.1`, `8.45/0.1`; and `2.505/0.01` =
+/// 250.49999999999997 rounds down while `2.675/0.01` = 267.5 exactly rounds up). Rounding the
+/// count to 14 decimal places is a tolerance of 5e-15 and fits every measured row; a significant-
+/// digit cut cannot, because 16 digits keep 9.499999999999998 below the half and 15 digits lift
+/// 60.49999999999999 to it. The product is left raw because Excel returns `12*0.1` =
+/// 1.2000000000000002 for `MROUND(1.15,0.1)`.
 fn mround(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let (x, m) = (num(a, 0)?, num(a, 1)?);
     if m == 0.0 || x == 0.0 {
@@ -230,12 +235,11 @@ fn mround(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if (x > 0.0) != (m > 0.0) {
         return Err(CellError::Num);
     }
-    let quotient = x / m;
-    // Correctly rounded decimal formatting gives the 16-significant-digit value. A whole
-    // quotient (every one at 2^52 and beyond) is already a count and is kept as is.
-    let quotient =
-        if quotient.fract() == 0.0 || !quotient.is_finite() { quotient } else { format!("{quotient:.15e}").parse::<f64>().unwrap_or(quotient) };
-    num_val(quotient.round() * m)
+    let count = x / m;
+    // Correctly rounded decimal formatting gives the count at 14 decimal places. A whole count
+    // (every one at 2^52 and beyond) is kept as is.
+    let count = if count.fract() == 0.0 || !count.is_finite() { count } else { format!("{count:.14}").parse::<f64>().unwrap_or(count) };
+    num_val(count.round() * m)
 }
 
 fn ceiling(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
