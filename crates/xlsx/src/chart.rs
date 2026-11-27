@@ -856,10 +856,15 @@ fn chart_style(root: &El) -> u32 {
 }
 
 /// A chart part (see [`read_chart_with_budget`]).
+#[cfg(test)]
 pub fn read_chart(root: &El) -> Option<Chart> {
     let mut budget = ChartReadBudget::new();
     read_chart_with_budget(root, &mut budget).map(|(ch, _)| ch)
 }
+
+/// One series as read: its `c:order`, the series, its group's kind, the group's vary-colors flag
+/// and its PivotChart cache.
+type ReadSeries = (u64, Series, ChartKind, Option<bool>, Option<PivotSeriesCache>);
 
 /// A chart part, with the cached points of each series when it is a PivotChart (empty
 /// otherwise); `budget` bounds the cached points kept across the workbook.
@@ -897,7 +902,7 @@ pub(crate) fn read_chart_with_budget(root: &El, budget: &mut ChartReadBudget) ->
     };
     let (primary_g, primary_kind) = groups.iter().find(|(g, _)| on_primary_side(g)).copied().unwrap_or((first, first_kind));
     let primary_axes = axis_ids(primary_g);
-    let mut read: Vec<(u64, Series, ChartKind, Option<bool>, Option<PivotSeriesCache>)> = vec![];
+    let mut read: Vec<ReadSeries> = vec![];
     for (g, k) in &groups {
         let vary = group_vary_colors(g);
         let ids = axis_ids(g);

@@ -465,11 +465,7 @@ fn field_ref(cx: &mut Ctx<'_>, cache: &CacheIn, i: usize) -> Option<(String, Piv
 
 fn read_table(cx: &mut Ctx<'_>, x: &El, cache: &CacheIn, id: u32) -> Option<PivotTable> {
     let mut pt = PivotTable { id, ..PivotTable::default() };
-    if let Some(n) = x.attr("name").filter(|n| !n.trim().is_empty()) {
-        pt.name = n.to_string();
-    } else {
-        pt.name = format!("PivotTable{id}");
-    }
+    pt.name = x.attr("name").filter(|n| !n.trim().is_empty()).map_or_else(|| format!("PivotTable{id}"), str::to_string);
     pt.source = cache.source.clone();
     pt.cache_fields = cache.fields.iter().filter(|f| f.database).map(|f| f.name.clone()).collect();
     let Some(loc) = x.child("location").and_then(|l| l.attr("ref")).and_then(|r| RangeRef::parse(&r.replace('$', ""))) else {
@@ -518,8 +514,6 @@ fn read_table(cx: &mut Ctx<'_>, x: &El, cache: &CacheIn, id: u32) -> Option<Pivo
     pt.grand_totals_rows = x.flag("colGrandTotals", true);
     pt.grand_totals_cols = x.flag("rowGrandTotals", true);
     pt.show_headers = x.flag("showHeaders", true);
-    pt.row_header_caption = x.attr("rowHeaderCaption").map(str::to_string);
-    pt.col_header_caption = x.attr("colHeaderCaption").map(str::to_string);
     pt.enable_show_details = x.flag("enableDrill", true);
     pt.style = x.child("pivotTableStyleInfo").and_then(|s| s.attr("name")).unwrap_or("").to_string();
     let caption = |a: &str| x.attr(a).filter(|c| !c.is_empty()).map(str::to_string);
