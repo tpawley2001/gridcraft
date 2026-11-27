@@ -12,6 +12,10 @@ pub struct AutoCorrect {
     pub entries: Vec<(String, String)>,
     /// Words the TWo INitial CApitals rule leaves as typed (Exceptions > INitial CAps).
     pub two_caps_exceptions: Vec<String>,
+    /// Capitalize first letter of sentences (a word after `. `, `! ` or `? `; never the cell's first word).
+    pub sentence_caps: bool,
+    /// Abbreviations (with their trailing period) after which no capital is forced (Exceptions > First Letter).
+    pub first_letter_exceptions: Vec<String>,
 }
 
 impl Default for AutoCorrect {
@@ -23,6 +27,8 @@ impl Default for AutoCorrect {
             replace_text: true,
             entries: default_entries(),
             two_caps_exceptions: Vec::new(),
+            sentence_caps: true,
+            first_letter_exceptions: Vec::new(),
         }
     }
 }
@@ -42,21 +48,39 @@ impl AutoCorrect {
             return input.into();
         }
         let mut output = String::new();
+        // The previous non-empty whitespace-delimited token, as typed.
+        let mut previous: Option<&str> = None;
         for token in input.split_inclusive(char::is_whitespace) {
             let body = token.trim_end_matches(char::is_whitespace);
             if let Some((_, replacement)) = self.entries.iter().find(|(key, _)| self.replace_text && key == body) {
                 // A replacement is final: do not apply the word rules to its output.
                 output.push_str(replacement);
             } else {
+                let mut corrected = String::new();
                 for part in body.split_inclusive(|c: char| !c.is_alphabetic()) {
                     let word = part.trim_end_matches(|c: char| !c.is_alphabetic());
-                    output.push_str(&self.correct_word(word));
-                    output.push_str(part.get(word.len()..).unwrap_or_default());
+                    corrected.push_str(&self.correct_word(word));
+                    corrected.push_str(part.get(word.len()..).unwrap_or_default());
                 }
+                if previous.is_some_and(|prev| self.starts_sentence_after(prev)) {
+                    corrected = capitalize_first(&corrected);
+                }
+                output.push_str(&corrected);
+            }
+            if !body.is_empty() {
+                previous = Some(body);
             }
             output.push_str(token.get(body.len()..).unwrap_or_default());
         }
         output
+    }
+
+    /// Whether the word after `token` (and whitespace) starts a sentence: the token ends with
+    /// `.`, `!` or `?` and is not on the First Letter exceptions list.
+    fn starts_sentence_after(&self, token: &str) -> bool {
+        self.sentence_caps
+            && token.ends_with(['.', '!', '?'])
+            && !self.first_letter_exceptions.iter().any(|exception| exception.eq_ignore_ascii_case(token))
     }
 
     fn correct_word(&self, word: &str) -> String {
@@ -82,5 +106,14 @@ impl AutoCorrect {
             return first.to_uppercase().chain(word.chars().skip(1)).collect();
         }
         word.into()
+    }
+}
+
+/// Upper-cases the first character when it is a lowercase letter; the rest stays as typed.
+fn capitalize_first(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) if first.is_lowercase() => first.to_uppercase().chain(chars).collect(),
+        _ => text.into(),
     }
 }
