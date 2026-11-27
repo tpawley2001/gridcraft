@@ -60,6 +60,9 @@ linear work in the completed timeline length (#1042). Interpolation values, near
 endpoint handling, zero-fill mode and the existing 30% missing-point limit are unchanged.
 This improves series preparation; it does not change the model-fitting or seasonality algorithms.
 
+Automatic season detection only considers lengths that repeat at least three times in the
+series, so 24 monthly points with one smooth yearly wave report no season (0), as Excel does.
+
 ### Scope of what's missing
 
 PERCENTOF and TRIMRANGE are implemented. The CLI lists 514 Excel names (excluding
@@ -168,6 +171,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | FORECAST.ETS automatic season detection needs a season to repeat at least three times: 24 monthly points with a yearly wave report no season (0) as Excel, where a 12-point season was detected |
 | 2026-11-24 | minor | VSTACK and HSTACK keep an error read from a cell or held in an array as one element of the result; only a direct scalar error argument (`NA()`, `1/0`) gives that single error. IFERROR and IFNA with an array fallback over an array value pick the fallback element by element (#4130) |
 | 2026-11-24 | minor | Financial edges as Excel: YEARFRAC/ACCRINTM actual/actual count 1900 as 365 days and year 9999 in full; PRICEMAT/YIELDMAT US 30/360 count settlement to maturity as DIM - A; an omitted required argument of DISC, INTRATE, PRICEDISC, RECEIVED is #N/A; an overflowing intermediate no longer gives #NUM! (`financial_edges_excel.rs`, ports of storytold/gridcraft#4157, #4172, #4154, #4191, #4181, #4177) |
 | 2026-11-24 | minor | CELL without a reference describes the active cell when the sheet calculates (an edit, Calculate Now, or opening the file), not the formula's own cell, as Excel, so the highlight-the-active-row rule `CELL("row")=CELL("row",A1)` works (from storytold/gridcraft#3662 by Morzilla) |
