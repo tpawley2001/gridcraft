@@ -291,6 +291,7 @@ Ranked; estimates in Opus 5.5 agent-hours. Detail and the full beta-gate list in
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0716: WORKDAY floors fractional day offsets; WORKDAY.INTL with zero days returns its start even with every day marked as weekend. Nonzero all-weekend requests still return `#VALUE!`; no score change. |
 | 2026-11-16 | minor | Progress log: chart data outline in three colours, dragged from its corners (#4389, #4390) |
 | 2026-11-16 | minor | G0476: EMF and WMF text runs draw at their saved angle on screen. |
 | 2026-11-16 | minor | G0474: XLSX saves sparklines with blank data ranges at their cells without a formula; blank date-axis ranges are omitted too. |
