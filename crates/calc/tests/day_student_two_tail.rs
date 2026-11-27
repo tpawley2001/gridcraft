@@ -49,7 +49,9 @@ fn above_one_signed_results() {
         let expected: f64 = -0.14213381090374075;
         let actual = eval(formula);
         match actual {
-            Value::Number(n) => assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}"),
+            Value::Number(n) => {
+                assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}")
+            }
             other => panic!("{formula}: expected {expected}, got {other:?}"),
         }
     }
@@ -58,7 +60,9 @@ fn above_one_signed_results() {
         let expected: f64 = -1.4142135624530703e-05;
         let actual = eval(formula);
         match actual {
-            Value::Number(n) => assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}"),
+            Value::Number(n) => {
+                assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}")
+            }
             other => panic!("{formula}: expected {expected}, got {other:?}"),
         }
     }
@@ -67,9 +71,10 @@ fn above_one_signed_results() {
         let expected: f64 = -0.14213381090374075;
         let actual = eval(formula);
         match actual {
-            Value::Number(n) => assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}"),
+            Value::Number(n) => {
+                assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}")
+            }
             other => panic!("{formula}: expected {expected}, got {other:?}"),
         }
     }
 }
-
