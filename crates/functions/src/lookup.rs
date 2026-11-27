@@ -136,17 +136,23 @@ fn binary_order(v: &Value, x: &Value, desc: bool) -> Ordering {
     }
 }
 
-/// Binary search for the first entry not ordered before the needle (`>= x` ascending, `<= x`
-/// descending).
-fn bsearch_first(x: &Value, hay: &[Value], desc: bool) -> Option<usize> {
-    let p = hay.partition_point(|v| binary_order(v, x, desc) == Ordering::Less);
-    (p < hay.len()).then_some(p)
-}
-
-/// Binary search for the last entry not ordered after the needle (`<= x` ascending, `>= x`
-/// descending).
-fn bsearch_upto(x: &Value, hay: &[Value], desc: bool) -> Option<usize> {
-    hay.partition_point(|v| binary_order(v, x, desc) != Ordering::Greater).checked_sub(1)
+/// XLOOKUP / XMATCH binary search (search mode ±2): a plain bisection over 1-based positions
+/// that stops as soon as it lands on an equal entry. On unsorted data or runs of equal values this
+/// differs from a lower/upper-bound search; the path is measured from Excel's results. Returns the
+/// 0-based hit, or the final 1-based `(lo, hi)` bounds when nothing equal was visited.
+fn bisect(x: &Value, hay: &[Value], desc: bool) -> Result<usize, (usize, usize)> {
+    // `hi` is kept one past the 1-based upper bound so it never goes below zero.
+    let (mut lo, mut hi_end) = (1usize, hay.len() + 1);
+    while lo < hi_end {
+        let mid = (lo + hi_end - 1) / 2;
+        let Some(v) = hay.get(mid - 1) else { break };
+        match binary_order(v, x, desc) {
+            Ordering::Equal => return Ok(mid - 1),
+            Ordering::Less => lo = mid + 1,
+            Ordering::Greater => hi_end = mid,
+        }
+    }
+    Err((lo, hi_end - 1))
 }
 
 /// A 1-D view of an array (row or column), `None` when it is 2-D.
@@ -277,29 +283,18 @@ fn xsearch(x: &Value, hay: &[Value], match_mode: i64, search_mode: i64) -> R<Opt
     }
     if search_mode.abs() == 2 {
         let desc = search_mode == -2;
-        if match_mode == 2 {
-            // Wildcards are not supported with binary search: Excel falls back to exact.
-            return Ok(bsearch_exact(x, hay, desc));
-        }
-        return Ok(match match_mode {
-            0 => bsearch_exact(x, hay, desc),
-            // Next smaller: last <= x (ascending) / first <= x (descending).
-            -1 => {
-                if desc {
-                    bsearch_first(x, hay, true)
-                } else {
-                    bsearch_upto(x, hay, false)
-                }
-            }
-            // Next larger: first >= x (ascending) / last >= x (descending).
-            _ => {
-                if desc {
-                    bsearch_upto(x, hay, true)
-                } else {
-                    bsearch_first(x, hay, false)
-                }
-            }
-        });
+        let (lo, hi) = match bisect(x, hay, desc) {
+            Ok(p) => return Ok(Some(p)),
+            Err(bounds) => bounds,
+        };
+        // Exact (and wildcard, which falls back to exact with binary search) finds nothing more;
+        // otherwise the final bound in the search direction is the next smaller / larger entry.
+        let pos = match (match_mode, desc) {
+            (-1, false) | (1, true) => hi,
+            (-1, true) | (1, false) => lo,
+            _ => return Ok(None),
+        };
+        return Ok((1..=hay.len()).contains(&pos).then(|| pos - 1));
     }
     let reverse = search_mode == -1;
     if let Some(p) = find_exact(x, hay, match_mode == 2, reverse) {
@@ -331,12 +326,6 @@ fn xsearch(x: &Value, hay: &[Value], match_mode: i64, search_mode: i64) -> R<Opt
         }
     }
     Ok(best)
-}
-
-fn bsearch_exact(x: &Value, hay: &[Value], desc: bool) -> Option<usize> {
-    let p = bsearch_first(x, hay, desc)?;
-    let v = hay.get(p)?;
-    if binary_order(v, x, desc) == Ordering::Equal { Some(p) } else { None }
 }
 
 fn xlookup(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
