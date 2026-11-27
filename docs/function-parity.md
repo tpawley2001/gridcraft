@@ -183,6 +183,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | FORECAST.ETS automatic season detection takes a season seen about 2.5 times (lag m with 2m + 3 <= n, was m <= n/3): 30 monthly points with a yearly wave report 12 as Excel; a season seen exactly twice still reports 0 |
 | 2026-11-27 | minor | G0734: TEXT and cell date/time formats render negative 1904 serials as a minus followed by the formatted magnitude, including calendar sections; 1900 behavior unchanged (from storytold/gridcraft#3362, extended to the measured calendar cases). |
 | 2026-11-27 | minor | G0735: WEEKNUM rejects logical return_type values, including cell references, with `#VALUE!`; an explicitly empty argument defaults to type 1. Numeric text and existing numeric return types are unchanged (measured Excel 365 behavior). |
 | 2026-11-27 | minor | G0730: VALUE, TIMEVALUE and typed entry accept minute carry, h:, leading percent and grouped exponents; reject long time fields, dotted short dates and attached one-letter hour suffixes. DATEVALUE returns 0 for time-only text. |
