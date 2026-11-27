@@ -62,10 +62,12 @@ linear work in the completed timeline length (#1042). Interpolation values, near
 endpoint handling, zero-fill mode and the existing 30% missing-point limit are unchanged.
 This improves series preparation; it does not change the model-fitting or seasonality algorithms.
 
+Automatic season detection only considers lengths that repeat at least three times in the
+series, so 24 monthly points with one smooth yearly wave report no season (0), as Excel does.
+
 FORECAST.ETS and FORECAST.ETS.CONFINT accept a target on the first point of the timeline, as
 observed in Excel; other targets before the last point, and targets before the first, stay `#NUM!`.
 The historical value itself is not yet matched digit for digit.
-
 EDATE rejects a logical start date with `#VALUE!`. Numeric serials and month offsets still
 truncate, with destination-month day clamping and the existing serial 0/60 handling
 (`day_edate_logical_start.rs`). This adds measured calculation depth; no frozen-score change is claimed.
@@ -180,6 +182,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | FORECAST.ETS automatic season detection needs a season to repeat at least three times: 24 monthly points with a yearly wave report no season (0) as Excel, where a 12-point season was detected |
 | 2026-11-27 | minor | G0724: positive fractional POWER and `^` use `sqrt(x)` for exponent 0.5 and `exp(y * ln(x))` otherwise, matching measured residuals while retaining differences from SQRT and nested SQRT; integer powers, negative-base odd roots and zero-base errors are unchanged. Calculation depth only; no frozen-score improvement. |
 | 2026-11-27 | minor | FORECAST.ETS and .CONFINT accept a target on the first timeline point (was `#NUM!`); other historical targets stay `#NUM!` |
 | 2026-11-26 | minor | G0704: odd-first bonds reject the measured off-schedule coupon months and regular first period; odd-first and odd-last bonds preserve February quasi-period dates and individual basis 0/1/4 denominators (`day_odd_coupon_schedules.rs`, #4052). Function counts and parity scores unchanged. |

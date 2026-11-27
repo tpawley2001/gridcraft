@@ -508,7 +508,10 @@ pub(crate) fn detect_season(y: &[f64]) -> usize {
     if !(var.is_finite() && var > 1e-20 * scale.max(f64::MIN_POSITIVE)) {
         return 0;
     }
-    let max_lag = (n / 2).min(MAX_SEASON);
+    // The lag-m correlation pairs n - m points; a season needs those pairs to span at least
+    // two full cycles (m <= n / 3), so a single repeat of a long lag, such as one smooth wave
+    // seen twice, is not taken as a season.
+    let max_lag = (n / 3).min(MAX_SEASON);
     let acf: Vec<f64> = (0..=max_lag.saturating_add(1).min(n.saturating_sub(1)))
         .map(|k| r.iter().skip(k).zip(r.iter()).map(|(a, b)| a * b).sum::<f64>() / var)
         .collect();
@@ -1054,6 +1057,14 @@ mod tests {
         rev_y.reverse();
         rev_t.reverse();
         close_tol(ev("FORECAST.ETS", vec![n(27.0), range(&rev_y), range(&rev_t)]), 64.0, 1e-7);
+    }
+
+    #[test]
+    fn long_season_needs_three_cycles() {
+        let wave = [0.0, 6.0, 11.0, 14.0, 12.0, 7.0, 1.0, -5.0, -10.0, -13.0, -11.0, -6.0];
+        let ys = |len: usize| -> Vec<f64> { (0..len).map(|t| 100.0 + t as f64 + wave[t % 12]).collect() };
+        close(ev("FORECAST.ETS.SEASONALITY", vec![range(&ys(36)), range(&timeline(36))]), 12.0);
+        close(ev("FORECAST.ETS.SEASONALITY", vec![range(&ys(24)), range(&timeline(24))]), 0.0);
     }
 
     #[test]
