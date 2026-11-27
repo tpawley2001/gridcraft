@@ -317,6 +317,46 @@ fn cash_flows() {
     is_err(ev("DOLLARDE", vec![n(1.02), n(-1.0)]), CellError::Num);
 }
 
+/// Excel does not read a Boolean guess as 1/0: `XIRR(..., TRUE)` and `XIRR(..., FALSE)` are
+/// #VALUE!, from a literal and from a reference alike, while a numeric guess still solves (#4045).
+#[test]
+fn xirr_rejects_a_boolean_guess() {
+    let flows = || rf(col(&[-100.0, 110.0]));
+    let dates = || rf(col(&[1.0, 366.0]));
+    is_err(ev("XIRR", vec![flows(), dates(), b(true)]), CellError::Value);
+    is_err(ev("XIRR", vec![flows(), dates(), b(false)]), CellError::Value);
+    is_err(ev("XIRR", vec![flows(), dates(), Arg::reference(Value::Bool(true))]), CellError::Value);
+    is_err(ev("XIRR", vec![flows(), dates(), Arg::reference(Value::Bool(false))]), CellError::Value);
+    close_tol(ev("XIRR", vec![flows(), dates(), n(0.1)]), 0.0999999, 1e-6);
+}
+
+/// #4077: IPMT/PPMT take a period up to (not including) nper + 1, so the last part-period of a
+/// fractional term and a sub-period term both calculate; a period below 1 stays #NUM!.
+#[test]
+fn ipmt_ppmt_terminal_period() {
+    let call = |f: &str, per: f64, np: f64, typ: f64| ev(f, vec![n(0.05), n(per), n(np), n(1000.0), n(0.0), n(typ)]);
+    for f in ["IPMT", "PPMT"] {
+        is_err(call(f, 0.9, 12.0, 0.0), CellError::Num);
+        is_err(call(f, 13.0, 12.0, 0.0), CellError::Num);
+    }
+    close_tol(call("IPMT", 1.0, 12.0, 1.0), 0.0, 1e-10);
+    close_tol(call("IPMT", 12.0, 12.0, 0.0), -5.372638572419783, 1e-10);
+    close_tol(call("IPMT", 12.1, 12.0, 0.0), -4.847093708006867, 1e-10);
+    close_tol(call("IPMT", 12.9, 12.0, 1.0), -0.522986967476363, 1e-10);
+    close_tol(call("IPMT", 13.0, 12.9, 0.0), -4.5988441332562395, 1e-10);
+    close_tol(call("IPMT", 1.0, 0.5, 0.0), -50.0, 1e-10);
+    close_tol(call("IPMT", 1.0, 0.5, 1.0), 0.0, 1e-10);
+    close_tol(call("IPMT", 1.1, 12.0, 0.0), -49.69272480229204, 1e-10);
+    close_tol(call("PPMT", 1.0, 12.0, 1.0), -107.45277144839562, 1e-10);
+    close_tol(call("PPMT", 12.0, 12.0, 0.0), -107.45277144839564, 1e-10);
+    close_tol(call("PPMT", 12.1, 12.0, 0.0), -107.97831631280856, 1e-10);
+    close_tol(call("PPMT", 12.9, 12.0, 1.0), -106.92978448091925, 1e-10);
+    close_tol(call("PPMT", 13.0, 12.9, 0.0), -102.44808052168624, 1e-10);
+    close_tol(call("PPMT", 1.0, 0.5, 0.0), -2024.695076595959, 1e-10);
+    close_tol(call("PPMT", 1.0, 0.5, 1.0), -1975.9000729485324, 1e-10);
+    close_tol(call("PPMT", 1.1, 12.0, 0.0), -63.13268521852336, 1e-10);
+}
+
 #[test]
 fn depreciation() {
     close(ev("SLN", vec![n(30000.0), n(7500.0), n(10.0)]), 2250.0);
