@@ -331,8 +331,9 @@ impl Parser {
                 let name = normalize_function_name(&name);
                 let mut args = self.args()?;
                 // Files write `A1#` as `_xlfn.ANCHORARRAY(A1)`.
+                // Normalize ranges too so spill evaluation rejects a multi-cell anchor with #REF!.
                 if name == "ANCHORARRAY"
-                    && let [Expr::Ref(Reference { kind: RefKind::Cell(_), .. })] = args.as_slice()
+                    && let [Expr::Ref(Reference { kind: RefKind::Cell(_) | RefKind::Range(..), .. })] = args.as_slice()
                     && let Some(r) = args.pop()
                 {
                     return Ok(Expr::Unary(UnOp::Spill, Box::new(r)));

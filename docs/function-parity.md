@@ -85,6 +85,8 @@ FORECAST is Statistical.
 
 ## Formula language
 
+ANCHORARRAY with one cell-range argument uses spill evaluation: multi-cell and blank anchors return `#REF!`, while a scalar formula anchor remains 1×1 (G0722; calculation depth only, no frozen-score change).
+
 | Feature | Status |
 |---|---|
 | A1 and R1C1 references, absolute/relative/mixed, F4 cycling | done |
@@ -175,6 +177,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0722: ANCHORARRAY over a multi-cell range returns `#REF!` through spill evaluation; scalar formula anchors remain 1×1 and blank anchors return `#REF!`. No frozen-score change. |
 | 2026-11-27 | minor | G0721: EDATE rejects a logical start date before numeric date conversion; numeric truncation, serials 0/60 and leap-day clamping are unchanged. No frozen-score improvement claimed. |
 | 2026-11-27 | minor | G0719: MROUND preserves measured decimal midpoint results (`6.05,0.1` → `6`; `1.15,0.1` → `1.2000000000000002`), integer ties away from zero, sign errors and zero multiples; ROUND is unchanged. No score change. |
 | 2026-11-27 | minor | G0716: WORKDAY floors fractional day offsets; WORKDAY.INTL with zero days returns its start even with every day marked as weekend. Nonzero all-weekend requests still return `#VALUE!`; no score change. |

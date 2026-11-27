@@ -103,6 +103,7 @@ No alpha blockers: every core workflow passes the [alpha gate](roadmap.md#alpha-
 - **Estimate:** 12–20 h. [localization-parity.md](localization-parity.md)
 
 ### 6. Calculation correctness bugs (F)
+- ANCHORARRAY over a multi-cell range returns `#REF!`; scalar formula anchors remain 1×1 and blank anchors return `#REF!` (G0722; calculation depth only, no frozen-score change).
 - **Progress (2026-11-27):** EDATE rejects a logical start date with `#VALUE!`, preserving numeric serial/month truncation and day clamping (G0721; measured calculation depth, no frozen-score improvement claimed).
 - ACCRINT TRUE Actual/Actual uses the scheduled first-coupon period denominator when settlement crosses the first coupon; Actual/360 and Actual/365 retain their measured results.
 - **Progress (2026-11-27):** WORKDAY rounds negative fractional offsets down; WORKDAY.INTL accepts zero days with an all-weekend mask (G0716).
@@ -318,6 +319,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0722: normalize a one-argument ANCHORARRAY cell range to spill evaluation so a multi-cell anchor returns `#REF!` instead of `#NAME?`; no frozen-score change. |
 | 2026-11-27 | minor | G0721: EDATE rejects logical start dates; numeric month arithmetic is unchanged, with no frozen-score improvement claimed. |
 | 2026-11-27 | minor | G0719: MROUND preserves measured decimal midpoint results (`6.05,0.1` → `6`; `1.15,0.1` → `1.2000000000000002`), integer ties away from zero, sign errors and zero multiples; ROUND is unchanged. No score change. |
 | 2026-11-27 | minor | G0718: IMPOWER uses polar evaluation for integer powers, retaining the measured small component in `IMPOWER("i",2)`; complex suffixes, zero-base errors and other IM functions are preserved. Calculation depth only; no score change. |
