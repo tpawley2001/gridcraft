@@ -213,6 +213,15 @@ fn int_fn(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     })
 }
 
+/// MROUND (ECMA-376 Part 1, 18.17.7). Rule: the quotient `x / m` is computed in binary,
+/// rounded to 16 significant decimal digits, rounded half away from zero to a whole count, and
+/// the count is multiplied by `m` with no further cleanup.
+///
+/// Why 16 digits: binary quotients of decimal near-ties sit a few units in the last place below
+/// the half. At 16 digits `1.15/0.1` (11.499999999999998), `0.15/0.1` (1.4999999999999998) become
+/// exact halves and round up, while `6.05/0.1` (60.49999999999999) stays below the half and rounds
+/// down, as Excel does; 15 digits would round 6.05 up and 17 would round 1.15 down. The final
+/// product is left raw because Excel returns `12*0.1` = 1.2000000000000002 for `MROUND(1.15,0.1)`.
 fn mround(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let (x, m) = (num(a, 0)?, num(a, 1)?);
     if m == 0.0 || x == 0.0 {
@@ -221,18 +230,12 @@ fn mround(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if (x > 0.0) != (m > 0.0) {
         return Err(CellError::Num);
     }
-    // Translate by one multiple before rounding, then remove that unit. Keep the
-    // binary midpoint arithmetic separate from ROUND's significant-digit cleanup.
     let quotient = x / m;
-    let shifted = (x.abs() + m.abs()) / m.abs();
-    let q = if quotient.fract() == 0.0 || !shifted.is_finite() {
-        // Keep whole quotients intact and avoid overflow introduced by translation
-        // when the original division is still usable.
-        quotient.round()
-    } else {
-        shifted.round() - 1.0
-    };
-    num_val(q * m)
+    // Correctly rounded decimal formatting gives the 16-significant-digit value. A whole
+    // quotient (every one at 2^52 and beyond) is already a count and is kept as is.
+    let quotient =
+        if quotient.fract() == 0.0 || !quotient.is_finite() { quotient } else { format!("{quotient:.15e}").parse::<f64>().unwrap_or(quotient) };
+    num_val(quotient.round() * m)
 }
 
 fn ceiling(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
