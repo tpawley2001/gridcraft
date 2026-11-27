@@ -169,6 +169,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0715: DATEDIF YD rolls a February 29 anniversary to March 1 in a non-leap year: 2024-02-29 to 2025-03-01 returns 0; an end date of 2025-02-28 still returns 365. MD and other units are unchanged (`day_datedif_leap_anniversary.rs`); function counts and parity estimates are unchanged. |
 | 2026-11-27 | minor | DATE caps a large positive day argument at 32,767, as measured in Excel (`day_date_large_day.rs`) |
 | 2026-11-27 | minor | XNPV gives #NUM! for a discount rate of zero or below, as Excel documents; positive rates are unchanged (`day_xnpv_rate_domain.rs`) |
 | 2026-11-27 | minor | G0712: SUMSQ and MEDIAN also return the first error of a computed argument (`-E2`, `1/0`, `N(E2)`) before an error read from a reference, like Excel (`SUMSQ(<#REF!>,-<#VALUE!>)` is `#VALUE!`); bare and parenthesized references and `IF(TRUE,E2)` keep the first error in order |

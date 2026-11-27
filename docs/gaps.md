@@ -315,6 +315,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0715: DATEDIF YD rolls a February 29 anniversary to March 1 in a non-leap year: 2024-02-29 to 2025-03-01 returns 0; an end date of 2025-02-28 still returns 365. MD and other units are unchanged (`day_datedif_leap_anniversary.rs`); function counts and parity estimates are unchanged. |
 | 2026-11-26 | minor | G0711: TEXT and cell date formats recognize explicit Korean `[$-412]` / `[$-ko-KR]` weekday and month names, plus `aaa` / `aaaa` weekday tokens; quoted and escaped letters stay literal (P02-135, P02-136; no score change). |
 | 2026-11-26 | minor | G0708: linear approximate XMATCH/XLOOKUP rank text (including empty text) above numbers; next-smaller text lookups over `{1,2,3}` select 3 and its return value. Protected synthetic regressions use the operator-supplied calcprobes1125b observations (P02-129/P02-130); no score or denominator change. |
 | 2026-11-26 | minor | G0705: TBILLPRICE, TBILLYIELD and TBILLEQ reject maturity 367 at settlement 0 and accept maturity 426 at settlement 60 in the 1900 system; accepted values use the full 366-day difference, including a negative yield above par (P02-123, P02-124; calcprobes1125b, 2026-11-25/26). No score or denominator change. |

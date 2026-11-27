@@ -228,8 +228,8 @@ fn datedif(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
         "YD" => {
             let later = (d1.month, d1.day) > (d2.month, d2.day);
             let y = if later { d2.year - 1 } else { d2.year };
-            let dd = d1.day.min(days_in_month(y, d1.month).max(1));
-            let shifted = ymd_serial(sys, y as i64, d1.month as i64, dd as i64)?;
+            // A February 29 anniversary rolls into March in a non-leap year.
+            let shifted = ymd_serial(sys, y as i64, d1.month as i64, d1.day as i64)?;
             e - shifted
         }
         _ => return Err(CellError::Num),
