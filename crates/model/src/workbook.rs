@@ -18,6 +18,43 @@ pub const MAX_EQUATION_LAYOUT_BYTES: usize = 128 * 1024;
 /// Why an equation past [`MAX_EQUATION_LAYOUT_BYTES`] has no layout.
 pub const EQUATION_BUDGET_MESSAGE: &str = "This workbook has more equations than are laid out at once; edit this equation to lay it out.";
 
+/// The longest sheet name Excel accepts, in UTF-16 code units: a character outside the Basic
+/// Multilingual Plane, such as most emoji, counts as two. Excel refuses an XLSX whose sheet name
+/// is longer, even when it has no more than 31 characters (#4454).
+pub const MAX_SHEET_NAME_UNITS: usize = 31;
+
+/// The longest start of `name` that fits in `units` UTF-16 code units, without splitting a
+/// character.
+pub fn sheet_name_prefix(name: &str, units: usize) -> &str {
+    let mut used = 0;
+    for (i, c) in name.char_indices() {
+        used += c.len_utf16();
+        if used > units {
+            return name.get(..i).unwrap_or_default();
+        }
+    }
+    name
+}
+
+/// A sheet name made from any text, such as a file name or a sheet name read from a file: without
+/// the characters a sheet name can't hold (`: \ / ? * [ ]`), cut to [`MAX_SHEET_NAME_UNITS`], and
+/// without apostrophes at either end, which the cut can expose. Empty when nothing is left; the
+/// caller picks a default name then.
+pub fn sheet_name_from(text: &str) -> String {
+    let clean: String = text.chars().filter(|c| !matches!(c, ':' | '\\' | '/' | '?' | '*' | '[' | ']')).collect();
+    sheet_name_prefix(&clean, MAX_SHEET_NAME_UNITS).trim_matches('\'').to_string()
+}
+
+/// `base` followed by `suffix` (such as ` (2)`), with `base` shortened so the whole suffix fits in
+/// [`MAX_SHEET_NAME_UNITS`] and stripped of trailing spaces. The suffix is kept as it is, so the
+/// caller passes one without the characters a sheet name can't hold; the result is then no longer
+/// than [`MAX_SHEET_NAME_UNITS`] UTF-16 units when the suffix is no longer than that. Whether the
+/// name is free in a workbook is the caller's check.
+pub fn sheet_name_with_suffix(base: &str, suffix: &str) -> String {
+    let keep = MAX_SHEET_NAME_UNITS.saturating_sub(suffix.encode_utf16().count());
+    format!("{}{suffix}", sheet_name_prefix(base, keep).trim_end())
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CalcMode {
     #[default]
@@ -1038,15 +1075,15 @@ impl Workbook {
     pub fn next_sheet_name(&self) -> String {
         (1..).map(|n| format!("Sheet{n}")).find(|n| self.sheet_index(n).is_none()).unwrap_or_else(|| "Sheet".into())
     }
-    /// Validates a sheet name like Excel: 1–31 chars, none of `: \ / ? * [ ]`, not starting or
-    /// ending with `'`, unique (case-insensitive) unless it is `except`'s own name.
+    /// Validates a sheet name like Excel: 1–31 UTF-16 units ([`MAX_SHEET_NAME_UNITS`]), none of
+    /// `: \ / ? * [ ]`, not starting or ending with `'`, unique (case-insensitive) unless it is
+    /// `except`'s own name.
     pub fn check_sheet_name(&self, name: &str, except: Option<usize>) -> Result<(), String> {
-        let n = name.chars().count();
-        if n == 0 {
+        if name.is_empty() {
             return Err("A sheet name can't be blank.".into());
         }
-        if n > 31 {
-            return Err("A sheet name can't be longer than 31 characters.".into());
+        if name.encode_utf16().count() > MAX_SHEET_NAME_UNITS {
+            return Err("A sheet name can't be longer than 31 characters; most emoji count as two.".into());
         }
         if name.chars().any(|c| matches!(c, ':' | '\\' | '/' | '?' | '*' | '[' | ']')) {
             return Err("A sheet name can't contain any of these characters: : \\ / ? * [ ]".into());
