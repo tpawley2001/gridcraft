@@ -319,6 +319,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0730: shared text coercion matches measured minute carry, leading percent, grouped exponents and date/time rejection edges; DATEVALUE accepts time-only text as 0. Calculation depth only; no score change. |
 | 2026-11-27 | minor | G0722: normalize a one-argument ANCHORARRAY cell range to spill evaluation so a multi-cell anchor returns `#REF!` instead of `#NAME?`; no frozen-score change. |
 | 2026-11-27 | minor | G0721: EDATE rejects logical start dates; numeric month arithmetic is unchanged, with no frozen-score improvement claimed. |
 | 2026-11-27 | minor | G0719: MROUND preserves measured decimal midpoint results (`6.05,0.1` → `6`; `1.15,0.1` → `1.2000000000000002`), integer ties away from zero, sign errors and zero multiples; ROUND is unchanged. No score change. |

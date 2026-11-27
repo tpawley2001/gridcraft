@@ -177,6 +177,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0730: VALUE, TIMEVALUE and typed entry accept minute carry, h:, leading percent and grouped exponents; reject long time fields, dotted short dates and attached one-letter hour suffixes. DATEVALUE returns 0 for time-only text. |
 | 2026-11-27 | minor | G0722: ANCHORARRAY over a multi-cell range returns `#REF!` through spill evaluation; scalar formula anchors remain 1×1 and blank anchors return `#REF!`. No frozen-score change. |
 | 2026-11-27 | minor | G0721: EDATE rejects a logical start date before numeric date conversion; numeric truncation, serials 0/60 and leap-day clamping are unchanged. No frozen-score improvement claimed. |
 | 2026-11-27 | minor | G0719: MROUND preserves measured decimal midpoint results (`6.05,0.1` → `6`; `1.15,0.1` → `1.2000000000000002`), integer ties away from zero, sign errors and zero multiples; ROUND is unchanged. No score change. |

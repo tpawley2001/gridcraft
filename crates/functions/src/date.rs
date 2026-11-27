@@ -257,10 +257,7 @@ fn parsed_text(a: &[Arg], c: &mut dyn Ctx) -> R<(f64, &'static str)> {
 
 fn datevalue(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let (n, f) = parsed_text(a, c)?;
-    if !f.contains(['d', 'y']) {
-        return Err(CellError::Value);
-    }
-    num_val(n.floor())
+    num_val(if f.contains(['d', 'y']) { n.floor() } else { 0.0 })
 }
 
 fn timevalue(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
