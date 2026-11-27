@@ -338,6 +338,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0723: capped scalar concatenation keeps its overflow signal through TRIM for ERROR.TYPE and TEXT while LEN/LEFT/RIGHT read capped text (P02-159/P02-160); calculation depth only, no frozen-score change. |
 | 2026-11-27 | minor | G0719: MROUND preserves measured decimal midpoint results (`6.05,0.1` → `6`; `1.15,0.1` → `1.2000000000000002`), integer ties away from zero, sign errors and zero multiples; ROUND is unchanged. No score change. |
 | 2026-11-27 | minor | G0718: IMPOWER uses polar evaluation for integer powers, retaining the measured small component in `IMPOWER("i",2)`; complex suffixes, zero-base errors and other IM functions are preserved. Calculation depth only; no score change. |
 | 2026-11-27 | minor | G0717: ACCRINT TRUE Actual/Actual retains the measured first-coupon period denominator across the first coupon; Actual/360 and Actual/365 controls remain unchanged. Synthetic calculation probes cover the regression; no score change. |

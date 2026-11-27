@@ -17,7 +17,7 @@ pub(super) fn ev_shape(ev: &Ev) -> Option<(u32, u32)> {
             _ => None,
         },
         Ev::V(Value::Array(a)) => Some((u32::try_from(a.rows).unwrap_or(u32::MAX), u32::try_from(a.cols).unwrap_or(u32::MAX))),
-        Ev::V(_) => Some((1, 1)),
+        Ev::V(_) | Ev::CappedText(_) => Some((1, 1)),
         Ev::L(_) => None,
     }
 }

@@ -4001,3 +4001,40 @@ fn criteria_function_loops_iterate() {
     assert!((t.num("A1") - 10.0).abs() < 1e-4, "{}", t.num("A1"));
     assert!(t.calc.circular.is_empty());
 }
+
+#[test]
+fn short_concat_chain_has_no_cap_signal() {
+    let mut t = T::new();
+    let chain = ["\"ab\""; 100].join("&");
+    t.set("A1", &format!("={chain}"));
+    assert_eq!(t.get("A1"), Value::from("ab".repeat(100)));
+    t.set("A2", &format!("=ERROR.TYPE({chain})"));
+    assert_eq!(t.get("A2"), Value::Error(CellError::NA));
+}
+
+#[test]
+fn capped_concat_signal_is_distinct_from_text_at_the_limit() {
+    let mut t = T::new();
+    for formula in [
+        "=ERROR.TYPE(\"short\")",
+        "=ERROR.TYPE(REPT(\"x\",32767))",
+        "=ERROR.TYPE(REPT(\"x\",32766)&\"y\")",
+        "=ERROR.TYPE(CONCATENATE(REPT(\"x\",32767),\"\"))",
+        "=ERROR.TYPE(TRIM(REPT(\"x\",32767)))",
+        "=ERROR.TYPE(LEFT(REPT(\"x\",20000)&REPT(\"x\",20000),5))",
+    ] {
+        t.set("A1", formula);
+        assert_eq!(t.get("A1"), Value::Error(CellError::NA), "{formula}");
+    }
+    // Additional joins must keep the source signal even when nothing more is appended.
+    for formula in [
+        "=ERROR.TYPE((REPT(\"x\",32767)&\"y\")&\"\")",
+        "=ERROR.TYPE(CONCATENATE(REPT(\"x\",32767)&\"y\",\"\"))",
+        "=ERROR.TYPE(TRIM(CONCATENATE(REPT(\"x\",32767),\"y\")))",
+    ] {
+        t.set("A1", formula);
+        assert_eq!(t.get("A1"), Value::Number(3.0), "{formula}");
+    }
+    t.set("A1", "=LEN(TEXT(REPT(\"x\",32767),\"@\"))");
+    assert_eq!(t.get("A1"), Value::Number(32767.0));
+}

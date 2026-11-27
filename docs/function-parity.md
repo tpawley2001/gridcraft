@@ -94,6 +94,7 @@ ANCHORARRAY with one cell-range argument uses spill evaluation: multi-cell and b
 
 | Feature | Status |
 |---|---|
+| Capped concatenation | `&` and CONCATENATE retain the overflow signal through TRIM: ERROR.TYPE reports 3 and TEXT returns `#VALUE!`; LEN/LEFT/RIGHT read capped text. At-limit strings remain ordinary text; CONCAT/TEXTJOIN overflow is `#CALC!` (P02-159/P02-160). |
 | A1 and R1C1 references, absolute/relative/mixed, F4 cycling | done |
 | 3-D references (`Sheet1:Sheet3!A1`) | done; deleting a span's end sheet keeps the rest (#140) |
 | Structured references (`Table1[Col]`, `[#Totals]`, `@`; the unbracketed `[[#This Row],Col]` some writers emit) | done |
@@ -182,6 +183,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0723: oversized scalar `&` and CONCATENATE retain capped text for LEN/LEFT/RIGHT and an overflow signal for ERROR.TYPE (3) and TEXT (`#VALUE!`); TRIM preserves the signal, extraction clears it, and exactly-at-limit text remains ordinary text. CONCAT/TEXTJOIN still return `#CALC!`. Synthetic observations P02-159/P02-160; calculation depth only, no frozen-score change. |
 | 2026-11-27 | minor | FORECAST.ETS automatic season detection needs a season to repeat at least three times: 24 monthly points with a yearly wave report no season (0) as Excel, where a 12-point season was detected |
 | 2026-11-27 | minor | G0724: positive fractional POWER and `^` use `sqrt(x)` for exponent 0.5 and `exp(y * ln(x))` otherwise, matching measured residuals while retaining differences from SQRT and nested SQRT; integer powers, negative-base odd roots and zero-base errors are unchanged. Calculation depth only; no frozen-score improvement. |
 | 2026-11-27 | minor | FORECAST.ETS and .CONFINT accept a target on the first timeline point (was `#NUM!`); other historical targets stay `#NUM!` |

@@ -111,6 +111,8 @@ impl Arg {
 
 /// Services a function may need from the host.
 pub trait Ctx {
+    /// Records that a scalar text result was cut at the cell text limit.
+    fn note_capped_text(&mut self) {}
     fn date_system(&self) -> DateSystem;
     /// Current local date-time serial.
     fn now_serial(&self) -> f64;

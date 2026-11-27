@@ -77,6 +77,8 @@ pub struct Lambda {
 #[derive(Clone, Debug)]
 pub enum Ev {
     V(Value),
+    /// Capped scalar text with the source concatenation overflow signal.
+    CappedText(Arc<str>),
     R(Vec<Area>),
     L(Arc<Lambda>),
 }
@@ -196,9 +198,13 @@ struct FnCtx<'a, 'h> {
     criteria: Option<Area>,
     /// The LAMBDA given as the function argument of GROUPBY/PIVOTBY.
     lambda: Option<Arc<Lambda>>,
+    capped_text: bool,
 }
 
 impl Ctx for FnCtx<'_, '_> {
+    fn note_capped_text(&mut self) {
+        self.capped_text = true;
+    }
     fn date_system(&self) -> gridcraft_core::DateSystem {
         self.ev.host.workbook().date_system
     }
@@ -476,6 +482,7 @@ impl<'h> Evaluator<'h> {
     pub fn deref(&mut self, ev: Ev) -> Value {
         match ev {
             Ev::V(v) => v,
+            Ev::CappedText(t) => Value::Text(t),
             Ev::L(_) => Value::Error(CellError::Calc),
             Ev::R(areas) => match areas.as_slice() {
                 [a] => self.area_value(a),
@@ -910,13 +917,34 @@ impl<'h> Evaluator<'h> {
                     rest.push((*o, r.as_ref()));
                     left = l.as_ref();
                 }
-                let mut acc = self.value(left);
+                let first = self.eval(left);
+                let mut capped = matches!(first, Ev::CappedText(_));
+                let mut acc = self.deref(first);
                 while let Some((o, r)) = rest.pop() {
-                    let y = self.value(r);
+                    let right = self.eval(r);
+                    let right_capped = matches!(right, Ev::CappedText(_));
+                    let y = self.deref(right);
                     // The root operation is the last one folded.
-                    acc = binary_values_at(o, &acc, &y, self.host.workbook().date_system, snap && rest.is_empty());
+                    let result = binary_values_at(o, &acc, &y, self.host.workbook().date_system, snap && rest.is_empty());
+                    capped = o == BinOp::Concat
+                        && (capped
+                            || right_capped
+                            || match &result {
+                                // UTF-8 byte length is an upper bound on UTF-16 units. Short
+                                // results cannot overflow, so avoid scanning their operands.
+                                Value::Text(t) if t.len() >= gridcraft_core::MAX_TEXT_CHARS => {
+                                    let units = |v: &Value| match v {
+                                        Value::Text(t) => t.encode_utf16().count(),
+                                        Value::Number(_) | Value::Bool(_) => v.to_text().map_or(0, |t| t.encode_utf16().count()),
+                                        _ => 0,
+                                    };
+                                    units(&acc).saturating_add(units(&y)) > gridcraft_core::MAX_TEXT_CHARS
+                                }
+                                _ => false,
+                            });
+                    acc = result;
                 }
-                Ev::V(acc)
+                if capped && let Value::Text(t) = acc { Ev::CappedText(t) } else { Ev::V(acc) }
             }
         }
     }
