@@ -3978,7 +3978,7 @@ fn criteria_function_loops_iterate() {
 #[test]
 fn short_concat_chain_has_no_cap_signal() {
     let mut t = T::new();
-    let chain = vec!["\"ab\""; 100].join("&");
+    let chain = ["\"ab\""; 100].join("&");
     t.set("A1", &format!("={chain}"));
     assert_eq!(t.get("A1"), Value::from("ab".repeat(100)));
     t.set("A2", &format!("=ERROR.TYPE({chain})"));
