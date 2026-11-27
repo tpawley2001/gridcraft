@@ -221,8 +221,18 @@ fn mround(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if (x > 0.0) != (m > 0.0) {
         return Err(CellError::Num);
     }
-    let q = round_half_away(x / m, 0);
-    num_val(clean(q * m))
+    // Translate by one multiple before rounding, then remove that unit. Keep the
+    // binary midpoint arithmetic separate from ROUND's significant-digit cleanup.
+    let quotient = x / m;
+    let shifted = (x.abs() + m.abs()) / m.abs();
+    let q = if quotient.fract() == 0.0 || !shifted.is_finite() {
+        // Keep whole quotients intact and avoid overflow introduced by translation
+        // when the original division is still usable.
+        quotient.round()
+    } else {
+        shifted.round() - 1.0
+    };
+    num_val(q * m)
 }
 
 fn ceiling(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {

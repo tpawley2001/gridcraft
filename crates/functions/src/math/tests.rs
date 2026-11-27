@@ -10,6 +10,20 @@ fn ev2(name: &str, x: f64, y: f64) -> Value {
 }
 
 #[test]
+fn mround_decimal_midpoints_and_extreme_scales() {
+    // Original synthetic formulas from saved CalculateFull probes (P02-151/P02-152).
+    assert_eq!(ev2("MROUND", 6.05, 0.1), Value::Number(6.0));
+    assert_eq!(ev2("MROUND", 1.15, 0.1), Value::Number(1.2000000000000002));
+    assert_eq!(ev2("MROUND", -6.05, -0.1), Value::Number(-6.0));
+    assert_eq!(ev2("MROUND", -1.15, -0.1), Value::Number(-1.2000000000000002));
+    // Tiny scales and translation overflow should not lose a valid result.
+    assert_eq!(ev2("MROUND", f64::MIN_POSITIVE, f64::MIN_POSITIVE / 4.0), Value::Number(f64::MIN_POSITIVE));
+    assert_eq!(ev2("MROUND", f64::MAX, f64::MAX), Value::Number(f64::MAX));
+    let whole = 2.0_f64.powi(52) + 1.0;
+    assert_eq!(ev2("MROUND", whole, 1.0), Value::Number(whole));
+}
+
+#[test]
 fn percentof() {
     // SUM(subset) / SUM(all): text, booleans and blanks inside ranges are skipped like SUM.
     let all = arr(vec![vec![nv(10.0)], vec![nv(30.0)], vec![tv("x")], vec![Value::Empty], vec![nv(60.0)]]);
