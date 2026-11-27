@@ -152,7 +152,8 @@ pub fn read_font(e: &El, palette: &[u32]) -> Font {
     f.strike = bool_prop(e, "strike");
     f.condense = stated_prop(e, "condense");
     f.extend = stated_prop(e, "extend");
-    f.outline = shared_outline(e) == Some(true);
+    // An unknown `val` (e.g. "yes") states nothing, as for the other three effects.
+    f.outline = stated_prop(e, "outline") == Some(true);
     f.shadow = stated_prop(e, "shadow");
     if let Some(u) = e.child("u") {
         f.underline = match u.attr("val").unwrap_or("single") {

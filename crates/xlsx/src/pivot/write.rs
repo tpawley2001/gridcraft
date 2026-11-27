@@ -1238,7 +1238,7 @@ fn area_field_index(c: &Cache, f: &PivotAreaField) -> Option<i64> {
 
 /// The `<pivotArea>` of a format against the rebuilt cache; `None` when a field or item it names
 /// is gone.
-fn pivot_area_xml(a: &PivotArea, c: &Cache, value_count: usize) -> Option<String> {
+fn pivot_area_xml(a: &PivotArea, pt: &PivotTable, c: &Cache, value_count: usize) -> Option<String> {
     let mut s = String::from("<pivotArea");
     if let Some(f) = &a.field {
         let _ = write!(s, " field=\"{}\"", area_field_index(c, f)?);
@@ -1279,7 +1279,7 @@ fn pivot_area_xml(a: &PivotArea, c: &Cache, value_count: usize) -> Option<String
                 let i = area_field_index(c, f)?;
                 // `field` is unsigned here: the data field is 4294967294.
                 let _ = write!(s, " field=\"{}\"", if i < 0 { 4_294_967_294 } else { i });
-                usize::try_from(i).ok().and_then(|i| c.fields.get(i)).map(|f| f.item_labels())
+                usize::try_from(i).ok().and_then(|i| Some((i, c.fields.get(i)?.item_labels())))
             }
             None => None,
         };
@@ -1300,11 +1300,11 @@ fn pivot_area_xml(a: &PivotArea, c: &Cache, value_count: usize) -> Option<String
                     *i as usize
                 }
                 PivotAreaItem::Label(l) => {
-                    // A shared item index. Without cacheIndex `v` is a position in the
-                    // pivotField's items; that is the same number here, because written item i
-                    // is shared item i (`<item x="i"/>`, subtotal items last).
-                    let labels = labels.as_ref()?;
-                    labels.iter().position(|x| x == l).or_else(|| labels.iter().position(|x| same(x, l)))?
+                    // With cacheIndex `v` is a shared item index; without it, a position in the
+                    // pivotField's written `items` (display order, subtotal items last).
+                    let (fi, labels) = labels.as_ref()?;
+                    let shared = labels.iter().position(|x| x == l).or_else(|| labels.iter().position(|x| same(x, l)))?;
+                    if a.cache_index { shared } else { written_order(labels, axis_field(pt, c, *fi)).iter().position(|x| *x == shared)? }
                 }
             };
             let _ = write!(s, "<x v=\"{v}\"/>");
@@ -1322,7 +1322,7 @@ fn formats_xml(pt: &PivotTable, c: &Cache, dxfs: &mut Vec<gridcraft_model::Style
     let mut n = 0;
     let mut body = String::new();
     for f in &pt.formats {
-        let Some(area) = pivot_area_xml(&f.area, c, value_count) else { continue };
+        let Some(area) = pivot_area_xml(&f.area, pt, c, value_count) else { continue };
         body.push_str("<format");
         if !f.action.is_empty() && f.action != "formatting" {
             let _ = write!(body, " action=\"{}\"", esc_attr(&f.action));
@@ -1362,7 +1362,7 @@ fn conditional_formats_xml(pt: &PivotTable, c: &Cache, prio: &HashMap<u32, u32>)
     let mut body = String::new();
     for f in &pt.conditional_formats {
         let Some(p) = prio.get(&f.priority) else { continue };
-        let areas: Vec<String> = f.areas.iter().filter_map(|a| pivot_area_xml(a, c, value_count)).collect();
+        let areas: Vec<String> = f.areas.iter().filter_map(|a| pivot_area_xml(a, pt, c, value_count)).collect();
         if areas.is_empty() {
             continue;
         }

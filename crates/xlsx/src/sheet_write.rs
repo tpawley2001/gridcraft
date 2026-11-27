@@ -103,7 +103,7 @@ pub fn write_sheet(wb: &Workbook, si: usize, selected: bool, out: &mut Out) -> (
 
     // A table's dropdown filter is kept in `sheet.autofilter`, not in `Table::filter` (the
     // engine's only live filter state; the reader fills `Table::filter`). A file can't hold a
-    // sheet AutoFilter that overlaps a table, so a sheet filter on a table's header row across all
+    // sheet AutoFilter that overlaps a table, so a sheet filter on a table's header row over any of
     // its columns is saved as the table's own: each criterion moves to the table column under it
     // (`colId` is relative to the first column of the filter's range), replacing the table's
     // criterion on that column, and one on a column outside the table is dropped. Any other
@@ -114,12 +114,7 @@ pub fn write_sheet(wb: &Workbook, si: usize, selected: bool, out: &mut Out) -> (
             .iter()
             .cloned()
             .map(|mut t| {
-                if t.header_row
-                    && t.filter_button
-                    && t.range.start.row == af.range.start.row
-                    && af.range.start.col <= t.range.start.col
-                    && af.range.end.col >= t.range.end.col
-                {
+                if t.header_row && t.filter_button && t.range.start.row == af.range.start.row && af.range.intersects(&t.range) {
                     for (off, c) in &af.criteria {
                         let Some(col) = af.range.start.col.checked_add(*off).filter(|c| *c >= t.range.start.col && *c <= t.range.end.col) else {
                             continue;

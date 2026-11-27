@@ -761,6 +761,13 @@ fn table(v: &ViewIn, cache: &CacheIn, caches: &Caches, report: &mut ReadReport) 
                 f.sort = e.sort.unwrap_or(PivotSort::None);
                 let items = data_items(e);
                 f.collapsed_items = items.iter().filter(|it| it.collapsed).filter_map(|it| label(&labels, it)).collect();
+                // As in .xlsx: unless auto-sorted, the item list fixes the order; date groups keep
+                // a list only when it was reordered.
+                let xs: Vec<usize> = items.iter().filter_map(|it| it.cache).collect();
+                let reordered = xs.windows(2).any(|w| w[0] > w[1]);
+                if f.sort == PivotSort::None && (group == PivotDateGroup::None || reordered) {
+                    f.item_order = items.iter().filter_map(|it| label(&labels, it)).collect();
+                }
                 if items.iter().any(|it| it.hidden) {
                     let shown: Vec<String> = items.iter().filter(|it| !it.hidden).filter_map(|it| label(&labels, it)).collect();
                     if !filters.iter().any(|ff| same(&ff.source_col, &name)) {

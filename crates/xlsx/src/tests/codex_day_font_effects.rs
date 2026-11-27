@@ -36,9 +36,12 @@ fn all_cell_font_effects_keep_true_and_false() {
         let body = format!(r#"<condense val="{val}"/><extend val="{val}"/><outline val="{val}"/><shadow val="{val}"/>"#);
         let x = styles(&styled(&body, "", "", ""));
         let f = x.child("fonts").unwrap().child("font").unwrap();
-        for k in ["condense", "extend", "outline", "shadow"] {
+        for k in ["condense", "extend", "shadow"] {
             assert_eq!(f.child(k).unwrap().flag("val", true), val == "1", "{k}");
         }
+        // A cell font's outline is a plain on/off flag in the model (upstream's choice); a
+        // stated-off outline may be written as `val="0"` or left out, both mean off.
+        assert_eq!(f.child("outline").is_some_and(|o| o.flag("val", true)), val == "1", "outline");
     }
 }
 #[test]
