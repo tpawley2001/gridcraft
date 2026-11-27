@@ -321,6 +321,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0724: positive fractional POWER and `^` use `sqrt(x)` for exponent 0.5 and `exp(y * ln(x))` otherwise, matching measured residuals while retaining differences from SQRT and nested SQRT; integer powers, negative-base odd roots and zero-base errors are unchanged. Calculation depth only; no frozen-score improvement. |
 | 2026-11-26 | minor | G0704: odd-first bonds reject the measured off-schedule coupon months and regular first period; odd-first and odd-last bonds preserve February quasi-period dates and individual basis 0/1/4 denominators (`day_odd_coupon_schedules.rs`, #4052). Function counts and parity scores unchanged. |
 | 2026-11-27 | minor | G0720: BYROW/BYCOL arithmetic failures preserve per-row/per-column error shape; REDUCE keeps array and reference results, intersecting a reference only for a scalar parameter. Scalar-only MAP/SCAN/MAKEARRAY refusals are unchanged. |
 | 2026-11-27 | minor | G0722: normalize a one-argument ANCHORARRAY cell range to spill evaluation so a multi-cell anchor returns `#REF!` instead of `#NAME?`; no frozen-score change. |

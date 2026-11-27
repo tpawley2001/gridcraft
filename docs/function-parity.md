@@ -180,6 +180,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0724: positive fractional POWER and `^` use `sqrt(x)` for exponent 0.5 and `exp(y * ln(x))` otherwise, matching measured residuals while retaining differences from SQRT and nested SQRT; integer powers, negative-base odd roots and zero-base errors are unchanged. Calculation depth only; no frozen-score improvement. |
 | 2026-11-27 | minor | FORECAST.ETS and .CONFINT accept a target on the first timeline point (was `#NUM!`); other historical targets stay `#NUM!` |
 | 2026-11-26 | minor | G0704: odd-first bonds reject the measured off-schedule coupon months and regular first period; odd-first and odd-last bonds preserve February quasi-period dates and individual basis 0/1/4 denominators (`day_odd_coupon_schedules.rs`, #4052). Function counts and parity scores unchanged. |
 | 2026-11-27 | minor | G0720: BYROW/BYCOL keep one `#VALUE!` per input row/column when arithmetic returns several values; a directly returned multi-cell reference or literal array still gives `#CALC!`. REDUCE returns its final result whole (array accumulators keep working, SUM reads a returned range), and a REDUCE given directly to a scalar parameter reads a returned reference by implicit intersection (`ERROR.TYPE` sees `#VALUE!`). MAP, SCAN and MAKEARRAY still require scalar results. No frozen-score improvement claimed. |

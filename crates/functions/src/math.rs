@@ -399,7 +399,9 @@ pub fn power_of(x: f64, y: f64) -> R<f64> {
         let r = -(-x).powf(y);
         return if r.is_finite() { Ok(r) } else { Err(CellError::Num) };
     }
-    let r = x.powf(y);
+    // Half powers follow square-root rounding; other positive fractional powers use
+    // the measured logarithm-exponential rounding. Keep integer powers on their existing path.
+    let r = if x > 0.0 && y.fract() != 0.0 { if y == 0.5 { x.sqrt() } else { (y * x.ln()).exp() } } else { x.powf(y) };
     if r.is_finite() { Ok(r) } else { Err(CellError::Num) }
 }
 fn power(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
