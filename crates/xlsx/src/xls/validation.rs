@@ -173,12 +173,14 @@ fn parse(c: &mut Cursor<'_, '_>, links: &Links) -> Result<Validation, IoError> {
             [input_title, error_title, input_message, error_message],
         ));
     };
+    let mut list_quoted = None;
     let f1 = if first.is_empty() {
         String::new()
     } else {
         let expr = formula(&first, base, links)?;
         if flags & (1 << 7) != 0 {
             let Expr::Text(text) = expr else { return Err(invalid("validation list is not a string")) };
+            list_quoted = crate::sheet_read::quoted_list(&text.split('\0').collect::<Vec<_>>());
             gridcraft_formula::print(&Expr::Text(text.replace('\0', ",").into()))
         } else {
             let text = gridcraft_formula::print(&expr);
@@ -186,7 +188,9 @@ fn parse(c: &mut Cursor<'_, '_>, links: &Links) -> Result<Validation, IoError> {
         }
     };
     let f2 = if second.is_empty() { None } else { Some(gridcraft_formula::print(&formula(&second, base, links)?)) };
-    Ok(rule(kind, op, f1, f2, flags, ranges, error_style, [input_title, error_title, input_message, error_message]))
+    let mut v = rule(kind, op, f1, f2, flags, ranges, error_style, [input_title, error_title, input_message, error_message]);
+    v.list_quoted = list_quoted;
+    Ok(v)
 }
 
 /// A rule from its parts; `messages` are the input title, error title, input message and error
@@ -221,6 +225,10 @@ fn rule(
         list_quoted: None,
     }
 }
+
+#[cfg(test)]
+#[path = "validation_list_tests.rs"]
+mod list_tests;
 
 #[cfg(test)]
 mod tests {
