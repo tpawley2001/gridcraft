@@ -70,7 +70,7 @@ FORECAST is Statistical.
 | Function(s) | In scope? | Estimate | Note |
 |---|---|---|---|
 | FORECAST.ETS family (4) | yes | 4–6 h | AAA exponential smoothing with seasonality detection; needed for Forecast Sheet too |
-| ODDFPRICE, ODDFYIELD, ODDLPRICE, ODDLYIELD | yes | 2–4 h | Odd first/last period bond maths; measured first-coupon validation and February quasi-period schedules (bases 0/1/4) |
+| ODDFPRICE, ODDFYIELD, ODDLPRICE, ODDLYIELD | yes | 2–4 h | Odd first/last period bond maths; measured first-coupon validation and February quasi-period schedules (bases 0/1/4); February ODDFYIELD convergence still differs |
 | Generate GetPivotData | done | — | Clicking a PivotTable value cell while typing a formula inserts GETPIVOTDATA (`pivot.getPivotDataFormula`; File ▸ Options ▸ Formulas toggles it) |
 | IMAGE | yes | 3–5 h | Pictures in cells (see PR #105); fetching URLs needs a privacy decision |
 | CUBE* (7), WEBSERVICE, FILTERXML | partly | 4–8 h | FILTERXML can work offline; CUBE needs an OLAP/data-model source |

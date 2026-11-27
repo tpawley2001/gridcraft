@@ -103,7 +103,7 @@ No alpha blockers: every core workflow passes the [alpha gate](roadmap.md#alpha-
 - **Estimate:** 12–20 h. [localization-parity.md](localization-parity.md)
 
 ### 6. Calculation correctness bugs (F)
-- Odd-coupon bond pricing and yields share February quasi-period schedules and their individual day-count denominators; the measured off-schedule and regular first coupons return `#NUM!` (`day_odd_coupon_schedules.rs`, G0704).
+- Odd-coupon bond pricing and yields share February quasi-period schedules and their individual day-count denominators; the measured off-schedule and regular first coupons return `#NUM!` (`day_odd_coupon_schedules.rs`, G0704). The measured February ODDFYIELD convergence remains unresolved: the price equation gives 0.04367432769601587 versus the specified 0.04367432759646277.
 - IF omitted scalar result arguments join as empty text in CONCATENATE; a cell showing the result still stores 0.
 - **Missing:** nothing known. The four this entry tracked have landed: 15-significant-digit
   equality (#57, so `=0.1+0.2=0.3` is TRUE and MATCH and COUNTIF agree), spill updates after
