@@ -23,7 +23,9 @@ fn text_next_smaller_numeric() {
         let expected: f64 = 3.0;
         let actual = eval(formula);
         match actual {
-            Value::Number(n) => assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}"),
+            Value::Number(n) => {
+                assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}")
+            }
             other => panic!("{formula}: expected {expected}, got {other:?}"),
         }
     }
@@ -32,7 +34,9 @@ fn text_next_smaller_numeric() {
         let expected: f64 = 3.0;
         let actual = eval(formula);
         match actual {
-            Value::Number(n) => assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}"),
+            Value::Number(n) => {
+                assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}")
+            }
             other => panic!("{formula}: expected {expected}, got {other:?}"),
         }
     }
@@ -41,7 +45,9 @@ fn text_next_smaller_numeric() {
         let expected: f64 = 30.0;
         let actual = eval(formula);
         match actual {
-            Value::Number(n) => assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}"),
+            Value::Number(n) => {
+                assert!(n.is_finite() && (n - expected).abs() <= 1e-12_f64.max(expected.abs() * 1e-10), "{formula}: expected {expected}, got {n}")
+            }
             other => panic!("{formula}: expected {expected}, got {other:?}"),
         }
     }
@@ -65,4 +71,3 @@ fn cross_type_not_found_controls() {
         }
     }
 }
-
