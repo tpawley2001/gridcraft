@@ -168,6 +168,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-26 | minor | AMORLINC and AMORDEGRC reject a negative fractional period (`-0.5`) with #NUM! before truncating; a period between 0 and 1 is not the purchase period: AMORLINC answers as period 1 and AMORDEGRC answers 0, as measured in Excel (storytold/gridcraft#4069; `day_amor_fractional_period.rs`) |
 | 2026-11-26 | minor | G0706: COUPDAYBS, COUPDAYS, COUPDAYSNC, COUPNCD and COUPPCD accept a 1900-system schedule whose previous coupon date is 31 December 1899 (serial 0): settlement 1 to a 30 June maturity, semiannual basis 0, gives 1, 180, 179, 182 and 0. COUPNUM still returns `#NUM!` there (`day_coupon_epoch_boundary.rs`) |
 | 2026-11-26 | minor | G0705: TBILLPRICE, TBILLYIELD and TBILLEQ reject maturity 367 at settlement 0 and accept maturity 426 at settlement 60 in the 1900 system; accepted values use the full 366-day difference, including a negative yield above par (P02-123, P02-124; calcprobes1125b, 2026-11-25/26). No score or denominator change. |
 | 2026-11-24 | minor | VSTACK and HSTACK keep an error read from a cell or held in an array as one element of the result; only a direct scalar error argument (`NA()`, `1/0`) gives that single error. IFERROR and IFNA with an array fallback over an array value pick the fallback element by element (#4130) |

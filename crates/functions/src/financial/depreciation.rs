@@ -148,8 +148,11 @@ fn amor_first_frac(c: &dyn Ctx, purchased: f64, first: f64, basis: u32) -> R<f64
 
 pub(super) fn amorlinc(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let (cost, purchased, first, salvage) = (num(a, 0)?, date(a, 1)?, date(a, 2)?, num(a, 3)?);
-    let (period, rate, basis) = (num(a, 4)?.trunc(), num(a, 5)?, amor_basis_arg(a, 6)?);
-    if cost < 0.0 || salvage < 0.0 || salvage > cost || period < 0.0 || rate <= 0.0 || first < purchased {
+    let (raw_period, rate, basis) = (num(a, 4)?, num(a, 5)?, amor_basis_arg(a, 6)?);
+    // A negative period is rejected before truncation (measured: -0.5 is #NUM!), and a positive fraction
+    // below one is a full period, not the purchase period (measured: 0.5 answers like period 1).
+    let period = if raw_period > 0.0 && raw_period < 1.0 { 1.0 } else { raw_period.trunc() };
+    if cost < 0.0 || salvage < 0.0 || salvage > cost || raw_period < 0.0 || rate <= 0.0 || first < purchased {
         return Err(CellError::Num);
     }
     let full = cost * rate;
@@ -164,8 +167,10 @@ pub(super) fn amorlinc(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
 
 pub(super) fn amordegrc(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let (cost, purchased, first, salvage) = (num(a, 0)?, date(a, 1)?, date(a, 2)?, num(a, 3)?);
-    let (period, rate, basis) = (num(a, 4)?.trunc(), num(a, 5)?, amor_basis_arg(a, 6)?);
-    if cost < 0.0 || salvage < 0.0 || salvage > cost || period < 0.0 || rate <= 0.0 || first < purchased || period > 1e6 {
+    let (raw_period, rate, basis) = (num(a, 4)?, num(a, 5)?, amor_basis_arg(a, 6)?);
+    let period = raw_period.trunc();
+    // A negative period is rejected before truncation (measured: -0.5 is #NUM!).
+    if cost < 0.0 || salvage < 0.0 || salvage > cost || raw_period < 0.0 || rate <= 0.0 || first < purchased || period > 1e6 {
         return Err(CellError::Num);
     }
     let life = 1.0 / rate;
@@ -189,8 +194,13 @@ pub(super) fn amordegrc(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     // unrounded book value and only the returned charge is rounded. No charge takes the book value below
     // salvage.
     let mut dep = (amor_first_frac(c, purchased, first, basis)? * r * cost).round().min(cost - salvage);
-    if period == 0.0 {
+    if raw_period == 0.0 {
         return num_val(dep.round());
+    }
+    // A positive fraction below one is not the purchase period; it matches no period and charges nothing
+    // (measured: 0.5 answers 0).
+    if period == 0.0 {
+        return num_val(0.0);
     }
     let mut book = cost - dep;
     let mut rest = book - salvage;
