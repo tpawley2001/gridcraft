@@ -70,7 +70,7 @@ FORECAST is Statistical.
 | Function(s) | In scope? | Estimate | Note |
 |---|---|---|---|
 | FORECAST.ETS family (4) | yes | 4–6 h | AAA exponential smoothing with seasonality detection; needed for Forecast Sheet too |
-| ODDFPRICE, ODDFYIELD, ODDLPRICE, ODDLYIELD | yes | 2–4 h | Odd first/last period bond maths |
+| ODDFPRICE, ODDFYIELD, ODDLPRICE, ODDLYIELD | yes | 2–4 h | Odd first/last period bond maths; measured first-coupon validation and February quasi-period schedules (bases 0/1/4) |
 | Generate GetPivotData | done | — | Clicking a PivotTable value cell while typing a formula inserts GETPIVOTDATA (`pivot.getPivotDataFormula`; File ▸ Options ▸ Formulas toggles it) |
 | IMAGE | yes | 3–5 h | Pictures in cells (see PR #105); fetching URLs needs a privacy decision |
 | CUBE* (7), WEBSERVICE, FILTERXML | partly | 4–8 h | FILTERXML can work offline; CUBE needs an OLAP/data-model source |
@@ -168,6 +168,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-26 | minor | G0704: odd-first bonds reject the measured off-schedule coupon months and regular first period; odd-first and odd-last bonds preserve February quasi-period dates and individual basis 0/1/4 denominators (`day_odd_coupon_schedules.rs`, #4052). Function counts and parity scores unchanged. |
 | 2026-11-24 | minor | VSTACK and HSTACK keep an error read from a cell or held in an array as one element of the result; only a direct scalar error argument (`NA()`, `1/0`) gives that single error. IFERROR and IFNA with an array fallback over an array value pick the fallback element by element (#4130) |
 | 2026-11-24 | minor | Financial edges as Excel: YEARFRAC/ACCRINTM actual/actual count 1900 as 365 days and year 9999 in full; PRICEMAT/YIELDMAT US 30/360 count settlement to maturity as DIM - A; an omitted required argument of DISC, INTRATE, PRICEDISC, RECEIVED is #N/A; an overflowing intermediate no longer gives #NUM! (`financial_edges_excel.rs`, ports of storytold/gridcraft#4157, #4172, #4154, #4191, #4181, #4177) |
 | 2026-11-24 | minor | CELL without a reference describes the active cell when the sheet calculates (an edit, Calculate Now, or opening the file), not the formula's own cell, as Excel, so the highlight-the-active-row rule `CELL("row")=CELL("row",A1)` works (from storytold/gridcraft#3662 by Morzilla) |

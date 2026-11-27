@@ -400,18 +400,29 @@ pub(super) fn mduration(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
 /// Most quasi-coupon periods an odd period may span (the date range allows ~32,400 quarters).
 const MAX_QUASI: i64 = 40_000;
 
-/// Normal length of the coupon period `[start, end]` under a basis (COUPDAYS semantics).
-fn normal_length(start: f64, end: f64, freq: f64, basis: u32) -> f64 {
+/// Odd-bond periods use their own endpoints for actual/actual and 30/360 lengths.
+/// Date adjustments follow ECMA-376 18.17.7.241–244 and [MS-OI29500]
+/// 2.1.1008–1011; the measured February schedules are covered by
+/// `day_odd_coupon_schedules` (calcprobes1125b, 2026-11-25/26).
+fn normal_length(sys: DateSystem, start: f64, end: f64, freq: f64, basis: u32) -> R<f64> {
     match basis {
-        1 => end - start,
-        3 => 365.0 / freq,
-        _ => 360.0 / freq,
+        0 | 4 => odd_days(sys, start, end, basis),
+        _ => Ok(match basis {
+            1 => end - start,
+            3 => 365.0 / freq,
+            _ => 360.0 / freq,
+        }),
     }
+}
+
+/// The US end-31 adjustment precedes the February-start adjustment for odd bonds.
+fn odd_days(sys: DateSystem, from: f64, to: f64, basis: u32) -> R<f64> {
+    if basis == 0 { days360_us_written(sys, from, to) } else { day_count(sys, from, to, basis) }
 }
 
 /// Days of `[from, to]` under a basis, or 0 when the span is empty.
 fn span(sys: DateSystem, from: f64, to: f64, basis: u32) -> R<f64> {
-    if to > from { day_count(sys, from, to, basis) } else { Ok(0.0) }
+    if to > from { odd_days(sys, from, to, basis) } else { Ok(0.0) }
 }
 
 /// The odd-first-period terms that ODDFPRICE and ODDFYIELD share.
@@ -420,7 +431,7 @@ struct OddFirst {
     n: f64,
     /// Whole quasi-coupon periods between settlement and the first coupon.
     nq: f64,
-    /// DSC / NL of the quasi-period holding settlement.
+    /// Discount days to the first coupon, divided by the settlement period length.
     frac: f64,
     /// Σ DCi / NLi over the odd period.
     dc: f64,
@@ -434,9 +445,21 @@ fn odd_first(sys: DateSystem, settle: f64, mat: f64, issue: f64, first: f64, fre
         return Err(CellError::Num);
     }
     let anchor = ymd(sys, first)?;
-    let eom = anchor.2 == days_in_month(anchor.0, anchor.1);
+    let maturity = ymd(sys, mat)?;
     let step = (12.0 / freq) as i64;
+    // Validate the coupon months against maturity. Do not impose additional day-of-month
+    // restrictions beyond the measured off-schedule cases.
+    let months = i64::from(maturity.0 - anchor.0) * 12 + i64::from(maturity.1) - i64::from(anchor.1);
+    if months % step != 0 {
+        return Err(CellError::Num);
+    }
+    // Quasi-period accrual retains the first coupon's original day, including February.
+    let eom = matches!(basis, 2 | 3) && anchor.2 == days_in_month(anchor.0, anchor.1);
     let quasi = |k: i64| shift_months(sys, anchor, -k * step, eom);
+    let previous = quasi(1)?;
+    if issue == previous {
+        return Err(CellError::Num);
+    }
     let (mut dc, mut acc) = (0.0, 0.0);
     let (mut nq, mut frac) = (None, 0.0);
     // Walk back from the first coupon: period k runs from quasi(k + 1) to quasi(k).
@@ -446,7 +469,7 @@ fn odd_first(sys: DateSystem, settle: f64, mat: f64, issue: f64, first: f64, fre
             return Err(CellError::Num);
         }
         let (end, start) = (quasi(k)?, quasi(k + 1)?);
-        let nl = normal_length(start, end, freq, basis);
+        let nl = normal_length(sys, start, end, freq, basis)?;
         if nl <= 0.0 {
             return Err(CellError::Num);
         }
@@ -463,6 +486,13 @@ fn odd_first(sys: DateSystem, settle: f64, mat: f64, issue: f64, first: f64, fre
         k += 1;
     }
     let nq = nq.ok_or(CellError::Num)?;
+    if issue < previous && matches!(basis, 0 | 1 | 4) {
+        // In a long first period the discount days run to the first real coupon,
+        // while the denominator is the regular period containing settlement.
+        let regular = coupons(sys, settle, first, freq)?;
+        let e = if basis == 1 { regular.ncd - regular.pcd } else { coup_days(&regular, freq, basis) };
+        frac = if basis == 0 { regular.num - coup_daybs(sys, &regular, settle, basis)? / e } else { span(sys, settle, first, basis)? / e };
+    }
     let n = coupons(sys, first, mat, freq)?.num;
     Ok(OddFirst { n, nq, frac, dc, acc, freq })
 }
@@ -544,7 +574,7 @@ fn odd_last(sys: DateSystem, settle: f64, mat: f64, last: f64, freq: f64, basis:
             return Err(CellError::Num);
         }
         let end = shift_months(sys, anchor, k * step, eom)?;
-        let nl = normal_length(start, end, freq, basis);
+        let nl = normal_length(sys, start, end, freq, basis)?;
         if nl <= 0.0 {
             return Err(CellError::Num);
         }
