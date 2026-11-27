@@ -322,6 +322,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0730: shared text coercion matches measured minute carry, leading percent, grouped exponents and date/time rejection edges; DATEVALUE accepts time-only text as 0. Calculation depth only; no score change. |
 | 2026-11-27 | minor | G0723: capped scalar concatenation keeps its overflow signal through TRIM for ERROR.TYPE and TEXT while LEN/LEFT/RIGHT read capped text (P02-159/P02-160); calculation depth only, no frozen-score change. |
 | 2026-11-27 | minor | G0724: positive fractional POWER and `^` use `sqrt(x)` for exponent 0.5 and `exp(y * ln(x))` otherwise, matching measured residuals while retaining differences from SQRT and nested SQRT; integer powers, negative-base odd roots and zero-base errors are unchanged. Calculation depth only; no frozen-score improvement. |
 | 2026-11-26 | minor | G0704: odd-first bonds reject the measured off-schedule coupon months and regular first period; odd-first and odd-last bonds preserve February quasi-period dates and individual basis 0/1/4 denominators (`day_odd_coupon_schedules.rs`, #4052). Function counts and parity scores unchanged. |

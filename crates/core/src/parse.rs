@@ -253,7 +253,10 @@ fn parse_plain(t: &str) -> Option<(f64, Option<&'static str>)> {
             s = r2;
         }
     }
-    if let Some(r) = s.strip_suffix('%') {
+    if let Some(r) = s.strip_prefix('%') {
+        percent = true;
+        s = r.trim_start();
+    } else if let Some(r) = s.strip_suffix('%') {
         percent = true;
         s = r.trim_end();
     }
@@ -263,11 +266,16 @@ fn parse_plain(t: &str) -> Option<(f64, Option<&'static str>)> {
     }
     let has_sep = s.contains(',');
     let digits: String = if has_sep {
-        // Thousands separators must be in groups of three before the decimal point.
-        let (int, frac) = s.split_once('.').map_or((s, None), |(a, b)| (a, Some(b)));
+        // Group only the mantissa's integer part; the exponent follows it unchanged.
+        let (mantissa, exponent) = s.find(['e', 'E']).and_then(|i| Some((s.get(..i)?, s.get(i..)?))).unwrap_or((s, ""));
+        let (int, frac) = mantissa.split_once('.').map_or((mantissa, None), |(a, b)| (a, Some(b)));
         let groups: Vec<&str> = int.split(',').collect();
         let first = groups.first()?;
-        if first.is_empty() || first.len() > 3 || groups.iter().skip(1).any(|g| g.len() != 3) {
+        if first.is_empty()
+            || first.len() > 3
+            || groups.iter().skip(1).any(|g| g.len() != 3)
+            || groups.iter().any(|g| !g.bytes().all(|b| b.is_ascii_digit()))
+        {
             return None;
         }
         let mut d = groups.concat();
@@ -275,6 +283,7 @@ fn parse_plain(t: &str) -> Option<(f64, Option<&'static str>)> {
             d.push('.');
             d.push_str(f);
         }
+        d.push_str(exponent);
         d
     } else {
         s.to_string()
@@ -356,9 +365,10 @@ fn month_from_name(s: &str) -> Option<u32> {
 fn parse_time(t: &str) -> Option<(f64, bool, bool)> {
     let t = t.trim();
     let lower = t.to_ascii_lowercase();
-    let (body, ampm) = if let Some(b) = lower.strip_suffix("am").or_else(|| lower.strip_suffix('a')) {
+    let single_suffix = |suffix| lower.strip_suffix(suffix).filter(|b| b.contains(':') || b.ends_with(char::is_whitespace));
+    let (body, ampm) = if let Some(b) = lower.strip_suffix("am").or_else(|| single_suffix('a')) {
         (b.trim().to_string(), Some(false))
-    } else if let Some(b) = lower.strip_suffix("pm").or_else(|| lower.strip_suffix('p')) {
+    } else if let Some(b) = lower.strip_suffix("pm").or_else(|| single_suffix('p')) {
         (b.trim().to_string(), Some(true))
     } else {
         (lower.clone(), None)
@@ -367,14 +377,24 @@ fn parse_time(t: &str) -> Option<(f64, bool, bool)> {
     if parts.len() == 1 && ampm.is_none() {
         return None;
     }
-    if parts.len() > 3 || parts.iter().any(|p| p.is_empty() || p.starts_with('+')) {
+    if parts.len() > 3 || parts.iter().any(|p| p.starts_with('+')) {
         return None;
     }
     let mut h = plain_number(parts.first()?, false)?;
-    let m = parts.get(1).map_or(Some(0.0), |p| plain_number(p, false))?;
-    let s = parts.get(2).map_or(Some(0.0), |p| plain_number(p, true))?;
-    // A seconds field of 60 or more is accepted and carries over ("0:0:90" is 90 seconds).
-    if m >= 60.0 || h < 0.0 || m < 0.0 || s < 0.0 {
+    // Only h: permits an empty field. Minute and second integer fields have at most two digits.
+    let m = match parts.get(1) {
+        Some(&"") if parts.len() == 2 => 0.0,
+        Some(p) if p.len() <= 2 => plain_number(p, false)?,
+        None => 0.0,
+        _ => return None,
+    };
+    let s = match parts.get(2) {
+        Some(p) if p.split('.').next()?.len() <= 2 => plain_number(p, true)?,
+        None => 0.0,
+        _ => return None,
+    };
+    // Seconds carry over; minutes also carry over when no AM/PM suffix is present.
+    if ampm.is_some() && m >= 60.0 || h < 0.0 || m < 0.0 || s < 0.0 {
         return None;
     }
     if let Some(pm) = ampm {
@@ -406,7 +426,11 @@ fn parse_date(t: &str, sys: DateSystem) -> Option<(f64, &'static str)> {
     let seps: &[char] = &['/', '-', '.'];
     let parts: Vec<&str> = t.split(seps).collect();
     if parts.len() == 3 {
-        let (a, b, c) = (parts[0].trim(), parts[1].trim(), parts[2].trim());
+        let (a, b, c) = (parts.first()?.trim(), parts.get(1)?.trim(), parts.get(2)?.trim());
+        // Dots separate a date only around a four-digit year ("1.2.3" is no date).
+        if t.contains('.') && a.len() != 4 && c.len() != 4 {
+            return None;
+        }
         if a.len() == 4
             && let (Some(y), Some(m), Some(d)) = (num(a), num(b), num(c))
         {
@@ -687,8 +711,15 @@ mod tests {
     #[test]
     fn seconds_of_sixty_or_more_carry_over() {
         assert_eq!(parse_number_text("0:0:90"), Some(90.0 / 86_400.0));
-        // The minutes field still stops at 59.
-        assert_eq!(parse_number_text("0:60:00"), None);
+        // Without AM/PM, minutes carry into hours just as seconds carry into minutes.
+        assert_eq!(parse_number_text("0:60:00"), parse_number_text("1:00:00"));
+        assert_eq!(p("0:60:00").value, p("1:00:00").value);
+        assert_eq!(parse_number_text("0:60:00 AM"), None);
+        assert_eq!(parse_number_text("0:60:00 PM"), None);
+        for text in ["0:100:00", "0:0:86400", "1::2", "1:2:", ":30"] {
+            assert_eq!(parse_number_text(text), None, "{text}");
+            assert_eq!(p(text).value, Value::text(text), "{text}");
+        }
     }
 
     #[test]
