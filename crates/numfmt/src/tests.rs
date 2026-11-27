@@ -322,6 +322,19 @@ fn date_serial_boundaries() {
 }
 
 #[test]
+fn negative_1904_calendar_display_formats_the_magnitude() {
+    for code in ["m/d/yyyy", "m/d/yyyy h:mm", "d"] {
+        let fmt = NumberFormat::parse(code);
+        for n in [0.25, 1.5, 36.75] {
+            let positive = format_value(&Value::Number(n), &fmt, DateSystem::D1904);
+            let negative = format_value(&Value::Number(-n), &fmt, DateSystem::D1904);
+            assert_eq!(negative.text, format!("-{}", positive.text), "{code}, {n}");
+            assert_eq!(format_value(&Value::Number(-n), &fmt, DateSystem::D1900).text, OVERFLOW);
+        }
+    }
+}
+
+#[test]
 fn text_and_other_values() {
     assert_eq!(t("@", "hello"), "hello");
     assert_eq!(t("\"<\"@\">\"", "x"), "<x>");
@@ -674,7 +687,7 @@ fn text_uncached(v: &Value, code: &str, sys: DateSystem) -> Result<String, CellE
     if let Some(text) = fmt.negative_elapsed(n, sys) {
         return Ok(text);
     }
-    let (f, overflow) = fmt.format_number(n, sys, false, false);
+    let (f, overflow) = fmt.format_number(n, sys, false);
     if overflow { Err(CellError::Value) } else { Ok(f.text) }
 }
 
