@@ -144,6 +144,7 @@ impl AutoCorrectOptions {
             replace_text: self.replace_text,
             entries: self.entries.clone(),
             two_caps_exceptions: self.two_caps_exceptions.clone(),
+            ..Default::default()
         }
         .correct(text)
     }

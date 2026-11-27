@@ -12,6 +12,10 @@ pub struct AutoCorrect {
     pub entries: Vec<(String, String)>,
     /// Words the TWo INitial CApitals rule leaves as typed (Exceptions > INitial CAps).
     pub two_caps_exceptions: Vec<String>,
+    /// Capitalize first letter of sentences (a word after `. `, `! ` or `? `; never the cell's first word).
+    pub sentence_caps: bool,
+    /// Abbreviations (with their trailing period) after which no capital is forced (Exceptions > First Letter).
+    pub first_letter_exceptions: Vec<String>,
 }
 
 impl Default for AutoCorrect {
@@ -23,6 +27,8 @@ impl Default for AutoCorrect {
             replace_text: true,
             entries: default_entries(),
             two_caps_exceptions: Vec::new(),
+            sentence_caps: true,
+            first_letter_exceptions: Vec::new(),
         }
     }
 }
