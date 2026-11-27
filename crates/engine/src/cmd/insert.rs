@@ -933,12 +933,14 @@ mod tests {
     fn a_given_stop_value_must_be_a_number() {
         let mut s = Session::new();
         s.new_workbook();
+        // A string value is the stop's own formula (parity/nightly's formula stops), so the
+        // refused non-number here is a boolean.
         for ty in ["num", "percent", "percentile"] {
             let err = s
                 .execute(
                     "home.conditionalFormat",
                     json!({"range": "A1:A3", "rule": {"type": "colorScale", "stops": [
-                        {"type": ty, "value": "5", "color": "#112233"},
+                        {"type": ty, "value": true, "color": "#112233"},
                         {"type": "max", "color": "#778899"},
                     ]}}),
                 )
