@@ -427,7 +427,8 @@ fn parse_date(t: &str, sys: DateSystem) -> Option<(f64, &'static str)> {
     let parts: Vec<&str> = t.split(seps).collect();
     if parts.len() == 3 {
         let (a, b, c) = (parts.first()?.trim(), parts.get(1)?.trim(), parts.get(2)?.trim());
-        if t.contains('.') && a.len() != 4 {
+        // Dots separate a date only around a four-digit year ("1.2.3" is no date).
+        if t.contains('.') && a.len() != 4 && c.len() != 4 {
             return None;
         }
         if a.len() == 4
