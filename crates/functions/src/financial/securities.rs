@@ -164,9 +164,15 @@ fn tbill_args(a: &[Arg], sys: DateSystem) -> R<(f64, f64)> {
     if s >= m || x <= 0.0 {
         return Err(CellError::Num);
     }
-    // At most one year after settlement.
-    let (y, mo, d) = ymd(sys, s)?;
-    let limit = shift_months(sys, (y, mo, d), 12, false)?;
+    // The two synthetic dates in the 1900 system have a 366-day maturity limit.
+    // Keep this validation separate from the actual serial difference used below:
+    // ymd clamps day zero, and shift_months clamps the fictitious leap day.
+    let limit = if sys == DateSystem::D1900 && (s == 0.0 || s == 60.0) {
+        s + 366.0
+    } else {
+        let (y, mo, d) = ymd(sys, s)?;
+        shift_months(sys, (y, mo, d), 12, false)?
+    };
     if m > limit {
         return Err(CellError::Num);
     }
