@@ -146,7 +146,14 @@ fn isoweek(sys: DateSystem, s: i64) -> R<i64> {
 fn weeknum(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let sys = c.date_system();
     let s = day_arg(a, 0, sys)?;
-    let t = to_int(opt_num(a, 1, 1.0)?)?;
+    let t = if has(a, 1) {
+        if matches!(scalar(arg(a, 1)?), Value::Bool(_)) {
+            return Err(CellError::Value);
+        }
+        to_int(num(a, 1)?)?
+    } else {
+        1
+    };
     let start = match t {
         1 | 17 => 0,
         2 | 11 => 1,
