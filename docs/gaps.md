@@ -312,6 +312,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0718: IMPOWER uses polar evaluation for integer powers, retaining the measured small component in `IMPOWER("i",2)`; complex suffixes, zero-base errors and other IM functions are preserved. Calculation depth only; no score change. |
 | 2026-11-25 | minor | G0698: XLSX keeps a list validation whose choices contain commas (`x12ac:list` in `mc:AlternateContent`, with its `formula1` fallback) on open and save, and lists and checks those choices, so other values stay refused, as Excel (from storytold/gridcraft#4496). |
 | 2026-11-24 | minor | G0666: a form dialog of several fields (Page Setup) opens with the keyboard in its first field; a comment or note box takes Shift, Alt or Ctrl+Enter as a new line and Enter alone saves it, while other text fields (Insert Hyperlink's Display, the "text that contains" rule) stay one line; clicking a locked checkbox on a protected sheet shows the protection message, as Excel (from storytold/gridcraft#4613 by TaiyoRay, #4615 by BurkhalterY, #4624 by MMexicann). |
 | 2026-11-24 | minor | A cut pastes only with a plain Paste onto one cell or an area its size: Paste Special options, a larger area and rows the filter hides are refused and the cut stays pending, so no cut cells are lost; a hidden sheet beside the last visible one can be deleted, as Excel (from storytold/gridcraft#4699, #4735). |
