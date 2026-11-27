@@ -45,8 +45,13 @@ fn days360(sys: DateSystem, s1: f64, s2: f64, us: bool) -> R<f64> {
 /// 30/360 day count. With `d31_before_feb`, the US rule that turns an end day of 31 into 30 looks at the start day
 /// as written, before an end-of-February start becomes the 30th (Excel's COUPDAYBS: 28 Feb to 31 Aug is 181 days).
 fn days360_with(sys: DateSystem, s1: f64, s2: f64, us: bool, d31_before_feb: bool) -> R<f64> {
-    let (y1, m1, mut d1) = ymd(sys, s1)?;
-    let (y2, m2, mut d2) = ymd(sys, s2)?;
+    Ok(days360_ymd(ymd(sys, s1)?, ymd(sys, s2)?, us, d31_before_feb))
+}
+
+/// [`days360_with`] on calendar dates.
+fn days360_ymd(start: (i32, u32, u32), end: (i32, u32, u32), us: bool, d31_before_feb: bool) -> f64 {
+    let (y1, m1, mut d1) = start;
+    let (y2, m2, mut d2) = end;
     if us {
         let feb_end1 = m1 == 2 && d1 >= days_in_month(y1, 2);
         let feb_end2 = m2 == 2 && d2 >= days_in_month(y2, 2);
@@ -67,7 +72,7 @@ fn days360_with(sys: DateSystem, s1: f64, s2: f64, us: bool, d31_before_feb: boo
         d1 = d1.min(30);
         d2 = d2.min(30);
     }
-    Ok((y2 - y1) as f64 * 360.0 + (m2 as f64 - m1 as f64) * 30.0 + (d2 as f64 - d1 as f64))
+    (y2 - y1) as f64 * 360.0 + (m2 as f64 - m1 as f64) * 30.0 + (d2 as f64 - d1 as f64)
 }
 
 /// US 30/360 days as PRICEMAT and YIELDMAT count them: the end-31 rule looks at the start day as written, so an
@@ -204,6 +209,28 @@ fn month_end_actual_days(sys: DateSystem, settle: f64, anchor: (i32, u32, u32), 
     Ok(to_serial(end)? - step_keep_month_end(sys, end, -step)?)
 }
 
+/// Serial 0 in the 1900 date system: the day before 1 January 1900, i.e. 31 December 1899.
+const EPOCH_EVE: (i32, u32, u32) = (1899, 12, 31);
+
+/// A coupon date `months` months from the anchor. In the 1900 system a coupon date that lands on 31 December 1899
+/// is serial 0 (Excel reports it as COUPPCD's result for a settlement of 1 January 1900); earlier dates are refused.
+fn coupon_date(sys: DateSystem, anchor: (i32, u32, u32), months: i64, eom: bool) -> R<f64> {
+    let total = anchor.0 as i64 * 12 + (anchor.1 as i64 - 1) + months;
+    let on_epoch_eve = sys == DateSystem::D1900 && total == EPOCH_EVE.0 as i64 * 12 + (EPOCH_EVE.1 as i64 - 1) && (eom || anchor.2 >= EPOCH_EVE.2);
+    if on_epoch_eve {
+        return Ok(0.0);
+    }
+    shift_months(sys, anchor, months, eom)
+}
+
+/// Calendar date of a coupon date serial, reading serial 0 of the 1900 system as 31 December 1899.
+fn coupon_ymd(sys: DateSystem, s: f64) -> R<(i32, u32, u32)> {
+    if sys == DateSystem::D1900 && s == 0.0 {
+        return Ok(EPOCH_EVE);
+    }
+    ymd(sys, s)
+}
+
 pub(super) fn coupons(sys: DateSystem, settle: f64, mat: f64, freq: f64) -> R<Coupon> {
     if settle >= mat {
         return Err(CellError::Num);
@@ -213,20 +240,21 @@ pub(super) fn coupons(sys: DateSystem, settle: f64, mat: f64, freq: f64) -> R<Co
     let step = (12.0 / freq) as i64;
     // Estimate the count from the span, then adjust.
     let mut k = (((mat - settle) / 365.25 * freq).floor() as i64).max(1);
-    while k > 1 && shift_months(sys, anchor, -(k - 1) * step, eom)? <= settle {
+    while k > 1 && coupon_date(sys, anchor, -(k - 1) * step, eom)? <= settle {
         k -= 1;
     }
     let mut guard = 0;
-    while shift_months(sys, anchor, -k * step, eom)? > settle {
+    while coupon_date(sys, anchor, -k * step, eom)? > settle {
         k += 1;
         guard += 1;
         if guard > 100_000 {
             return Err(CellError::Num);
         }
     }
-    let pcd = shift_months(sys, anchor, -k * step, eom)?;
-    let ncd = shift_months(sys, anchor, -(k - 1) * step, eom)?;
-    let actual_days = if eom { month_end_actual_days(sys, settle, anchor, step, k)? } else { ncd - pcd };
+    let pcd = coupon_date(sys, anchor, -k * step, eom)?;
+    let ncd = coupon_date(sys, anchor, -(k - 1) * step, eom)?;
+    // A period starting on serial 0 has no earlier stepped dates to measure: count its days directly.
+    let actual_days = if eom && pcd > 0.0 { month_end_actual_days(sys, settle, anchor, step, k)? } else { ncd - pcd };
     Ok(Coupon { pcd, ncd, num: k as f64, actual_days })
 }
 
@@ -239,10 +267,11 @@ pub(super) fn coup_days(c: &Coupon, freq: f64, basis: u32) -> f64 {
 }
 
 pub(super) fn coup_daybs(sys: DateSystem, c: &Coupon, settle: f64, basis: u32) -> R<f64> {
-    if basis == 0 {
-        return days360_with(sys, c.pcd, settle, true, true);
+    match basis {
+        0 => Ok(days360_ymd(coupon_ymd(sys, c.pcd)?, ymd(sys, settle)?, true, true)),
+        4 => Ok(days360_ymd(coupon_ymd(sys, c.pcd)?, ymd(sys, settle)?, false, false)),
+        _ => day_count(sys, c.pcd, settle, basis),
     }
-    day_count(sys, c.pcd, settle, basis)
 }
 
 pub(super) fn coup_daysnc(sys: DateSystem, c: &Coupon, settle: f64, freq: f64, basis: u32) -> R<f64> {
@@ -285,5 +314,10 @@ pub(super) fn couppcd(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
 }
 
 pub(super) fn coupnum(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    num_val(coup_args(a, c.date_system())?.4.num)
+    let coupon = coup_args(a, c.date_system())?.4;
+    // Excel's COUPNUM refuses a schedule whose previous coupon date is serial 0, though the other COUP* accept it.
+    if coupon.pcd < 1.0 {
+        return Err(CellError::Num);
+    }
+    num_val(coupon.num)
 }
