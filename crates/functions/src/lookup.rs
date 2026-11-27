@@ -308,14 +308,12 @@ fn xsearch(x: &Value, hay: &[Value], match_mode: i64, search_mode: i64) -> R<Opt
     if match_mode == 0 || match_mode == 2 {
         return Ok(None);
     }
-    // Best candidate: the largest value below (mode -1) or smallest above (mode 1).
+    // Best candidate: the largest value below (mode -1) or smallest above (mode 1),
+    // using lookup ordering across types too (text sorts above numbers).
     let order: Box<dyn Iterator<Item = usize>> = if reverse { Box::new((0..hay.len()).rev()) } else { Box::new(0..hay.len()) };
     let mut best: Option<usize> = None;
     for i in order {
         let Some(v) = hay.get(i) else { continue };
-        if !same_type(x, v) {
-            continue;
-        }
         let o = lookup_order(v, x);
         let candidate = if match_mode == -1 { o == Ordering::Less } else { o == Ordering::Greater };
         if !candidate {
