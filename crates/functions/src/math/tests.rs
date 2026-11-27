@@ -16,11 +16,44 @@ fn mround_decimal_midpoints_and_extreme_scales() {
     assert_eq!(ev2("MROUND", 1.15, 0.1), Value::Number(1.2000000000000002));
     assert_eq!(ev2("MROUND", -6.05, -0.1), Value::Number(-6.0));
     assert_eq!(ev2("MROUND", -1.15, -0.1), Value::Number(-1.2000000000000002));
+    assert_eq!(ev2("MROUND", -2.675, -0.01), Value::Number(-2.68));
     // Tiny scales and translation overflow should not lose a valid result.
     assert_eq!(ev2("MROUND", f64::MIN_POSITIVE, f64::MIN_POSITIVE / 4.0), Value::Number(f64::MIN_POSITIVE));
     assert_eq!(ev2("MROUND", f64::MAX, f64::MAX), Value::Number(f64::MAX));
     let whole = 2.0_f64.powi(52) + 1.0;
     assert_eq!(ev2("MROUND", whole, 1.0), Value::Number(whole));
+}
+
+#[test]
+fn mround_measured_excel_ties() {
+    // Excel 365 results for binary near-ties (count a unit or two in the last place below a half).
+    let rows: &[(f64, f64, f64)] = &[
+        (0.95, 0.1, 1.0),
+        (2.505, 0.01, 2.5),
+        (0.05, 0.1, 0.1),
+        (0.25, 0.1, 0.30000000000000004),
+        (2.05, 0.1, 2.1),
+        (3.15, 0.1, 3.2),
+        (3.55, 0.1, 3.5),
+        (4.35, 0.1, 4.3),
+        (4.75, 0.1, 4.800000000000001),
+        (6.55, 0.1, 6.6000000000000005),
+        (8.45, 0.1, 8.4),
+        (9.55, 0.1, 9.600000000000001),
+        (9.95, 0.1, 9.9),
+        (2.545, 0.01, 2.5500000000000003),
+        (2.665, 0.01, 2.67),
+        (2.995, 0.01, 3.0),
+        (0.125, 0.05, 0.15000000000000002),
+        (0.45, 0.3, 0.6),
+        (123456789.05, 0.1, 123456789.10000001),
+        (0.000000123, 0.0000001, 1e-7),
+        (1e20, 3.0, 1e20),
+    ];
+    for &(x, m, want) in rows {
+        assert_eq!(ev2("MROUND", x, m), Value::Number(want), "MROUND({x},{m})");
+        assert_eq!(ev2("MROUND", -x, -m), Value::Number(-want), "MROUND(-{x},-{m})");
+    }
 }
 
 #[test]
