@@ -410,18 +410,19 @@ fn advance(sys: DateSystem, start: i64, n: i64, dir: i64, mask: &[bool; 7], per_
 fn workday_core(a: &[Arg], c: &mut dyn Ctx, mask: [bool; 7], hol: Option<&Arg>) -> R<Value> {
     let sys = c.date_system();
     let start = day_arg(a, 0, sys)?;
-    let days = num(a, 1)?.trunc();
+    // WORKDAY offsets round down: a negative fraction moves one extra working day.
+    let days = num(a, 1)?.floor();
     if days.abs() > 1e7 {
         return Err(CellError::Num);
     }
     let days = days as i64;
     let hs = holidays(hol, sys)?;
+    if days == 0 {
+        return num_val(start as f64);
+    }
     let per_week = mask.iter().filter(|w| !**w).count() as i64;
     if per_week == 0 {
         return Err(CellError::Value);
-    }
-    if days == 0 {
-        return num_val(start as f64);
     }
     // The holidays on working days, still sorted (`holidays` sorts them), so each step counts
     // the ones it passed with two binary searches rather than a scan of every holiday: a run of

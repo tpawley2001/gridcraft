@@ -5,6 +5,8 @@
 Excel's worksheet functions, category by category, against GridCraft's function library. Part of
 [target-app-parity.md](target-app-parity.md); gaps feed [gaps.md](gaps.md).
 
+WORKDAY floors fractional day offsets: from 2024-03-01, +1.9 returns serial 45355 and -1.9 returns 45350. WORKDAY.INTL with zero days and `"1111111"` returns the start; a nonzero offset with that mask returns `#VALUE!`. Invalid numeric weekend codes still return `#NUM!`. These calculation regressions are covered by original synthetic formulas specified from saved probes (P02-145/P02-146); function counts and parity scores are unchanged.
+
 ## How this is measured
 
 - **Excel's list (523):** Microsoft's "Excel functions (alphabetical)" support page, fetched and
@@ -169,6 +171,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0716: WORKDAY floors fractional day offsets; WORKDAY.INTL with zero days returns its start even with every day marked as weekend. Nonzero all-weekend requests still return `#VALUE!`; no score change. |
 | 2026-11-27 | minor | G0715: DATEDIF YD rolls a February 29 anniversary to March 1 in a non-leap year: 2024-02-29 to 2025-03-01 returns 0; an end date of 2025-02-28 still returns 365. MD and other units are unchanged (`day_datedif_leap_anniversary.rs`); function counts and parity estimates are unchanged. |
 | 2026-11-27 | minor | DATE caps a large positive day argument at 32,767, as measured in Excel (`day_date_large_day.rs`) |
 | 2026-11-27 | minor | XNPV gives #NUM! for a discount rate of zero or below, as Excel documents; positive rates are unchanged (`day_xnpv_rate_domain.rs`) |
