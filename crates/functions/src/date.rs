@@ -174,6 +174,9 @@ fn months_arg(a: &[Arg], i: usize) -> R<i64> {
 }
 
 fn edate(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
+    if matches!(scalar(arg(a, 0)?), Value::Bool(_)) {
+        return Err(CellError::Value);
+    }
     let sys = c.date_system();
     let d = dt(sys, day_arg(a, 0, sys)? as f64)?;
     let m = months_arg(a, 1)?;
