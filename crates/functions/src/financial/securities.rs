@@ -47,12 +47,15 @@ pub(super) fn accrint(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
         3 => 365.0 / freq,
         _ => 360.0 / freq,
     };
-    // Excel splits the accrual at the coupon date `pcd`: before settlement on or after
+    // TRUE Actual/Actual keeps the period ending at first_interest as the denominator
+    // for the accrual through settlement, even when settlement crosses that coupon.
+    // Earlier quasi-coupon periods still contribute their own ratios in the bounded walk below.
+    // Other cases split the accrual at the coupon date `pcd`: before settlement on or after
     // first_interest that is the coupon date on or before settlement; otherwise it is the
     // quasi-coupon date one period before first_interest, and the span from `pcd` to
     // settlement is then negative. The part after `pcd` is one ratio over that period's
     // length; the periods from issue up to `pcd` are each counted as their own ratio.
-    let pcd_index = if settle > first { index_of(settle)? } else { -1 };
+    let pcd_index = if settle > first && !(calc_method && basis == 1) { index_of(settle)? } else { -1 };
     let (pcd, ncd) = (cd(pcd_index)?, cd(pcd_index + 1)?);
     if !calc_method && settle > first {
         return num_val(par * rate / freq * day_count(sys, pcd, settle, basis)? / period_len(pcd, ncd));

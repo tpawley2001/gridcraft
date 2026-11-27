@@ -103,6 +103,7 @@ No alpha blockers: every core workflow passes the [alpha gate](roadmap.md#alpha-
 - **Estimate:** 12–20 h. [localization-parity.md](localization-parity.md)
 
 ### 6. Calculation correctness bugs (F)
+- ACCRINT TRUE Actual/Actual uses the scheduled first-coupon period denominator when settlement crosses the first coupon; Actual/360 and Actual/365 retain their measured results.
 - **Progress (2026-11-27):** WORKDAY rounds negative fractional offsets down; WORKDAY.INTL accepts zero days with an all-weekend mask (G0716).
 - IF omitted scalar result arguments join as empty text in CONCATENATE; a cell showing the result still stores 0.
 - **Missing:** nothing known. The four this entry tracked have landed: 15-significant-digit
@@ -316,6 +317,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0717: ACCRINT TRUE Actual/Actual retains the measured first-coupon period denominator across the first coupon; Actual/360 and Actual/365 controls remain unchanged. Synthetic calculation probes cover the regression; no score change. |
 | 2026-11-27 | minor | G0716: WORKDAY floors fractional day offsets; WORKDAY.INTL with zero days returns its start even with every day marked as weekend. Nonzero all-weekend requests still return `#VALUE!`; no score change. |
 | 2026-11-27 | minor | G0715: DATEDIF YD rolls a February 29 anniversary to March 1 in a non-leap year: 2024-02-29 to 2025-03-01 returns 0; an end date of 2025-02-28 still returns 365. MD and other units are unchanged (`day_datedif_leap_anniversary.rs`); function counts and parity estimates are unchanged. |
 | 2026-11-26 | minor | G0711: TEXT and cell date formats recognize explicit Korean `[$-412]` / `[$-ko-KR]` weekday and month names, plus `aaa` / `aaaa` weekday tokens; quoted and escaped letters stay literal (P02-135, P02-136; no score change). |
