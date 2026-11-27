@@ -103,6 +103,7 @@ No alpha blockers: every core workflow passes the [alpha gate](roadmap.md#alpha-
 - **Estimate:** 12–20 h. [localization-parity.md](localization-parity.md)
 
 ### 6. Calculation correctness bugs (F)
+- Odd-coupon bond pricing and yields share February quasi-period schedules and their individual day-count denominators; the measured off-schedule and regular first coupons return `#NUM!` (`day_odd_coupon_schedules.rs`, G0704). The measured February ODDFYIELD convergence remains unresolved: the price equation gives 0.04367432769601587 versus the specified 0.04367432759646277.
 - **Progress (2026-11-27):** BYROW/BYCOL retain the row/column shape of arithmetic errors, and REDUCE returns a final array or reference whole, read by implicit intersection only under a scalar parameter (G0720, synthetic probes P02-153, P02-154). No frozen-score improvement claimed.
 - ANCHORARRAY over a multi-cell range returns `#REF!`; scalar formula anchors remain 1×1 and blank anchors return `#REF!` (G0722; calculation depth only, no frozen-score change).
 - **Progress (2026-11-27):** EDATE rejects a logical start date with `#VALUE!`, preserving numeric serial/month truncation and day clamping (G0721; measured calculation depth, no frozen-score improvement claimed).
@@ -320,6 +321,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-26 | minor | G0704: odd-first bonds reject the measured off-schedule coupon months and regular first period; odd-first and odd-last bonds preserve February quasi-period dates and individual basis 0/1/4 denominators (`day_odd_coupon_schedules.rs`, #4052). Function counts and parity scores unchanged. |
 | 2026-11-27 | minor | G0720: BYROW/BYCOL arithmetic failures preserve per-row/per-column error shape; REDUCE keeps array and reference results, intersecting a reference only for a scalar parameter. Scalar-only MAP/SCAN/MAKEARRAY refusals are unchanged. |
 | 2026-11-27 | minor | G0722: normalize a one-argument ANCHORARRAY cell range to spill evaluation so a multi-cell anchor returns `#REF!` instead of `#NAME?`; no frozen-score change. |
 | 2026-11-27 | minor | G0721: EDATE rejects logical start dates; numeric month arithmetic is unchanged, with no frozen-score improvement claimed. |
