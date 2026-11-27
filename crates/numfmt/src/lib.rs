@@ -294,9 +294,8 @@ impl NumberFormat {
 
     /// Formats a number. The flag is true when the value cannot be shown (date out of range).
     /// With `full`, General is not narrowed to the cell width but written by [`general_full`].
-    /// With `cell` (cell display, not `TEXT`), a 1904 workbook shows a negative value under a
-    /// time-only section as its magnitude with a minus (`[h]:mm` of -1.5 is `-36:00`), as Excel.
-    fn format_number(&self, n: f64, sys: DateSystem, full: bool, cell: bool) -> (Formatted, bool) {
+    /// In a 1904 workbook, negative date/time serials show their magnitude with a minus.
+    fn format_number(&self, n: f64, sys: DateSystem, full: bool) -> (Formatted, bool) {
         let general_text = |n: f64, width: usize| if full { Some(general_full(n)) } else { format_general_fit(n, width) };
         let general =
             |n: f64| Formatted { text: general_text(n, GENERAL_WIDTH).unwrap_or_else(|| OVERFLOW.into()), color: None, fill: None, numeric: true };
@@ -313,7 +312,7 @@ impl NumberFormat {
                 Some(render::render_general(sec, &text))
             }
             SecKind::Date => {
-                if minus && (!cell || sys != DateSystem::D1904 || sec.needs_date) {
+                if minus && sys == DateSystem::D1900 {
                     None
                 } else {
                     render::render_date(sec, n.abs(), sys)
@@ -465,7 +464,7 @@ fn format_value_with(v: &Value, fmt: &NumberFormat, sys: DateSystem, full: bool)
     match v {
         Value::Empty => Formatted::default(),
         Value::Number(n) if !n.is_finite() => Formatted { text: CellError::Num.as_str().into(), ..Formatted::default() },
-        Value::Number(n) => fmt.format_number(*n, sys, full, true).0,
+        Value::Number(n) => fmt.format_number(*n, sys, full).0,
         Value::Text(t) => fmt.format_text(t),
         Value::Bool(b) => Formatted { text: if *b { "TRUE" } else { "FALSE" }.into(), ..Formatted::default() },
         Value::Error(e) => Formatted { text: e.as_str().into(), ..Formatted::default() },
@@ -590,7 +589,7 @@ pub fn text_function(v: &Value, code: &str, sys: DateSystem) -> Result<String, C
     if let Some(text) = fmt.negative_elapsed(n, sys) {
         return Ok(text);
     }
-    let (f, overflow) = fmt.format_number(n, sys, false, false);
+    let (f, overflow) = fmt.format_number(n, sys, false);
     if overflow { Err(CellError::Value) } else { Ok(f.text) }
 }
 
