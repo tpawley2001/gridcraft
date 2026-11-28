@@ -157,7 +157,24 @@ fn field_numbers(a: &[Arg], c: &mut dyn Ctx) -> R<Vec<f64>> {
 }
 
 fn dsum(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    num_val(field_numbers(a, c)?.iter().sum())
+    let crit = &a.get(2).ok_or(CellError::Value)?.value;
+    if let Value::Error(e) = crit {
+        return Err(*e);
+    }
+    if as_array(crit).rows < 2 {
+        return Err(CellError::Value);
+    }
+    let s = select(a, c)?;
+    let f = s.field.ok_or(CellError::Value)?;
+    let mut sum = 0.0;
+    for r in s.records {
+        match s.db.get(r, f) {
+            Some(Value::Error(e)) => return Err(*e),
+            Some(Value::Number(n)) => sum += n,
+            _ => {}
+        }
+    }
+    num_val(sum)
 }
 
 fn daverage(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
