@@ -36,7 +36,6 @@ Basis 0 discount securities, ACCRINTM and the AMOR first period now retain an en
 
 | Category | Excel | Ours | Working | % working | Missing |
 |---|---|---|---|---|---|
-| 2026-11-27 | minor | G0748: XIRR with two or more flows without both signs returns `#NUM!` (a single flow stays `#N/A`); XNPV rejects dates truncating below 1; DISC, PRICEDISC, INTRATE and RECEIVED validate basis before reporting blank required arguments. Measured synthetic regressions; no score change. |
 | Statistical | 111 | 111 | 111 | 100% | — |
 | Math and trigonometry | 80 | 80 | 80 | 100% | — |
 | Financial | 55 | 55 | 55 | 100% | — |
@@ -187,6 +186,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0748: XIRR with two or more flows without both signs returns `#NUM!` (a single flow stays `#N/A`); XNPV rejects dates truncating below 1; DISC, PRICEDISC, INTRATE and RECEIVED validate basis before reporting blank required arguments. Measured synthetic regressions; no score change. |
 | 2026-11-27 | minor | IMAGE added (from storytold/gridcraft#3129): validates source (https, 2048 characters), alt text, sizing 0–3 and height/width, fetches the bytes through the host's `ImageFetcher`, accepts PNG, JPEG, GIF and BMP up to 10 MiB, and shows the picture in the cell with its sizing. Without a fetcher (the default; none ships) or for a refused URL it is `#BLOCKED!`, for a failed request `#CONNECT!` (new, ERROR.TYPE 10); both are cached in files as `#VALUE!`. Formula pictures keep their formula and sizing through XLSX; files hold the PNG and JPEG pictures the format allows, others are fetched again on open. 515 / 523 by name, 507 working |
 | 2026-11-27 | minor | G0746: RECEIVED computes its denominator as 1 - (discount * days) / year, multiplying before dividing as Excel does, so a discount that exactly offsets the term is #NUM! rather than a huge value, and other results match to the last bit (`received_measured.rs`, 39 measured rows; re-implements storytold/gridcraft#4159 by jayzed80) |
 | 2026-11-27 | minor | IPMT and PPMT accept a period up to (not including) nper + 1, fractional nper too; XIRR gives #VALUE! for a logical guess (storytold/gridcraft#4194, #4251) |
