@@ -139,6 +139,9 @@ pub(crate) struct Section {
     pub exp: bool,
     pub fraction: bool,
     pub currency: bool,
+    /// A currency sign written bare (`$#,##0`), not escaped (`\$`) or quoted: what CELL("format")
+    /// reports as a currency format.
+    pub bare_currency: bool,
     pub fill: bool,
     /// Date sections: the most digits of any `.0`/`.00`/`.000` part (at most 3), which decides how
     /// the time of day is rounded.
@@ -329,6 +332,7 @@ struct Raw {
     color: Option<FormatColor>,
     cond: Option<Cond>,
     currency: bool,
+    bare_currency: bool,
     calendar: Calendar,
     /// The section's calendar prefix as written, `'1'` or `'2'` (whether or not a locale tag
     /// cancels it).
@@ -362,6 +366,7 @@ fn tokenize(src: &str) -> Raw {
         color: None,
         cond: None,
         currency: false,
+        bare_currency: false,
         calendar: Calendar::Gregorian,
         prefix: None,
         invalid: false,
@@ -515,6 +520,7 @@ fn tokenize(src: &str) -> Raw {
             _ => {
                 if is_currency_char(c) {
                     raw.currency = true;
+                    raw.bare_currency = true;
                 }
                 push_lit(toks, c.encode_utf8(&mut [0; 4]));
             }
@@ -619,7 +625,7 @@ fn date_part(t: &Tok) -> Option<DatePart> {
 }
 
 fn analyze(raw: Raw) -> Section {
-    let Raw { mut toks, color, cond, currency, calendar, prefix, invalid, locale } = raw;
+    let Raw { mut toks, color, cond, currency, bare_currency, calendar, prefix, invalid, locale } = raw;
     // A system long date or time tag replaces the section's own tokens, except in a text section.
     if let Some(sys) = locale.system
         && !toks.iter().any(|t| matches!(t, Tok::At))
@@ -641,6 +647,7 @@ fn analyze(raw: Raw) -> Section {
         exp: false,
         fraction: false,
         currency,
+        bare_currency,
         fill: toks.iter().any(|t| matches!(t, Tok::Fill(_))),
         sub_digits: 0,
         needs_date: false,

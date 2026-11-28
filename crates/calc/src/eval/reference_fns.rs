@@ -1,4 +1,4 @@
-use super::format::{cell_format_code, r1c1_to_a1};
+use super::format::r1c1_to_a1;
 use super::{Area, Arg, Array, CellError, Ev, Evaluator, Expr, FnCtx, MAX_CELLS, Value, err, linked_parts};
 
 /// INDIRECT of an array of texts: one reference (or `#REF!`) per text, in the texts' shape. Only
@@ -413,12 +413,33 @@ impl<'h> Evaluator<'h> {
             })),
             "sheetname" => Ev::V(Value::text(sheet.map(|s| s.name.clone()).unwrap_or_default())),
             "protect" => Ev::V(Value::number(if sheet.is_some_and(|s| wb.styles.get(s.style_id(c)).protection.locked) { 1.0 } else { 0.0 })),
-            "format" => {
+            "format" | "color" => {
                 let code = sheet.map(|s| wb.styles.get(s.style_id(c)).num_fmt.as_str().to_string()).unwrap_or_default();
-                Ev::V(Value::text(cell_format_code(&code)))
+                let fmt = gridcraft_numfmt::NumberFormat::parse(&code);
+                Ev::V(if kind == "format" {
+                    Value::text(fmt.cell_format_code())
+                } else {
+                    Value::number(if fmt.negative_color() { 1.0 } else { 0.0 })
+                })
             }
-            "color" | "parentheses" => Ev::V(Value::Number(0.0)),
-            "prefix" => Ev::V(Value::text("")),
+            // Measured: 0 for every format, even those that put negatives in parentheses.
+            "parentheses" => Ev::V(Value::Number(0.0)),
+            // Text cells report their horizontal alignment; numbers and empty cells report "".
+            "prefix" => {
+                let text = matches!(self.cell(a.sheet, c), Value::Text(_));
+                let wb = self.host.workbook();
+                let prefix = if text {
+                    match wb.sheet(a.sheet).map(|s| wb.styles.get(s.style_id(c)).align.h) {
+                        Some(gridcraft_model::HAlign::Center) => "^",
+                        Some(gridcraft_model::HAlign::Right) => "\"",
+                        Some(gridcraft_model::HAlign::Fill) => "\\",
+                        _ => "'",
+                    }
+                } else {
+                    ""
+                };
+                Ev::V(Value::text(prefix))
+            }
             _ => err(CellError::Value),
         }
     }
