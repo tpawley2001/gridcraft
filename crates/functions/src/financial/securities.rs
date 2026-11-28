@@ -110,8 +110,11 @@ pub(super) fn accrintm(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
 }
 
 /// DISC, INTRATE, PRICEDISC and RECEIVED answer #N/A for an omitted required argument (`DISC(,m,97,100)`),
-/// before any other check.
+/// after validating a supplied basis.
 fn require_disc_args(a: &[Arg]) -> R<()> {
+    if has(a, 4) {
+        basis_arg(a, 4)?;
+    }
     if (0..4).all(|i| has(a, i)) { Ok(()) } else { Err(CellError::NA) }
 }
 
