@@ -162,6 +162,10 @@ fn read_zip_part_within(zip: &mut Zip<'_>, index: usize, budget: &mut u64) -> Re
 /// Whether the producer flagged its cached results as stale with `<calcPr fullCalcOnLoad="1">`:
 /// libraries that don't calculate write it, and store 0 or nothing as every formula's value.
 pub(super) fn full_calc_on_load(bytes: &[u8]) -> bool {
+    // ZIP readers also accept an archive embedded in a binary file. Only inspect the workbook.
+    if !(bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06") || bytes.starts_with(b"PK\x07\x08")) {
+        return false;
+    }
     let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(bytes)) else { return false };
     let names = zip_names(&mut zip);
     let find = |key: &str| names.iter().find(|(_, n)| part_key(n) == key).cloned();

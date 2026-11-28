@@ -95,7 +95,8 @@ that carries a VBA project, such as an `.xlsb` with macros, is written as `.xlsm
 calling Excel 4.0 macro functions such as `GET.WORKSPACE` (or names using them), which a macro-free save leaves out
 (an `.xltx` with such names is written as `.xltm`); everything else is written as `.xlsx`), the package is validated (every
 part has a content type, every content-type override and internal relationship target exists, relationship ids are
-unique: what Excel would "repair"), compared with the source (no kind of relationship it had, such as `xmlMaps`, is
+unique: what Excel would "repair"), compared with the source only when its content is an OPC ZIP package
+(XLSX or XLSB; embedded ZIPs in `.xls` files are not workbook packages; no kind of relationship the source had, such as `xmlMaps`, is
 missing; a calculation chain doesn't count, Excel rebuilds it, nor does an `.xlsb` sheet index (`xlBinaryIndex`), nor do a link to a place in the workbook and a
 relationship to an empty part, such as a comments part without comments, nor a shared-string table no cell refers
 to (no `<c t="s">` in any sheet); kinds compare ignoring case and hyphens,
