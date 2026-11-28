@@ -292,17 +292,22 @@ fn dated_flows(values: &Value, dates: &Value, lenient: bool) -> R<(Vec<f64>, Vec
             _ if lenient => return Err(CellError::Value),
             _ => return Err(strict_err),
         };
-        match y {
-            Value::Number(n) => d.push(n.trunc()),
+        let date = match y {
+            Value::Number(n) => n.trunc(),
             Value::Error(e) => return Err(*e),
-            Value::Text(_) => d.push(y.to_number()?.trunc()),
+            Value::Text(_) if lenient => y.to_number()?.trunc(),
+            Value::Text(_) => y.to_number().map_err(|_| strict_err)?.trunc(),
             Value::Empty if !lenient => return Err(strict_err),
             // XIRR skips a blank date next to a 0 flow and reads one in the first row as day 0.
             Value::Empty if value == 0.0 => continue,
-            Value::Empty if i == 0 => d.push(0.0),
+            Value::Empty if i == 0 => 0.0,
             Value::Empty => return Err(CellError::Num),
             _ => return Err(CellError::Value),
+        };
+        if !lenient && date > 2_958_465.0 {
+            return Err(CellError::Num);
         }
+        d.push(date);
         v.push(value);
     }
     let d0 = *d.first().ok_or(CellError::Num)?;

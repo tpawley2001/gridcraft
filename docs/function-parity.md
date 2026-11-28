@@ -9,8 +9,9 @@ WORKDAY floors fractional day offsets: from 2024-03-01, +1.9 returns serial 4535
 
 ## How this is measured
 
-Approximate MATCH and LOOKUP over mixed-type data search forward from a wrong-type midpoint, retaining the left half when no same-type entry follows. The 99 operator-supplied measured synthetic formulas in `match_lookup_wrong_type_midpoint_measured.rs` cover this correction (G0750); function counts and parity scores are unchanged.
+XNPV rejects dates whose truncated serial exceeds 2958465 (9999-12-31) with `#NUM!`. Non-numeric text dates give `#VALUE!` in the first row and `#NUM!` in later rows; numeric text dates still work. ACCRINTM gives `#N/A` for an omitted issue or settlement before checking other arguments, including an invalid basis. These measured cases are covered by `xnpv_accrintm_edges_measured.rs` (G0754); XIRR behavior, function counts and parity scores are unchanged.
 
+Approximate MATCH and LOOKUP over mixed-type data search forward from a wrong-type midpoint, retaining the left half when no same-type entry follows. The 99 operator-supplied measured synthetic formulas in `match_lookup_wrong_type_midpoint_measured.rs` cover this correction (G0750); function counts and parity scores are unchanged.
 Basis 0 discount securities, ACCRINTM and the AMOR first period now retain an end day of 31 after an end-of-February start, using the start day as written. PRICEMAT and YIELDMAT already use this rule. The 14 measured synthetic cases in `basis0_feb_end_written_measured.rs` cover the discount and depreciation correction (G0742, from #2124); function counts and parity scores are unchanged.
 
 - **Excel's list (523):** Microsoft's "Excel functions (alphabetical)" support page, fetched and
@@ -188,6 +189,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0754: XNPV validates the truncated date ceiling and uses row-specific errors for non-numeric text dates; ACCRINTM checks omitted dates before all other arguments (`xnpv_accrintm_edges_measured.rs`). |
 | 2026-11-27 | minor | G0750: approximate lookup searches forward from wrong-type midpoints; 99 measured MATCH/LOOKUP cases covered. Equal runs, descending prechecks and XMATCH binary search are unchanged. No score change. |
 | 2026-11-27 | minor | G0749: DATEVALUE, TIMEVALUE and formula numeric coercion require a comma followed by a space before the year in month-first date text (46 measured formulas). Typed entry, day-first dates and two-part month-first dates are unchanged; function counts and scores are unchanged. |
 | 2026-11-27 | minor | G0748: XIRR with two or more flows without both signs returns `#NUM!` (a single flow stays `#N/A`); XNPV rejects dates truncating below 1; DISC, PRICEDISC, INTRATE and RECEIVED validate basis before reporting blank required arguments. Measured synthetic regressions; no score change. |
