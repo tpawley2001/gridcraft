@@ -330,6 +330,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0749: formula date-text conversion requires comma-space before the year in month-first dates; typed entry is unchanged. Calculation depth only; no score change. |
 | 2026-11-27 | minor | G0746: §15: RECEIVED multiplies discount by days before dividing by the year length, so an exactly zero denominator is #NUM! (#4159); 39 measured rows added to coverage. No score change. |
 | 2026-11-27 | minor | G0742: §15: basis 0 discount securities, ACCRINTM and AMOR first periods use the written start day for the end-31 adjustment (#2124); measured discount and depreciation regressions added to coverage. No score change. |
 | 2026-11-27 | minor | §15: FILTERXML added; WEBSERVICE has its host hook (8 stubs left: the 7 CUBE functions and WEBSERVICE until the app ships a fetcher); the work-list entry is one current line (9 missing by name, 8 stubs) |
