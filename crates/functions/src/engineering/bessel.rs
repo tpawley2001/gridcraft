@@ -59,13 +59,15 @@ fn hankel(n: u32, x: f64) -> Option<(f64, f64)> {
 // reference tables): rational functions in x² below x = 8 and five-term asymptotic P/Q series in
 // (8/x)² from x = 8, with the phase and prefactor constants rounded to 9 digits. Excel's BESSELJ /
 // BESSELY follow these, so its values differ from the exact functions by about 1e-9 .. 6e-7.
+// The 9-digit constants are written as exact quotients (correctly rounded to the same double as
+// the decimal literal).
 
 /// π/4 as the tables print it.
-const TAB_PHASE0: f64 = 0.785398164;
+const TAB_PHASE0: f64 = 785_398_164.0 / 1_000_000_000.0;
 /// 3π/4 as the tables print it.
-const TAB_PHASE1: f64 = 2.356194491;
+const TAB_PHASE1: f64 = 2_356_194_491.0 / 1_000_000_000.0;
 /// 2/π as the tables print it.
-const TAB_TWO_OVER_PI: f64 = 0.636619772;
+const TAB_TWO_OVER_PI: f64 = 636_619_772.0 / 1_000_000_000.0;
 
 const J0_NUM: [f64; 6] = [57568490574.0, -13362590354.0, 651619640.7, -11214424.18, 77392.33017, -184.9052456];
 const J0_DEN: [f64; 6] = [57568490411.0, 1029532985.0, 9494680.718, 59272.64853, 267.8532712, 1.0];
