@@ -75,7 +75,7 @@ fn find_exact(x: &Value, hay: &[Value], wild: bool, reverse: bool) -> Option<usi
 /// it answers what Excel answers rather than a linear "best" entry:
 /// - the probe is the middle entry of the remaining window; a probe whose type differs from the
 ///   needle (text vs number vs logical, blanks, errors) is replaced by the nearest entry of the
-///   needle's type below it in the window; when there is none the window moves up past it, so
+///   needle's type after it in the window; when there is none the search keeps the left half, so
 ///   entries of other types are skipped (`LOOKUP(9.9E+307, range)` finds the last number);
 /// - a probe equal to the needle ends the search at once (the run of equal entries that follows
 ///   it is taken, so sorted duplicates give the last one).
@@ -124,8 +124,9 @@ fn bsearch_last(x: &Value, hay: &[Value], desc: bool) -> Option<usize> {
     }
     while lo <= hi {
         let mid = lo + (hi - lo) / 2;
-        let Some(j) = (lo..=mid).rev().find(|&j| hay.get(j).is_some_and(|v| same_type(x, v))) else {
-            lo = mid + 1;
+        let Some(j) = (mid..=hi).find(|&j| hay.get(j).is_some_and(|v| same_type(x, v))) else {
+            let Some(prev) = mid.checked_sub(1) else { break };
+            hi = prev;
             continue;
         };
         let v = hay.get(j)?;
@@ -136,11 +137,11 @@ fn bsearch_last(x: &Value, hay: &[Value], desc: bool) -> Option<usize> {
         let before = if desc { o == Ordering::Greater } else { o == Ordering::Less };
         if before {
             best = Some(j);
-            lo = mid + 1;
-        } else if j == 0 {
+            lo = j + 1;
+        } else if mid == 0 {
             break;
         } else {
-            hi = j - 1;
+            hi = mid - 1;
         }
     }
     best

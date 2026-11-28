@@ -9,6 +9,8 @@ WORKDAY floors fractional day offsets: from 2024-03-01, +1.9 returns serial 4535
 
 ## How this is measured
 
+Approximate MATCH and LOOKUP over mixed-type data search forward from a wrong-type midpoint, retaining the left half when no same-type entry follows. The 99 operator-supplied measured synthetic formulas in `match_lookup_wrong_type_midpoint_measured.rs` cover this correction (G0750); function counts and parity scores are unchanged.
+
 Basis 0 discount securities, ACCRINTM and the AMOR first period now retain an end day of 31 after an end-of-February start, using the start day as written. PRICEMAT and YIELDMAT already use this rule. The 14 measured synthetic cases in `basis0_feb_end_written_measured.rs` cover the discount and depreciation correction (G0742, from #2124); function counts and parity scores are unchanged.
 
 - **Excel's list (523):** Microsoft's "Excel functions (alphabetical)" support page, fetched and
@@ -186,6 +188,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0750: approximate lookup searches forward from wrong-type midpoints; 99 measured MATCH/LOOKUP cases covered. Equal runs, descending prechecks and XMATCH binary search are unchanged. No score change. |
 | 2026-11-27 | minor | G0749: DATEVALUE, TIMEVALUE and formula numeric coercion require a comma followed by a space before the year in month-first date text (46 measured formulas). Typed entry, day-first dates and two-part month-first dates are unchanged; function counts and scores are unchanged. |
 | 2026-11-27 | minor | G0748: XIRR with two or more flows without both signs returns `#NUM!` (a single flow stays `#N/A`); XNPV rejects dates truncating below 1; DISC, PRICEDISC, INTRATE and RECEIVED validate basis before reporting blank required arguments. Measured synthetic regressions; no score change. |
 | 2026-11-27 | minor | IMAGE added (from storytold/gridcraft#3129): validates source (https, 2048 characters), alt text, sizing 0–3 and height/width, fetches the bytes through the host's `ImageFetcher`, accepts PNG, JPEG, GIF and BMP up to 10 MiB, and shows the picture in the cell with its sizing. Without a fetcher (the default; none ships) or for a refused URL it is `#BLOCKED!`, for a failed request `#CONNECT!` (new, ERROR.TYPE 10); both are cached in files as `#VALUE!`. Formula pictures keep their formula and sizing through XLSX; files hold the PNG and JPEG pictures the format allows, others are fetched again on open. 515 / 523 by name, 507 working |
