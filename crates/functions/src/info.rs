@@ -181,7 +181,7 @@ fn drive(a: &[Arg], drivers: &dyn Fn(usize) -> bool, f: &dyn Fn(&[Value]) -> R<V
     let any = a.iter().enumerate().any(|(i, x)| drivers(i) && matches!(x.value, Value::Array(_)));
     if !any {
         let vals: Vec<Value> = a.iter().map(|x| x.value.clone()).collect();
-        return f(&vals).map(empty_to_zero);
+        return f(&vals).map(Value::empty_to_zero);
     }
     let (mut rows, mut cols) = (1usize, 1usize);
     for x in a {
@@ -211,10 +211,6 @@ fn drive(a: &[Arg], drivers: &dyn Fn(usize) -> bool, f: &dyn Fn(&[Value]) -> R<V
         }
     }
     Array::new(rows, cols, data).map(Value::from).ok_or(CellError::Calc)
-}
-
-fn empty_to_zero(v: Value) -> Value {
-    if matches!(v, Value::Empty) { Value::Number(0.0) } else { v }
 }
 
 fn if_fn(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
@@ -316,7 +312,7 @@ fn false_fn(_a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 fn hyperlink(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if has(a, 1) {
         let v = a.get(1).map(scalar).unwrap_or(Value::Empty);
-        return Ok(empty_to_zero(v));
+        return Ok(v.empty_to_zero());
     }
     // Excel returns the link as text, so HYPERLINK(1) is "1" and ISTEXT is TRUE.
     Ok(Value::Text(text(a, 0)?.into()))

@@ -28,13 +28,19 @@ fn arr_arg(args: &[Arg], i: usize) -> R<Array> {
 }
 
 /// Argument `i` of VSTACK/HSTACK as an owned array. A reference contributes its cells as they
-/// are, an error cell included, as one element; only an argument whose own value is a single
+/// values, an error cell included and blanks converted to zero, as one element; only an argument whose own value is a single
 /// error (`NA()`, `1/0`) makes the whole result that error.
 fn stack_arg(args: &[Arg], i: usize) -> R<Array> {
     let a = arg(args, i)?;
     match &a.value {
         Value::Error(e) if !a.from_ref => Err(*e),
-        v => Ok(as_array(v).into_owned()),
+        v => {
+            let mut out = as_array(v).into_owned();
+            if a.from_ref {
+                out.data = out.data.into_iter().map(Value::empty_to_zero).collect();
+            }
+            Ok(out)
+        }
     }
 }
 
@@ -370,6 +376,7 @@ fn hstack(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 
 /// Flattened values for TOROW/TOCOL with the ignore filter applied.
 fn flat_filtered(args: &[Arg]) -> R<Vec<Value>> {
+    let from_ref = arg(args, 0)?.from_ref;
     let a = arr_arg(args, 0)?;
     let ignore = if has(args, 1) { num(args, 1)?.trunc() as i64 } else { 0 };
     if !(0..=3).contains(&ignore) {
@@ -384,6 +391,7 @@ fn flat_filtered(args: &[Arg]) -> R<Vec<Value>> {
             Value::Error(_) => ignore & 2 == 0,
             _ => true,
         })
+        .map(|v| if from_ref { v.empty_to_zero() } else { v })
         .collect())
 }
 
@@ -404,6 +412,7 @@ fn tocol(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 
 fn wrap(args: &[Arg], rows: bool) -> R<Value> {
+    let from_ref = arg(args, 0)?.from_ref;
     let a = arr_arg(args, 0)?;
     if a.rows != 1 && a.cols != 1 {
         return Err(CellError::Value);
@@ -418,7 +427,7 @@ fn wrap(args: &[Arg], rows: bool) -> R<Value> {
     let lines = len.div_ceil(n);
     let mut out = Vec::with_capacity(lines);
     for l in 0..lines {
-        let mut line: Vec<Value> = a.data.iter().skip(l * n).take(n).cloned().collect();
+        let mut line: Vec<Value> = a.data.iter().skip(l * n).take(n).cloned().map(|v| if from_ref { v.empty_to_zero() } else { v }).collect();
         line.resize(n, pad.clone());
         out.push(line);
     }

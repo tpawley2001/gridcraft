@@ -9,6 +9,8 @@ WORKDAY floors fractional day offsets: from 2024-03-01, +1.9 returns serial 4535
 
 ## How this is measured
 
+G0757: TOCOL/TOROW, WRAPROWS/WRAPCOLS and HSTACK/VSTACK return zero for empty referenced cells; TOCOL/TOROW filter blanks before conversion. TRIMRANGE converts retained blanks to zero and returns `#REF!` when trimming an all-empty range. Plain-range TEXTJOIN is unchanged; no score change. The operator-supplied synthetic probes are covered by `shaping_fns_empty_cells_become_zero_measured.rs`; sibling functions and reference-coordinate behavior have regression coverage.
+
 XNPV rejects dates whose truncated serial exceeds 2958465 (9999-12-31) with `#NUM!`. Non-numeric text dates give `#VALUE!` in the first row and `#NUM!` in later rows; numeric text dates still work. ACCRINTM gives `#N/A` for an omitted issue or settlement before checking other arguments, including an invalid basis. These measured cases are covered by `xnpv_accrintm_edges_measured.rs` (G0754); XIRR behavior, function counts and parity scores are unchanged.
 
 Approximate MATCH and LOOKUP over mixed-type data search forward from a wrong-type midpoint, retaining the left half when no same-type entry follows. The 99 operator-supplied measured synthetic formulas in `match_lookup_wrong_type_midpoint_measured.rs` cover this correction (G0750); function counts and parity scores are unchanged.
@@ -189,6 +191,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-28 | minor | G0757: TOCOL/TOROW, WRAPROWS/WRAPCOLS and HSTACK/VSTACK return zero for empty referenced cells; TOCOL/TOROW filter blanks before conversion. TRIMRANGE converts retained blanks to zero and returns `#REF!` when trimming an all-empty range. Plain-range TEXTJOIN is unchanged; no score change. |
 | 2026-11-27 | minor | REGEXTEST, REGEXEXTRACT and REGEXREPLACE read more PCRE2 syntax: `\Q..\E`, `\h`, `\v`, `\R`, `\Z`, `\N`, `\e`, `\cX`, octal `\141` / `\o{141}`, possessive quantifiers, calls into a group (`(?1)`, `(?R)`, `(?&name)`; inlined 24 levels deep), POSIX classes over Unicode letters, and `$` before a final `\n` or `\r\n`; `\u` is `#VALUE!`. REGEXEXTRACT mode 1 returns one row; mode 2 gives `#N/A` for a group that took no part and `#VALUE!` with no groups or no match. Global matching allows an empty match right after a match (`REGEXREPLACE("ab","b*","-")` = `-a--`). Replacements read `$&`, `` $` ``, `$'`, `\1` and `\n`; a missing group or a stray `$` is `#VALUE!` (`regex_pcre_followup.rs`, measured in Excel) |
 | 2026-11-27 | minor | FILTERXML result types as measured in Excel: only a node-set of elements or attributes is a result (a number, string or boolean expression and text nodes are `#VALUE!`); an element's value is its direct text, empty or whitespace-only is `#VALUE!`; values convert like typed input (dates, TRUE/FALSE); namespaces are ignored for matching |
 | 2026-11-27 | minor | G0754: XNPV validates the truncated date ceiling and uses row-specific errors for non-numeric text dates; ACCRINTM checks omitted dates before all other arguments (`xnpv_accrintm_edges_measured.rs`). |

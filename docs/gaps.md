@@ -251,6 +251,7 @@ Whole-workbook output includes visible Excel 5 dialog sheets in tab order, drawi
   Margins are dragged on the rulers (#792). Remaining: pictures in headers/footers, Different First Page / Odd & Even pages. Desktop now submits directly through craft-print with printer choice, copies, duplex and grayscale; browser printing stays available. Print Selection landed (File › Print › Settings); Set Print Area is in Page Layout. Driver tray/options UI remains. **Estimate:** 5–10 h.
 
 ### 15. Remaining functions and an oracle suite (F)
+- **Progress (2026-11-28):** array shaping converts empty referenced cells to zero after filtering or trimming; an all-empty TRIMRANGE returns `#REF!` (G0757).
 - **Progress (2026-11-27):** approximate MATCH and LOOKUP search forward from a wrong-type midpoint in mixed-type data, matching 99 operator-supplied measured cases (G0750).
 - **Progress (2026-11-27):** basis 0 discount securities, ACCRINTM and AMOR first periods retain a 31st end date after a February-end start (G0742, #2124); PRICEMAT/YIELDMAT already follow this rule. Function counts and parity scores are unchanged.
 - **Progress (2026-11-27):** negative serials in 1904 workbooks render with a leading minus in TEXT and cell date/time formats, including calendar sections (G0734; 42 measured TEXT cases).
@@ -331,6 +332,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-28 | minor | G0757: TOCOL/TOROW, WRAPROWS/WRAPCOLS and HSTACK/VSTACK return zero for empty referenced cells; TOCOL/TOROW filter blanks before conversion. TRIMRANGE converts retained blanks to zero and returns `#REF!` when trimming an all-empty range. Plain-range TEXTJOIN is unchanged; no score change. |
 | 2026-11-27 | minor | G0750: §15: approximate lookup searches forward from a wrong-type midpoint and keeps the left half when no same-type candidate follows; 99 measured MATCH/LOOKUP cases covered. No score change. |
 | 2026-11-27 | minor | G0749: formula date-text conversion requires comma-space before the year in month-first dates; typed entry is unchanged. Calculation depth only; no score change. |
 | 2026-11-27 | minor | G0748: XIRR with two or more flows without both signs returns `#NUM!` (a single flow stays `#N/A`); XNPV rejects dates truncating below 1; DISC, PRICEDISC, INTRATE and RECEIVED validate basis before reporting blank required arguments. Measured synthetic regressions; no score change. |
