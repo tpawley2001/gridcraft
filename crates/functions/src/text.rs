@@ -911,10 +911,608 @@ enum Re {
 /// cannot run away on a long text.
 const BACKTRACK_LIMIT: usize = 1_000_000;
 
+/// PCRE2's horizontal (`\h`) and vertical (`\v`) whitespace, as class contents.
+const HSPACE: &str = r"\t\x20\xA0\x{1680}\x{180E}\x{2000}-\x{200A}\x{202F}\x{205F}\x{3000}";
+const VSPACE: &str = r"\n\x0B\x0C\r\x{85}\x{2028}\x{2029}";
+
+/// Brackets a call into a group (`(?1)`, `(?R)`) in the translated pattern until it is inlined.
+/// Pattern text with these characters is written as `\x{..}` escapes, so they never clash.
+const CALL_OPEN: char = '\u{E000}';
+const CALL_CLOSE: char = '\u{E001}';
+
+/// How deep a call into a group is inlined, tried in turn until the pattern compiles; a match that
+/// needs more nesting fails there.
+const CALL_DEPTHS: [usize; 4] = [24, 12, 6, 3];
+
+/// The largest pattern inlining may produce.
+const CALL_BUDGET: usize = 1 << 16;
+
+/// A PCRE2 pattern rewritten in the syntax the two engines read: `\Q..\E`, `\h`, `\v`, `\R`,
+/// `\Z`, `\N`, `\e`, `\cX`, octal escapes, possessive quantifiers, Unicode POSIX classes, `$`
+/// before a final newline, and calls into groups (marked, inlined by `render`).
+struct Pcre {
+    out: String,
+    /// Capture groups in the whole pattern (from a first pass): `\12` is a backreference when
+    /// there are at least 12, otherwise octal.
+    total: usize,
+    /// Group names from the first pass, so a call may name a group defined later.
+    names: Vec<(String, usize)>,
+    first_pass: bool,
+    ncaps: usize,
+    found_names: Vec<(String, usize)>,
+    /// Each capture group's opener start, body start and end (after its `)`) in `out`.
+    groups: Vec<(usize, usize, Option<usize>)>,
+    /// Open groups: their start in `out` and capture number.
+    stack: Vec<(usize, Option<usize>)>,
+    /// Where the item a quantifier would repeat starts in `out`.
+    atom: Option<usize>,
+    recursive: bool,
+}
+
+fn starts(c: &[char], i: usize, s: &str) -> bool {
+    s.chars().enumerate().all(|(k, ch)| c.get(i + k) == Some(&ch))
+}
+
+fn push_hex(out: &mut String, v: u32) {
+    out.push_str(&format!("\\x{{{v:X}}}"));
+}
+
+/// A pattern character as itself, except the call markers.
+fn push_char(out: &mut String, ch: char) {
+    if ch == CALL_OPEN || ch == CALL_CLOSE {
+        push_hex(out, u32::from(ch));
+    } else {
+        out.push(ch);
+    }
+}
+
+/// A character matched literally, whatever flags are on.
+fn push_lit(out: &mut String, ch: char) {
+    if ch.is_whitespace() || ch.is_control() || ch == CALL_OPEN || ch == CALL_CLOSE {
+        push_hex(out, u32::from(ch));
+    } else {
+        out.push_str(&regex::escape(ch.encode_utf8(&mut [0; 4])));
+    }
+}
+
+/// Up to three octal digits from `from`, as one character; returns where they end.
+fn push_octal(out: &mut String, c: &[char], from: usize) -> usize {
+    let mut v = 0;
+    let mut j = from;
+    while j < from + 3 {
+        match c.get(j).and_then(|ch| ch.to_digit(8)) {
+            Some(d) => v = v * 8 + d,
+            None => break,
+        }
+        j += 1;
+    }
+    push_hex(out, v);
+    j
+}
+
+/// The `[:name:]` POSIX class at `j` (inside a class), matching Unicode as PCRE2 does with
+/// Unicode properties on; returns its text and where it ends.
+fn posix_class(c: &[char], j: usize) -> Option<(String, usize)> {
+    let neg = c.get(j + 2) == Some(&'^');
+    let from = j + 2 + usize::from(neg);
+    let mut k = from;
+    while c.get(k).is_some_and(char::is_ascii_alphabetic) {
+        k += 1;
+    }
+    if !starts(c, k, ":]") {
+        return None;
+    }
+    let name: String = c.get(from..k)?.iter().collect();
+    let (yes, no) = match name.as_str() {
+        "alpha" => (r"\p{L}", r"\P{L}"),
+        "lower" => (r"\p{Ll}", r"\P{Ll}"),
+        "upper" => (r"\p{Lu}", r"\P{Lu}"),
+        "digit" => (r"\p{Nd}", r"\P{Nd}"),
+        "alnum" => (r"\p{L}\p{Nd}", r"[^\p{L}\p{Nd}]"),
+        "space" => (r"\s", r"\S"),
+        "word" => (r"\w", r"\W"),
+        _ => return Some((c.get(j..k + 2)?.iter().collect(), k + 2)),
+    };
+    Some((if neg { no } else { yes }.to_string(), k + 2))
+}
+
+impl Pcre {
+    fn translate(p: &str) -> R<Pcre> {
+        let first = Pcre::run(p, 0, Vec::new(), true)?;
+        Pcre::run(p, first.ncaps, first.found_names, false)
+    }
+
+    fn run(p: &str, total: usize, names: Vec<(String, usize)>, first_pass: bool) -> R<Pcre> {
+        let c: Vec<char> = p.chars().collect();
+        let mut t = Pcre {
+            out: String::with_capacity(p.len() + 16),
+            total,
+            names,
+            first_pass,
+            ncaps: 0,
+            found_names: Vec::new(),
+            groups: Vec::new(),
+            stack: Vec::new(),
+            atom: None,
+            recursive: false,
+        };
+        let mut i = 0;
+        while let Some(&ch) = c.get(i) {
+            i = match ch {
+                '\\' => t.escape(&c, i)?,
+                '[' => t.class(&c, i)?,
+                '(' => t.open(&c, i)?,
+                ')' => {
+                    t.close();
+                    i + 1
+                }
+                '*' | '+' | '?' => t.quantifier(&c, i, i + 1),
+                '{' => match counted_end(&c, i) {
+                    Some(end) => t.quantifier(&c, i, end),
+                    // Not a count: PCRE2 reads the brace as itself.
+                    None => {
+                        t.atom = Some(t.out.len());
+                        t.out.push_str(r"\{");
+                        i + 1
+                    }
+                },
+                // Without the multiline flag PCRE2's `$` also matches before a final newline.
+                '$' => {
+                    t.atom = Some(t.out.len());
+                    t.out.push_str(r"(?:$|(?=\r?\n\z))");
+                    i + 1
+                }
+                '|' | '^' => {
+                    t.atom = None;
+                    t.out.push(ch);
+                    i + 1
+                }
+                _ => {
+                    t.atom = Some(t.out.len());
+                    push_char(&mut t.out, ch);
+                    i + 1
+                }
+            };
+        }
+        Ok(t)
+    }
+
+    /// A quantifier `c[i..end]`, lazy or possessive (`a++` is the atomic group `(?>a+)`).
+    fn quantifier(&mut self, c: &[char], i: usize, end: usize) -> usize {
+        let q: String = c.get(i..end).unwrap_or_default().iter().collect();
+        let atom = self.atom.take();
+        match (c.get(end), atom) {
+            (Some('+'), Some(a)) => {
+                let tail = self.out.split_off(a);
+                self.out.push_str("(?>");
+                self.out.push_str(&tail);
+                self.out.push_str(&q);
+                self.out.push(')');
+                for g in &mut self.groups {
+                    for p in [&mut g.0, &mut g.1] {
+                        if *p >= a {
+                            *p += 3;
+                        }
+                    }
+                    if let Some(e) = g.2.as_mut().filter(|e| **e >= a) {
+                        *e += 3;
+                    }
+                }
+                end + 1
+            }
+            (Some('?'), _) => {
+                self.out.push_str(&q);
+                self.out.push('?');
+                end + 1
+            }
+            _ => {
+                self.out.push_str(&q);
+                end
+            }
+        }
+    }
+
+    fn escape(&mut self, c: &[char], i: usize) -> R<usize> {
+        let prev = self.atom;
+        let start = self.out.len();
+        self.atom = Some(start);
+        let Some(&e) = c.get(i + 1) else {
+            // The engine reports the trailing backslash.
+            self.out.push('\\');
+            return Ok(i + 1);
+        };
+        let next = i + 2;
+        match e {
+            'Q' => {
+                let (end, last) = self.quoted(c, next);
+                self.atom = last.or(prev);
+                return Ok(end);
+            }
+            'E' => self.atom = prev,
+            'h' => self.out.push_str(&format!("[{HSPACE}]")),
+            'H' => self.out.push_str(&format!("[^{HSPACE}]")),
+            'v' => self.out.push_str(&format!("[{VSPACE}]")),
+            'V' => self.out.push_str(&format!("[^{VSPACE}]")),
+            'R' => self.out.push_str(&format!(r"(?>\r\n|[{VSPACE}])")),
+            'Z' => self.out.push_str(r"(?=(?:\r?\n)?\z)"),
+            'N' if c.get(next) != Some(&'{') => self.out.push_str(r"[^\n]"),
+            // PCRE2 has no `\u`, `\U`, `\L`, `\l` or `\N{name}`.
+            'u' | 'U' | 'L' | 'l' | 'N' => return Err(CellError::Value),
+            'k' if c.get(next) == Some(&'{') => {
+                let close = (next..c.len()).find(|&j| c.get(j) == Some(&'}')).ok_or(CellError::Value)?;
+                let name: String = c.get(next + 1..close).unwrap_or_default().iter().collect();
+                self.out.push_str(&format!(r"\k<{name}>"));
+                return Ok(close + 1);
+            }
+            '1'..='9' => {
+                let mut j = i + 1;
+                while c.get(j).is_some_and(char::is_ascii_digit) {
+                    j += 1;
+                }
+                let digits: String = c.get(i + 1..j).unwrap_or_default().iter().collect();
+                let num = digits.parse::<usize>().unwrap_or(usize::MAX);
+                if num < 10 || matches!(e, '8' | '9') || num <= self.total {
+                    self.out.push('\\');
+                    self.out.push_str(&digits);
+                    return Ok(j);
+                }
+                return Ok(push_octal(&mut self.out, c, i + 1));
+            }
+            _ => return self.shared_escape(c, i, e),
+        }
+        Ok(next)
+    }
+
+    /// The text after `\Q` up to `\E` (or the end) as literals; returns where it ends and where
+    /// its last character starts in `out`.
+    fn quoted(&mut self, c: &[char], from: usize) -> (usize, Option<usize>) {
+        let mut j = from;
+        let mut last = None;
+        while let Some(&ch) = c.get(j) {
+            if ch == '\\' && c.get(j + 1) == Some(&'E') {
+                return (j + 2, last);
+            }
+            last = Some(self.out.len());
+            push_lit(&mut self.out, ch);
+            j += 1;
+        }
+        (j, last)
+    }
+
+    /// Escapes read the same inside and outside a class; `e` follows the backslash at `i`.
+    fn shared_escape(&mut self, c: &[char], i: usize, e: char) -> R<usize> {
+        let next = i + 2;
+        match e {
+            'e' => push_hex(&mut self.out, 0x1B),
+            'c' => {
+                let x = c.get(next).filter(|x| x.is_ascii()).ok_or(CellError::Value)?;
+                push_hex(&mut self.out, u32::from(x.to_ascii_uppercase()) ^ 0x40);
+                return Ok(next + 1);
+            }
+            'o' => {
+                let close = (next..c.len()).find(|&j| c.get(j) == Some(&'}')).filter(|_| c.get(next) == Some(&'{'));
+                let close = close.ok_or(CellError::Value)?;
+                let digits: String = c.get(next + 1..close).unwrap_or_default().iter().collect();
+                let v = u32::from_str_radix(&digits, 8).map_err(|_| CellError::Value)?;
+                push_hex(&mut self.out, v);
+                return Ok(close + 1);
+            }
+            '0' => return Ok(push_octal(&mut self.out, c, i + 1)),
+            'x' if c.get(next) != Some(&'{') => {
+                // PCRE2 reads up to two hex digits; `regex` wants exactly two.
+                let mut v = 0;
+                let mut j = next;
+                while j < next + 2 {
+                    match c.get(j).and_then(|ch| ch.to_digit(16)) {
+                        Some(d) => v = v * 16 + d,
+                        None => break,
+                    }
+                    j += 1;
+                }
+                push_hex(&mut self.out, v);
+                return Ok(j);
+            }
+            'x' | 'p' | 'P' if c.get(next) == Some(&'{') => {
+                let close = (next..c.len()).find(|&j| c.get(j) == Some(&'}')).unwrap_or(c.len());
+                self.out.extend(c.get(i..=close).unwrap_or_default().iter());
+                return Ok(close + 1);
+            }
+            'p' | 'P' => {
+                self.out.extend(c.get(i..next + 1).unwrap_or_default().iter());
+                return Ok(next + 1);
+            }
+            _ => {
+                self.out.push('\\');
+                push_char(&mut self.out, e);
+            }
+        }
+        Ok(next)
+    }
+
+    fn class(&mut self, c: &[char], i: usize) -> R<usize> {
+        self.atom = Some(self.out.len());
+        self.out.push('[');
+        let mut j = i + 1;
+        if c.get(j) == Some(&'^') {
+            self.out.push('^');
+            j += 1;
+        }
+        if c.get(j) == Some(&']') {
+            self.out.push_str(r"\]");
+            j += 1;
+        }
+        while let Some(&ch) = c.get(j) {
+            j = match ch {
+                ']' => {
+                    self.out.push(']');
+                    return Ok(j + 1);
+                }
+                '\\' => self.class_escape(c, j)?,
+                '[' if c.get(j + 1) == Some(&':') => match posix_class(c, j) {
+                    Some((text, end)) => {
+                        self.out.push_str(&text);
+                        end
+                    }
+                    None => {
+                        self.out.push_str(r"\[");
+                        j + 1
+                    }
+                },
+                // A literal in PCRE2; nesting or a set operation in `regex`.
+                '[' | '&' | '~' => {
+                    push_lit(&mut self.out, ch);
+                    j + 1
+                }
+                '-' if c.get(j + 1) == Some(&'-') => {
+                    self.out.push_str(r"\-");
+                    j + 1
+                }
+                _ => {
+                    push_char(&mut self.out, ch);
+                    j + 1
+                }
+            };
+        }
+        // Unclosed: the engine reports it.
+        Ok(j)
+    }
+
+    fn class_escape(&mut self, c: &[char], j: usize) -> R<usize> {
+        let Some(&e) = c.get(j + 1) else {
+            self.out.push('\\');
+            return Ok(j + 1);
+        };
+        match e {
+            'h' => self.out.push_str(HSPACE),
+            'v' => self.out.push_str(VSPACE),
+            'H' => self.out.push_str(&format!("[^{HSPACE}]")),
+            'V' => self.out.push_str(&format!("[^{VSPACE}]")),
+            'Q' => return Ok(self.quoted(c, j + 2).0),
+            'E' => {}
+            'b' => push_hex(&mut self.out, 8),
+            '1'..='7' => return Ok(push_octal(&mut self.out, c, j + 1)),
+            '8' | '9' => self.out.push(e),
+            'u' | 'U' | 'L' | 'l' | 'N' | 'R' => return Err(CellError::Value),
+            _ => return self.shared_escape(c, j, e),
+        }
+        Ok(j + 2)
+    }
+
+    fn capture(&mut self, start: usize) {
+        self.ncaps += 1;
+        self.groups.push((start, self.out.len(), None));
+        self.stack.push((start, Some(self.ncaps)));
+    }
+
+    fn open(&mut self, c: &[char], i: usize) -> R<usize> {
+        let start = self.out.len();
+        self.atom = None;
+        if starts(c, i, "(?#") {
+            let close = (i..c.len()).find(|&j| c.get(j) == Some(&')')).ok_or(CellError::Value)?;
+            return Ok(close + 1);
+        }
+        if let Some((n, end)) = self.call(c, i)? {
+            self.recursive = true;
+            self.atom = Some(start);
+            self.out.push(CALL_OPEN);
+            self.out.push_str(&n.to_string());
+            self.out.push(CALL_CLOSE);
+            return Ok(end);
+        }
+        let named = if starts(c, i, "(?P<") {
+            Some((i + 4, '>'))
+        } else if starts(c, i, "(?<") && !matches!(c.get(i + 3), Some('=' | '!')) {
+            Some((i + 3, '>'))
+        } else if starts(c, i, "(?'") {
+            Some((i + 3, '\''))
+        } else {
+            None
+        };
+        if let Some((from, close)) = named {
+            let end = (from..c.len()).find(|&j| c.get(j) == Some(&close)).ok_or(CellError::Value)?;
+            let name: String = c.get(from..end).unwrap_or_default().iter().collect();
+            self.out.push_str(&format!("(?P<{name}>"));
+            self.found_names.push((name, self.ncaps + 1));
+            self.capture(start);
+            return Ok(end + 1);
+        }
+        if starts(c, i, "(?") {
+            let mut j = i + 2;
+            while c.get(j).is_some_and(|ch| ch.is_ascii_alphabetic() || matches!(ch, '-' | '^')) {
+                j += 1;
+            }
+            let len = match c.get(j) {
+                // Flags for the rest of the group: no group of their own.
+                Some(')') => {
+                    self.out.extend(c.get(i..=j).unwrap_or_default().iter());
+                    return Ok(j + 1);
+                }
+                Some(':') => j + 1 - i,
+                _ if starts(c, i, "(?<=") || starts(c, i, "(?<!") => 4,
+                _ => 3,
+            };
+            self.out.extend(c.get(i..i + len).unwrap_or_default().iter());
+            self.stack.push((start, None));
+            return Ok(i + len);
+        }
+        self.out.push('(');
+        if starts(c, i, "(*") {
+            self.stack.push((start, None));
+        } else {
+            self.capture(start);
+        }
+        Ok(i + 1)
+    }
+
+    /// A call into a group at `i` (`(?R)`, `(?1)`, `(?-1)`, `(?+1)`, `(?&name)`, `(?P>name)`):
+    /// the group's number and where the call ends.
+    fn call(&self, c: &[char], i: usize) -> R<Option<(usize, usize)>> {
+        if !starts(c, i, "(?") {
+            return Ok(None);
+        }
+        let j = i + 2;
+        if starts(c, j, "R)") {
+            return Ok(Some((0, j + 2)));
+        }
+        let (sign, from) = match c.get(j) {
+            Some('+') => (1, j + 1),
+            Some('-') => (-1, j + 1),
+            _ => (0, j),
+        };
+        let mut k = from;
+        while c.get(k).is_some_and(char::is_ascii_digit) {
+            k += 1;
+        }
+        if k > from && c.get(k) == Some(&')') {
+            let digits: String = c.get(from..k).unwrap_or_default().iter().collect();
+            let n: usize = digits.parse().map_err(|_| CellError::Value)?;
+            let n = match sign {
+                0 => Some(n),
+                1 => self.ncaps.checked_add(n),
+                _ => (self.ncaps + 1).checked_sub(n).filter(|&m| m > 0),
+            };
+            return Ok(Some((n.ok_or(CellError::Value)?, k + 1)));
+        }
+        let from = if starts(c, j, "&") {
+            j + 1
+        } else if starts(c, j, "P>") {
+            j + 2
+        } else {
+            return Ok(None);
+        };
+        let end = (from..c.len()).find(|&k| c.get(k) == Some(&')')).ok_or(CellError::Value)?;
+        let name: String = c.get(from..end).unwrap_or_default().iter().collect();
+        match self.names.iter().find(|(n, _)| *n == name) {
+            Some(&(_, n)) => Ok(Some((n, end + 1))),
+            None if self.first_pass => Ok(Some((0, end + 1))),
+            None => Err(CellError::Value),
+        }
+    }
+
+    fn close(&mut self) {
+        let here = self.out.len();
+        self.out.push(')');
+        match self.stack.pop() {
+            Some((start, cap)) => {
+                if let Some(g) = cap.and_then(|n| self.groups.get_mut(n - 1)) {
+                    g.2 = Some(self.out.len());
+                }
+                self.atom = Some(start);
+            }
+            None => self.atom = Some(here),
+        }
+    }
+
+    /// The pattern with each call inlined `depth` levels deep (then failing to match); the copies
+    /// capture nothing, as a PCRE2 call leaves the groups as they were.
+    fn render(&self, depth: usize) -> R<String> {
+        let openers: HashMap<usize, usize> = self.groups.iter().map(|g| (g.0, g.1)).collect();
+        let mut out = String::new();
+        self.expand(0, self.out.len(), depth, false, &openers, &mut out)?;
+        Ok(out)
+    }
+
+    fn expand(&self, from: usize, to: usize, depth: usize, inner: bool, openers: &HashMap<usize, usize>, out: &mut String) -> R<()> {
+        let text = self.out.get(from..to).ok_or(CellError::Value)?;
+        let mut skip = 0;
+        for (k, ch) in text.char_indices() {
+            if k < skip {
+                continue;
+            }
+            if let Some(&body) = openers.get(&(from + k)).filter(|_| inner) {
+                out.push_str("(?:");
+                skip = body - from;
+                continue;
+            }
+            if ch != CALL_OPEN {
+                out.push(ch);
+                continue;
+            }
+            let rest = text.get(k + ch.len_utf8()..).unwrap_or_default();
+            let close = rest.find(CALL_CLOSE).ok_or(CellError::Value)?;
+            let n: usize = rest.get(..close).unwrap_or_default().parse().map_err(|_| CellError::Value)?;
+            skip = k + ch.len_utf8() + close + CALL_CLOSE.len_utf8();
+            if depth == 0 {
+                out.push_str(r"[^\s\S]");
+                continue;
+            }
+            let (a, b) = match n.checked_sub(1) {
+                None => (0, self.out.len()),
+                Some(g) => {
+                    let &(_, body, end) = self.groups.get(g).ok_or(CellError::Value)?;
+                    (body, end.ok_or(CellError::Value)? - 1)
+                }
+            };
+            out.push_str("(?:");
+            self.expand(a, b, depth - 1, true, openers, out)?;
+            out.push(')');
+            if out.len() > CALL_BUDGET {
+                return Err(CellError::Value);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Where a counted quantifier `{n}`, `{n,}` or `{n,m}` at `i` ends, if it is one.
+fn counted_end(c: &[char], i: usize) -> Option<usize> {
+    let mut j = i + 1;
+    let digits = |j: &mut usize| {
+        let from = *j;
+        while c.get(*j).is_some_and(char::is_ascii_digit) {
+            *j += 1;
+        }
+        *j > from
+    };
+    if !digits(&mut j) {
+        return None;
+    }
+    if c.get(j) == Some(&',') {
+        j += 1;
+        digits(&mut j);
+    }
+    (c.get(j) == Some(&'}')).then_some(j + 1)
+}
+
 fn build_regex(pattern: &str, insensitive: bool) -> R<Re> {
     if pattern.len() > MAX_TEXT {
         return Err(CellError::Value);
     }
+    let pcre = Pcre::translate(pattern)?;
+    if !pcre.recursive {
+        return compile_regex(&pcre.out, insensitive);
+    }
+    let mut last = Err(CellError::Value);
+    for depth in CALL_DEPTHS {
+        last = pcre.render(depth).and_then(|p| compile_regex(&p, insensitive));
+        if last.is_ok() {
+            break;
+        }
+    }
+    last
+}
+
+fn compile_regex(pattern: &str, insensitive: bool) -> R<Re> {
     let err =
         match regex::RegexBuilder::new(pattern).case_insensitive(insensitive).size_limit(1 << 22).dfa_size_limit(1 << 22).nest_limit(100).build() {
             Ok(re) => return Ok(Re::Std(re)),
@@ -944,36 +1542,62 @@ fn build_regex(pattern: &str, insensitive: bool) -> R<Re> {
 }
 
 /// The capture groups of one match, whichever engine found it.
-trait Groups<'h> {
+enum Caps<'h> {
+    Std(regex::Captures<'h>),
+    Fancy(fancy_regex::Captures<'h>),
+}
+
+impl<'h> Caps<'h> {
     /// Group `i`'s byte range and text.
-    fn group(&self, i: usize) -> Option<(usize, usize, &'h str)>;
+    fn group(&self, i: usize) -> Option<(usize, usize, &'h str)> {
+        match self {
+            Caps::Std(c) => c.get(i).map(|m| (m.start(), m.end(), m.as_str())),
+            Caps::Fancy(c) => c.get(i).map(|m| (m.start(), m.end(), m.as_str())),
+        }
+    }
+
     /// The named group's text.
-    fn named(&self, name: &str) -> Option<&'h str>;
-    /// The number of groups, the whole match included.
-    fn count(&self) -> usize;
-}
-
-impl<'h> Groups<'h> for regex::Captures<'h> {
-    fn group(&self, i: usize) -> Option<(usize, usize, &'h str)> {
-        self.get(i).map(|m| (m.start(), m.end(), m.as_str()))
-    }
     fn named(&self, name: &str) -> Option<&'h str> {
-        self.name(name).map(|m| m.as_str())
-    }
-    fn count(&self) -> usize {
-        self.len()
+        match self {
+            Caps::Std(c) => c.name(name).map(|m| m.as_str()),
+            Caps::Fancy(c) => c.name(name).map(|m| m.as_str()),
+        }
     }
 }
 
-impl<'h> Groups<'h> for fancy_regex::Captures<'h> {
-    fn group(&self, i: usize) -> Option<(usize, usize, &'h str)> {
-        self.get(i).map(|m| (m.start(), m.end(), m.as_str()))
-    }
-    fn named(&self, name: &str) -> Option<&'h str> {
-        self.name(name).map(|m| m.as_str())
-    }
-    fn count(&self) -> usize {
-        self.len()
+/// Every match from the front, stepping as PCRE2's global matching does: after a match that is
+/// not empty, an empty match where it ended still counts.
+struct Matches<'r, 'h> {
+    re: &'r Re,
+    s: &'h str,
+    pos: usize,
+    done: bool,
+}
+
+impl<'h> Iterator for Matches<'_, 'h> {
+    type Item = R<Caps<'h>>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+        let cap = match self.re.captures_at(self.s, self.pos) {
+            Ok(Some(cap)) => cap,
+            other => {
+                self.done = true;
+                return other.transpose();
+            }
+        };
+        let (start, end, _) = cap.group(0)?;
+        if start == end {
+            match self.s.get(end..).and_then(|r| r.chars().next()) {
+                Some(ch) => self.pos = end + ch.len_utf8(),
+                None => self.done = true,
+            }
+        } else {
+            self.pos = end;
+        }
+        Some(Ok(cap))
     }
 }
 
@@ -992,28 +1616,42 @@ impl Re {
         }
     }
 
-    /// The text of every match, at most `cap` of them.
-    fn find_all<'h>(&self, s: &'h str, cap: usize) -> R<Vec<&'h str>> {
+    fn captures_at<'h>(&self, s: &'h str, pos: usize) -> R<Option<Caps<'h>>> {
         match self {
-            Re::Std(re) => Ok(re.find_iter(s).take(cap).map(|m| m.as_str()).collect()),
-            Re::Fancy(re) => re.find_iter(s).take(cap).map(|m| m.map(|m| m.as_str()).map_err(|_| CellError::Value)).collect(),
+            Re::Std(re) => Ok(re.captures_at(s, pos).map(Caps::Std)),
+            Re::Fancy(re) => re.captures_from_pos(s, pos).map(|c| c.map(Caps::Fancy)).map_err(|_| CellError::Value),
         }
     }
 
-    /// REGEXEXTRACT mode 2: the first match's capture groups as a row (`""` for a group that took no
-    /// part), or the whole match when the pattern has no groups; #N/A when nothing matches.
-    fn first_groups(&self, s: &str) -> R<Value> {
-        fn row<'h>(g: &impl Groups<'h>) -> R<Value> {
-            if g.count() <= 1 {
-                return Ok(Value::from(g.group(0).map_or("", |m| m.2)));
-            }
-            let groups: Vec<Value> = (1..g.count()).map(|i| Value::from(g.group(i).map_or("", |m| m.2))).collect();
-            array_val(1, groups.len(), groups)
-        }
+    fn matches<'r, 'h>(&'r self, s: &'h str) -> Matches<'r, 'h> {
+        Matches { re: self, s, pos: 0, done: false }
+    }
+
+    /// The number of groups, the whole match included.
+    fn group_count(&self) -> usize {
         match self {
-            Re::Std(re) => row(&re.captures(s).ok_or(CellError::NA)?),
-            Re::Fancy(re) => row(&re.captures(s).map_err(|_| CellError::Value)?.ok_or(CellError::NA)?),
+            Re::Std(re) => re.captures_len(),
+            Re::Fancy(re) => re.captures_len(),
         }
+    }
+
+    fn has_group(&self, name: &str) -> bool {
+        match self {
+            Re::Std(re) => re.capture_names().any(|n| n == Some(name)),
+            Re::Fancy(re) => re.capture_names().any(|n| n == Some(name)),
+        }
+    }
+
+    /// REGEXEXTRACT mode 2: the first match's capture groups as a row (#N/A for a group that took
+    /// no part); #VALUE! when the pattern has no groups or nothing matches.
+    fn first_groups(&self, s: &str) -> R<Value> {
+        let n = self.group_count();
+        if n <= 1 {
+            return Err(CellError::Value);
+        }
+        let cap = self.captures_at(s, 0)?.ok_or(CellError::Value)?;
+        let groups: Vec<Value> = (1..n).map(|i| cap.group(i).map_or(Value::Error(CellError::NA), |m| Value::from(m.2))).collect();
+        array_val(1, groups.len(), groups)
     }
 }
 
@@ -1037,123 +1675,160 @@ fn regexextract(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let re = build_regex(&text(a, 1)?, case_arg(a, 3)?)?;
     match mode {
         0 => re.find(&s)?.map(Value::from).ok_or(CellError::NA),
+        // Every match, in one row.
         1 => {
-            let all: Vec<Value> = re.find_all(&s, 1_000_000)?.into_iter().map(Value::from).collect();
+            let all = re.matches(&s).take(1_000_000).map(|c| c.map(|c| Value::from(c.group(0).map_or("", |m| m.2)))).collect::<R<Vec<Value>>>()?;
             if all.is_empty() {
                 return Err(CellError::NA);
             }
-            array_val(all.len(), 1, all)
+            array_val(1, all.len(), all)
         }
         2 => re.first_groups(&s),
         _ => Err(CellError::Value),
     }
 }
 
-/// Converts Excel-style `$1` references to the regex crate's unambiguous `${1}` form.
-fn convert_replacement(r: &str) -> String {
-    let mut out = String::with_capacity(r.len() + 4);
-    let c: Vec<char> = r.chars().collect();
-    let mut i = 0;
-    while i < c.len() {
-        let ch = c[i];
-        if ch == '$' && c.get(i + 1).is_some_and(char::is_ascii_digit) {
-            let mut j = i + 1;
-            while c.get(j).is_some_and(char::is_ascii_digit) {
-                j += 1;
-            }
-            out.push_str("${");
-            out.extend(c[i + 1..j].iter());
-            out.push('}');
-            i = j;
-        } else {
-            out.push(ch);
-            i += 1;
-        }
-    }
-    out
-}
-
-/// A piece of a replacement: literal text or a capture group (by number or name).
+/// A piece of a replacement.
+#[derive(Debug, PartialEq)]
 enum Piece {
     Text(String),
+    /// A group by number, 0 the whole match.
     Index(usize),
     Name(String),
+    /// The text before the match.
+    Before,
+    /// The text after the match.
+    After,
 }
 
-/// A replacement split into pieces as `regex::Captures::expand` reads it: `$$` is `$`, `$name` takes
-/// the longest run of `[_0-9A-Za-z]`, `${name}` ends at `}` (`${}` is empty), a name of digits is a
-/// group number, and a `$` that starts no reference is itself.
-fn template(rep: &str) -> Vec<Piece> {
+/// The digits from `first` on, as a group number (one too large for `usize` names no group).
+fn group_number(first: char, it: &mut std::iter::Peekable<std::str::Chars>) -> R<usize> {
+    let mut n = first.to_digit(10).map_or(0, |d| d as usize);
+    while let Some(d) = it.peek().and_then(|c| c.to_digit(10)) {
+        it.next();
+        n = n.checked_mul(10).and_then(|n| n.checked_add(d as usize)).ok_or(CellError::Value)?;
+    }
+    Ok(n)
+}
+
+fn is_name_char(c: char) -> bool {
+    c == '_' || c.is_ascii_alphanumeric()
+}
+
+/// A replacement split into pieces: `$n`, `${n}` and `\n` (digits) a group, `${name}` and
+/// `$name` a named group, `$&` the match, `` $` `` and `$'` the text before and after it, `$$`
+/// a `$`, `\n` a line feed and `\\` a backslash. Any other `$` is #VALUE!.
+fn template(rep: &str) -> R<Vec<Piece>> {
     let mut out = Vec::new();
     let mut lit = String::new();
-    let mut rest = rep;
-    while let Some(i) = rest.find('$') {
-        lit.push_str(&rest[..i]);
-        rest = &rest[i + 1..];
-        if let Some(r) = rest.strip_prefix('$') {
-            lit.push('$');
-            rest = r;
-            continue;
-        }
-        // A braced name is a reference even when empty (it expands to nothing).
-        let braced = rest.strip_prefix('{').and_then(|b| b.find('}').map(|j| (&b[..j], &b[j + 1..])));
-        let (name, after) = braced.unwrap_or_else(|| {
-            let j = rest.find(|c: char| !(c == '_' || c.is_ascii_alphanumeric())).unwrap_or(rest.len());
-            (&rest[..j], &rest[j..])
-        });
-        if braced.is_none() && name.is_empty() {
-            lit.push('$');
-            continue;
-        }
+    let mut it = rep.chars().peekable();
+    while let Some(ch) = it.next() {
+        let piece = match ch {
+            '$' => match it.next() {
+                Some('$') => {
+                    lit.push('$');
+                    continue;
+                }
+                Some('&') => Piece::Index(0),
+                Some('`') => Piece::Before,
+                Some('\'') => Piece::After,
+                Some(d) if d.is_ascii_digit() => Piece::Index(group_number(d, &mut it)?),
+                Some('{') => {
+                    let mut name = String::new();
+                    loop {
+                        match it.next() {
+                            Some('}') => break,
+                            Some(c) if is_name_char(c) => name.push(c),
+                            _ => return Err(CellError::Value),
+                        }
+                    }
+                    if name.is_empty() {
+                        return Err(CellError::Value);
+                    }
+                    match name.parse::<usize>() {
+                        Ok(n) => Piece::Index(n),
+                        Err(_) if name.chars().all(|c| c.is_ascii_digit()) => return Err(CellError::Value),
+                        Err(_) => Piece::Name(name),
+                    }
+                }
+                Some(c) if c == '_' || c.is_ascii_alphabetic() => {
+                    let mut name = String::from(c);
+                    while let Some(&c) = it.peek().filter(|c| is_name_char(**c)) {
+                        name.push(c);
+                        it.next();
+                    }
+                    Piece::Name(name)
+                }
+                _ => return Err(CellError::Value),
+            },
+            '\\' => match it.peek().copied() {
+                Some(d) if d.is_ascii_digit() => {
+                    it.next();
+                    Piece::Index(group_number(d, &mut it)?)
+                }
+                Some(c @ ('n' | '\\')) => {
+                    it.next();
+                    lit.push(if c == 'n' { '\n' } else { '\\' });
+                    continue;
+                }
+                _ => {
+                    lit.push('\\');
+                    continue;
+                }
+            },
+            _ => {
+                lit.push(ch);
+                continue;
+            }
+        };
         if !lit.is_empty() {
             out.push(Piece::Text(std::mem::take(&mut lit)));
         }
-        out.push(match name.parse::<usize>() {
-            Ok(n) => Piece::Index(n),
-            Err(_) => Piece::Name(name.to_string()),
-        });
-        rest = after;
+        out.push(piece);
     }
-    lit.push_str(rest);
     if !lit.is_empty() {
         out.push(Piece::Text(lit));
     }
-    out
+    Ok(out)
 }
 
-/// Append a match's replacement to `out`, piece by piece; `None` once `out` would pass `limit`
-/// bytes, before anything that long is built (#2162).
-fn expand_capped<'h>(cap: &impl Groups<'h>, pieces: &[Piece], out: &mut String, limit: usize) -> Option<()> {
+/// Append a match's replacement to `out`, piece by piece; #VALUE! for a group the pattern does not
+/// have, or once `out` would pass `limit` bytes, before anything that long is built (#2162).
+fn expand_capped(re: &Re, cap: &Caps, pieces: &[Piece], s: &str, out: &mut String, limit: usize) -> R<()> {
+    let (start, end, _) = cap.group(0).ok_or(CellError::Value)?;
     for p in pieces {
-        let s = match p {
+        let piece = match p {
             Piece::Text(t) => t.as_str(),
-            Piece::Index(i) => cap.group(*i).map_or("", |m| m.2),
-            Piece::Name(n) => cap.named(n).unwrap_or(""),
+            Piece::Index(i) if *i < re.group_count() => cap.group(*i).map_or("", |m| m.2),
+            Piece::Name(n) if re.has_group(n) => cap.named(n).unwrap_or(""),
+            Piece::Index(_) | Piece::Name(_) => return Err(CellError::Value),
+            Piece::Before => s.get(..start).unwrap_or_default(),
+            Piece::After => s.get(end..).unwrap_or_default(),
         };
-        if out.len().saturating_add(s.len()) > limit {
-            return None;
+        if out.len().saturating_add(piece.len()) > limit {
+            return Err(CellError::Value);
         }
-        out.push_str(s);
+        out.push_str(piece);
     }
-    Some(())
+    Ok(())
 }
 
 fn regexreplace(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let s = text(a, 0)?;
-    let rep = template(&convert_replacement(&text(a, 2)?));
+    // A malformed replacement is an error only once a match uses it.
+    let rep = template(&text(a, 2)?);
     let occ = opt_int(a, 3, 0)?;
     let re = build_regex(&text(a, 1)?, case_arg(a, 4)?)?;
-    match &re {
-        Re::Std(re) => replace_matches(&s, re.captures_iter(&s).map(Ok), &rep, occ),
-        Re::Fancy(re) => replace_matches(&s, re.captures_iter(&s).map(|c| c.map_err(|_| CellError::Value)), &rep, occ),
-    }
+    replace_matches(&s, &re, &rep, occ)
 }
 
 /// Replaces every match (`occ` 0), the `occ`-th from the front, or the `-occ`-th from the back.
-fn replace_matches<'h, G: Groups<'h>>(s: &'h str, mut caps: impl Iterator<Item = R<G>>, rep: &[Piece], occ: i64) -> R<Value> {
+fn replace_matches(s: &str, re: &Re, rep: &R<Vec<Piece>>, occ: i64) -> R<Value> {
     // Built match by match within a bound past which the text can only be too long (a character
     // is at most four bytes), instead of building every replacement first (#2162).
     let limit = MAX_TEXT * 4;
+    let expand = |cap: &Caps, out: &mut String| expand_capped(re, cap, rep.as_ref().map_err(|e| *e)?, s, out, limit);
+    let mut caps = re.matches(s);
     let mut out = String::new();
     if occ == 0 {
         let mut last = 0;
@@ -1161,7 +1836,7 @@ fn replace_matches<'h, G: Groups<'h>>(s: &'h str, mut caps: impl Iterator<Item =
             let cap = cap?;
             let Some((start, end, _)) = cap.group(0) else { continue };
             out.push_str(s.get(last..start).unwrap_or_default());
-            expand_capped(&cap, rep, &mut out, limit).ok_or(CellError::Value)?;
+            expand(&cap, &mut out)?;
             last = end;
         }
         out.push_str(s.get(last..).unwrap_or_default());
@@ -1185,7 +1860,7 @@ fn replace_matches<'h, G: Groups<'h>>(s: &'h str, mut caps: impl Iterator<Item =
     let Some(cap) = cap else { return text_val(s) };
     let Some((start, end, _)) = cap.group(0) else { return text_val(s) };
     out.push_str(s.get(..start).unwrap_or_default());
-    expand_capped(&cap, rep, &mut out, limit).ok_or(CellError::Value)?;
+    expand(&cap, &mut out)?;
     out.push_str(s.get(end..).unwrap_or_default());
     check_len(out)
 }
@@ -1367,18 +2042,66 @@ mod excel_edge_1123_tests;
 mod tests {
     use gridcraft_core::{CellError, Value};
 
-    /// The pieces expand exactly as `regex::Captures::expand` does.
+    /// Replacement tokens: group references by number, name, `\\n` and `${..}`; the match and the
+    /// text around it; `$$`; and a reference to a group the pattern lacks, or a stray `$`, is #VALUE!.
     #[test]
-    fn template_expands_like_regex() {
-        let re = regex::Regex::new(r"(?<y>\d+)-(\d+)").unwrap();
-        let cap = re.captures("x 2026-10 y").unwrap();
-        for rep in ["$1", "${1}", "$1a", "${1}a", "$y", "${y}!", "$$", "$$1", "a$", "$}", "${", "${}", "${y", "$0|$2|$9", "$-1", "€$1€", ""] {
-            let mut want = String::new();
-            cap.expand(rep, &mut want);
-            let mut got = String::new();
-            assert!(super::expand_capped(&cap, &super::template(rep), &mut got, usize::MAX).is_some());
-            assert_eq!(got, want, "{rep:?}");
+    fn replacement_tokens() {
+        let re = super::build_regex(r"(?<y>\d+)-(\d+)", false).unwrap();
+        let s = "x 2026-10 y";
+        let Ok(Some(cap)) = re.captures_at(s, 0) else { panic!("no match") };
+        let expand = |rep: &str| {
+            let mut out = String::new();
+            super::template(rep).and_then(|p| super::expand_capped(&re, &cap, &p, s, &mut out, usize::MAX)).map(|()| out)
+        };
+        for (rep, want) in [
+            ("$1a", "2026a"),
+            ("${1}a", "2026a"),
+            ("$y!${y}", "2026!2026"),
+            ("$$1", "$1"),
+            ("\\2/\\1", "10/2026"),
+            ("[$&]", "[2026-10]"),
+            ("[$`|$']", "[x | y]"),
+            ("a\\nb", "a\nb"),
+            ("\\\\", "\\"),
+            ("$0|$2", "2026-10|10"),
+            ("€$1€", "€2026€"),
+            ("", ""),
+        ] {
+            assert_eq!(expand(rep), Ok(want.to_string()), "{rep:?}");
         }
+        for rep in ["$3", "\\3", "$10", "${z}", "${}", "${y", "$", "a$", "$-1", "$}", "$99999999999999999999999"] {
+            assert_eq!(expand(rep), Err(CellError::Value), "{rep:?}");
+        }
+    }
+
+    /// Syntax PCRE2 reads that neither engine does, translated.
+    #[test]
+    fn pcre_syntax_translated() {
+        let test = |s: &str, p: &str| ev("REGEXTEST", vec![t(s), t(p)]);
+        assert_eq!(test("a+b", r"^\Qa+\Eb$"), Value::Bool(true));
+        assert_eq!(test("aab", r"^[\Qa+\E]+b$"), Value::Bool(true));
+        assert_eq!(test("x\u{A0}y", r"x\hy"), Value::Bool(true));
+        assert_eq!(test("x\u{2028}y", r"x\vy"), Value::Bool(true));
+        assert_eq!(test("x\r\ny", r"^x\Ry$"), Value::Bool(true));
+        assert_eq!(test("x\r\ny", r"^x\R\ny$"), Value::Bool(false));
+        assert_eq!(test("ab", r"^\o{141}\x62$"), Value::Bool(true));
+        assert_eq!(test("aab", r"^a*+b"), Value::Bool(true));
+        assert_eq!(test("aaa", r"^(?:a|b)++a"), Value::Bool(false));
+        assert_eq!(test("aaa", r"^a{2,}+a"), Value::Bool(false));
+        assert_eq!(test("((a))", r"^(?<p>\((?:a|(?&p))\))$"), Value::Bool(true));
+        assert_eq!(test("((a)", r"^(\((?:a|(?1))\))$"), Value::Bool(false));
+        assert_eq!(test("aXa", r"^(a)X(?-1)$"), Value::Bool(true));
+        assert_eq!(test("ab", r"^a(?#note)b$"), Value::Bool(true));
+        assert_eq!(test("a&b", r"^a[&~]b$"), Value::Bool(true));
+        assert_eq!(test("a{b", r"^a{b$"), Value::Bool(true));
+        assert_eq!(test("a\u{E000}", "a\u{E000}"), Value::Bool(true));
+        // Groups after a call keep their numbers.
+        is_text(ev("REGEXREPLACE", vec![t("(a)b"), t(r"^(\((?:a|(?1))\))(b)$"), t("$2")]), "b");
+        assert_eq!(test("aa", r"^(?1)(a)$"), Value::Bool(true));
+        assert_eq!(test("a", r"(?3)(a)"), Value::Error(CellError::Value));
+        // PCRE2 has no `\u` escape.
+        assert_eq!(test("a", r"\u0061"), Value::Error(CellError::Value));
+        assert_eq!(test("a", r"[\u0061]"), Value::Error(CellError::Value));
     }
 
     use crate::util::testutil::*;
@@ -1805,7 +2528,7 @@ mod tests {
         is_err(ev("REGEXTEST", vec![t("a"), t("(")]), CellError::Value);
         is_text(ev("REGEXEXTRACT", vec![t("tel 555-1234 or 555-9876"), t("[0-9]{3}-[0-9]{4}")]), "555-1234");
         let v = ev("REGEXEXTRACT", vec![t("tel 555-1234 or 555-9876"), t("[0-9]{3}-[0-9]{4}"), n(1.0)]);
-        assert_eq!(rows_of(&v), vec![vec![tv("555-1234")], vec![tv("555-9876")]]);
+        assert_eq!(rows_of(&v), vec![vec![tv("555-1234"), tv("555-9876")]]);
         let v = ev("REGEXEXTRACT", vec![t("John Smith"), t("(\\w+) (\\w+)"), n(2.0)]);
         assert_eq!(rows_of(&v), vec![vec![tv("John"), tv("Smith")]]);
         is_err(ev("REGEXEXTRACT", vec![t("abc"), t("z")]), CellError::NA);
