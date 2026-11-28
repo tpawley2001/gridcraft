@@ -47,7 +47,7 @@ fn png() -> Vec<u8> {
 }
 
 fn picture(alt: &str) -> Arc<CellPicture> {
-    Arc::new(CellPicture { data: png(), mime: "image/png".into(), alt: alt.into() })
+    Arc::new(CellPicture { data: png(), mime: "image/png".into(), alt: alt.into(), sizing: Default::default() })
 }
 
 /// A workbook with a picture in A1 for each alt text given (A1, A2, ...), saved.

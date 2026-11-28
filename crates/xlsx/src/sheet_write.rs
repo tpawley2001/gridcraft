@@ -1321,6 +1321,10 @@ fn write_cell(s: &mut String, input: CellWriteInput<'_>, sid: &dyn Fn(gridcraft_
         in_data_table,
         default_override,
     } = input;
+    // A picture IMAGE fetched that the file cannot hold (GIF, BMP, too large, past the workbook's
+    // picture budget) is left out: the formula and its value are saved, and the picture is fetched
+    // again when the file opens.
+    let picture = picture.filter(|p| cell.and_then(|x| x.formula.as_ref()).is_none() || out.cell_pictures.can_add(p));
     let style = cell.map(|x| sid(x.style)).unwrap_or(0);
     s.push_str("<c r=\"");
     push_a1(s, c);
@@ -1333,7 +1337,11 @@ fn write_cell(s: &mut String, input: CellWriteInput<'_>, sid: &dyn Fn(gridcraft_
         // The MDX blocks come first in `valueMetadata` (see `crate::mdx_metadata::metadata`).
         let records = out.mdx.as_ref().map_or(0, |m| m.records.len());
         let vm = (out.cell_pictures.index(picture) as usize).saturating_add(records);
-        let _ = write!(s, " t=\"e\" vm=\"{vm}\"><v>#VALUE!</v></c>");
+        let _ = write!(s, " t=\"e\" vm=\"{vm}\">");
+        if let Some(f) = cell.and_then(|x| x.formula.as_ref()) {
+            let _ = write!(s, "<f>{}</f>", esc(&crate::fmla::to_file(f)));
+        }
+        s.push_str("<v>#VALUE!</v></c>");
         return;
     }
     // A cube value keeps its link: MDX record `n` is value-metadata block `n + 1`. A record the
@@ -1365,10 +1373,10 @@ fn write_cell(s: &mut String, input: CellWriteInput<'_>, sid: &dyn Fn(gridcraft_
     let value = match value {
         Value::Error(CellError::Circ) => Value::Number(0.0),
         // #SPILL! and #CALC! are not error codes of the file format (Excel refuses a file that
-        // caches them); Excel itself caches them as #VALUE!. The Python errors are the same kind.
-        Value::Error(CellError::Spill | CellError::Calc | CellError::Python | CellError::Busy | CellError::Timeout | CellError::Blocked) => {
-            Value::Error(CellError::Value)
-        }
+        // caches them); Excel itself caches them as #VALUE!. The Python errors and #CONNECT! are the same kind.
+        Value::Error(
+            CellError::Spill | CellError::Calc | CellError::Connect | CellError::Python | CellError::Busy | CellError::Timeout | CellError::Blocked,
+        ) => Value::Error(CellError::Value),
         v => v,
     };
     // A formula read with dynamic-array metadata keeps it, even where the shape analysis would

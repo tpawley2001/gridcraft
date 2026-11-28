@@ -27,7 +27,7 @@ fn workbook() -> Workbook {
     sh.cell_mdx.insert(at("A1"), 0);
     sh.set_value(at("A2"), gridcraft_core::Value::Number(5.0));
     sh.cell_mdx.insert(at("A2"), 1);
-    sh.set_picture(at("C1"), Arc::new(CellPicture { data: PNG.to_vec(), mime: "image/png".into(), alt: String::new() }));
+    sh.set_picture(at("C1"), Arc::new(CellPicture { data: PNG.to_vec(), mime: "image/png".into(), alt: String::new(), sizing: Default::default() }));
     wb
 }
 
@@ -63,7 +63,7 @@ fn cube_links_and_cell_pictures_share_the_metadata_part() {
 fn a_picture_placed_over_a_cube_value_drops_the_link() {
     let mut wb = workbook();
     let sh = wb.sheet_mut(0).unwrap();
-    sh.set_picture(at("A2"), Arc::new(CellPicture { data: PNG.to_vec(), mime: "image/png".into(), alt: String::new() }));
+    sh.set_picture(at("A2"), Arc::new(CellPicture { data: PNG.to_vec(), mime: "image/png".into(), alt: String::new(), sizing: Default::default() }));
     assert!(!sh.cell_mdx.contains_key(&at("A2")));
     let bytes = write_xlsx(&wb).unwrap();
     assert_eq!(resolve(&bytes, "A2").0, "XLRICHVALUE");
