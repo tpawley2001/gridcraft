@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod calendar;
+mod cell_info;
 mod decimal;
 mod parse;
 mod render;
