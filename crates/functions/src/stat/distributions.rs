@@ -1,7 +1,7 @@
 use super::descriptive::{arg_nums, arg_pairs, mean, var_s};
 use super::{
     Arg, C, CellError, R, Value, arg, as_array, boolean, erf, gamma, has, invert, ln_beta, ln_gamma, norm_cdf, norm_inv, norm_pdf, num, num_val,
-    reg_gamma_p, reg_gamma_q, reg_gamma_q_front, reg_inc_beta, reg_inc_beta_front,
+    reg_gamma_p, reg_gamma_q, reg_gamma_q_front, reg_inc_beta, reg_inc_beta_front, reg_inc_beta_split,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -54,6 +54,30 @@ fn chi_inv_rt(q: f64, v: f64) -> f64 {
     invert(|x| reg_gamma_q(v / 2.0, x / 2.0), q, 0.0, v.max(1.0), 1e60)
 }
 
+/// The beta argument of the F distribution at `x` and its complement, `r/(1+r)` and `1/(1+r)` with
+/// `r = d1 x / d2`, each to full relative precision (the complement is not formed as `1 - y`).
+fn f_beta_args(x: f64, d1: f64, d2: f64) -> (f64, f64) {
+    let r = d1 * x / d2;
+    if r > 1.0 {
+        let s = d2 / (d1 * x);
+        (1.0 / (1.0 + s), s / (1.0 + s))
+    } else {
+        (r / (1.0 + r), 1.0 / (1.0 + r))
+    }
+}
+
+/// `y^a q^b / B(a, b)` for `q = 1 - y` given separately, by Loader's saddle-point form: the large
+/// log-gamma terms cancel analytically (Stirling remainders and deviances), so the relative error stays
+/// near 1e-15 even when `a` or `b` is in the billions.
+fn beta_front(y: f64, q: f64, a: f64, b: f64) -> f64 {
+    if y <= 0.0 || q <= 0.0 {
+        return 0.0;
+    }
+    let n = a + b;
+    let lc = stirlerr(n) - stirlerr(a) - stirlerr(b) - bd0(a, n * y) - bd0(b, n * q);
+    (a / std::f64::consts::TAU * (b / n)).sqrt() * lc.exp()
+}
+
 fn f_cdf(x: f64, d1: f64, d2: f64) -> f64 {
     if x <= 0.0 {
         return 0.0;
@@ -61,21 +85,21 @@ fn f_cdf(x: f64, d1: f64, d2: f64) -> f64 {
     if x == 1.0 && d1 == d2 {
         return 0.5;
     }
-    if d1 >= 1e8 && d2 / d1 <= 1e-8 {
-        return reg_gamma_q(d2 / 2.0, d2 / (2.0 * (x + d2 / d1)));
-    }
-    reg_inc_beta(d1 * x / (d1 * x + d2), d1 / 2.0, d2 / 2.0)
+    let (y, q) = f_beta_args(x, d1, d2);
+    let (a, b) = (d1 / 2.0, d2 / 2.0);
+    reg_inc_beta_split(y, q, a, b, beta_front(y, q, a, b))
 }
 
 fn f_upper(x: f64, d1: f64, d2: f64) -> f64 {
     if x <= 0.0 {
         return 1.0;
     }
-    if d1 >= 1e8 && d2 / d1 <= 1e-8 {
-        // With a much larger numerator degree, the scaled beta tail converges to a gamma tail.
-        return reg_gamma_p(d2 / 2.0, d2 / (2.0 * (x + d2 / d1)));
+    if x == 1.0 && d1 == d2 {
+        return 0.5;
     }
-    reg_inc_beta(d2 / (d2 + d1 * x), d2 / 2.0, d1 / 2.0)
+    let (y, q) = f_beta_args(x, d1, d2);
+    let (a, b) = (d1 / 2.0, d2 / 2.0);
+    reg_inc_beta_split(q, y, b, a, beta_front(y, q, a, b))
 }
 
 fn f_pdf(x: f64, d1: f64, d2: f64) -> f64 {
@@ -88,14 +112,18 @@ fn f_pdf(x: f64, d1: f64, d2: f64) -> f64 {
             0.0
         };
     }
-    ((d1 / 2.0) * (d1 / d2).ln() + (d1 / 2.0 - 1.0) * x.ln() - ((d1 + d2) / 2.0) * (1.0 + d1 * x / d2).ln() - ln_beta(d1 / 2.0, d2 / 2.0)).exp()
+    // With y = d1 x / (d1 x + d2), the density is the beta density of y times dy/dx, which reduces to
+    // y^a (1-y)^b / B(a, b) / x.
+    let (y, q) = f_beta_args(x, d1, d2);
+    beta_front(y, q, d1 / 2.0, d2 / 2.0) / x
 }
 
 const MAX_BINOM_TRIALS: f64 = 2_147_483_646.0;
 
-/// Stirling-series error `ln n! - ((n + 1/2) ln n - n + ln(2π)/2)` for integer `n >= 1`: exact
+/// Stirling-series error `ln n! - ((n + 1/2) ln n - n + ln(2π)/2)` for `n > 0`. For an integer, an exact
 /// table (computed with 60-digit Decimal arithmetic) up to 30, then the series, whose first
-/// omitted term is below 1e-19 there.
+/// omitted term is below 1e-19 there. A fractional `n` takes the series above 10 (first omitted
+/// term below 1e-16) and the recurrence below it.
 fn stirlerr(n: f64) -> f64 {
     const TABLE: [f64; 31] = [
         0.0,
@@ -130,12 +158,23 @@ fn stirlerr(n: f64) -> f64 {
         0.0028734493623524663,
         0.0027776749297526936,
     ];
-    if n <= 30.0 {
+    if n <= 30.0 && n.fract() == 0.0 {
         return TABLE.get(n as usize).copied().unwrap_or(0.0);
+    }
+    if n <= 10.0 {
+        // A fractional n (half a degree of freedom, say): step up with
+        // stirlerr(n) = stirlerr(n + 1) + (n + 1/2) ln(1 + 1/n) - 1 until the series is accurate.
+        if n.is_nan() || n <= 0.0 {
+            return f64::NAN;
+        }
+        return stirlerr(n + 1.0) + (n + 0.5) * (1.0 / n).ln_1p() - 1.0;
     }
     let r = 1.0 / n;
     let r2 = r * r;
-    r * (1.0 / 12.0 - r2 * (1.0 / 360.0 - r2 * (1.0 / 1260.0 - r2 * (1.0 / 1680.0 - r2 * (1.0 / 1188.0)))))
+    r * (1.0 / 12.0
+        - r2 * (1.0 / 360.0
+            - r2 * (1.0 / 1260.0
+                - r2 * (1.0 / 1680.0 - r2 * (1.0 / 1188.0 - r2 * (691.0 / 360_360.0 - r2 * (1.0 / 156.0 - r2 * (3617.0 / 122_400.0))))))))
 }
 
 /// `x ln(x/np) + np - x` without the cancellation of the direct formula when `x` is near `np`
