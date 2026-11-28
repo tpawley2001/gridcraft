@@ -918,11 +918,14 @@ fn param(name: &str, i: usize, functions: FunctionInfo) -> Param {
         // `GROUPBY(…,E1:E10>3)` without dynamic-array metadata and filters by every row).
         "GROUPBY" if i == 6 => Param::Array,
         "PIVOTBY" if i == 9 => Param::Array,
-        "ROW" | "COLUMN" | "ROWS" | "COLUMNS" | "AREAS" | "ISREF" | "ISFORMULA" | "FORMULATEXT" | "SHEET" | "SHEETS" | "TRIMRANGE"
-        | "ANCHORARRAY" => Param::Ref,
+        // ROWS and COLUMNS evaluate an expression as a whole array (`ROWS(E1:E40+0)` is 40 in a
+        // legacy formula, measured in Excel).
+        "ROWS" | "COLUMNS" => Param::Array,
+        "ROW" | "COLUMN" | "AREAS" | "ISREF" | "ISFORMULA" | "FORMULATEXT" | "SHEET" | "SHEETS" | "TRIMRANGE" | "ANCHORARRAY" => Param::Ref,
         "CELL" | "GETPIVOTDATA" if i == 1 => Param::Ref,
+        // N reads a reference like T (`N(E1:E40)` is N of E1); an expression is intersected.
         "T" => Param::First,
-        "N" if i == 0 => Param::Value,
+        "N" if i == 0 => Param::First,
         "FILTER" | "SORT" | "SORTBY" | "UNIQUE" | "VSTACK" | "HSTACK" | "TOROW" | "TOCOL" | "WRAPROWS" | "WRAPCOLS" | "TAKE" | "DROP"
         | "CHOOSEROWS" | "CHOOSECOLS" | "EXPAND" | "GROUPBY" | "PIVOTBY"
             if !scalar_arg(name, i) =>

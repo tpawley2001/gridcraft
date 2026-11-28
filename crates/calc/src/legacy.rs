@@ -12,6 +12,9 @@
 //!   [`value_param`] for the functions the evaluator implements itself);
 //! - as the formula's result.
 //!
+//! A parameter that takes a reference ([`reference_param`]: MATCH's lookup_array, N's and T's
+//! value) keeps a reference argument, but any other expression there is evaluated for one value.
+//!
 //! An argument of a parameter that takes a reference or an array (SUM's numbers, SUMPRODUCT,
 //! INDEX's array, COUNTIF's range) is left as it is, so ranges and the expressions in it are
 //! evaluated as arrays.
@@ -65,12 +68,83 @@ fn value(e: Expr, depth: usize) -> Expr {
             acc
         }
         Expr::Call(name, args) => {
-            let args = args.into_iter().enumerate().map(|(i, a)| if value_param(&name, i) { value(a, depth + 1) } else { a }).collect();
+            let args = args
+                .into_iter()
+                .enumerate()
+                .map(|(i, a)| {
+                    if value_param(&name, i) || (reference_param(&name, i) && !reference(&a)) {
+                        value(a, depth + 1)
+                    } else if array_param(&name, i) {
+                        a
+                    } else {
+                        kept(a, depth + 1)
+                    }
+                })
+                .collect();
             at(Expr::Call(name, args))
         }
         // References, names, structured references, array constants, the reference operators,
         // spill and trim references, and lambda calls.
         other => at(other),
+    }
+}
+
+/// `e`, an argument a function takes as it is (a reference or an array), with the arguments of
+/// reference parameters inside it rewritten ([`reference_param`]): `SUM(N(E1:E40+0))` sums N of
+/// the formula's row. Nothing inside an array parameter is rewritten ([`array_param`]).
+fn kept(e: Expr, depth: usize) -> Expr {
+    if depth > MAX_DEPTH {
+        return e;
+    }
+    match e {
+        Expr::Call(name, args) => {
+            let args = args
+                .into_iter()
+                .enumerate()
+                .map(|(i, a)| {
+                    if reference_param(&name, i) && !reference(&a) {
+                        value(a, depth + 1)
+                    } else if array_param(&name, i) {
+                        a
+                    } else {
+                        kept(a, depth + 1)
+                    }
+                })
+                .collect();
+            Expr::Call(name, args)
+        }
+        Expr::Paren(x) => Expr::Paren(Box::new(kept(*x, depth + 1))),
+        Expr::Unary(op, x) => Expr::Unary(op, Box::new(kept(*x, depth + 1))),
+        Expr::Binary(op, a, b) => {
+            // A flat chain is unwound in a loop, as in `value`.
+            let mut spine = vec![(op, *b)];
+            let mut left = *a;
+            while let Expr::Binary(op, a, b) = left {
+                spine.push((op, *b));
+                left = *a;
+            }
+            let mut acc = kept(left, depth + 1);
+            while let Some((op, b)) = spine.pop() {
+                acc = Expr::Binary(op, Box::new(acc), Box::new(kept(b, depth + 1)));
+            }
+            acc
+        }
+        other => other,
+    }
+}
+
+/// Whether argument `i` of `name` evaluates what it is given as a whole array, with nothing
+/// inside intersected (SUMPRODUCT's arrays, INDEX's array, LOOKUP's vectors, ROWS' array).
+fn array_param(name: &str, i: usize) -> bool {
+    match name {
+        "SUMPRODUCT" | "MMULT" | "MINVERSE" | "MDETERM" | "TRANSPOSE" | "FREQUENCY" | "LINEST" | "LOGEST" | "TREND" | "GROWTH" | "ROWS"
+        | "COLUMNS" => true,
+        "INDEX" => i == 0,
+        "LOOKUP" => i > 0,
+        "AGGREGATE" => i == 2,
+        "GROUPBY" => matches!(i, 0 | 1 | 6),
+        "PIVOTBY" => matches!(i, 0 | 1 | 2 | 9),
+        _ => false,
     }
 }
 
@@ -80,6 +154,33 @@ fn at(e: Expr) -> Expr {
 
 fn is_reference_op(op: BinOp) -> bool {
     matches!(op, BinOp::Range | BinOp::Union | BinOp::Intersect)
+}
+
+/// Whether argument `i` of `name` takes a reference: a reference there is kept whole (N and T read
+/// its top-left cell, MATCH searches it), but any other expression is evaluated for one value, so
+/// `MATCH(TRUE,E1:E40>5,0)` searches the one boolean of the formula's row (and finds nothing) and
+/// `N(E1:E40+0)` is N of the formula's row.
+fn reference_param(name: &str, i: usize) -> bool {
+    match name {
+        "MATCH" => i == 1,
+        "N" | "T" => i == 0,
+        _ => false,
+    }
+}
+
+/// Whether `e` evaluates to a reference: a reference, a name, the reference operators, or a
+/// function that returns one.
+fn reference(e: &Expr) -> bool {
+    match e {
+        Expr::Ref(_) | Expr::Name(_) | Expr::Struct(_) => true,
+        Expr::Binary(op, _, _) => is_reference_op(*op),
+        Expr::Paren(x) | Expr::Unary(UnOp::Spill | UnOp::Trim(_), x) => reference(x),
+        Expr::Call(name, _) => matches!(
+            name.as_str(),
+            "INDEX" | "OFFSET" | "INDIRECT" | "IF" | "IFS" | "CHOOSE" | "SWITCH" | "LET" | "XLOOKUP" | "TRIMRANGE" | "ANCHORARRAY"
+        ),
+        _ => false,
+    }
 }
 
 /// Whether argument `i` of `name` is taken as a single value (in a place that expects one).
@@ -92,8 +193,9 @@ fn value_param(name: &str, i: usize) -> bool {
         // The reference parameter keeps the reference; the positions and sizes are values.
         "INDEX" | "OFFSET" => i != 0,
         "CELL" | "SUBTOTAL" => i == 0,
-        // T reads a multi-cell reference at its top-left cell, not by implicit intersection.
-        "T" => false,
+        // N and T read a multi-cell reference at its top-left cell, not by implicit intersection
+        // (see `reference_param`).
+        "N" | "T" => false,
         "AGGREGATE" => i < 2,
         "ROW" | "COLUMN" | "ROWS" | "COLUMNS" | "AREAS" | "ISREF" | "ISFORMULA" | "FORMULATEXT" | "SHEET" | "SHEETS" | "TRIMRANGE" | "LET"
         | "LAMBDA" | "ISOMITTED" | "MAP" | "REDUCE" | "SCAN" | "BYROW" | "BYCOL" | "MAKEARRAY" => false,
@@ -124,6 +226,12 @@ mod tests {
         assert_eq!(rewritten("INDEX(A1:B5,0,2)"), "@INDEX(A1:B5,0,2)");
         // T reads a multi-cell reference at its top-left cell, so its argument keeps the reference.
         assert_eq!(rewritten("T(A1:C1)"), "@T(A1:C1)");
+        // A reference parameter keeps a reference, but an expression there is one value.
+        assert_eq!(rewritten("N(E1:E40+0)"), "@N(@E1:E40+0)");
+        assert_eq!(rewritten("MATCH(TRUE,E1:E40>5,0)"), "@MATCH(TRUE,@E1:E40>5,0)");
+        assert_eq!(rewritten("MATCH(1,INDEX(A1:B5,0,1),0)"), "@MATCH(1,INDEX(A1:B5,0,1),0)");
+        assert_eq!(rewritten("SUM(N(E1:E40+0))"), "@SUM(N(@E1:E40+0))");
+        assert_eq!(rewritten("SUMPRODUCT(N(E1:E40+0))"), "@SUMPRODUCT(N(E1:E40+0))");
         // The intersection operator builds a reference, which is then intersected as a whole.
         let e = gridcraft_formula::parse("A:A B:B").map(|e| legacy_expr(&e));
         assert!(matches!(e, Ok(Expr::Unary(UnOp::At, x)) if matches!(*x, Expr::Binary(BinOp::Intersect, _, _))));

@@ -205,9 +205,9 @@ fn row(a: &Array, r: usize) -> Vec<Value> {
 // ---------------------------------------------------------------------------------------------
 // VLOOKUP / HLOOKUP / LOOKUP / MATCH
 
-/// Excel: a number that is neither an array nor a reference is no lookup array (`#N/A`).
+/// Excel: a number or logical value that is neither an array nor a reference is no lookup array (`#N/A`).
 fn not_an_array(a: &Arg) -> bool {
-    !a.from_ref && matches!(a.value, Value::Number(_))
+    !a.from_ref && matches!(a.value, Value::Number(_) | Value::Bool(_))
 }
 
 fn vh_lookup(args: &[Arg], vertical: bool) -> R<Value> {
