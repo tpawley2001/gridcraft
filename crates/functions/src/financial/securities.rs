@@ -49,19 +49,78 @@ pub(super) fn accrint(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
         3 => 365.0 / freq,
         _ => 360.0 / freq,
     };
-    // TRUE Actual/Actual keeps the period ending at first_interest as the denominator
-    // for the accrual through settlement, even when settlement crosses that coupon.
-    // Earlier quasi-coupon periods still contribute their own ratios in the bounded walk below.
-    // Other cases split the accrual at the coupon date `pcd`: before settlement on or after
-    // first_interest that is the coupon date on or before settlement; otherwise it is the
-    // quasi-coupon date one period before first_interest, and the span from `pcd` to
-    // settlement is then negative. The part after `pcd` is one ratio over that period's
-    // length; the periods from issue up to `pcd` are each counted as their own ratio.
-    let pcd_index = if settle > first && !(calc_method && basis == 1) { index_of(settle)? } else { -1 };
-    let (pcd, ncd) = (cd(pcd_index)?, cd(pcd_index + 1)?);
-    if !calc_method && settle > first {
-        return num_val(par * rate / freq * day_count(sys, pcd, settle, basis)? / period_len(pcd, ncd));
+    // Settlement after first_interest: the accrual is a sum over the quasi-coupon periods built
+    // back from first_interest, each period's days in the basis divided by a period length.
+    // Periods after first_interest take the length of the period that ends at first_interest
+    // under Actual/Actual (`len_after`); the other bases use their normal year / frequency.
+    // TRUE counts every whole period as one coupon, the issue period as issue..its end and the
+    // last period as its start..settlement. FALSE counts the part of the issue period after
+    // issue only when that period lies before the one ending at first_interest, then every day
+    // from the start of the period ending at first_interest (or issue, if later) through
+    // settlement, period by period.
+    // Measured examples (rate 10%, par 1000, issue 2023-01-01, first_interest 2023-07-01):
+    // - frequency 2, basis 2, settlement 2023-10-01: TRUE 50 * (1 + 92/180) = 75.5556;
+    //   FALSE 50 * (181/180 + 92/180) = 75.8333.
+    // - frequency 2, basis 1, settlement 2024-02-01: TRUE 50 * (1 + 1 + 31/181) = 108.5635;
+    //   FALSE 50 * (181 + 184 + 31)/181 = 109.3923.
+    // - frequency 4, basis 0, settlement 2023-10-01: TRUE 25 * (1 + 1 + 1) = 75; FALSE skips the
+    //   whole period 2023-01-01..2023-04-01 that holds issue: 25 * (90/90 + 90/90) = 50.
+    if settle > first {
+        let len_after = if basis == 1 { cd(0)? - cd(-1)? } else { 0.0 };
+        let denom = |j: i64, p0: f64, p1: f64| -> f64 { if basis == 1 && j >= 0 { len_after } else { period_len(p0, p1) } };
+        // The period holding issue; European 30/360 measures it by its own 30/360 length.
+        let issue_len = |p0: f64, p1: f64| -> R<f64> {
+            let len = if basis == 4 { day_count(sys, p0, p1, 4)? } else { period_len(p0, p1) };
+            if len <= 0.0 { Err(CellError::Num) } else { Ok(len) }
+        };
+        // The last period ends on or after settlement, so a settlement on a coupon date closes
+        // the period before it (frequency 4, basis 1, settlement 2023-10-01: 25 * (1 + 1 + 92/91)).
+        let mut last = index_of(settle)?;
+        if cd(last)? >= settle {
+            last -= 1;
+        }
+        let first_j = index_of(issue)?;
+        if last - first_j > 100_000 {
+            return Err(CellError::Num);
+        }
+        let mut sum = 0.0;
+        if calc_method && first_j >= last {
+            // Issue after first_interest, in the same period as settlement.
+            let (p0, p1) = (cd(last)?, cd(last + 1)?);
+            sum += day_count(sys, issue.max(p0), settle, basis)? / denom(last, p0, p1);
+        } else if calc_method {
+            let (p0, p1) = (cd(last)?, cd(last + 1)?);
+            sum += day_count(sys, p0, settle, basis)? / denom(last, p0, p1);
+            let (i0, i1) = (cd(first_j)?, cd(first_j + 1)?);
+            // Whole periods between the issue period and the last one count one coupon each.
+            sum += (last - first_j - 1) as f64;
+            sum += if issue <= i0 { 1.0 } else { day_count(sys, issue, i1, basis)? / issue_len(i0, i1)? };
+        } else {
+            if first_j < -1 {
+                let (i0, i1) = (cd(first_j)?, cd(first_j + 1)?);
+                if issue > i0 {
+                    sum += day_count(sys, issue, i1, basis)? / issue_len(i0, i1)?;
+                }
+            }
+            // cd(-1) is at or before issue unless issue lies in an earlier period.
+            let start = if first_j < -1 { cd(-1)? } else { issue };
+            for j in first_j.max(-1)..=last {
+                let (p0, p1) = (cd(j)?, cd(j + 1)?);
+                let (lo, hi) = (start.max(p0), settle.min(p1));
+                if hi > lo {
+                    let len = if j == first_j { issue_len(p0, p1)? } else { denom(j, p0, p1) };
+                    sum += day_count(sys, lo, hi, basis)? / len;
+                }
+            }
+        }
+        return num_val(par * rate / freq * sum);
     }
+    // Settlement on or before first_interest: the accrual is split at the quasi-coupon date `pcd`
+    // one period before first_interest, and the span from `pcd` to settlement is negative when
+    // settlement is earlier. The part after `pcd` is one ratio over that period's length; the
+    // periods from issue up to `pcd` are each counted as their own ratio.
+    let pcd_index = -1;
+    let (pcd, ncd) = (cd(pcd_index)?, cd(pcd_index + 1)?);
     let mut sum = day_count(sys, issue.max(pcd), settle, basis)? / period_len(pcd, ncd);
     let mut j = index_of(issue)?;
     let mut guard = 0;
