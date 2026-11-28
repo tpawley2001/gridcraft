@@ -196,7 +196,7 @@ fn shift(a: &[Arg], left: bool) -> R<Value> {
         let r = (n as u128) << s;
         // Excel's BITRSHIFT(8,-53) is 0: a negative right shift that moves every set bit past
         // bit 47 reads as 0. Other overflowing shifts stay #NUM!.
-        if !left && r % BIT_LIMIT as u128 == 0 {
+        if !left && r.is_multiple_of(BIT_LIMIT as u128) {
             return Ok(Value::Number(0.0));
         }
         if r >= BIT_LIMIT as u128 {
