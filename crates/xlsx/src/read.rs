@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use gridcraft_core::{DateSystem, RangeRef};
+use gridcraft_core::{DateSystem, PictureSizing, RangeRef};
 use gridcraft_model::{
     CalcMode, Chart, ChartSheetPrint, DefinedName, DialogSheetPrint, MacroSheetPrint, PhoneticString, PrintSettings, Sheet, ShowObjects, Style,
     StyleId, StyleTable, UpdateLinks, Visibility, WindowRect, Workbook, WorkbookOptions, WorkbookView,
@@ -46,6 +46,12 @@ pub struct Ctx<'a> {
     pub cell_pictures: Vec<Option<crate::richdata::RichCell>>,
     /// Cube-formula (MDX) value metadata, and the record each value-metadata block names.
     pub mdx: crate::mdx_metadata::MdxIn,
+    /// Copies of the pictures in `cell_pictures` with another sizing (IMAGE formulas), one per
+    /// picture and sizing, so cells that share a picture share its bytes. Keyed by the original's
+    /// address, which `cell_pictures` keeps alive for the whole read.
+    pub sized_pictures: HashMap<(usize, PictureSizing), Arc<gridcraft_model::CellPicture>>,
+    /// Picture bytes held: the distinct `cell_pictures` plus `sized_pictures`, against one budget.
+    pub sized_bytes: usize,
     /// x14 conditional-format ids of the current sheet's data bars, with the index of the rule in `cond_formats`.
     pub cf_ext_ids: Vec<(String, usize)>,
     /// PivotCharts (by chart id) and their series' cached points, checked against the cells once
@@ -104,6 +110,8 @@ impl<'a> Ctx<'a> {
             next_id: 1,
             num_fmts: Default::default(),
             cell_pictures: vec![],
+            sized_pictures: HashMap::new(),
+            sized_bytes: 0,
             mdx: Default::default(),
             cf_ext_ids: vec![],
             pivot_charts: vec![],
@@ -545,6 +553,17 @@ pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(W
         }
     };
     cx.mdx = crate::mdx_metadata::read(&mut cx, &wb_rels);
+    let mut seen = HashSet::new();
+    cx.sized_bytes = cx
+        .cell_pictures
+        .iter()
+        .flatten()
+        .filter_map(|r| match r {
+            crate::richdata::RichCell::Picture(p) => Some(p),
+            _ => None,
+        })
+        .filter(|p| seen.insert(Arc::as_ptr(p)))
+        .fold(0usize, |n, p| n.saturating_add(p.data.len()));
     // The code of Python cells, which their formulas name by index.
     cx.python = crate::python_part::read(&mut cx, &wb_rels)?;
     let mut wb = Workbook::new();

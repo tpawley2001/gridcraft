@@ -52,7 +52,7 @@ fn saved(alts: &[&str]) -> Vec<u8> {
     let mut wb = Workbook::new();
     let sheet = wb.sheet_mut(0).unwrap();
     for (i, alt) in alts.iter().enumerate() {
-        let picture = Arc::new(CellPicture { data: png(), mime: "image/png".into(), alt: (*alt).into() });
+        let picture = Arc::new(CellPicture { data: png(), mime: "image/png".into(), alt: (*alt).into(), sizing: Default::default() });
         sheet.set_picture(CellRef::parse(&format!("A{}", i + 1)).unwrap(), picture);
     }
     write_xlsx(&wb).unwrap()

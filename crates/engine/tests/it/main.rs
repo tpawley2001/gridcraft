@@ -72,6 +72,8 @@ mod go_to_special_same_rules;
 mod hidden_column_refit_on_open;
 mod hidden_drawing_print;
 mod hidden_sheet_navigation;
+mod image_core;
+mod image_function;
 mod ink_roundtrip;
 mod lambda_value_groupby_excel;
 mod legacy_array_value_positions;

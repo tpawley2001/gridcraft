@@ -1,6 +1,6 @@
 # Function parity: worksheet functions and formulas
 
-> **Last reviewed:** 2026-10-31 · **Last updated:** 2026-11-27 · **Change:** minor (FILTERXML works and WEBSERVICE has its host hook; earlier: G0475: Generate GetPivotData: clicking a PivotTable value cell while typing a formula inserts GETPIVOTDATA; earlier: G0428: NOW, TODAY, the `&D`/`&T` print fields, Ctrl+; and date-typed years use the local clock, not UTC; earlier: G0422: one-cell known_y's with two-dimensional known_x's returns `#REF!` in TREND, GROWTH, LINEST and LOGEST)
+> **Last reviewed:** 2026-10-31 · **Last updated:** 2026-11-27 · **Change:** minor (IMAGE works through the host's `ImageFetcher`, off by default: `#BLOCKED!` without one, `#CONNECT!` when a request fails, sizing 0–3; earlier: FILTERXML works and WEBSERVICE has its host hook; earlier: G0475: Generate GetPivotData: clicking a PivotTable value cell while typing a formula inserts GETPIVOTDATA; earlier: G0428: NOW, TODAY, the `&D`/`&T` print fields, Ctrl+; and date-typed years use the local clock, not UTC; earlier: G0422: one-cell known_y's with two-dimensional known_x's returns `#REF!` in TREND, GROWTH, LINEST and LOGEST)
 
 Excel's worksheet functions, category by category, against GridCraft's function library. Part of
 [target-app-parity.md](target-app-parity.md); gaps feed [gaps.md](gaps.md).
@@ -16,7 +16,7 @@ Basis 0 discount securities, ACCRINTM and the AMOR first period now retain an en
   them), plus 14 text functions the page lists under combined entries (FIND/FINDB, LEFT/LEFTB,
   LEN/LENB, MID/MIDB, REPLACE/REPLACEB, RIGHT/RIGHTB, SEARCH/SEARCHB), BETA.INV, and COPILOT and
   PY (Microsoft 365 functions not on that page when fetched).
-- **Ours (514):** every function spec in `crates/functions/src/*.rs` (`f!("NAME", …)`) plus the
+- **Ours (515):** every function spec in `crates/functions/src/*.rs` (`f!("NAME", …)`) plus the
   evaluator's special forms in `crates/calc/src/eval.rs` (`SPECIAL_FUNCTIONS`: IF, IFS, CHOOSE,
   OFFSET, INDIRECT, INDEX, GETPIVOTDATA, SUBTOTAL, AGGREGATE, TEXT, LET, LAMBDA, MAP, REDUCE, SCAN, BYROW, BYCOL,
   MAKEARRAY…), excluding the test-only `ADD2`. Every one is an Excel name.
@@ -32,7 +32,7 @@ Basis 0 discount securities, ACCRINTM and the AMOR first period now retain an en
 
 ## Coverage
 
-**Measured: 514 / 523 by name (98.3%); 506 / 523 working (96.7%).**
+**Measured: 515 / 523 by name (98.5%); 507 / 523 working (96.9%).**
 
 | Category | Excel | Ours | Working | % working | Missing |
 |---|---|---|---|---|---|
@@ -41,7 +41,7 @@ Basis 0 discount securities, ACCRINTM and the AMOR first period now retain an en
 | Financial | 55 | 55 | 55 | 100% | — |
 | Engineering | 54 | 54 | 54 | 100% | — |
 | Text | 50 | 48 | 48 | 96% | DETECTLANGUAGE, TRANSLATE |
-| Lookup and reference | 40 | 38 | 38 | 95% | IMAGE, RTD |
+| Lookup and reference | 40 | 39 | 39 | 98% | RTD |
 | Compatibility | 40 | 40 | 40 | 100% | — |
 | Date and time | 25 | 25 | 25 | 100% | — (NOW and TODAY read the computer's local clock, daylight saving included, not UTC) |
 | Information | 22 | 21 | 21 | 95% | STOCKHISTORY |
@@ -51,10 +51,10 @@ Basis 0 discount securities, ACCRINTM and the AMOR first period now retain an en
 | Web | 3 | 3 | 2 | 67% | (WEBSERVICE is a stub until a host installs a fetcher; FILTERXML and ENCODEURL work) |
 | Add-in and Automation | 3 | 1 | 1 | 33% | CALL, REGISTER.ID |
 | AI and Python | 2 | 0 | 0 | 0% | COPILOT, PY |
-| **Total** | **523** | **514** | **506** | **96.7%** | 9 missing, 8 stubs |
+| **Total** | **523** | **515** | **507** | **96.9%** | 8 missing, 8 stubs |
 
 By the Excel version that introduced them (working / total): before 2010 349 / 360, 2010
-56 / 56, 2013 50 / 51, 2016 5 / 5, 2019 6 / 6, 2021 11 / 11, 2024 22 / 23, Microsoft 365 7 / 11.
+56 / 56, 2013 50 / 51, 2016 5 / 5, 2019 6 / 6, 2021 11 / 11, 2024 23 / 23, Microsoft 365 7 / 11.
 Dynamic-array and LAMBDA-era functions (FILTER, SORT, UNIQUE, XLOOKUP, VSTACK, TAKE, GROUPBY,
 PIVOTBY, REGEXTEST…) are all present. GROUPBY and PIVOTBY automatically detect a header
 row when every value column starts with text and the next row is not all text. With
@@ -86,7 +86,7 @@ FORECAST is Statistical.
 | FORECAST.ETS family (4) | yes | 4–6 h | AAA exponential smoothing with seasonality detection; needed for Forecast Sheet too |
 | ODDFPRICE, ODDFYIELD, ODDLPRICE, ODDLYIELD | yes | 2–4 h | Odd first/last period bond maths; measured first-coupon validation and February quasi-period schedules (bases 0/1/4); February ODDFYIELD convergence still differs |
 | Generate GetPivotData | done | — | Clicking a PivotTable value cell while typing a formula inserts GETPIVOTDATA (`pivot.getPivotDataFormula`; File ▸ Options ▸ Formulas toggles it) |
-| IMAGE | yes | 3–5 h | Pictures in cells (see PR #105); fetching URLs needs a privacy decision |
+| IMAGE | partly | — | Done: https URLs, argument rules, sizing 0–3 (fit, fill, original size, custom), PNG/JPEG/GIF/BMP, picture shown in the cell and kept through XLSX (PNG and JPEG up to 8192 px a side; other pictures are left out of the file and fetched again on open). Fetching goes through the host's `ImageFetcher`: no fetcher or a refused URL is `#BLOCKED!` (none ships, so that is what the app shows), a failed request is `#CONNECT!` |
 | CUBE* (7), WEBSERVICE | partly | 4–8 h | WEBSERVICE has its semantics and `Ctx::web_get` / `Session::set_web_fetcher` hook; a real HTTP fetcher in the app needs a dependency and a privacy decision (as for IMAGE). CUBE needs an OLAP/data-model source |
 | TRANSLATE, DETECTLANGUAGE, STOCKHISTORY, COPILOT, PY | no (cloud) | — | Microsoft cloud services; open equivalents only by owner decision |
 | CALL, REGISTER.ID, RTD | no | — | Native DLL/COM calls; not portable or safe (RTD answers `#N/A`, as Excel does with no server) |
@@ -127,7 +127,7 @@ ANCHORARRAY with one cell-range argument uses spill evaluation: multi-cell and b
 | External workbook references (`[Book.xlsx]Sheet1!A1`) | parsed; links dropped on open, no update |
 | Localized function names and `;` separators | **missing** (#45); en-US only |
 | Long flat operator chains (`=A1+A2+…`, `-`, `*`, `/`, `^`, `&`, comparisons) | done: no operand limit below Excel's 8,192-character formula limit (Excel, observed: `=1+1+…` with 4,096 operands is exactly 8,192 characters with the `=` and calculates; one more character is refused). Evaluated (#484), printed (#628), stored, copied, adjusted, saved and reopened without recursing once per operand, on a 1 MiB stack (#916); written to XLSX as plain formulas, not dynamic arrays; Spanish entry accepts them |
-| Error values | the seven classic errors plus `#SPILL!`, `#CALC!`, `#GETTING_DATA`, and the Python errors `#PYTHON!`, `#BUSY!`, `#TIMEOUT!`, `#BLOCKED!` done; `#FIELD!`, `#CONNECT!`, `#UNKNOWN!` missing (minor: they come from data types and cloud features). `ERROR.TYPE` gives 11 for `#BLOCKED!` as Excel does; Microsoft documents no number for `#PYTHON!`, `#BUSY!` or `#TIMEOUT!`, and GridCraft gives them 19, 20 and 21 |
+| Error values | the seven classic errors plus `#SPILL!`, `#CALC!`, `#GETTING_DATA`, `#CONNECT!` (IMAGE), `#BLOCKED!` (IMAGE and Python), and the Python errors `#PYTHON!`, `#BUSY!`, `#TIMEOUT!` done; `#FIELD!`, `#UNKNOWN!` missing (minor: they come from data types and cloud features). `ERROR.TYPE` gives 10 for `#CONNECT!` and 11 for `#BLOCKED!` as Excel does; Microsoft documents no number for `#PYTHON!`, `#BUSY!` or `#TIMEOUT!`, and GridCraft gives them 19, 20 and 21 |
 | Python in cells | partial: Python cells are stored, edited (`python.set`, and Python mode in the formula bar: Ctrl+Alt+Shift+P or `=PY` then Tab), copied, moved and saved, and Excel's `_xlfn._xlws.PY` cells open with their cached results; the code doesn't run, so new or changed code shows `#BLOCKED!`. Typing `=PY(` and Enter is refused with a pointer to `python.set`, so `PY` stays counted as missing above |
 
 ## Depth (estimated)
@@ -186,6 +186,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | IMAGE added (from storytold/gridcraft#3129): validates source (https, 2048 characters), alt text, sizing 0–3 and height/width, fetches the bytes through the host's `ImageFetcher`, accepts PNG, JPEG, GIF and BMP up to 10 MiB, and shows the picture in the cell with its sizing. Without a fetcher (the default; none ships) or for a refused URL it is `#BLOCKED!`, for a failed request `#CONNECT!` (new, ERROR.TYPE 10); both are cached in files as `#VALUE!`. Formula pictures keep their formula and sizing through XLSX; files hold the PNG and JPEG pictures the format allows, others are fetched again on open. 515 / 523 by name, 507 working |
 | 2026-11-27 | minor | G0746: RECEIVED computes its denominator as 1 - (discount * days) / year, multiplying before dividing as Excel does, so a discount that exactly offsets the term is #NUM! rather than a huge value, and other results match to the last bit (`received_measured.rs`, 39 measured rows; re-implements storytold/gridcraft#4159 by jayzed80) |
 | 2026-11-27 | minor | IPMT and PPMT accept a period up to (not including) nper + 1, fractional nper too; XIRR gives #VALUE! for a logical guess (storytold/gridcraft#4194, #4251) |
 | 2026-11-27 | minor | FILTERXML added (strict XML reader plus an XPath 1.0 evaluator, no new dependency; several matches fill a column, no match and malformed input are `#VALUE!`). WEBSERVICE enforces Excel's limits (http/https, 2048-character URL, 32,767-character response) and asks the host through `Ctx::web_get`; with no `WebFetcher` installed it is still `#VALUE!`. PERCENTOF and TRIMRANGE removed from the missing list (both landed 2026-10-11; only the category table was stale). Working 505 / 523 |

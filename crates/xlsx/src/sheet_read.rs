@@ -11,12 +11,12 @@ use crate::styles::read_color;
 use crate::tables::{col_width_to_px, paper_name, pt_to_px};
 use crate::xml::{self, El};
 use gridcraft_core::date::{serial_from_ymd, time_fraction};
-use gridcraft_core::{CellError, CellRef, DateSystem, MAX_COLS, MAX_ROWS, RangeRef, Value};
+use gridcraft_core::{CellError, CellRef, DateSystem, MAX_COLS, MAX_ROWS, PictureSizing, RangeRef, Value};
 use gridcraft_formula::Expr;
 use gridcraft_model::{
-    AutoFilter, Cell, CfOperator, CfRule, CfValueKind, Comment, CondFormat, EditRange, ErrorStyle, FilterCriterion, Formula, Hyperlink, LineInfo,
-    NoteBox, NoteCorner, Orientation, PageOrder, PasswordHash, Sheet, SheetProtection, Sparkline, SparklineAxis, SparklineEmpty, SparklineGroup,
-    SparklineKind, Style, Table, TableColumn, TotalsFn, Validation, ValidationKind, XmlColumnPr,
+    AutoFilter, Cell, CellPicture, CfOperator, CfRule, CfValueKind, Comment, CondFormat, EditRange, ErrorStyle, FilterCriterion, Formula, Hyperlink,
+    LineInfo, NoteBox, NoteCorner, Orientation, PageOrder, PasswordHash, Sheet, SheetProtection, Sparkline, SparklineAxis, SparklineEmpty,
+    SparklineGroup, SparklineKind, Style, Table, TableColumn, TotalsFn, Validation, ValidationKind, XmlColumnPr,
 };
 
 mod parts;
@@ -786,11 +786,7 @@ fn read_cell(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &El, pos
         _ => (None, value),
     };
     if let Some(picture) = picture {
-        if c.child("f").is_some() {
-            cx.warn("formula-generated cell pictures were imported as static pictures; their formulas were not retained");
-        }
-        sheet.set_picture(pos, picture);
-        sheet.set_style(pos, style);
+        read_picture_cell(cx, sheet, st, c, pos, picture, style);
         return;
     }
     let dynamic = c.attr("cm").is_some();
@@ -870,6 +866,45 @@ fn read_cell(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &El, pos
     }
 }
 
+/// A cell whose value metadata is a picture. A picture from a formula (IMAGE) keeps the formula, so
+/// it is calculated again; the picture stays until then, as the cell's last result.
+fn read_picture_cell(
+    cx: &mut Ctx<'_>,
+    sheet: &mut Sheet,
+    st: &mut RowState,
+    c: &El,
+    pos: CellRef,
+    mut picture: Arc<CellPicture>,
+    style: gridcraft_model::StyleId,
+) {
+    let formula = c.child("f").and_then(|f| read_formula(cx, st, f, pos, false));
+    let sizing = formula.as_ref().map(image_sizing).unwrap_or_default();
+    if sizing != picture.sizing {
+        let key = (Arc::as_ptr(&picture) as usize, sizing);
+        if let Some(sized) = cx.sized_pictures.get(&key) {
+            picture = Arc::clone(sized);
+        } else if cx.sized_bytes.saturating_add(picture.data.len()) <= crate::richdata::MAX_IMAGES_TOTAL {
+            cx.sized_bytes = cx.sized_bytes.saturating_add(picture.data.len());
+            let sized = Arc::new(CellPicture { sizing, ..(*picture).clone() });
+            cx.sized_pictures.insert(key, Arc::clone(&sized));
+            picture = sized;
+        } else {
+            // Past the budget (shared with the stored pictures) the picture keeps its stored
+            // sizing until the formula is calculated again.
+            cx.warn("some IMAGE pictures were shown fitted to their cells: too many picture sizes in one file");
+        }
+    }
+    let alt = Value::from(picture.alt.as_str());
+    sheet.set_picture(pos, picture);
+    if let Some(formula) = formula {
+        // IMAGE returns the alt text under its picture; other picture formulas keep the
+        // picture's scalar fallback.
+        let value = if is_image_call(&formula) { alt } else { sheet.value(pos) };
+        sheet.cells.set(pos, Cell { value, formula: Some(Arc::new(formula)), style, py: None });
+    }
+    sheet.set_style(pos, style);
+}
+
 /// A shared string cell's text, with the string's rich text runs put in `runs`.
 fn shared_string(cx: &mut Ctx<'_>, v: Option<&str>, runs: &mut Option<Vec<gridcraft_model::Run>>) -> Value {
     let Some(i) = v.and_then(|v| v.trim().parse::<usize>().ok()) else { return Value::Empty };
@@ -924,6 +959,42 @@ fn read_data_table(sheet: &mut Sheet, f: &El, pos: CellRef) {
         del2: f.flag("del2", false),
         ca: f.flag("ca", false),
     });
+}
+
+/// Whether the formula is a call to IMAGE, maybe in parentheses: then the cell's value is
+/// IMAGE's own result, the alt text. A formula that wraps IMAGE in something else (`IF`, `&`)
+/// has a value only calculation gives, so it keeps the picture's fallback until then.
+fn is_image_call(formula: &Formula) -> bool {
+    let Some(expr) = formula.expr_arc() else { return false };
+    let mut e: &Expr = &expr;
+    while let Expr::Paren(inner) = e {
+        e = inner;
+    }
+    matches!(e, Expr::Call(name, _) if name == "IMAGE")
+}
+
+/// The sizing the formula's IMAGE call asks for (the first one, wherever it sits, as in
+/// `IF(x, IMAGE(...), "")`), read from its literal arguments. Fit when there is no such call or
+/// its sizing, height and width are not literals that make a valid sizing.
+fn image_sizing(formula: &Formula) -> PictureSizing {
+    let Some(expr) = formula.expr_arc() else { return PictureSizing::Fit };
+    let mut call = None;
+    expr.walk(&mut |e| {
+        if call.is_none()
+            && let Expr::Call(name, args) = e
+            && name == "IMAGE"
+        {
+            call = Some(args);
+        }
+    });
+    let Some(args) = call else { return PictureSizing::Fit };
+    let literal = |i: usize| match args.get(i) {
+        None | Some(Expr::Missing) => Some(None),
+        Some(Expr::Number(n)) if n.is_finite() && n.fract() == 0.0 => Some(Some(*n as i64)),
+        _ => None,
+    };
+    let (Some(code), Some(height), Some(width)) = (literal(2), literal(3), literal(4)) else { return PictureSizing::Fit };
+    PictureSizing::from_code(code.unwrap_or(0), height, width).unwrap_or_default()
 }
 
 fn read_formula(cx: &mut Ctx<'_>, st: &mut RowState, f: &El, pos: CellRef, dynamic: bool) -> Option<Formula> {

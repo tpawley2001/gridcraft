@@ -386,9 +386,21 @@ impl DocState {
     /// A document for `wb`, which came from where `trust` says: [`Trust::FromFile`] for anything
     /// read from bytes (a file, a download, a recovery copy), [`Trust::Local`] only for a workbook
     /// made in this session.
-    pub fn new(mut wb: Workbook, path: Option<String>, title: String, trust: Trust) -> DocState {
+    pub fn new(wb: Workbook, path: Option<String>, title: String, trust: Trust) -> DocState {
+        Self::new_with_images(wb, path, title, trust, None)
+    }
+    /// As [`DocState::new`], with `images` answering IMAGE while the workbook is calculated, so the
+    /// pictures a file's IMAGE formulas fetch are kept when it opens.
+    pub fn new_with_images(
+        mut wb: Workbook,
+        path: Option<String>,
+        title: String,
+        trust: Trust,
+        images: Option<Arc<dyn calc::ImageFetcher>>,
+    ) -> DocState {
         let _ = gridcraft_model::PIVOT_INDEXER.set(pivot::index_cells);
         let mut calc = Calc::new();
+        calc.set_image_fetcher(images);
         calc.recalc_all(&mut wb);
         Self::with_calc(wb, calc, path, title, trust)
     }
@@ -642,6 +654,8 @@ pub struct Session {
     docs: Vec<DocState>,
     /// Answers WEBSERVICE in every workbook ([`Session::set_web_fetcher`]).
     web_fetcher: Option<Arc<dyn calc::WebFetcher>>,
+    /// Answers IMAGE in every workbook ([`Session::set_image_fetcher`]).
+    image_fetcher: Option<Arc<dyn calc::ImageFetcher>>,
     /// Index in `docs` of the active window's workbook.
     active: usize,
     /// Windows on the open workbooks ([`windows`]); every workbook has at least one.
@@ -733,6 +747,19 @@ impl Session {
         }
         self.web_fetcher = fetcher;
     }
+    /// Lets IMAGE fetch pictures through `fetcher` in every open and future workbook (`None`: it is
+    /// `#BLOCKED!`, which is the default; a fetcher may also answer `#BLOCKED!` or `#CONNECT!`).
+    /// Without a host that installs one, no workbook can make a network request. Formulas already calculated keep their pictures until they recalculate.
+    pub fn set_image_fetcher(&mut self, fetcher: Option<Arc<dyn calc::ImageFetcher>>) {
+        for d in &mut self.docs {
+            d.calc.set_image_fetcher(fetcher.clone());
+        }
+        self.image_fetcher = fetcher;
+    }
+    /// The fetcher IMAGE uses in every workbook ([`Session::set_image_fetcher`]).
+    pub(crate) fn image_fetcher(&self) -> Option<Arc<dyn calc::ImageFetcher>> {
+        self.image_fetcher.clone()
+    }
     pub fn documents(&self) -> &[DocState] {
         &self.docs
     }
@@ -781,6 +808,7 @@ impl Session {
     pub fn add_document(&mut self, mut d: DocState) -> usize {
         let uid = d.uid;
         d.calc.set_web_fetcher(self.web_fetcher.clone());
+        d.calc.set_image_fetcher(self.image_fetcher.clone());
         // `DocState::new` calculated before the fetcher was here, so a WEBSERVICE formula answered
         // `#VALUE!`. Calculate just the formulas that reach it, and what depends on them, so
         // nothing else moves (an iterative loop elsewhere keeps its values). A document made by
