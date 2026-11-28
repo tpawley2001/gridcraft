@@ -35,7 +35,7 @@ fn pcre2_pattern_syntax() {
     yes(r#"=REGEXTEST(CHAR(10),"\R")"#);
     yes(r#"=REGEXTEST("(())","^(\((?1)*\))$")"#);
     yes(r#"=REGEXTEST("a","\141")"#);
-    assert_eq!(eval(r#"=ERROR.TYPE(REGEXTEST("a","a"))"#), Value::Number(3.0));
+    assert_eq!(eval(r#"=ERROR.TYPE(REGEXTEST("a","\u0061"))"#), Value::Number(3.0));
 }
 
 #[test]
