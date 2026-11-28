@@ -193,6 +193,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-28 | minor | F.DIST, F.DIST.RT and FDIST keep full double precision when a degree of freedom is 1E7..1E10 (were off by up to 4e-6 relative): the beta prefactor and the F density use a saddle-point form, and the beta tail gets its complement exactly; checked against Excel on 44 measured rows |
 | 2026-11-28 | minor | G0757: TOCOL/TOROW, WRAPROWS/WRAPCOLS and HSTACK/VSTACK return zero for empty referenced cells; TOCOL/TOROW filter blanks before conversion. TRIMRANGE converts retained blanks to zero and returns `#REF!` when trimming an all-empty range. Plain-range TEXTJOIN is unchanged; no score change. |
 | 2026-11-28 | minor | G0760: CELL("format") reads the parsed format: `,n` thousands, `Fn`, `Pn`, `Sn` (mantissa decimals), `Cn` only for a bare currency sign (an escaped `\$` is literal), `D1`-`D9` by date-part order and clock, `H` for `;;;`, `G` for fractions, text, elapsed and year-first codes; a `-` suffix and CELL("color") 1 come from a colour on the negative section only. CELL("prefix") gives `'`, `^`, `"` or `\` from a text cell's alignment and "" otherwise (`cell_format_color_prefix_measured.rs`, measured in Excel) |
 | 2026-11-28 | minor | G0758: DSUM propagates the first error in a selected record's field and returns `#VALUE!` for header-only criteria; text and empty field cells are skipped. Other database functions and criteria matching are unchanged. No score change. |

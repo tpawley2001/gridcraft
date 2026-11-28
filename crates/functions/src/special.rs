@@ -218,7 +218,25 @@ pub(crate) fn reg_inc_beta_front(x: f64, a: f64, b: f64, bt: f64) -> f64 {
     if x == 1.0 {
         return 1.0;
     }
-    if x < (a + 1.0) / (a + b + 2.0) { bt * beta_cf(a, b, x) / a } else { 1.0 - bt * beta_cf(b, a, 1.0 - x) / b }
+    reg_inc_beta_split(x, 1.0 - x, a, b, bt)
+}
+
+/// I_x(a, b) given `y = 1 - x` separately (exact when the caller has it from a ratio, where `1 - x` would
+/// round away the digits of a tiny complement) and the prefactor `bt` as for [`reg_inc_beta_front`].
+pub(crate) fn reg_inc_beta_split(x: f64, y: f64, a: f64, b: f64, bt: f64) -> f64 {
+    if a.is_nan() || a <= 0.0 || b.is_nan() || b <= 0.0 || !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+        return f64::NAN;
+    }
+    if x == 0.0 {
+        return 0.0;
+    }
+    if y == 0.0 {
+        return 1.0;
+    }
+    // Pick the side whose continued fraction converges, testing whichever of x and y is the smaller
+    // (and so carries all its digits).
+    let lower = if x <= 0.5 { x < (a + 1.0) / (a + b + 2.0) } else { y > (b + 1.0) / (a + b + 2.0) };
+    if lower { bt * beta_cf(a, b, x) / a } else { 1.0 - bt * beta_cf(b, a, y) / b }
 }
 
 fn beta_cf(a: f64, b: f64, x: f64) -> f64 {
