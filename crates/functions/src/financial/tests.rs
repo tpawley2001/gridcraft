@@ -702,3 +702,26 @@ fn tbill_zero_price_boundary_returns_zero() {
     close(ev("TBILLEQ", vec![d(2023, 1, 1), d(2023, 6, 30), n(2.0)]), 0.0);
     is_err(ev("TBILLPRICE", vec![d(2023, 1, 1), d(2023, 7, 1), n(2.0)]), CellError::Num);
 }
+
+/// calc_method FALSE with settlement before a first_interest more than one period after an issue on a coupon date
+/// accrues only from the coupon date one period before first_interest; settlement before that
+/// date gives a negative amount (#4233).
+#[test]
+fn accrint_false_accrues_from_period_before_distant_first_interest() {
+    let f = || Arg::val(Value::Bool(false));
+    let args = |issue: Arg, cm: Arg| vec![issue, d(2023, 7, 1), d(2023, 2, 1), n(0.05), n(1000.0), n(2.0), n(0.0), cm];
+    close_tol(ev("ACCRINT", args(d(2022, 1, 1), f())), 4.166666666666666, 1e-12);
+    close_tol(ev("ACCRINT", args(d(2022, 1, 1), n(0.0))), 4.166666666666666, 1e-12);
+    let late = |cm: Arg| vec![d(2021, 1, 1), d(2024, 7, 1), d(2023, 2, 1), n(0.05), n(1000.0), n(2.0), n(0.0), cm];
+    close_tol(ev("ACCRINT", late(f())), -45.83333333333333, 1e-12);
+    close_tol(ev("ACCRINT", late(n(0.0))), -45.83333333333333, 1e-12);
+}
+
+/// A first_interest that truncates to serial 0 is #NUM! (#4233).
+#[test]
+fn accrint_first_interest_below_one_is_num() {
+    for first in [0.0, 0.5, 0.999] {
+        let args = vec![d(2023, 1, 1), n(first), d(2023, 2, 1), n(0.05), n(1000.0), n(2.0), n(0.0)];
+        is_err(ev("ACCRINT", args), CellError::Num);
+    }
+}
