@@ -107,6 +107,7 @@ No alpha blockers: every core workflow passes the [alpha gate](roadmap.md#alpha-
 - **Estimate:** 12–20 h. [localization-parity.md](localization-parity.md)
 
 ### 6. Calculation correctness bugs (F)
+- **Progress (2026-11-28):** DSUM returns the first selected field error and rejects header-only criteria with `#VALUE!` (G0758). Other database functions are unchanged.
 - **Progress (2026-11-27):** capped scalar concatenation retains its measured overflow signal through TRIM for ERROR.TYPE and TEXT while LEN/LEFT/RIGHT consume the capped text (G0723; no frozen-score change).
 - Odd-coupon bond pricing and yields share February quasi-period schedules and their individual day-count denominators; the measured off-schedule and regular first coupons return `#NUM!` (`day_odd_coupon_schedules.rs`, G0704). The measured February ODDFYIELD convergence remains unresolved: the price equation gives 0.04367432769601587 versus the specified 0.04367432759646277.
 - **Progress (2026-11-27):** BYROW/BYCOL retain the row/column shape of arithmetic errors, and REDUCE returns a final array or reference whole, read by implicit intersection only under a scalar parameter (G0720, synthetic probes P02-153, P02-154). No frozen-score improvement claimed.
@@ -331,6 +332,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-28 | minor | G0758: DSUM propagates the first error in a selected record's field and returns `#VALUE!` for header-only criteria; text and empty field cells are skipped. Other database functions and criteria matching are unchanged. No score change. |
 | 2026-11-27 | minor | G0750: §15: approximate lookup searches forward from a wrong-type midpoint and keeps the left half when no same-type candidate follows; 99 measured MATCH/LOOKUP cases covered. No score change. |
 | 2026-11-27 | minor | G0749: formula date-text conversion requires comma-space before the year in month-first dates; typed entry is unchanged. Calculation depth only; no score change. |
 | 2026-11-27 | minor | G0748: XIRR with two or more flows without both signs returns `#NUM!` (a single flow stays `#N/A`); XNPV rejects dates truncating below 1; DISC, PRICEDISC, INTRATE and RECEIVED validate basis before reporting blank required arguments. Measured synthetic regressions; no score change. |
