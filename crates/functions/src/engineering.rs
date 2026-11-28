@@ -193,7 +193,11 @@ fn shift(a: &[Arg], left: bool) -> R<Value> {
     }
     let s = if left { s as i64 } else { -(s as i64) };
     let r = if s >= 0 {
+        // A negative BITRSHIFT shifts within 53 bits: bits moved past bit 52 are lost before the
+        // 2^48 range check, so BITRSHIFT(8,-53) is 0 while BITRSHIFT(1,-48) is #NUM! (measured).
+        // BITLSHIFT keeps every bit (BITLSHIFT(1,53) is #NUM!).
         let r = (n as u128) << s;
+        let r = if left { r } else { r & ((1u128 << 53) - 1) };
         if r >= BIT_LIMIT as u128 {
             return Err(CellError::Num);
         }
@@ -253,11 +257,11 @@ mod units;
 use bessel::{besseli, besselj, besselk, bessely};
 #[cfg(test)]
 use complex::parse_complex;
-use complex::{Cx, ONE, complex, im_unary, imabs, imaginary, imargument, imdiv, impower, improduct, imreal, imsub, imsum};
+use complex::{Cx, complex, im_unary, imabs, imaginary, imargument, imdiv, impower, improduct, imreal, imsub, imsum};
 use units::convert;
 
 im1!(imconjugate, |z: Cx| Ok(Cx::new(z.re, -z.im)));
-im1!(imexp, |z: Cx| Ok(z.exp()));
+im1!(imexp, |z: Cx| z.exp());
 im1!(imln, |z: Cx| z.ln());
 im1!(imlog10, |z: Cx| z.ln().map(|l| Cx::new(l.re / std::f64::consts::LN_10, l.im / std::f64::consts::LN_10)));
 im1!(imlog2, |z: Cx| z.ln().map(|l| Cx::new(l.re / std::f64::consts::LN_2, l.im / std::f64::consts::LN_2)));
@@ -282,16 +286,16 @@ im1!(imsqrt, |z: Cx| {
     let (half, root) = (theta / 2.0, z.abs().sqrt());
     Ok(Cx::new(root * (half.cos() + HALF_PI_EXCESS * half.abs().sin()), root * half.sin()))
 });
-im1!(imsin, |z: Cx| Ok(z.sin()));
-im1!(imcos, |z: Cx| Ok(z.cos()));
-im1!(imtan, |z: Cx| z.sin().div(z.cos()));
-im1!(imcot, |z: Cx| z.cos().div(z.sin()));
-im1!(imsec, |z: Cx| ONE.div(z.cos()));
-im1!(imcsc, |z: Cx| ONE.div(z.sin()));
-im1!(imsinh, |z: Cx| Ok(z.sinh()));
-im1!(imcosh, |z: Cx| Ok(z.cosh()));
-im1!(imsech, |z: Cx| ONE.div(z.cosh()));
-im1!(imcsch, |z: Cx| ONE.div(z.sinh()));
+im1!(imsin, |z: Cx| z.sin());
+im1!(imcos, |z: Cx| z.cos());
+im1!(imtan, |z: Cx| z.sin()?.div(z.cos()?));
+im1!(imcot, |z: Cx| z.cot());
+im1!(imsec, |z: Cx| z.sec());
+im1!(imcsc, |z: Cx| z.csc());
+im1!(imsinh, |z: Cx| z.sinh());
+im1!(imcosh, |z: Cx| z.cosh());
+im1!(imsech, |z: Cx| z.sech());
+im1!(imcsch, |z: Cx| z.csch());
 
 pub(crate) fn specs() -> Vec<FnSpec> {
     vec![
