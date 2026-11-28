@@ -55,63 +55,139 @@ fn hankel(n: u32, x: f64) -> Option<(f64, f64)> {
     if j.is_finite() && y.is_finite() { Some((j, y)) } else { None }
 }
 
-const EULER: f64 = std::f64::consts::EULER_GAMMA;
+// Classic published approximations (Hart et al., "Computer Approximations", 1968, and later
+// reference tables): rational functions in x² below x = 8 and five-term asymptotic P/Q series in
+// (8/x)² from x = 8, with the phase and prefactor constants rounded to 9 digits. Excel's BESSELJ /
+// BESSELY follow these, so its values differ from the exact functions by about 1e-9 .. 6e-7.
 
-/// J_0..J_m(x) for 0 < x ≤ ~100 by Miller's backward recurrence, normalised with
-/// J_0 + 2ΣJ_{2k} = 1.
-fn bessel_j_all(x: f64) -> Vec<f64> {
-    let top = x.ceil() as usize + 30 + (40.0 * x.max(1.0)).sqrt() as usize;
-    let m = top + top % 2;
-    let mut j = vec![0.0f64; m + 2];
-    if let Some(v) = j.get_mut(m) {
-        *v = 1e-30;
-    }
-    for k in (1..=m).rev() {
-        let jk = j.get(k).copied().unwrap_or(0.0);
-        let jk1 = j.get(k + 1).copied().unwrap_or(0.0);
-        let mut prev = 2.0 * k as f64 / x * jk - jk1;
-        if prev.abs() > 1e250 {
-            for v in j.iter_mut() {
-                *v *= 1e-250;
-            }
-            prev *= 1e-250;
-        }
-        if let Some(v) = j.get_mut(k - 1) {
-            *v = prev;
-        }
-    }
-    let norm: f64 = j.first().copied().unwrap_or(0.0) + 2.0 * j.iter().skip(2).step_by(2).sum::<f64>();
-    if norm != 0.0 {
-        for v in j.iter_mut() {
-            *v /= norm;
-        }
-    }
-    j
+/// π/4 as the tables print it.
+const TAB_PHASE0: f64 = 0.785398164;
+/// 3π/4 as the tables print it.
+const TAB_PHASE1: f64 = 2.356194491;
+/// 2/π as the tables print it.
+const TAB_TWO_OVER_PI: f64 = 0.636619772;
+
+const J0_NUM: [f64; 6] = [57568490574.0, -13362590354.0, 651619640.7, -11214424.18, 77392.33017, -184.9052456];
+const J0_DEN: [f64; 6] = [57568490411.0, 1029532985.0, 9494680.718, 59272.64853, 267.8532712, 1.0];
+const J1_NUM: [f64; 6] = [72362614232.0, -7895059235.0, 242396853.1, -2972611.439, 15704.48260, -30.16036606];
+const J1_DEN: [f64; 6] = [144725228442.0, 2300535178.0, 18583304.74, 99447.43394, 376.9991397, 1.0];
+const Y0_NUM: [f64; 6] = [-2957821389.0, 7062834065.0, -512359803.6, 10879881.29, -86327.92757, 228.4622733];
+const Y0_DEN: [f64; 6] = [40076544269.0, 745249964.8, 7189466.438, 47447.26470, 226.1030244, 1.0];
+const Y1_NUM: [f64; 6] = [-0.4900604943e13, 0.1275274390e13, -0.5153438139e11, 0.7349264551e9, -0.4237922726e7, 0.8511937935e4];
+const Y1_DEN: [f64; 7] = [0.2499580570e14, 0.4244419664e12, 0.3733650367e10, 0.2245904002e8, 0.1020426050e6, 0.3549632885e3, 1.0];
+const ASY_P0: [f64; 5] = [1.0, -0.1098628627e-2, 0.2734510407e-4, -0.2073370639e-5, 0.2093887211e-6];
+const ASY_Q0: [f64; 5] = [-0.1562499995e-1, 0.1430488765e-3, -0.6911147651e-5, 0.7621095161e-6, -0.934935152e-7];
+const ASY_P1: [f64; 5] = [1.0, 0.183105e-2, -0.3516396496e-4, 0.2457520174e-5, -0.240337019e-6];
+const ASY_Q1: [f64; 5] = [0.04687499995, -0.2002690873e-3, 0.8449199096e-5, -0.88228987e-6, 0.105787412e-6];
+
+/// Asymptotic pieces for x ≥ 8: (prefactor √(2/(πx)), z = 8/x, y = z²).
+fn tab_asymptotic(x: f64) -> (f64, f64, f64) {
+    let z = 8.0 / x;
+    ((TAB_TWO_OVER_PI / x).sqrt(), z, z * z)
 }
 
-/// Y_0 and Y_1 by Neumann series over J_k (x ≤ 25) or the asymptotic expansion.
+/// Table J_0 (even in x).
+fn tab_j0(x: f64) -> f64 {
+    let ax = x.abs();
+    if ax < 8.0 {
+        let t = x * x;
+        horner(t, &J0_NUM) / horner(t, &J0_DEN)
+    } else {
+        let (s, z, y) = tab_asymptotic(ax);
+        let chi = ax - TAB_PHASE0;
+        s * (chi.cos() * horner(y, &ASY_P0) - z * chi.sin() * horner(y, &ASY_Q0))
+    }
+}
+
+/// Table J_1 for |x| < 8 (odd in x).
+fn tab_j1_small(x: f64) -> f64 {
+    let t = x * x;
+    x * horner(t, &J1_NUM) / horner(t, &J1_DEN)
+}
+
+/// Table (Y_0, Y_1) for x > 0.
+fn tab_y01(x: f64) -> (f64, f64) {
+    if x < 8.0 {
+        let t = x * x;
+        let ln = x.ln();
+        let y0 = horner(t, &Y0_NUM) / horner(t, &Y0_DEN) + TAB_TWO_OVER_PI * tab_j0(x) * ln;
+        let y1 = x * horner(t, &Y1_NUM) / horner(t, &Y1_DEN) + TAB_TWO_OVER_PI * (tab_j1_small(x) * ln - 1.0 / x);
+        (y0, y1)
+    } else {
+        let (s, z, y) = tab_asymptotic(x);
+        let c0 = x - TAB_PHASE0;
+        let c1 = x - TAB_PHASE1;
+        let y0 = s * (c0.sin() * horner(y, &ASY_P0) + z * c0.cos() * horner(y, &ASY_Q0));
+        let y1 = s * (c1.sin() * horner(y, &ASY_P1) + z * c1.cos() * horner(y, &ASY_Q1));
+        (y0, y1)
+    }
+}
+
+/// J_n(x) for n ≥ 2 and 0 < |x| < 8 as Excel computes it: upward recurrence from the table J_0 / J_1
+/// when |x| > n, otherwise downward recurrence from a fixed start order, normalised with
+/// J_0 + 2ΣJ_{2k} = 1.
+fn tab_jn_small(n: u32, x: f64) -> f64 {
+    let ax = x.abs();
+    let tox = 2.0 / ax;
+    let r = if ax > f64::from(n) {
+        let (mut a, mut b) = (tab_j0(ax), tab_j1_small(ax));
+        for k in 1..n {
+            let c = f64::from(k) * tox * b - a;
+            a = b;
+            b = c;
+        }
+        b
+    } else {
+        let nf = f64::from(n);
+        let start = 2 * ((u64::from(n) + (40.0 * nf).sqrt().floor() as u64) / 2);
+        let (mut b_next, mut b, mut ans, mut sum) = (0.0f64, 1.0f64, 0.0f64, 0.0f64);
+        let mut add = false;
+        for j in (1..=start).rev() {
+            let b_prev = j as f64 * tox * b - b_next;
+            b_next = b;
+            b = b_prev;
+            if b.abs() > 1e10 {
+                b *= 1e-10;
+                b_next *= 1e-10;
+                ans *= 1e-10;
+                sum *= 1e-10;
+            }
+            if add {
+                sum += b;
+            }
+            add = !add;
+            if j == u64::from(n) {
+                ans = b_next;
+            }
+        }
+        ans / (2.0 * sum - b)
+    };
+    if x < 0.0 && n % 2 == 1 { -r } else { r }
+}
+
+/// BESSELJ dispatch: the table forms below |x| = 8 and for J_0 everywhere up to 1E6; the integral
+/// otherwise (x = 0, J_n for n ≥ 1 from |x| = 8, and huge |x|).
+fn excel_bessel_j(n: u32, x: f64) -> Option<f64> {
+    let ax = x.abs();
+    if x == 0.0 || ax > 1e6 || (n >= 1 && ax >= 8.0) {
+        return bessel_j(n, x);
+    }
+    let r = match n {
+        0 => tab_j0(x),
+        1 => tab_j1_small(x),
+        _ => tab_jn_small(n, x),
+    };
+    if r.is_finite() { Some(r) } else { None }
+}
+
+/// Y_0 and Y_1 for x > 0: the table forms up to 1E6, the Hankel expansion above.
 fn bessel_y01(x: f64) -> Option<(f64, f64)> {
-    if x > 25.0 {
+    if x > 1e6 {
         let (_, y0) = hankel(0, x)?;
         let (_, y1) = hankel(1, x)?;
         return Some((y0, y1));
     }
-    let j = bessel_j_all(x);
-    let jj = |k: usize| j.get(k).copied().unwrap_or(0.0);
-    let l = (x / 2.0).ln() + EULER;
-    // Y0 = (2/π)(L J0) − (4/π) Σ (−1)^k J_{2k}/k
-    // Y1 = −Y0' = −(2/π)(J0/x − L J1) + (2/π) Σ (−1)^k (J_{2k−1} − J_{2k+1})/k
-    let mut s0 = 0.0;
-    let mut s1 = 0.0;
-    let mut k = 1usize;
-    while 2 * k + 1 < j.len() {
-        let sign = if k.is_multiple_of(2) { 1.0 } else { -1.0 };
-        s0 += sign * jj(2 * k) / k as f64;
-        s1 += sign * (jj(2 * k - 1) - jj(2 * k + 1)) / k as f64;
-        k += 1;
-    }
-    let y0 = (2.0 / PI) * l * jj(0) - (4.0 / PI) * s0;
-    let y1 = -(2.0 / PI) * (jj(0) / x - l * jj(1)) + (2.0 / PI) * s1;
+    let (y0, y1) = tab_y01(x);
     if y0.is_finite() && y1.is_finite() { Some((y0, y1)) } else { None }
 }
 
@@ -269,7 +345,7 @@ fn bessel_args(a: &[Arg]) -> R<(f64, u32)> {
 
 pub(super) fn besselj(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let (x, n) = bessel_args(a)?;
-    num_val(bessel_j(n, x).ok_or(CellError::Num)?)
+    num_val(excel_bessel_j(n, x).ok_or(CellError::Num)?)
 }
 
 pub(super) fn bessely(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
