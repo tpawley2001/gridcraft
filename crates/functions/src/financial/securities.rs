@@ -95,6 +95,9 @@ pub(super) fn accrint(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
 }
 
 pub(super) fn accrintm(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
+    if !has(a, 0) || !has(a, 1) {
+        return Err(CellError::NA);
+    }
     let (issue, settle, rate) = (date(a, 0)?, date(a, 1)?, num(a, 2)?);
     let par = num(a, 3)?;
     let basis = basis_arg(a, 4)?;

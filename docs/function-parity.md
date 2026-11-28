@@ -9,6 +9,8 @@ WORKDAY floors fractional day offsets: from 2024-03-01, +1.9 returns serial 4535
 
 ## How this is measured
 
+XNPV rejects dates whose truncated serial exceeds 2958465 (9999-12-31) with `#NUM!`. Non-numeric text dates give `#VALUE!` in the first row and `#NUM!` in later rows; numeric text dates still work. ACCRINTM gives `#N/A` for an omitted issue or settlement before checking other arguments, including an invalid basis. These measured cases are covered by `xnpv_accrintm_edges_measured.rs` (G0754); XIRR behavior, function counts and parity scores are unchanged.
+
 Basis 0 discount securities, ACCRINTM and the AMOR first period now retain an end day of 31 after an end-of-February start, using the start day as written. PRICEMAT and YIELDMAT already use this rule. The 14 measured synthetic cases in `basis0_feb_end_written_measured.rs` cover the discount and depreciation correction (G0742, from #2124); function counts and parity scores are unchanged.
 
 - **Excel's list (523):** Microsoft's "Excel functions (alphabetical)" support page, fetched and
@@ -186,6 +188,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0754: XNPV validates the truncated date ceiling and uses row-specific errors for non-numeric text dates; ACCRINTM checks omitted dates before all other arguments (`xnpv_accrintm_edges_measured.rs`). |
 | 2026-11-27 | minor | IMAGE added (from storytold/gridcraft#3129): validates source (https, 2048 characters), alt text, sizing 0–3 and height/width, fetches the bytes through the host's `ImageFetcher`, accepts PNG, JPEG, GIF and BMP up to 10 MiB, and shows the picture in the cell with its sizing. Without a fetcher (the default; none ships) or for a refused URL it is `#BLOCKED!`, for a failed request `#CONNECT!` (new, ERROR.TYPE 10); both are cached in files as `#VALUE!`. Formula pictures keep their formula and sizing through XLSX; files hold the PNG and JPEG pictures the format allows, others are fetched again on open. 515 / 523 by name, 507 working |
 | 2026-11-27 | minor | G0746: RECEIVED computes its denominator as 1 - (discount * days) / year, multiplying before dividing as Excel does, so a discount that exactly offsets the term is #NUM! rather than a huge value, and other results match to the last bit (`received_measured.rs`, 39 measured rows; re-implements storytold/gridcraft#4159 by jayzed80) |
 | 2026-11-27 | minor | IPMT and PPMT accept a period up to (not including) nper + 1, fractional nper too; XIRR gives #VALUE! for a logical guess (storytold/gridcraft#4194, #4251) |
