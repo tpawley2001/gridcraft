@@ -64,6 +64,8 @@ chrono = { version = "0.4.45", default-features = false, features = ["std", "clo
 web-time = "1.1.0"
 rayon = "1"
 regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
+# PCRE2-only REGEX pattern syntax (lookaround, backreferences, atomic groups) that `regex` refuses.
+fancy-regex = "0.14"
 quick-xml = "0.41"
 zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
 sha2 = { version = "0.11", default-features = false }

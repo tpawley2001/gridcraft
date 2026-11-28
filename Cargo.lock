@@ -2876,6 +2876,7 @@ dependencies = [
 name = "gridcraft-functions"
 version = "0.19.1"
 dependencies = [
+ "fancy-regex",
  "gridcraft-core",
  "regex",
 ]
