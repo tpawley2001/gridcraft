@@ -96,6 +96,10 @@ pub struct Calc {
     /// Cells whose formulas have errors from cycles.
     pub circular: Vec<Key>,
     pub last_recalc_cells: usize,
+    /// Answers WEBSERVICE; without one it is `#VALUE!`.
+    web: Option<std::sync::Arc<dyn gridcraft_functions::WebFetcher>>,
+    /// [`Calc::recalc_all`] has run.
+    full_pass: bool,
     /// Which anchors held a spill when the current calculation started (see [`Standing`]).
     standing: Standing,
     /// The cells whose value is `#SPILL!`, kept so that finding the formulas an emptied cell or a
@@ -211,6 +215,8 @@ impl Default for Calc {
             fixed_now: None,
             circular: vec![],
             last_recalc_cells: 0,
+            web: None,
+            full_pass: false,
             standing: Standing::default(),
             spill_errors: SpillErrors::default(),
             only_sheet: None,
@@ -292,6 +298,18 @@ impl Calc {
             return n;
         }
         now_serial()
+    }
+
+    /// Installs (or with `None` removes) what answers WEBSERVICE. Cells already calculated keep
+    /// their values until they next recalculate.
+    pub fn set_web_fetcher(&mut self, fetcher: Option<std::sync::Arc<dyn gridcraft_functions::WebFetcher>>) {
+        self.web = fetcher;
+    }
+
+    /// Whether [`Calc::recalc_all`] has run: false for a `Calc` that only [`Calc::rebuild`] built
+    /// the graph for, whose workbook still holds the values its file saved.
+    pub fn has_calculated_all(&self) -> bool {
+        self.full_pass
     }
 
     /// Rebuilds the graph from scratch.
@@ -409,6 +427,9 @@ impl Calc {
     /// With `only_sheet` set, just that sheet's formulas and spills (see [`Calc::recalc_sheet`]).
     fn recalc_every_formula(&mut self, wb: &mut Workbook, changed: Option<(&[Key], &[String])>) {
         let only = self.only_sheet;
+        if only.is_none() {
+            self.full_pass = true;
+        }
         let on = |i: usize| only.is_none_or(|s| s == i);
         self.rebuild(wb);
         // The layout the sheets hold now decides who keeps cells two arrays both want.
@@ -578,7 +599,7 @@ impl Calc {
         }
         let t0 = prof_now();
         let reached = self.kept_value_readers(wb, &seeds, &[]);
-        let dirty = self.dirty_closure_from(wb, &reached, &seeds, &areas);
+        let dirty = self.dirty_closure_from(wb, &reached, &seeds, &areas, true);
         let t1 = prof_now();
         let n = dirty.len();
         self.run(wb, dirty.clone(), false, Some(&reached), None);
@@ -588,8 +609,18 @@ impl Calc {
         dirty
     }
 
+    /// Recalculates `cells`, whose formulas and graph entries are as they were, and the formulas
+    /// that depend on them. Unlike [`Calc::cells_changed`] it leaves out the dynamic formulas
+    /// (INDIRECT, OFFSET, volatile ones) that every edit recalculates, so nothing unrelated moves.
+    /// In manual calculation only the cells themselves are evaluated.
+    pub fn recalc_cells(&mut self, wb: &mut Workbook, cells: &[Key]) {
+        let own: Vec<Key> = cells.iter().copied().filter(|k| self.graph.nodes.contains_key(k)).collect();
+        let dirty = if wb.calc.mode == CalcMode::Manual { own } else { self.dirty_closure_from(wb, &self.readers(&own), &own, &[], false) };
+        self.run(wb, dirty, false, None, None);
+    }
+
     fn dirty_closure(&self, wb: &Workbook, seeds: &[Key], areas: &[(usize, RangeRef)]) -> Vec<Key> {
-        self.dirty_closure_from(wb, &self.readers(seeds), seeds, areas)
+        self.dirty_closure_from(wb, &self.readers(seeds), seeds, areas, true)
     }
 
     /// The formulas that read one of `seeds`, directly or through other formulas (a seed itself
@@ -678,8 +709,9 @@ impl Calc {
     }
 
     /// What a change to `seeds` and `areas` recalculates: the seeds' own formulas, their `readers`,
-    /// the formulas in and reading `areas`, and every dynamic formula with what reads it.
-    fn dirty_closure_from(&self, wb: &Workbook, readers: &HashSet<Key>, seeds: &[Key], areas: &[(usize, RangeRef)]) -> Vec<Key> {
+    /// the formulas in and reading `areas`, and with `dynamic`, every dynamic formula with what
+    /// reads it.
+    fn dirty_closure_from(&self, wb: &Workbook, readers: &HashSet<Key>, seeds: &[Key], areas: &[(usize, RangeRef)], dynamic: bool) -> Vec<Key> {
         let mut seen = readers.clone();
         let mut queue: VecDeque<Key> = VecDeque::new();
         let mut taken = Taken::default();
@@ -705,9 +737,11 @@ impl Calc {
                 }
             }
         }
-        for k in &self.graph.dynamic {
-            if seen.insert(*k) {
-                queue.push_back(*k);
+        if dynamic {
+            for k in &self.graph.dynamic {
+                if seen.insert(*k) {
+                    queue.push_back(*k);
+                }
             }
         }
         while let Some(k) = queue.pop_front() {
@@ -770,6 +804,7 @@ impl Calc {
             let tp = prof_now();
             let (results, spills, cycles) = {
                 let mut host = PassHost::new(wb, &exprs, &mut rng, now, saved).with_python(python);
+                host.web = self.web.clone();
                 host.standing = Some(&self.standing);
                 host.iterate = wb.calc.iterative;
                 host.reached = reached;

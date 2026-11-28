@@ -23,7 +23,7 @@ This page is the summary. The detail is in:
 | Number | Value | Kind |
 |---|---|---|
 | 2026-10-14 | Editing a cell with text that would read back as a number, boolean, date or formula (entered with a leading apostrophe) shows the apostrophe in the editor and formula bar, so Enter unchanged keeps it text (#1362) |
-| **Feature breadth** (weighted) | **~75%** | estimated, anchored on two measurements: ribbon catalog 281 / 296 (94.9%), worksheet functions 514 / 523 (98.3%; 505 working, 96.6%) |
+| **Feature breadth** (weighted) | **~75%** | estimated, anchored on two measurements: ribbon catalog 281 / 296 (94.9%), worksheet functions 514 / 523 (98.3%; 506 working, 96.7%) |
 | **Ready for real work** | **~50%** | estimated from written weights (51.6); [target-app-parity.md](docs/target-app-parity.md) |
 | **Mainstream practitioner** | **~50%** | estimated: typical analyst/finance user, weekly features, × 0.90 interaction × 0.92 stability × 0.88 file exchange; [method](docs/target-app-parity.md#mainstream-practitioner) |
 | **Essentials user** | **~63%** | estimated: core features only, × 0.92 launch/stability × 0.95 clarity × 0.90 opening sent files; [method](docs/target-app-parity.md#essentials-user) |
@@ -75,7 +75,7 @@ collaboration, mobile, AI).
 | Area | Breadth | Ready | Hours | Doc |
 |---|---|---|---|---|
 | Formula language and calculation | ~92% | ~72% | 20–30 | [target-app-parity.md](docs/target-app-parity.md#feature-areas) |
-| Worksheet functions | 96.6% measured | ~82% | 15–25 | [function-parity.md](docs/function-parity.md) |
+| Worksheet functions | 96.7% measured | ~82% | 15–25 | [function-parity.md](docs/function-parity.md) |
 | Editing, navigation, clipboard, fill | ~90% | ~70% | 15–25 | [ui-parity.md](docs/ui-parity.md) |
 | Cell formatting, styles, conditional formatting | ~95% | ~80% | 8–14 | [target-app-parity.md](docs/target-app-parity.md#feature-areas) |
 | Sort, filter, tables, validation, outline | ~82% | ~70% | 10–16 | [target-app-parity.md](docs/target-app-parity.md#feature-areas) |
@@ -135,6 +135,7 @@ Ranked; estimates in Opus 5.5 agent-hours. Detail and the full beta-gate list in
 
 | Date | What landed |
 |---|---|
+| 2026-11-27 | FILTERXML works (XPath 1.0 over a strict XML reader; several matches fill a column). WEBSERVICE follows Excel's URL and response limits and fetches through a host-installed `WebFetcher` (none ships yet, so it is still `#VALUE!` in the app) |
 | 2026-11-27 | G0721: EDATE rejects logical start dates with `#VALUE!` while preserving numeric serial/month truncation, serials 0/60 and leap-day clamping; measured calculation depth only, no frozen-score improvement claimed. |
 | 2026-11-26 | G0708: linear approximate XMATCH/XLOOKUP compare text needles, including empty text, with numeric candidates using the existing lookup ordering (P02-129/P02-130); no score change. |
 | 2026-11-23 | Chart point formats: a point's fill, line colour, marker and pie explosion (`c:dPt`), Invert if Negative with its inverted fill (c14 extension), and vary colors by point (`c:varyColors`, kept as read) are read, written in schema order and drawn as Excel draws them (white outlined negative bars, palette colours for a single series, one legend entry per point); Format Data Point is `chart.formatSelection` with `point` (from storytold/gridcraft#1952 by Harrison-Booth) |
@@ -306,6 +307,7 @@ Ranked; estimates in Opus 5.5 agent-hours. Detail and the full beta-gate list in
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | Worksheet functions 506 working (FILTERXML); progress log row |
 | 2026-11-27 | minor | G0716: WORKDAY floors fractional day offsets; WORKDAY.INTL with zero days returns its start even with every day marked as weekend. Nonzero all-weekend requests still return `#VALUE!`; no score change. |
 | 2026-11-16 | minor | Progress log: chart data outline in three colours, dragged from its corners (#4389, #4390) |
 | 2026-11-16 | minor | G0476: EMF and WMF text runs draw at their saved angle on screen. |
