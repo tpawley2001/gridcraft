@@ -1346,7 +1346,8 @@ fn write_cell(s: &mut String, input: CellWriteInput<'_>, sid: &dyn Fn(gridcraft_
     }
     // A cube value keeps its link: MDX record `n` is value-metadata block `n + 1`. A record the
     // workbook does not hold is never pointed at.
-    if let Some(n) = mdx.filter(|n| cell.is_some() && ov.is_none() && out.mdx.as_ref().is_some_and(|m| (*n as usize) < m.records.len())) {
+    let mdx_vm = mdx.filter(|n| cell.is_some() && ov.is_none() && out.mdx.as_ref().is_some_and(|m| (*n as usize) < m.records.len()));
+    if let Some(n) = mdx_vm {
         let _ = write!(s, " vm=\"{}\"", u64::from(n) + 1);
     }
     let formula = if ov.is_some() { None } else { cell.and_then(|x| x.formula.as_ref()) };
@@ -1370,6 +1371,18 @@ fn write_cell(s: &mut String, input: CellWriteInput<'_>, sid: &dyn Fn(gridcraft_
         Value::Array(a) => a.get(0, 0).cloned().unwrap_or(Value::Empty),
         v => v,
     };
+    // #SPILL! and #CALC! are saved as Excel saves them: the #VALUE! fallback below plus a value
+    // metadata index to an `_error` rich value naming the real error.
+    let rich_error = match &value {
+        Value::Error(e @ (CellError::Spill | CellError::Calc)) if mdx_vm.is_none() && data_table.is_none() => {
+            out.cell_pictures.error_index(rich_error(*e, formula, dynamic.is_some()))
+        }
+        _ => None,
+    };
+    if let Some(index) = rich_error {
+        let records = out.mdx.as_ref().map_or(0, |m| m.records.len());
+        let _ = write!(s, " vm=\"{}\"", (index as usize).saturating_add(records));
+    }
     let value = match value {
         Value::Error(CellError::Circ) => Value::Number(0.0),
         // #SPILL! and #CALC! are not error codes of the file format (Excel refuses a file that
@@ -1481,6 +1494,25 @@ fn write_cell(s: &mut String, input: CellWriteInput<'_>, sid: &dyn Fn(gridcraft_
         Value::Error(e) => {
             let _ = write!(s, " t=\"e\"><v>{}</v></c>", e.as_str());
         }
+    }
+}
+
+/// How a cell holding `#SPILL!` or `#CALC!` describes its error. The model keeps no cause, so this
+/// goes by the cell's formula: a dynamic-array formula holding `#SPILL!` is a blocked spill (the
+/// size it wanted is not kept: 0 / 0); a dynamic-array formula holding `#CALC!` is its source, an
+/// empty array when the formula is a FILTER (the only way FILTER returns `#CALC!`) and of unknown
+/// cause otherwise; any other cell passed the error on.
+fn rich_error(error: CellError, formula: Option<&std::sync::Arc<Formula>>, dynamic: bool) -> crate::richdata::RichError {
+    use crate::richdata::RichError;
+    let array = formula.is_some() && dynamic;
+    match error {
+        CellError::Spill if array => RichError::Blocked { rows: 0, cols: 0 },
+        CellError::Calc if array => {
+            let filter =
+                formula.is_some_and(|f| f.text.trim_start_matches('=').trim_start().get(..7).is_some_and(|t| t.eq_ignore_ascii_case("FILTER(")));
+            RichError::Source { error, sub_type: if filter { 3 } else { 0 } }
+        }
+        _ => RichError::Propagated { error },
     }
 }
 

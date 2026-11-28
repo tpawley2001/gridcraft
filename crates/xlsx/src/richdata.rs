@@ -351,10 +351,40 @@ fn read_value(
     Ok(Some(RichCell::Picture(picture)))
 }
 
-/// One rich value per shared model payload; copied cells can reuse a metadata block.
+/// How a saved `#SPILL!` or `#CALC!` cell is described, in the `_error` structure Excel uses for
+/// it. Equal descriptions share one rich value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RichError {
+    /// A dynamic-array formula whose spill range is not empty (`subType` 1). `rows` / `cols` run
+    /// from the anchor to the last cell of the range it wanted, 0 / 0 when that is not known.
+    Blocked { rows: u32, cols: u32 },
+    /// The cell where the error arose, with its `subType` (0 when the cause is not known).
+    Source { error: CellError, sub_type: u32 },
+    /// A cell holding an error it read from another cell (`propagated`).
+    Propagated { error: CellError },
+}
+
+/// `errorType` of the errors that are saved as rich values; the inverse of [`rich_error`].
+fn error_type(error: CellError) -> Option<u32> {
+    match error {
+        CellError::Spill => Some(8),
+        CellError::Calc => Some(13),
+        _ => None,
+    }
+}
+
+/// One rich value of the workbook, in `rdrichvalue.xml` order.
+enum RichOut {
+    Picture(Arc<CellPicture>),
+    Error(RichError),
+}
+
+/// One rich value per shared model payload; copied cells can reuse a metadata block. Pictures and
+/// error values share the one rich-value list, so their `vm` indices never collide.
 #[derive(Default)]
 pub struct PicturesOut {
-    pictures: Vec<Arc<CellPicture>>,
+    values: Vec<RichOut>,
+    errors: HashMap<RichError, u32>,
     indices: HashMap<*const CellPicture, u32>,
     /// Encoded bytes of `pictures`, against [`MAX_IMAGES_TOTAL`].
     bytes: usize,
@@ -367,7 +397,7 @@ pub struct PicturesOut {
 
 impl PicturesOut {
     pub fn is_empty(&self) -> bool {
-        self.pictures.is_empty()
+        self.values.is_empty()
     }
     /// Whether `picture` can join the file without [`write`] refusing the workbook: already in it,
     /// or a PNG/JPEG within the per-picture limits that still fits the record and byte budgets.
@@ -380,7 +410,27 @@ impl PicturesOut {
         image_type(&picture.data).is_some()
             && picture.data.len() as u64 <= MAX_IMAGE
             && self.bytes.saturating_add(self.reserved_bytes).saturating_add(picture.data.len()) <= MAX_IMAGES_TOTAL
-            && self.pictures.len().saturating_add(self.reserved.len()) < MAX_RECORDS
+            && self.values.len().saturating_add(self.reserved.len()) < MAX_RECORDS
+    }
+    /// The rich value index (1-based) of `error`, or `None` when the error has no rich-value form
+    /// or the record budget (kept for stored pictures) is used up: the cell then keeps the plain
+    /// `#VALUE!` fallback.
+    pub fn error_index(&mut self, error: RichError) -> Option<u32> {
+        let kind = match error {
+            RichError::Blocked { .. } => CellError::Spill,
+            RichError::Source { error, .. } | RichError::Propagated { error } => error,
+        };
+        error_type(kind)?;
+        if let Some(index) = self.errors.get(&error) {
+            return Some(*index);
+        }
+        if self.values.len().saturating_add(self.reserved.len()) >= MAX_RECORDS {
+            return None;
+        }
+        self.values.push(RichOut::Error(error));
+        let index = self.values.len() as u32;
+        self.errors.insert(error, index);
+        Some(index)
     }
     /// Sets aside room for the workbook's stored pictures (cells without a formula), counted once
     /// each, before any formula picture is admitted.
@@ -403,33 +453,88 @@ impl PicturesOut {
         if let Some(index) = self.indices.get(&key) {
             return *index;
         }
-        let index = self.pictures.len().saturating_add(1) as u32;
+        let index = self.values.len().saturating_add(1) as u32;
         self.bytes = self.bytes.saturating_add(picture.data.len());
         if let Some(bytes) = self.reserved.remove(&key) {
             self.reserved_bytes = self.reserved_bytes.saturating_sub(bytes);
         }
-        self.pictures.push(picture.clone());
+        self.values.push(RichOut::Picture(picture.clone()));
         self.indices.insert(key, index);
         index
     }
 }
 
+/// The `_error` structures, in the order they are numbered after the picture structures.
+const ERROR_STRUCTURES: [&str; 3] = [
+    "<s t=\"_error\"><k n=\"colOffset\" t=\"i\"/><k n=\"errorType\" t=\"i\"/><k n=\"rwOffset\" t=\"i\"/><k n=\"subType\" t=\"i\"/></s>",
+    "<s t=\"_error\"><k n=\"errorType\" t=\"i\"/><k n=\"propagated\" t=\"b\"/></s>",
+    "<s t=\"_error\"><k n=\"errorType\" t=\"i\"/><k n=\"subType\" t=\"i\"/></s>",
+];
+
+fn error_structure(error: &RichError) -> usize {
+    match error {
+        RichError::Blocked { .. } => 0,
+        RichError::Propagated { .. } => 1,
+        RichError::Source { .. } => 2,
+    }
+}
+
 pub fn write(out: &mut Out, workbook_rels: &mut Rels) -> Result<(), IoError> {
-    let pictures = std::mem::take(&mut out.cell_pictures).pictures;
-    if pictures.len() > MAX_RECORDS {
+    let values = std::mem::take(&mut out.cell_pictures).values;
+    if values.len() > MAX_RECORDS {
         return Err(IoError::TooLarge("too many cell pictures".into()));
     }
-    let count = pictures.len();
+    let count = values.len();
     let mut data = format!("{XML_DECL}<rvData xmlns=\"{NS_RICH}\" count=\"{count}\">");
     let mut rel_list = format!("{XML_DECL}<richValueRels xmlns=\"{NS_IMAGE_REL}\" xmlns:r=\"{NS_REL}\">");
     let mut image_rels = Rels::default();
     let mut total = 0usize;
-    // Only the structures actually used are written: the one without `Text` first (index 0),
-    // then the one with `Text`.
-    let has_plain = pictures.iter().any(|picture| picture.alt.is_empty());
-    let has_text = pictures.iter().any(|picture| !picture.alt.is_empty());
+    // Only the structures actually used are written: the picture one without `Text` first, then
+    // the one with `Text`, then the `_error` ones.
+    let pictures = || values.iter().filter_map(|v| if let RichOut::Picture(p) = v { Some(p) } else { None });
+    let has_plain = pictures().any(|picture| picture.alt.is_empty());
+    let has_text = pictures().any(|picture| !picture.alt.is_empty());
+    let any_picture = has_plain || has_text;
     let (plain, with_text) = (0usize, usize::from(has_plain));
-    for (i, picture) in pictures.iter().enumerate() {
+    let mut error_used = [false; 3];
+    for v in &values {
+        if let RichOut::Error(e) = v
+            && let Some(used) = error_used.get_mut(error_structure(e))
+        {
+            *used = true;
+        }
+    }
+    let mut next = usize::from(has_plain) + usize::from(has_text);
+    let mut error_ids = [0usize; 3];
+    for (id, used) in error_ids.iter_mut().zip(error_used) {
+        if used {
+            *id = next;
+            next += 1;
+        }
+    }
+    let mut image = 0usize;
+    for value in &values {
+        let picture = match value {
+            RichOut::Picture(picture) => picture,
+            RichOut::Error(error) => {
+                let s = error_ids.get(error_structure(error)).copied().unwrap_or(0);
+                // Values in the structure's key order (alphabetical, as Excel writes them).
+                match *error {
+                    RichError::Blocked { rows, cols } => {
+                        let _ = write!(data, "<rv s=\"{s}\"><v>{cols}</v><v>8</v><v>{rows}</v><v>1</v></rv>");
+                    }
+                    RichError::Propagated { error } => {
+                        let _ = write!(data, "<rv s=\"{s}\"><v>{}</v><v>1</v></rv>", error_type(error).unwrap_or(0));
+                    }
+                    RichError::Source { error, sub_type } => {
+                        let _ = write!(data, "<rv s=\"{s}\"><v>{}</v><v>{sub_type}</v></rv>", error_type(error).unwrap_or(0));
+                    }
+                }
+                continue;
+            }
+        };
+        let i = image;
+        image += 1;
         total = total.saturating_add(picture.data.len());
         if picture.data.len() as u64 > MAX_IMAGE || total > MAX_IMAGES_TOTAL {
             return Err(IoError::TooLarge("cell pictures exceed the 16 MiB image or 128 MiB workbook limit".into()));
@@ -452,7 +557,7 @@ pub fn write(out: &mut Out, workbook_rels: &mut Rels) -> Result<(), IoError> {
     }
     data.push_str("</rvData>");
     rel_list.push_str("</richValueRels>");
-    let mut structures = format!("{XML_DECL}<rvStructures xmlns=\"{NS_RICH}\" count=\"{}\">", usize::from(has_plain) + usize::from(has_text));
+    let mut structures = format!("{XML_DECL}<rvStructures xmlns=\"{NS_RICH}\" count=\"{next}\">");
     if has_plain {
         structures.push_str("<s t=\"_localImage\"><k n=\"CalcOrigin\" t=\"i\"/><k n=\"_rvRel:LocalImageIdentifier\" t=\"i\"/></s>");
     }
@@ -460,8 +565,13 @@ pub fn write(out: &mut Out, workbook_rels: &mut Rels) -> Result<(), IoError> {
         structures
             .push_str("<s t=\"_localImage\"><k n=\"CalcOrigin\" t=\"i\"/><k n=\"Text\" t=\"s\"/><k n=\"_rvRel:LocalImageIdentifier\" t=\"i\"/></s>");
     }
+    for (structure, used) in ERROR_STRUCTURES.iter().zip(error_used) {
+        if used {
+            structures.push_str(structure);
+        }
+    }
     structures.push_str("</rvStructures>");
-    for (name, content_type, relation, bytes) in [
+    let mut parts = vec![
         (
             "rdrichvalue.xml",
             "application/vnd.ms-excel.rdrichvalue+xml",
@@ -480,17 +590,23 @@ pub fn write(out: &mut Out, workbook_rels: &mut Rels) -> Result<(), IoError> {
             "http://schemas.microsoft.com/office/2017/06/relationships/rdRichValueTypes",
             format!("{XML_DECL}{RICH_VALUE_TYPES}").into_bytes(),
         ),
-        (
+    ];
+    // The image relationship list exists only for pictures; Excel writes none for error values.
+    if any_picture {
+        parts.push((
             "richValueRel.xml",
             "application/vnd.ms-excel.richvaluerel+xml",
             "http://schemas.microsoft.com/office/2022/10/relationships/richValueRel",
             rel_list.into_bytes(),
-        ),
-    ] {
+        ));
+    }
+    for (name, content_type, relation, bytes) in parts {
         out.part(&format!("xl/richData/{name}"), Some(content_type), bytes);
         workbook_rels.add_uri(relation, &format!("richData/{name}"));
     }
-    out.part("xl/richData/_rels/richValueRel.xml.rels", None, image_rels.xml().into_bytes());
+    if any_picture {
+        out.part("xl/richData/_rels/richValueRel.xml.rels", None, image_rels.xml().into_bytes());
+    }
     out.part(
         "xl/metadata.xml",
         Some("application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml"),
