@@ -193,12 +193,11 @@ fn shift(a: &[Arg], left: bool) -> R<Value> {
     }
     let s = if left { s as i64 } else { -(s as i64) };
     let r = if s >= 0 {
+        // A negative BITRSHIFT shifts within 53 bits: bits moved past bit 52 are lost before the
+        // 2^48 range check, so BITRSHIFT(8,-53) is 0 while BITRSHIFT(1,-48) is #NUM! (measured).
+        // BITLSHIFT keeps every bit (BITLSHIFT(1,53) is #NUM!).
         let r = (n as u128) << s;
-        // Excel's BITRSHIFT(8,-53) is 0: a negative right shift that moves every set bit past
-        // bit 47 reads as 0. Other overflowing shifts stay #NUM!.
-        if !left && r.is_multiple_of(BIT_LIMIT as u128) {
-            return Ok(Value::Number(0.0));
-        }
+        let r = if left { r } else { r & ((1u128 << 53) - 1) };
         if r >= BIT_LIMIT as u128 {
             return Err(CellError::Num);
         }

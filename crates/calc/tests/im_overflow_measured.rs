@@ -151,5 +151,15 @@ fn im_inputs_formatting_and_bitrshift() {
         ("=IMSINH(\"710\")", "err", "#NUM!"),
         ("=IMTAN(\"1E+10\")", "err", "#NUM!"),
         ("=BITRSHIFT(8,-53)", "num", "0"),
+        ("=BITRSHIFT(8,-2)", "num", "32"),
+        ("=BITRSHIFT(8,53)", "num", "0"),
+        ("=BITRSHIFT(1,-47)", "num", "140737488355328"),
+        ("=BITRSHIFT(1,-48)", "err", "#NUM!"),
+        ("=BITRSHIFT(2^47,-1)", "err", "#NUM!"),
+        ("=BITRSHIFT(2^48-1,-1)", "err", "#NUM!"),
+        ("=BITRSHIFT(8,54)", "err", "#NUM!"),
+        ("=BITRSHIFT(8,-54)", "err", "#NUM!"),
+        ("=BITRSHIFT(0,100)", "num", "0"),
+        ("=BITLSHIFT(4,-1)", "num", "2"),
     ]);
 }
