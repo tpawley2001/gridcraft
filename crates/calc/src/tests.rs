@@ -2324,7 +2324,7 @@ fn trimrange() {
     t.set("K1", "=TRIMRANGE(A1:F10,4)");
     assert_eq!(t.get("K1"), Value::Error(CellError::Value));
     t.set("K2", "=TRIMRANGE(Q1:Q9)");
-    assert_eq!(t.get("K2"), Value::Error(CellError::Calc));
+    assert_eq!(t.get("K2"), Value::Error(CellError::Ref));
     t.set("K3", "=TRIMRANGE((A1:B2,C3:D4))");
     assert_eq!(t.get("K3"), Value::Error(CellError::Value));
 }
@@ -4215,4 +4215,27 @@ fn capped_concat_signal_is_distinct_from_text_at_the_limit() {
     }
     t.set("A1", "=LEN(TEXT(REPT(\"x\",32767),\"@\"))");
     assert_eq!(t.get("A1"), Value::Number(32767.0));
+}
+
+/// Original synthetic formulas extend the supplied shaping regressions to the sibling functions.
+#[test]
+fn shaping_reference_blanks_in_sibling_functions() {
+    let mut t = T::new();
+    t.set("J1", "1");
+    t.set("L1", "t");
+    for (formula, expected) in [
+        ("=TEXTJOIN(\"|\",FALSE,TOROW(J1:M1))", "1|0|t|0"),
+        ("=TEXTJOIN(\"|\",FALSE,TOROW(J1:M1,3))", "1|t"),
+        ("=TEXTJOIN(\"|\",FALSE,IFERROR(WRAPCOLS(J1:M1,3),\"E\"))", "1|0|0|E|t|E"),
+        ("=TEXTJOIN(\"|\",FALSE,VSTACK(K1,1))", "0|1"),
+        ("=TEXTJOIN(\"|\",FALSE,TRIMRANGE(J1:M1,0,0))", "1|0|t|0"),
+        ("=LET(a,TRIMRANGE(J1:M1),TEXTJOIN(\"|\",FALSE,a))", "1|0|t"),
+    ] {
+        t.set("A1", formula);
+        assert_eq!(t.get("A1"), Value::text(expected), "{formula}");
+    }
+    t.set("A1", "=COUNT(TRIMRANGE(J1:M1))");
+    assert_eq!(t.num("A1"), 2.0);
+    t.set("A1", "=SUMPRODUCT(--ISBLANK(TRIMRANGE(J1:M1)))");
+    assert_eq!(t.num("A1"), 0.0);
 }

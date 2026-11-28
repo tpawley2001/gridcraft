@@ -214,6 +214,11 @@ impl From<Array> for Value {
 }
 
 impl Value {
+    /// Converts a blank cell to its numeric value when materializing a value array.
+    pub fn empty_to_zero(self) -> Value {
+        if matches!(self, Value::Empty) { Value::Number(0.0) } else { self }
+    }
+
     /// A number, or `#NUM!` when it is NaN or infinite (Excel never stores those).
     pub fn number(v: f64) -> Value {
         if v.is_finite() { Value::Number(if v == 0.0 { 0.0 } else { v }) } else { Value::Error(CellError::Num) }
