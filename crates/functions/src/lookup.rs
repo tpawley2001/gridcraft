@@ -502,7 +502,7 @@ fn transpose(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 
 /// Sheet text for ADDRESS, quoted when Excel quotes it. A `[Book]Sheet` prefix is judged by its
 /// parts (Microsoft's ADDRESS examples: `"[Book1]Sheet1"` stays bare, `"EXCEL SHEET"` becomes
-/// `'EXCEL SHEET'`). Unlike in a formula, `TRUE` and `FALSE` stay bare.
+/// `'EXCEL SHEET'`). As in a formula, `TRUE` and `FALSE` are quoted.
 fn quote_sheet(s: &str) -> String {
     // Same rule as formula text, so a boolean-looking name is quoted too ('TRUE'!$A$1).
     let bare = |p: &str| !gridcraft_core::sheet_needs_quotes(p);
