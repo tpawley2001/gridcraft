@@ -103,24 +103,26 @@ pub(super) fn year_frac(sys: DateSystem, s1: f64, s2: f64, basis: u32) -> R<f64>
         2 => Ok((s2 - s1) / 360.0),
         3 => Ok((s2 - s1) / 365.0),
         4 => Ok(days360(sys, s1, s2, false)? / 360.0),
-        _ => {
-            let (y1, m1, d1) = ymd(sys, s1)?;
-            let (y2, m2, d2) = ymd(sys, s2)?;
-            let days = s2 - s1;
-            if y1 == y2 {
-                return Ok(days / if is_leap(y1) { 366.0 } else { 365.0 });
-            }
-            let within_year = y2 == y1 + 1 && (m2 < m1 || (m2 == m1 && d2 <= d1));
-            if within_year {
-                let feb29_1 = is_leap(y1) && (m1 < 2 || (m1 == 2 && d1 <= 29));
-                let feb29_2 = is_leap(y2) && (m2 > 2 || (m2 == 2 && d2 == 29));
-                let denom = if feb29_1 || feb29_2 { 366.0 } else { 365.0 };
-                return Ok(days / denom);
-            }
-            let avg = crate::date::calendar_days_in_years(y1, y2) / (y2 - y1 + 1) as f64;
-            Ok(days / avg)
-        }
+        _ => Ok((s2 - s1) / actual_year_len(sys, s1, s2)?),
     }
+}
+
+/// Year length that actual/actual (basis 1) divides by for the span `s1..=s2` (`s1 <= s2`): 366
+/// when a span of at most one year holds a 29 February, else 365, and the average length of the
+/// calendar years touched for a longer span.
+pub(super) fn actual_year_len(sys: DateSystem, s1: f64, s2: f64) -> R<f64> {
+    let (y1, m1, d1) = ymd(sys, s1)?;
+    let (y2, m2, d2) = ymd(sys, s2)?;
+    if y1 == y2 {
+        return Ok(if is_leap(y1) { 366.0 } else { 365.0 });
+    }
+    let within_year = y2 == y1 + 1 && (m2 < m1 || (m2 == m1 && d2 <= d1));
+    if within_year {
+        let feb29_1 = is_leap(y1) && (m1 < 2 || (m1 == 2 && d1 <= 29));
+        let feb29_2 = is_leap(y2) && (m2 > 2 || (m2 == 2 && d2 == 29));
+        return Ok(if feb29_1 || feb29_2 { 366.0 } else { 365.0 });
+    }
+    Ok(crate::date::calendar_days_in_years(y1, y2) / (y2 - y1 + 1) as f64)
 }
 
 /// Days in a year for discount securities.
