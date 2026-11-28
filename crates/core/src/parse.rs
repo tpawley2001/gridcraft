@@ -14,9 +14,21 @@ pub struct Parsed {
     pub format: Option<&'static str>,
 }
 
+/// Selects date-text rules for typed entry or formula text conversion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParseMode {
+    Typed,
+    Formula,
+}
+
 /// Interprets typed cell input (not formulas). Text that isn't a number, date, boolean or error
 /// stays text. A leading apostrophe forces text.
 pub fn parse_input(s: &str, sys: DateSystem) -> Parsed {
+    parse_input_with(s, sys, ParseMode::Typed)
+}
+
+/// Like [`parse_input`], with date-text rules selected for the caller.
+pub fn parse_input_with(s: &str, sys: DateSystem, mode: ParseMode) -> Parsed {
     if s.is_empty() {
         return Parsed { value: Value::Empty, format: None };
     }
@@ -33,7 +45,7 @@ pub fn parse_input(s: &str, sys: DateSystem) -> Parsed {
     if let Some(e) = CellError::parse(t) {
         return Parsed { value: Value::Error(e), format: None };
     }
-    if let Some((n, f)) = parse_numeric(t, sys) {
+    if let Some((n, f)) = parse_numeric(t, sys, mode) {
         return Parsed { value: Value::number(n), format: f };
     }
     Parsed { value: Value::text(s), format: None }
@@ -166,7 +178,7 @@ pub fn parse_number_text(s: &str) -> Option<f64> {
 
 /// Like [`parse_number_text`], with date text read in the given workbook date system.
 pub fn parse_number_text_in(s: &str, sys: DateSystem) -> Option<f64> {
-    parse_numeric(trim_spaces(s), sys).map(|(n, _)| n)
+    parse_numeric(trim_spaces(s), sys, ParseMode::Formula).map(|(n, _)| n)
 }
 
 /// Drops the plain spaces around typed text. Excel keeps a no-break space, tab or line break
@@ -201,7 +213,7 @@ pub fn number_stored_as_text(s: &str) -> Option<f64> {
     }
 }
 
-fn parse_numeric(t: &str, sys: DateSystem) -> Option<(f64, Option<&'static str>)> {
+fn parse_numeric(t: &str, sys: DateSystem, mode: ParseMode) -> Option<(f64, Option<&'static str>)> {
     // Parenthesised negatives: (100) = -100, and the accounting forms `$(100)` and `(5)%`.
     if let Some(inner) = parenthesized(t) {
         // Excel reads no sign and no nested parentheses inside: `(-5)`, `($-5)`, `((5))`.
@@ -211,10 +223,10 @@ fn parse_numeric(t: &str, sys: DateSystem) -> Option<(f64, Option<&'static str>)
         let r = parse_plain(&inner).or_else(|| parse_fraction(&inner).map(|n| (n, Some("# ?/?"))));
         return r.map(|(n, f)| (-n, f));
     }
-    parse_unparenthesised(t, sys)
+    parse_unparenthesised(t, sys, mode)
 }
 
-fn parse_unparenthesised(t: &str, sys: DateSystem) -> Option<(f64, Option<&'static str>)> {
+fn parse_unparenthesised(t: &str, sys: DateSystem, mode: ParseMode) -> Option<(f64, Option<&'static str>)> {
     if t.is_empty() {
         return None;
     }
@@ -224,7 +236,7 @@ fn parse_unparenthesised(t: &str, sys: DateSystem) -> Option<(f64, Option<&'stat
     if let Some(r) = parse_fraction(t) {
         return Some((r, Some("# ?/?")));
     }
-    if let Some(r) = parse_datetime(t, sys) {
+    if let Some(r) = parse_datetime(t, sys, mode) {
         return Some(r);
     }
     None
@@ -426,7 +438,7 @@ fn parse_time(t: &str) -> Option<(f64, bool, bool)> {
     Some((time_fraction(h, m, s), parts.len() == 3, ampm.is_some()))
 }
 
-fn parse_date(t: &str, sys: DateSystem) -> Option<(f64, &'static str)> {
+fn parse_date(t: &str, sys: DateSystem, mode: ParseMode) -> Option<(f64, &'static str)> {
     let t = t.trim().trim_end_matches(',');
     let num = |s: &str| {
         let s = s.trim();
@@ -469,7 +481,7 @@ fn parse_date(t: &str, sys: DateSystem) -> Option<(f64, &'static str)> {
             }
         }
     }
-    month_name_date(t, sys)
+    month_name_date(t, sys, mode)
 }
 
 /// Where a part of month-name date text sits against the part before it.
@@ -479,8 +491,10 @@ enum Sep {
     Plain,
     /// A `-` or `/` (spaces around it allowed).
     Dash,
-    /// A `,` (spaces around it allowed).
+    /// A `,` without a following space.
     Comma,
+    /// A `,` followed by at least one space.
+    CommaSpace,
 }
 
 /// Date text with a month name, as Excel reads it: day first (`1Jan`, `15 Mar`, `1-Jan-2021`,
@@ -488,7 +502,7 @@ enum Sep {
 /// separated by spaces, `-` or `/`; a comma only goes before the year of `month day, year`. A missing
 /// day is the 1st and a missing year the current year. A month name then one or two digits is a day
 /// when that day exists in the current year, otherwise a two-digit year (`Jan 32` is January 1932).
-fn month_name_date(t: &str, sys: DateSystem) -> Option<(f64, &'static str)> {
+fn month_name_date(t: &str, sys: DateSystem, mode: ParseMode) -> Option<(f64, &'static str)> {
     // At most three parts of at most nine characters ("September"), so long text stops early.
     let mut parts: [(Sep, &str); 3] = [(Sep::Plain, ""); 3];
     let mut n = 0usize;
@@ -497,7 +511,12 @@ fn month_name_date(t: &str, sys: DateSystem) -> Option<(f64, &'static str)> {
     let mut chars = t.char_indices().peekable();
     while let Some((start, c)) = chars.next() {
         match c {
-            ' ' => continue,
+            ' ' => {
+                if sep == Sep::Comma {
+                    sep = Sep::CommaSpace;
+                }
+                continue;
+            }
             '-' | '/' | ',' => {
                 if seen_sep || n == 0 {
                     return None;
@@ -542,7 +561,7 @@ fn month_name_date(t: &str, sys: DateSystem) -> Option<(f64, &'static str)> {
         }
     };
     let day = |s: &str| if s.len() <= 2 { num(s) } else { None };
-    let comma_at = |k: usize| parts.get(k).is_some_and(|(s, _)| *s == Sep::Comma);
+    let comma_at = |k: usize| parts.get(k).is_some_and(|(s, _)| matches!(s, Sep::Comma | Sep::CommaSpace));
     match *parts {
         // 1Jan, 15-Mar, 2 March
         [(_, d), (_, m)] if is_num(d) => {
@@ -577,8 +596,9 @@ fn month_name_date(t: &str, sys: DateSystem) -> Option<(f64, &'static str)> {
             valid_ymd(sys, year(v)?, m as i64, 1).map(|s| (s, "mmm-yy"))
         }
         // Jan 1, 2021 / March 4 26
-        [(_, m), (_, d), (_, y)] => {
-            if comma_at(1) {
+        [(_, m), (_, d), (year_sep, y)] => {
+            // Formula conversion requires a comma followed by a space before the year.
+            if comma_at(1) || mode == ParseMode::Formula && year_sep != Sep::CommaSpace {
                 return None;
             }
             let (m, d, y) = (month_from_name(m)?, day(d)?, year(y)?);
@@ -610,7 +630,7 @@ pub fn current_year() -> i64 {
     2026
 }
 
-fn parse_datetime(t: &str, sys: DateSystem) -> Option<(f64, Option<&'static str>)> {
+fn parse_datetime(t: &str, sys: DateSystem, mode: ParseMode) -> Option<(f64, Option<&'static str>)> {
     if let Some((tf, secs, ampm)) = parse_time(t) {
         let f = match (secs, ampm) {
             // 24 hours or more: elapsed hours, so 25:00 shows as 25:00:00, not 1:00.
@@ -622,7 +642,7 @@ fn parse_datetime(t: &str, sys: DateSystem) -> Option<(f64, Option<&'static str>
         };
         return Some((tf, Some(f)));
     }
-    if let Some((d, f)) = parse_date(t, sys) {
+    if let Some((d, f)) = parse_date(t, sys, mode) {
         return Some((d, Some(f)));
     }
     // date + time: split at the last space(s) before a time-looking tail. Only splits where the
@@ -634,7 +654,7 @@ fn parse_datetime(t: &str, sys: DateSystem) -> Option<(f64, Option<&'static str>
         if b.len() > 36 || !bytes.first().is_some_and(u8::is_ascii_digit) || !b.contains(':') {
             continue;
         }
-        if let (Some((d, _)), Some((tf, _, _))) = (t.get(..i).and_then(|a| parse_date(a, sys)), parse_time(b)) {
+        if let (Some((d, _)), Some((tf, _, _))) = (t.get(..i).and_then(|a| parse_date(a, sys, mode)), parse_time(b)) {
             return Some((d + tf, Some("m/d/yyyy h:mm")));
         }
     }
@@ -783,6 +803,22 @@ mod tests {
         // Long text stops at the first over-long run instead of scanning it all.
         let long = format!("1Jan{}", "9".repeat(10_000));
         assert_eq!(p(&long).value, Value::text(long.as_str()));
+    }
+
+    #[test]
+    fn formula_month_first_year_separator_preserves_typed_entry() {
+        for sys in [DateSystem::D1900, DateSystem::D1904] {
+            for text in ["Mar 4 26", "March 4 26", "Mar 4,2026", "Mar-4-2026", "Mar 4 2026 10:30"] {
+                assert!(matches!(parse_input(text, sys).value, Value::Number(_)), "{text}");
+                assert_eq!(parse_input_with(text, sys, ParseMode::Formula).value, Value::text(text));
+                assert_eq!(parse_number_text_in(text, sys), None);
+            }
+            for text in ["Mar 4, 2026", "Mar 4,  2026", "Mar 4, 2026 10:30", "4 Mar 2026", "Mar 15", "March 2024", "Jan1"] {
+                let typed = parse_input(text, sys);
+                assert!(matches!(typed.value, Value::Number(_)), "{text}");
+                assert_eq!(parse_input_with(text, sys, ParseMode::Formula), typed, "{text}");
+            }
+        }
     }
 
     #[test]

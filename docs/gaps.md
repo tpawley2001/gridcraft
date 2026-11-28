@@ -330,6 +330,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0749: formula date-text conversion requires comma-space before the year in month-first dates; typed entry is unchanged. Calculation depth only; no score change. |
 | 2026-11-27 | minor | G0748: XIRR with two or more flows without both signs returns `#NUM!` (a single flow stays `#N/A`); XNPV rejects dates truncating below 1; DISC, PRICEDISC, INTRATE and RECEIVED validate basis before reporting blank required arguments. Measured synthetic regressions; no score change. |
 | 2026-11-27 | minor | G0746: §15: RECEIVED multiplies discount by days before dividing by the year length, so an exactly zero denominator is #NUM! (#4159); 39 measured rows added to coverage. No score change. |
 | 2026-11-27 | minor | G0742: §15: basis 0 discount securities, ACCRINTM and AMOR first periods use the written start day for the end-31 adjustment (#2124); measured discount and depreciation regressions added to coverage. No score change. |
