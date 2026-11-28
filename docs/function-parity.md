@@ -186,6 +186,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0746: RECEIVED computes its denominator as 1 - (discount * days) / year, multiplying before dividing as Excel does, so a discount that exactly offsets the term is #NUM! rather than a huge value, and other results match to the last bit (`received_measured.rs`, 39 measured rows; re-implements storytold/gridcraft#4159 by jayzed80) |
 | 2026-11-27 | minor | IPMT and PPMT accept a period up to (not including) nper + 1, fractional nper too; XIRR gives #VALUE! for a logical guess (storytold/gridcraft#4194, #4251) |
 | 2026-11-27 | minor | FILTERXML added (strict XML reader plus an XPath 1.0 evaluator, no new dependency; several matches fill a column, no match and malformed input are `#VALUE!`). WEBSERVICE enforces Excel's limits (http/https, 2048-character URL, 32,767-character response) and asks the host through `Ctx::web_get`; with no `WebFetcher` installed it is still `#VALUE!`. PERCENTOF and TRIMRANGE removed from the missing list (both landed 2026-10-11; only the category table was stale). Working 505 / 523 |
 | 2026-11-27 | minor | FORECAST.ETS automatic season detection takes a season seen about 2.5 times (lag m with 2m + 3 <= n, was m <= n/3): 30 monthly points with a yearly wave report 12 as Excel; a season seen exactly twice still reports 0 |

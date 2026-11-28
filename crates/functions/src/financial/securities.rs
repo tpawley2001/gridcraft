@@ -1,5 +1,6 @@
 use super::day_count::{
-    basis_arg, coup_daybs, coup_days, coupons, date, day_count, days360_us_written, freq_arg, shift_months, year_basis, year_frac, ymd,
+    actual_year_len, basis_arg, coup_daybs, coup_days, coupons, date, day_count, days360_us_written, freq_arg, shift_months, year_basis, year_frac,
+    ymd,
 };
 use super::{Arg, CellError, Ctx, DateSystem, R, Value, days_in_month, has, num, num_val, opt_bool};
 
@@ -123,18 +124,21 @@ fn disc_args(a: &[Arg]) -> R<(f64, f64, f64, f64, u32)> {
     Ok((s, m, x, y, b))
 }
 
-/// Fraction of a year from settlement to maturity for discount securities. Under actual/actual
-/// (basis 1) the year length is the one YEARFRAC(settlement, maturity, 1) divides by: 366 when a
-/// span of at most one year holds a 29 February, else 365, and the average length of the calendar
-/// years touched for a longer span.
+/// Day count and year length from settlement to maturity for discount securities. Under
+/// actual/actual (basis 1) the year length is the one YEARFRAC(settlement, maturity, 1) divides
+/// by (see `actual_year_len`).
+fn disc_days_year(sys: DateSystem, s: f64, m: f64, b: u32) -> R<(f64, f64)> {
+    match b {
+        0 => Ok((days360_us_written(sys, s, m)?, 360.0)),
+        1 => Ok((m - s, actual_year_len(sys, s, m)?)),
+        _ => Ok((day_count(sys, s, m, b)?, year_basis(sys, b, s)?)),
+    }
+}
+
+/// Fraction of a year from settlement to maturity for discount securities.
 fn disc_frac(sys: DateSystem, s: f64, m: f64, b: u32) -> R<f64> {
-    if b == 0 {
-        return Ok(days360_us_written(sys, s, m)? / 360.0);
-    }
-    if b == 1 {
-        return year_frac(sys, s, m, 1);
-    }
-    Ok(day_count(sys, s, m, b)? / year_basis(sys, b, s)?)
+    let (days, year) = disc_days_year(sys, s, m, b)?;
+    Ok(days / year)
 }
 
 pub(super) fn disc(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
@@ -163,7 +167,10 @@ pub(super) fn intrate(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
 pub(super) fn received(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     require_disc_args(a)?;
     let (s, m, inv, d, b) = disc_args(a)?;
-    let denom = 1.0 - d * disc_frac(c.date_system(), s, m, b)?;
+    let (days, year) = disc_days_year(c.date_system(), s, m, b)?;
+    // Multiply, divide, then subtract, in that order: a discount that exactly offsets the term
+    // gives a zero denominator (#NUM!) rather than a rounding residue.
+    let denom = 1.0 - (d * days) / year;
     if denom <= 0.0 {
         return Err(CellError::Num);
     }
