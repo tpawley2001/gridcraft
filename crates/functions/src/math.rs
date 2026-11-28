@@ -647,11 +647,16 @@ fn cosh(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 fn tanh(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     unary(a, |x| Ok(x.tanh()))
 }
+/// ASINH/ACOSH return #NUM! once `x * x` overflows (|x| above sqrt of the
+/// largest double), as Excel does; below that the library result is kept.
+fn hyp_arg(x: f64) -> R<f64> {
+    if (x * x).is_finite() { Ok(x) } else { Err(CellError::Num) }
+}
 fn asinh(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    unary(a, |x| Ok(x.asinh()))
+    unary(a, |x| Ok(hyp_arg(x)?.asinh()))
 }
 fn acosh(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    unary(a, |x| if x < 1.0 { Err(CellError::Num) } else { Ok(x.acosh()) })
+    unary(a, |x| if x < 1.0 { Err(CellError::Num) } else { Ok(hyp_arg(x)?.acosh()) })
 }
 fn atanh(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     unary(a, |x| if x.abs() >= 1.0 { Err(CellError::Num) } else { Ok(x.atanh()) })
@@ -660,13 +665,13 @@ fn cot(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     unary(a, |x| Ok(1.0 / nonzero(trig_arg(x)?)?.tan()))
 }
 fn coth(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    unary(a, |x| Ok(1.0 / nonzero(trig_arg(x)?)?.tanh()))
+    unary(a, |x| Ok(1.0 / nonzero(x)?.tanh()))
 }
 fn csc(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     unary(a, |x| Ok(1.0 / nonzero(trig_arg(x)?)?.sin()))
 }
 fn csch(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    unary(a, |x| Ok(1.0 / nonzero(trig_arg(x)?)?.sinh()))
+    unary(a, |x| Ok(1.0 / nonzero(x)?.sinh()))
 }
 fn sec(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     unary(a, |x| Ok(1.0 / trig_arg(x)?.cos()))
