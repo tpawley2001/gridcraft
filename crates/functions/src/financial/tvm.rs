@@ -306,7 +306,7 @@ fn dated_flows(values: &Value, dates: &Value, lenient: bool) -> R<(Vec<f64>, Vec
         v.push(value);
     }
     let d0 = *d.first().ok_or(CellError::Num)?;
-    if d.iter().any(|&x| (x < d0 && !lenient) || x < 0.0) {
+    if d.iter().any(|&x| (!lenient && (x < d0 || x < 1.0)) || x < 0.0) {
         return Err(CellError::Num);
     }
     Ok((v, d))
@@ -478,9 +478,12 @@ pub(super) fn xirr(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if guess <= -1.0 {
         return Err(CellError::Num);
     }
-    // Excel: flows that never change sign are #N/A.
-    if !v.iter().any(|x| *x > 0.0) || !v.iter().any(|x| *x < 0.0) {
+    // A single flow is #N/A; two or more flows without both signs are #NUM!.
+    if v.len() < 2 {
         return Err(CellError::NA);
+    }
+    if !v.iter().any(|x| *x > 0.0) || !v.iter().any(|x| *x < 0.0) {
+        return Err(CellError::Num);
     }
     if v.first() == Some(&0.0) {
         // Excel with a 0 (or blank) first flow: the residual scale is 0, so the search just
