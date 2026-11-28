@@ -14,7 +14,8 @@ pub(super) fn accrint(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let freq = freq_arg(a, 5)?;
     let basis = basis_arg(a, 6)?;
     let calc_method = opt_bool(a, 7, true)?;
-    if issue >= settle || rate <= 0.0 || par <= 0.0 {
+    // A first_interest that truncates to serial 0 is not a coupon date.
+    if issue >= settle || rate <= 0.0 || par <= 0.0 || first < 1.0 {
         return Err(CellError::Num);
     }
     let anchor = ymd(sys, first)?;
@@ -66,8 +67,11 @@ pub(super) fn accrint(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     while j < pcd_index {
         let (p0, p1) = (cd(j)?, cd(j + 1)?);
         if issue <= p0 {
-            // A whole earlier period accrues one full coupon.
-            sum += 1.0;
+            // A whole earlier period accrues one full coupon. calc_method FALSE counts only the
+            // part of a period after the issue date, which is nothing when issue is a coupon date.
+            if calc_method {
+                sum += 1.0;
+            }
         } else {
             // The period holding the issue date; European 30/360 measures it by its own 30/360 length.
             let len = if basis == 4 { day_count(sys, p0, p1, 4)? } else { period_len(p0, p1) };
