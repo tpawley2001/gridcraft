@@ -251,6 +251,7 @@ Whole-workbook output includes visible Excel 5 dialog sheets in tab order, drawi
   Margins are dragged on the rulers (#792). Remaining: pictures in headers/footers, Different First Page / Odd & Even pages. Desktop now submits directly through craft-print with printer choice, copies, duplex and grayscale; browser printing stays available. Print Selection landed (File › Print › Settings); Set Print Area is in Page Layout. Driver tray/options UI remains. **Estimate:** 5–10 h.
 
 ### 15. Remaining functions and an oracle suite (F)
+- **Progress (2026-11-27):** approximate MATCH and LOOKUP search forward from a wrong-type midpoint in mixed-type data, matching 99 operator-supplied measured cases (G0750).
 - **Progress (2026-11-27):** basis 0 discount securities, ACCRINTM and AMOR first periods retain a 31st end date after a February-end start (G0742, #2124); PRICEMAT/YIELDMAT already follow this rule. Function counts and parity scores are unchanged.
 - **Progress (2026-11-27):** negative serials in 1904 workbooks render with a leading minus in TEXT and cell date/time formats, including calendar sections (G0734; 42 measured TEXT cases).
 - **Progress (2026-11-26):** TEXT supports explicit Korean locale tags and `aaa` / `aaaa` weekday tokens (G0711); the default locale remains English.
@@ -330,6 +331,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | G0750: §15: approximate lookup searches forward from a wrong-type midpoint and keeps the left half when no same-type candidate follows; 99 measured MATCH/LOOKUP cases covered. No score change. |
 | 2026-11-27 | minor | G0746: §15: RECEIVED multiplies discount by days before dividing by the year length, so an exactly zero denominator is #NUM! (#4159); 39 measured rows added to coverage. No score change. |
 | 2026-11-27 | minor | G0742: §15: basis 0 discount securities, ACCRINTM and AMOR first periods use the written start day for the end-31 adjustment (#2124); measured discount and depreciation regressions added to coverage. No score change. |
 | 2026-11-27 | minor | §15: FILTERXML added; WEBSERVICE has its host hook (8 stubs left: the 7 CUBE functions and WEBSERVICE until the app ships a fetcher); the work-list entry is one current line (9 missing by name, 8 stubs) |
