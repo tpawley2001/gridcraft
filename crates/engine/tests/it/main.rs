@@ -58,6 +58,7 @@ mod filter_top_percent_rank;
 mod filter_whitespace;
 mod filtered_row_delete;
 mod filterxml_core;
+mod filterxml_measured;
 mod financial_edges_excel;
 mod find_notes_comments;
 mod fit_to_stored_counts;

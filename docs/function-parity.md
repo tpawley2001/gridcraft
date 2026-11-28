@@ -189,6 +189,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-27 | minor | FILTERXML result types as measured in Excel: only a node-set of elements or attributes is a result (a number, string or boolean expression and text nodes are `#VALUE!`); an element's value is its direct text, empty or whitespace-only is `#VALUE!`; values convert like typed input (dates, TRUE/FALSE); namespaces are ignored for matching |
 | 2026-11-27 | minor | G0754: XNPV validates the truncated date ceiling and uses row-specific errors for non-numeric text dates; ACCRINTM checks omitted dates before all other arguments (`xnpv_accrintm_edges_measured.rs`). |
 | 2026-11-27 | minor | G0750: approximate lookup searches forward from wrong-type midpoints; 99 measured MATCH/LOOKUP cases covered. Equal runs, descending prechecks and XMATCH binary search are unchanged. No score change. |
 | 2026-11-27 | minor | G0749: DATEVALUE, TIMEVALUE and formula numeric coercion require a comma followed by a space before the year in month-first date text (46 measured formulas). Typed entry, day-first dates and two-part month-first dates are unchanged; function counts and scores are unchanged. |

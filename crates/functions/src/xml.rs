@@ -16,9 +16,6 @@ pub(crate) enum Kind {
     Element {
         /// The qualified name as written (`ns:item`).
         name: String,
-        /// Unprefixed, inside a non-empty default namespace: an XPath name test without a prefix
-        /// does not select it, as in XPath 1.0.
-        in_default_ns: bool,
     },
     Text(String),
 }
@@ -63,7 +60,6 @@ pub(crate) fn parse(src: &str) -> Option<Dom> {
         pos: 0,
         dom: Dom { nodes: vec![Node { kind: Kind::Root, parent: None, children: vec![], attrs: vec![] }] },
         open: vec![0],
-        default_ns: vec![false],
         roots: 0,
     };
     p.document()?;
@@ -76,8 +72,6 @@ struct Parser<'a> {
     dom: Dom,
     /// Open elements, innermost last; the root node is always at the bottom.
     open: Vec<usize>,
-    /// Whether a non-empty default namespace is in scope, per open element.
-    default_ns: Vec<bool>,
     roots: usize,
 }
 
@@ -164,7 +158,6 @@ impl<'a> Parser<'a> {
                 return None;
             }
             let top = self.open.pop().filter(|_| self.open.last().is_some())?;
-            self.default_ns.pop();
             match &self.dom.node(top)?.kind {
                 Kind::Element { name: open, .. } if *open == name => {}
                 _ => return None,
@@ -212,8 +205,6 @@ impl<'a> Parser<'a> {
             attrs.push((key, decode(&raw, true)?));
         };
 
-        let parent_ns = self.default_ns.last().copied().unwrap_or(false);
-        let ns = attrs.iter().rev().find(|(k, _)| k == "xmlns").map_or(parent_ns, |(_, v)| !v.is_empty());
         let parent = *self.open.last()?;
         if parent == 0 {
             self.roots += 1;
@@ -225,12 +216,10 @@ impl<'a> Parser<'a> {
             return None;
         }
         let id = self.dom.nodes.len();
-        let in_default_ns = ns && !name.contains(':');
-        self.dom.nodes.push(Node { kind: Kind::Element { name, in_default_ns }, parent: Some(parent), children: vec![], attrs });
+        self.dom.nodes.push(Node { kind: Kind::Element { name }, parent: Some(parent), children: vec![], attrs });
         self.dom.nodes.get_mut(parent)?.children.push(id);
         if !self_closing {
             self.open.push(id);
-            self.default_ns.push(ns);
         }
         Some(())
     }
@@ -367,15 +356,15 @@ mod tests {
     }
 
     #[test]
-    fn marks_elements_in_a_default_namespace() {
+    fn keeps_names_as_written_inside_namespaces() {
         let dom = parse("<a xmlns='urn:x'><b/><c xmlns=''/><p:d xmlns:p='urn:p'/></a>").unwrap();
-        let flags: Vec<bool> = (1..=4)
+        let names: Vec<String> = (1..=4)
             .map(|i| match &dom.node(i).unwrap().kind {
-                Kind::Element { in_default_ns, .. } => *in_default_ns,
-                _ => false,
+                Kind::Element { name } => name.clone(),
+                _ => String::new(),
             })
             .collect();
-        assert_eq!(flags, vec![true, true, false, false]);
+        assert_eq!(names, vec!["a", "b", "c", "p:d"]);
     }
 
     #[test]
