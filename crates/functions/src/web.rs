@@ -51,12 +51,12 @@ pub(crate) fn webservice(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
 
 /// FILTERXML(xml, xpath): what an XPath expression selects from an XML document. Several matches
 /// come back as a column.
-pub(crate) fn filterxml(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
+pub(crate) fn filterxml(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let source = text(a, 0)?;
     let path = text(a, 1)?;
     let dom = xml::parse(&source).ok_or(CellError::Value)?;
     let expr = xpath::parse(&path).ok_or(CellError::Value)?;
-    let mut found = xpath::evaluate(&dom, &expr).ok_or(CellError::Value)?;
+    let mut found = xpath::select(&dom, &expr, c.date_system()).ok_or(CellError::Value)?;
     match found.len() {
         0 => Err(CellError::Value),
         1 => found.pop().ok_or(CellError::Value),

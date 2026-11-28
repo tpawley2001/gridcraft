@@ -3,14 +3,16 @@
 //! Supported: absolute and relative location paths, every axis except `following`, `preceding` and
 //! `namespace`, name / `*` / `prefix:*` / `text()` / `node()` tests, predicates (numeric position or
 //! boolean), unions, the arithmetic, comparison and boolean operators with XPath's node-set
-//! comparison rules, and the XPath 1.0 core function library except `id` and `lang`. Names match
-//! as written, prefix included; a name without a prefix does not select an element that is inside a
-//! default namespace (use `*[local-name()='x']`). Namespace declarations are not attributes.
+//! comparison rules, and the XPath 1.0 core function library except `id` and `lang`. Namespaces
+//! are ignored, as Excel's FILTERXML ignores them: a prefixed name matches as written, and an
+//! element name test without a prefix matches the element's local name whatever its prefix or
+//! default namespace. Namespace declarations are not attributes.
 //!
 //! Expressions come from cells, so nesting is capped and evaluation spends a fixed amount of work
 //! ([`FUEL`]); past it the evaluation gives up and the caller answers `#VALUE!`.
 
-use gridcraft_core::Value;
+use gridcraft_core::parse::parse_input;
+use gridcraft_core::{CellError, DateSystem, Value};
 
 use crate::xml::{Dom, Kind};
 
@@ -922,7 +924,9 @@ impl Eval<'_> {
                     a > 0 && node.attrs.get(a - 1).is_some_and(|(k, _)| name_ok(k))
                 } else {
                     match &node.kind {
-                        Kind::Element { name, in_default_ns } if a == 0 => name_ok(name) && !(*in_default_ns && !q.contains(':') && !prefix_only),
+                        Kind::Element { name } if a == 0 => {
+                            name_ok(name) || (!prefix_only && !q.contains(':') && name.rsplit_once(':').is_some_and(|(_, local)| local == q))
+                        }
                         _ => false,
                     }
                 }
@@ -1053,6 +1057,7 @@ fn cmp_bool(op: Op, a: bool, b: bool) -> bool {
     }
 }
 
+#[cfg(test)]
 /// Text that reads as a plain number (`12`, `-3.5`, `1e3`) becomes a number; anything else stays text.
 fn cell_value(s: String) -> Value {
     let t = s.trim();
@@ -1063,9 +1068,45 @@ fn cell_value(s: String) -> Value {
     }
 }
 
+/// What FILTERXML returns for `xpath` on `dom`: one value per selected node in document order
+/// (empty when nothing matches). Only a node-set is a result, so `None` when the expression gives
+/// a number, string or boolean, or when evaluation fails or runs out of work.
+///
+/// An attribute's value is its text; an element's is the concatenation of its direct text children
+/// (not its descendants' text). Each is converted like typed cell input (numbers, dates,
+/// logicals). A node with no text, or only whitespace, and any node that is neither an element nor
+/// an attribute (a text node, the document) gives `#VALUE!` in its place.
+pub(crate) fn select(dom: &Dom, xpath: &XPath, sys: DateSystem) -> Option<Vec<Value>> {
+    let mut ev = Eval { dom, fuel: FUEL };
+    let Val::Nodes(ns) = ev.run(&xpath.0, Cx { node: (0, 0), pos: 1, size: 1 })? else { return None };
+    Some(ns.into_iter().map(|n| node_value(dom, n, sys)).collect())
+}
+
+fn node_value(dom: &Dom, (i, a): Nr, sys: DateSystem) -> Value {
+    let Some(node) = dom.node(i) else { return Value::Error(CellError::Value) };
+    let text = if a > 0 {
+        node.attrs.get(a - 1).map(|(_, v)| v.clone())
+    } else if matches!(node.kind, Kind::Element { .. }) {
+        let mut s = String::new();
+        for &c in &node.children {
+            if let Some(Kind::Text(t)) = dom.node(c).map(|n| &n.kind) {
+                s.push_str(t);
+            }
+        }
+        Some(s)
+    } else {
+        None
+    };
+    match text {
+        Some(t) if !t.trim().is_empty() => parse_input(&t, sys).value,
+        _ => Value::Error(CellError::Value),
+    }
+}
+
 /// Evaluates `xpath` on `dom` from the document node. A node-set gives one value per node in
 /// document order (empty when nothing matches); anything else gives one value. `None` when the
 /// evaluation fails or runs out of work, or a number result isn't finite.
+#[cfg(test)]
 pub(crate) fn evaluate(dom: &Dom, xpath: &XPath) -> Option<Vec<Value>> {
     let mut ev = Eval { dom, fuel: FUEL };
     let v = ev.run(&xpath.0, Cx { node: (0, 0), pos: 1, size: 1 })?;
@@ -1243,13 +1284,15 @@ mod tests {
     }
 
     #[test]
-    fn default_namespace_hides_unprefixed_names() {
+    fn unprefixed_names_match_the_local_name_in_any_namespace() {
         let ns = "<feed xmlns='urn:f'><entry>x</entry></feed>";
-        assert_eq!(run(ns, "//entry"), Some(vec![]));
+        assert_eq!(texts(ns, "//entry"), ["x"]);
         assert_eq!(texts(ns, "//*[local-name()='entry']"), ["x"]);
         assert_eq!(texts(ns, "//*"), ["x", "x"]);
         let prefixed = "<a:r xmlns:a='urn:a'><a:i>1</a:i><a:j/></a:r>";
         assert_eq!(texts(prefixed, "//a:i"), ["#1"]);
+        assert_eq!(texts(prefixed, "//i"), ["#1"]);
+        assert_eq!(texts(prefixed, "//b:i"), Vec::<String>::new());
         assert_eq!(texts(prefixed, "count(//a:*)"), ["#3"]);
         assert_eq!(texts(prefixed, "local-name(//a:i)"), ["i"]);
         assert_eq!(texts("<r xmlns:q='u' q:k='v'/>", "count(//@*)"), ["#1"]);
