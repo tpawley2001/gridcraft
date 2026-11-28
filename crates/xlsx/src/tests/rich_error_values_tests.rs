@@ -16,7 +16,7 @@ const RD_REL: &str = "http://schemas.microsoft.com/office/2017/06/relationships"
 /// A one-sheet package with `cells` in row order and the metadata and rich-value parts for five
 /// error values: `vm` 1 and 2 are `#SPILL!` (errorType 8), 3 and 4 `#CALC!` (errorType 13), 5 an
 /// errorType this reader does not know (99).
-fn package(cells: &str) -> Vec<u8> {
+pub(super) fn package(cells: &str) -> Vec<u8> {
     let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/metadata.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml"/><Override PartName="/xl/richData/rdrichvalue.xml" ContentType="application/vnd.ms-excel.rdrichvalue+xml"/><Override PartName="/xl/richData/rdrichvaluestructure.xml" ContentType="application/vnd.ms-excel.rdrichvaluestructure+xml"/><Override PartName="/xl/richData/rdRichValueTypes.xml" ContentType="application/vnd.ms-excel.rdrichvaluetypes+xml"/></Types>"#;
     let root = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>"#
@@ -58,7 +58,7 @@ fn package(cells: &str) -> Vec<u8> {
 }
 
 /// A cached error cell: `vm` 0 writes no `vm` attribute.
-fn error_cell(a1: &str, vm: u32, fallback: &str) -> String {
+pub(super) fn error_cell(a1: &str, vm: u32, fallback: &str) -> String {
     let row = a1.trim_start_matches(char::is_alphabetic);
     let vm = if vm == 0 { String::new() } else { format!(r#" vm="{vm}""#) };
     format!(r#"<row r="{row}"><c r="{a1}" t="e"{vm}><v>{fallback}</v></c></row>"#)
