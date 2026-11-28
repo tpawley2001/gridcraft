@@ -576,6 +576,16 @@ fn securities_read_dates_in_the_1904_system() {
     close_tol(ev4("ODDFPRICE", odd), 113.597717474079, 1e-9);
 }
 
+#[test]
+fn accrintm_basis0_keeps_31st_after_february_end() {
+    // Synthetic cases derived from the specified written-start-day rule (#2124).
+    // With rate 1 and par 360, interest exposes the 30/360 day count directly.
+    for (year, last_feb_day) in [(2023, 28), (2024, 29)] {
+        close(ev("ACCRINTM", vec![d(year, 2, last_feb_day), d(year, 8, 31), n(1.0), n(360.0), n(0.0)]), 181.0);
+        close(ev("ACCRINTM", vec![d(year, 2, last_feb_day), d(year, 8, 30), n(1.0), n(360.0), n(0.0)]), 180.0);
+    }
+}
+
 /// Excel truncates ACCRINTM's dates to whole days and accrues nothing when issue equals
 /// settlement, in every basis and both date systems; only issue after settlement is #NUM! (#4096).
 #[test]

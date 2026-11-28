@@ -97,7 +97,8 @@ pub(super) fn accrintm(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     if issue > settle || rate <= 0.0 || par <= 0.0 {
         return Err(CellError::Num);
     }
-    let yf = year_frac(c.date_system(), issue, settle, basis)?;
+    let sys = c.date_system();
+    let yf = if basis == 0 { days360_us_written(sys, issue, settle)? / 360.0 } else { year_frac(sys, issue, settle, basis)? };
     // A large par times rate can overflow while the accrued interest itself is finite.
     let v = par * rate * yf;
     num_val(if v.is_finite() { v } else { par * (rate * yf) })
@@ -123,6 +124,9 @@ fn disc_args(a: &[Arg]) -> R<(f64, f64, f64, f64, u32)> {
 /// span of at most one year holds a 29 February, else 365, and the average length of the calendar
 /// years touched for a longer span.
 fn disc_frac(sys: DateSystem, s: f64, m: f64, b: u32) -> R<f64> {
+    if b == 0 {
+        return Ok(days360_us_written(sys, s, m)? / 360.0);
+    }
     if b == 1 {
         return year_frac(sys, s, m, 1);
     }

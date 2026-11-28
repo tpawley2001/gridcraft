@@ -9,6 +9,8 @@ WORKDAY floors fractional day offsets: from 2024-03-01, +1.9 returns serial 4535
 
 ## How this is measured
 
+Basis 0 discount securities, ACCRINTM and the AMOR first period now retain an end day of 31 after an end-of-February start, using the start day as written. PRICEMAT and YIELDMAT already use this rule. The 14 measured synthetic cases in `basis0_feb_end_written_measured.rs` cover the discount and depreciation correction (G0742, from #2124); function counts and parity scores are unchanged.
+
 - **Excel's list (523):** Microsoft's "Excel functions (alphabetical)" support page, fetched and
   parsed on 2026-10-10 (506 rows with their category and the Excel version that introduced
   them), plus 14 text functions the page lists under combined entries (FIND/FINDB, LEFT/LEFTB,
