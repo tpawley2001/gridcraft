@@ -899,17 +899,122 @@ fn arraytotext(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     check_len(out)
 }
 
-fn build_regex(pattern: &str, insensitive: bool) -> R<regex::Regex> {
+/// A compiled REGEX pattern. The `regex` crate compiles every pattern it can parse; the PCRE2-only
+/// syntax it refuses (lookaround, backreferences, atomic groups) is compiled by `fancy-regex`, a
+/// backtracking engine. Byte offsets from either engine index the same UTF-8 text.
+enum Re {
+    Std(regex::Regex),
+    Fancy(Box<fancy_regex::Regex>),
+}
+
+/// Steps a backtracking match may take before giving up (#VALUE!), so a pattern like `(a+)+\1`
+/// cannot run away on a long text.
+const BACKTRACK_LIMIT: usize = 1_000_000;
+
+fn build_regex(pattern: &str, insensitive: bool) -> R<Re> {
     if pattern.len() > MAX_TEXT {
         return Err(CellError::Value);
     }
-    regex::RegexBuilder::new(pattern)
-        .case_insensitive(insensitive)
-        .size_limit(1 << 22)
-        .dfa_size_limit(1 << 22)
-        .nest_limit(100)
+    let err =
+        match regex::RegexBuilder::new(pattern).case_insensitive(insensitive).size_limit(1 << 22).dfa_size_limit(1 << 22).nest_limit(100).build() {
+            Ok(re) => return Ok(Re::Std(re)),
+            Err(e) => e,
+        };
+    // Only a pattern `regex` cannot parse goes to the backtracking engine; one that parsed but
+    // compiled too big stays an error.
+    if !matches!(err, regex::Error::Syntax(_)) {
+        return Err(CellError::Value);
+    }
+    // The flag goes inline: fancy-regex's builder flag does not reach the parts it hands to
+    // `regex`, such as a lookahead's body (`(?=b)` would miss "B").
+    let inline;
+    let pattern = if insensitive {
+        inline = format!("(?i){pattern}");
+        inline.as_str()
+    } else {
+        pattern
+    };
+    fancy_regex::RegexBuilder::new(pattern)
+        .backtrack_limit(BACKTRACK_LIMIT)
+        .delegate_size_limit(1 << 22)
+        .delegate_dfa_size_limit(1 << 22)
         .build()
+        .map(|re| Re::Fancy(Box::new(re)))
         .map_err(|_| CellError::Value)
+}
+
+/// The capture groups of one match, whichever engine found it.
+trait Groups<'h> {
+    /// Group `i`'s byte range and text.
+    fn group(&self, i: usize) -> Option<(usize, usize, &'h str)>;
+    /// The named group's text.
+    fn named(&self, name: &str) -> Option<&'h str>;
+    /// The number of groups, the whole match included.
+    fn count(&self) -> usize;
+}
+
+impl<'h> Groups<'h> for regex::Captures<'h> {
+    fn group(&self, i: usize) -> Option<(usize, usize, &'h str)> {
+        self.get(i).map(|m| (m.start(), m.end(), m.as_str()))
+    }
+    fn named(&self, name: &str) -> Option<&'h str> {
+        self.name(name).map(|m| m.as_str())
+    }
+    fn count(&self) -> usize {
+        self.len()
+    }
+}
+
+impl<'h> Groups<'h> for fancy_regex::Captures<'h> {
+    fn group(&self, i: usize) -> Option<(usize, usize, &'h str)> {
+        self.get(i).map(|m| (m.start(), m.end(), m.as_str()))
+    }
+    fn named(&self, name: &str) -> Option<&'h str> {
+        self.name(name).map(|m| m.as_str())
+    }
+    fn count(&self) -> usize {
+        self.len()
+    }
+}
+
+impl Re {
+    fn is_match(&self, s: &str) -> R<bool> {
+        match self {
+            Re::Std(re) => Ok(re.is_match(s)),
+            Re::Fancy(re) => re.is_match(s).map_err(|_| CellError::Value),
+        }
+    }
+
+    fn find<'h>(&self, s: &'h str) -> R<Option<&'h str>> {
+        match self {
+            Re::Std(re) => Ok(re.find(s).map(|m| m.as_str())),
+            Re::Fancy(re) => re.find(s).map(|m| m.map(|m| m.as_str())).map_err(|_| CellError::Value),
+        }
+    }
+
+    /// The text of every match, at most `cap` of them.
+    fn find_all<'h>(&self, s: &'h str, cap: usize) -> R<Vec<&'h str>> {
+        match self {
+            Re::Std(re) => Ok(re.find_iter(s).take(cap).map(|m| m.as_str()).collect()),
+            Re::Fancy(re) => re.find_iter(s).take(cap).map(|m| m.map(|m| m.as_str()).map_err(|_| CellError::Value)).collect(),
+        }
+    }
+
+    /// REGEXEXTRACT mode 2: the first match's capture groups as a row (`""` for a group that took no
+    /// part), or the whole match when the pattern has no groups; #N/A when nothing matches.
+    fn first_groups(&self, s: &str) -> R<Value> {
+        fn row<'h>(g: &impl Groups<'h>) -> R<Value> {
+            if g.count() <= 1 {
+                return Ok(Value::from(g.group(0).map_or("", |m| m.2)));
+            }
+            let groups: Vec<Value> = (1..g.count()).map(|i| Value::from(g.group(i).map_or("", |m| m.2))).collect();
+            array_val(1, groups.len(), groups)
+        }
+        match self {
+            Re::Std(re) => row(&re.captures(s).ok_or(CellError::NA)?),
+            Re::Fancy(re) => row(&re.captures(s).map_err(|_| CellError::Value)?.ok_or(CellError::NA)?),
+        }
+    }
 }
 
 fn case_arg(a: &[Arg], i: usize) -> R<bool> {
@@ -923,7 +1028,7 @@ fn case_arg(a: &[Arg], i: usize) -> R<bool> {
 fn regextest(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let s = text(a, 0)?;
     let re = build_regex(&text(a, 1)?, case_arg(a, 2)?)?;
-    Ok(Value::Bool(re.is_match(&s)))
+    Ok(Value::Bool(re.is_match(&s)?))
 }
 
 fn regexextract(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
@@ -931,22 +1036,15 @@ fn regexextract(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let mode = opt_int(a, 2, 0)?;
     let re = build_regex(&text(a, 1)?, case_arg(a, 3)?)?;
     match mode {
-        0 => re.find(&s).map(|m| Value::from(m.as_str())).ok_or(CellError::NA),
+        0 => re.find(&s)?.map(Value::from).ok_or(CellError::NA),
         1 => {
-            let all: Vec<Value> = re.find_iter(&s).take(1_000_000).map(|m| Value::from(m.as_str())).collect();
+            let all: Vec<Value> = re.find_all(&s, 1_000_000)?.into_iter().map(Value::from).collect();
             if all.is_empty() {
                 return Err(CellError::NA);
             }
             array_val(all.len(), 1, all)
         }
-        2 => {
-            let caps = re.captures(&s).ok_or(CellError::NA)?;
-            if caps.len() <= 1 {
-                return Ok(Value::from(caps.get(0).map_or("", |m| m.as_str())));
-            }
-            let groups: Vec<Value> = (1..caps.len()).map(|i| Value::from(caps.get(i).map_or("", |m| m.as_str()))).collect();
-            array_val(1, groups.len(), groups)
-        }
+        2 => re.first_groups(&s),
         _ => Err(CellError::Value),
     }
 }
@@ -1025,12 +1123,12 @@ fn template(rep: &str) -> Vec<Piece> {
 
 /// Append a match's replacement to `out`, piece by piece; `None` once `out` would pass `limit`
 /// bytes, before anything that long is built (#2162).
-fn expand_capped(cap: &regex::Captures, pieces: &[Piece], out: &mut String, limit: usize) -> Option<()> {
+fn expand_capped<'h>(cap: &impl Groups<'h>, pieces: &[Piece], out: &mut String, limit: usize) -> Option<()> {
     for p in pieces {
         let s = match p {
             Piece::Text(t) => t.as_str(),
-            Piece::Index(i) => cap.get(*i).map_or("", |m| m.as_str()),
-            Piece::Name(n) => cap.name(n).map_or("", |m| m.as_str()),
+            Piece::Index(i) => cap.group(*i).map_or("", |m| m.2),
+            Piece::Name(n) => cap.named(n).unwrap_or(""),
         };
         if out.len().saturating_add(s.len()) > limit {
             return None;
@@ -1045,17 +1143,26 @@ fn regexreplace(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let rep = template(&convert_replacement(&text(a, 2)?));
     let occ = opt_int(a, 3, 0)?;
     let re = build_regex(&text(a, 1)?, case_arg(a, 4)?)?;
+    match &re {
+        Re::Std(re) => replace_matches(&s, re.captures_iter(&s).map(Ok), &rep, occ),
+        Re::Fancy(re) => replace_matches(&s, re.captures_iter(&s).map(|c| c.map_err(|_| CellError::Value)), &rep, occ),
+    }
+}
+
+/// Replaces every match (`occ` 0), the `occ`-th from the front, or the `-occ`-th from the back.
+fn replace_matches<'h, G: Groups<'h>>(s: &'h str, mut caps: impl Iterator<Item = R<G>>, rep: &[Piece], occ: i64) -> R<Value> {
     // Built match by match within a bound past which the text can only be too long (a character
     // is at most four bytes), instead of building every replacement first (#2162).
     let limit = MAX_TEXT * 4;
     let mut out = String::new();
     if occ == 0 {
         let mut last = 0;
-        for cap in re.captures_iter(&s) {
-            let Some(m) = cap.get(0) else { continue };
-            out.push_str(s.get(last..m.start()).unwrap_or_default());
-            expand_capped(&cap, &rep, &mut out, limit).ok_or(CellError::Value)?;
-            last = m.end();
+        for cap in caps {
+            let cap = cap?;
+            let Some((start, end, _)) = cap.group(0) else { continue };
+            out.push_str(s.get(last..start).unwrap_or_default());
+            expand_capped(&cap, rep, &mut out, limit).ok_or(CellError::Value)?;
+            last = end;
         }
         out.push_str(s.get(last..).unwrap_or_default());
         return check_len(out);
@@ -1064,22 +1171,22 @@ fn regexreplace(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let Ok(k) = usize::try_from(occ.unsigned_abs()) else { return text_val(s) };
     // Keeps only the wanted match's captures: the nth from the front, or a window of the last `k`.
     let cap = if occ > 0 {
-        re.captures_iter(&s).nth(k - 1)
+        caps.nth(k - 1).transpose()?
     } else {
         let mut last = std::collections::VecDeque::new();
-        for cap in re.captures_iter(&s) {
+        for cap in caps {
             if last.len() == k {
                 last.pop_front();
             }
-            last.push_back(cap);
+            last.push_back(cap?);
         }
         if last.len() == k { last.pop_front() } else { None }
     };
     let Some(cap) = cap else { return text_val(s) };
-    let Some(m) = cap.get(0) else { return text_val(s) };
-    out.push_str(s.get(..m.start()).unwrap_or_default());
-    expand_capped(&cap, &rep, &mut out, limit).ok_or(CellError::Value)?;
-    out.push_str(s.get(m.end()..).unwrap_or_default());
+    let Some((start, end, _)) = cap.group(0) else { return text_val(s) };
+    out.push_str(s.get(..start).unwrap_or_default());
+    expand_capped(&cap, rep, &mut out, limit).ok_or(CellError::Value)?;
+    out.push_str(s.get(end..).unwrap_or_default());
     check_len(out)
 }
 
@@ -1275,6 +1382,17 @@ mod tests {
     }
 
     use crate::util::testutil::*;
+
+    /// Patterns only the backtracking engine parses work in all three functions, case-insensitive
+    /// lookaround included; a runaway backtrack is #VALUE!, not a hang.
+    #[test]
+    fn pcre_only_patterns_fall_back() {
+        assert_eq!(ev("REGEXTEST", vec![t("xABCx"), t("(?<=a)b(?=C)"), n(1.0)]), Value::Bool(true));
+        assert_eq!(ev("REGEXTEST", vec![t("xABCx"), t("(?<=a)b(?=C)")]), Value::Bool(false));
+        is_text(ev("REGEXREPLACE", vec![t("a-b-c"), t("(?<=-)\\w"), t("[$0]"), n(-1.0)]), "a-b-[c]");
+        let long = format!("{}b", "a".repeat(40));
+        assert_eq!(ev("REGEXTEST", vec![t(&long), t("^(a+)+\\1$")]), Value::Error(CellError::Value));
+    }
 
     /// Trailing percent signs each divide by 100, and a long run of them is cut off in one pass.
     #[test]
