@@ -652,14 +652,15 @@ impl<'a> Legacy<'a> {
             self.union_arg = arg_ctx == Ctx::Value && matches!(operand, Expr::Binary(BinOp::Union, ..));
             // Value-class positions legacy Excel reduces to one value even when they hold an
             // array ([MS-XLS] operand classes, observed): the condition of an IF whose result is
-            // itself one value (the cell's, or a single-value parameter's or operator's), and an
-            // array constant as a lookup value. Arrays elsewhere still lift the function.
+            // itself one value (the cell's, or a single-value parameter's or operator's), an
+            // array constant as a lookup value, and INDEX's, OFFSET's and INDIRECT's single-value
+            // parameters. Arrays elsewhere still lift the function.
             self.first_of_array = !self.discarded
                 && arg_ctx == Ctx::Value
-                && i == 0
                 && match name.as_str() {
-                    "IF" => ctx == Ctx::Value,
-                    "VLOOKUP" | "HLOOKUP" | "MATCH" | "LOOKUP" => matches!(operand, Expr::Array(_)),
+                    "IF" => i == 0 && ctx == Ctx::Value,
+                    "VLOOKUP" | "HLOOKUP" | "MATCH" | "LOOKUP" => i == 0 && matches!(operand, Expr::Array(_)),
+                    "INDEX" | "OFFSET" | "INDIRECT" => param == Param::Single,
                     _ => false,
                 };
             let (arg, kind) = self.expr(arg, sheet, arg_ctx, depth);
@@ -911,6 +912,12 @@ fn param(name: &str, i: usize, functions: FunctionInfo) -> Param {
         "IF" | "CHOOSE" => Param::Pass,
         "SUMPRODUCT" | "MMULT" | "MINVERSE" | "MDETERM" | "TRANSPOSE" | "FREQUENCY" | "LINEST" | "LOGEST" | "TREND" | "GROWTH" => Param::Array,
         "INDEX" if i == 0 => Param::Array,
+        // INDEX's row, column and area numbers, OFFSET's offsets and size, and INDIRECT's text
+        // take one value even inside SUMPRODUCT: legacy Excel reads `INDEX(H1:H3,{1,3})` as
+        // INDEX(H1:H3,1) there, and `OFFSET(H1,{0,2},0)` and `INDIRECT({"H1","H3"})` as #VALUE!.
+        "INDEX" if i <= 3 => Param::Single,
+        "OFFSET" if (1..=4).contains(&i) => Param::Single,
+        "INDIRECT" if i == 0 => Param::Single,
         // LOOKUP's vectors and AGGREGATE's array form evaluate their arguments as arrays.
         "LOOKUP" if i > 0 => Param::Array,
         "AGGREGATE" if i == 2 => Param::Array,
