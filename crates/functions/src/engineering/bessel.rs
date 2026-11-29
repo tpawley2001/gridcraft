@@ -80,6 +80,12 @@ const Y1_DEN: [f64; 7] = [0.2499580570e14, 0.4244419664e12, 0.3733650367e10, 0.2
 const ASY_P0: [f64; 5] = [1.0, -0.1098628627e-2, 0.2734510407e-4, -0.2073370639e-5, 0.2093887211e-6];
 const ASY_Q0: [f64; 5] = [-0.1562499995e-1, 0.1430488765e-3, -0.6911147651e-5, 0.7621095161e-6, -0.934935152e-7];
 const ASY_P1: [f64; 5] = [1.0, 0.183105e-2, -0.3516396496e-4, 0.2457520174e-5, -0.240337019e-6];
+/// Excel's BESSELJ uses P0 with the digits of its second coefficient transposed (…8267 for …8627);
+/// its BESSELY keeps ASY_P0. Measured: without this J_0 from x = 8 is off by up to 3.5e-10.
+const ASY_P0_J: [f64; 5] = [1.0, -0.1098628267e-2, 0.2734510407e-4, -0.2073370639e-5, 0.2093887211e-6];
+/// Excel's BESSELJ uses P1 with its third coefficient repeated (six terms); its BESSELY keeps the
+/// five-term ASY_P1. Measured: without this J_1 from x = 8 is off by up to 3.4e-5.
+const ASY_P1_J: [f64; 6] = [1.0, 0.183105e-2, -0.3516396496e-4, -0.3516396496e-4, 0.2457520174e-5, -0.240337019e-6];
 const ASY_Q1: [f64; 5] = [0.04687499995, -0.2002690873e-3, 0.8449199096e-5, -0.88228987e-6, 0.105787412e-6];
 
 /// Asymptotic pieces for x ≥ 8: (prefactor √(2/(πx)), z = 8/x, y = z²).
@@ -97,14 +103,22 @@ fn tab_j0(x: f64) -> f64 {
     } else {
         let (s, z, y) = tab_asymptotic(ax);
         let chi = ax - TAB_PHASE0;
-        s * (chi.cos() * horner(y, &ASY_P0) - z * chi.sin() * horner(y, &ASY_Q0))
+        s * (chi.cos() * horner(y, &ASY_P0_J) - z * chi.sin() * horner(y, &ASY_Q0))
     }
 }
 
-/// Table J_1 for |x| < 8 (odd in x).
-fn tab_j1_small(x: f64) -> f64 {
-    let t = x * x;
-    x * horner(t, &J1_NUM) / horner(t, &J1_DEN)
+/// Table J_1 (odd in x).
+fn tab_j1(x: f64) -> f64 {
+    let ax = x.abs();
+    if ax < 8.0 {
+        let t = x * x;
+        x * horner(t, &J1_NUM) / horner(t, &J1_DEN)
+    } else {
+        let (s, z, y) = tab_asymptotic(ax);
+        let chi = ax - TAB_PHASE1;
+        let r = s * (chi.cos() * horner(y, &ASY_P1_J) - z * chi.sin() * horner(y, &ASY_Q1));
+        if x < 0.0 { -r } else { r }
+    }
 }
 
 /// Table (Y_0, Y_1) for x > 0.
@@ -113,7 +127,7 @@ fn tab_y01(x: f64) -> (f64, f64) {
         let t = x * x;
         let ln = x.ln();
         let y0 = horner(t, &Y0_NUM) / horner(t, &Y0_DEN) + TAB_TWO_OVER_PI * tab_j0(x) * ln;
-        let y1 = x * horner(t, &Y1_NUM) / horner(t, &Y1_DEN) + TAB_TWO_OVER_PI * (tab_j1_small(x) * ln - 1.0 / x);
+        let y1 = x * horner(t, &Y1_NUM) / horner(t, &Y1_DEN) + TAB_TWO_OVER_PI * (tab_j1(x) * ln - 1.0 / x);
         (y0, y1)
     } else {
         let (s, z, y) = tab_asymptotic(x);
@@ -125,14 +139,14 @@ fn tab_y01(x: f64) -> (f64, f64) {
     }
 }
 
-/// J_n(x) for n ≥ 2 and 0 < |x| < 8 as Excel computes it: upward recurrence from the table J_0 / J_1
+/// J_n(x) for n ≥ 2 and x ≠ 0 as Excel computes it: upward recurrence from the table J_0 / J_1
 /// when |x| > n, otherwise downward recurrence from a fixed start order, normalised with
 /// J_0 + 2ΣJ_{2k} = 1.
-fn tab_jn_small(n: u32, x: f64) -> f64 {
+fn tab_jn(n: u32, x: f64) -> f64 {
     let ax = x.abs();
     let tox = 2.0 / ax;
     let r = if ax > f64::from(n) {
-        let (mut a, mut b) = (tab_j0(ax), tab_j1_small(ax));
+        let (mut a, mut b) = (tab_j0(ax), tab_j1(ax));
         for k in 1..n {
             let c = f64::from(k) * tox * b - a;
             a = b;
@@ -167,17 +181,16 @@ fn tab_jn_small(n: u32, x: f64) -> f64 {
     if x < 0.0 && n % 2 == 1 { -r } else { r }
 }
 
-/// BESSELJ dispatch: the table forms below |x| = 8 and for J_0 everywhere up to 1E6; the integral
-/// otherwise (x = 0, J_n for n ≥ 1 from |x| = 8, and huge |x|).
+/// BESSELJ dispatch: the table forms (with the recurrences for n ≥ 2) up to |x| = 1E6; the integral
+/// at x = 0 and for huge |x|.
 fn excel_bessel_j(n: u32, x: f64) -> Option<f64> {
-    let ax = x.abs();
-    if x == 0.0 || ax > 1e6 || (n >= 1 && ax >= 8.0) {
+    if x == 0.0 || x.abs() > 1e6 {
         return bessel_j(n, x);
     }
     let r = match n {
         0 => tab_j0(x),
-        1 => tab_j1_small(x),
-        _ => tab_jn_small(n, x),
+        1 => tab_j1(x),
+        _ => tab_jn(n, x),
     };
     if r.is_finite() { Some(r) } else { None }
 }
