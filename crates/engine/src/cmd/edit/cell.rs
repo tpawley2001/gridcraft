@@ -46,6 +46,7 @@ pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gri
         let body = input.strip_prefix('=').unwrap_or(input);
         let expr = wb.name_call_case(parse_typed_formula(body)?);
         check_arg_counts(&expr)?;
+        check_formula_grammar(&expr)?;
         let expr = link_typed_books(wb, expr)?;
         let mut cell = Cell::formula(Formula::from_expr(expr));
         cell.style = style;
@@ -291,6 +292,112 @@ pub(crate) fn check_arg_counts(expr: &gridcraft_formula::Expr) -> Result<()> {
     match bad {
         Some(msg) => Err(EngineError::Other(msg)),
         None => Ok(()),
+    }
+}
+
+/// Refuses a typed formula that the file-format formula grammar ([MS-XLSX] 2.2.2) doesn't allow,
+/// because Excel won't open a workbook that holds one: an error literal outside the grammar's list
+/// (`#SPILL!`, `#CALC!`), a constant where only a reference may stand (`RANK(2,{1,2})`), and a
+/// non-name in a LET or LAMBDA name slot. Any function call counts as a reference, so a formula is
+/// never refused for what a call might return.
+pub(crate) fn check_formula_grammar(expr: &gridcraft_formula::Expr) -> Result<()> {
+    use gridcraft_formula::Expr;
+    let mut bad: Option<String> = None;
+    expr.walk(&mut |e| {
+        if bad.is_some() {
+            return;
+        }
+        match e {
+            Expr::Error(err) if !error_literal_allowed(*err) => {
+                bad = Some(format!("{} can't be typed in a formula", err.as_str()));
+            }
+            Expr::Call(name, args) => {
+                // AGGREGATE's reference form (a literal function number 1-13) takes only
+                // references from argument 4 on; the array form (14-19) takes `k` there.
+                let ref_form = name == "AGGREGATE" && matches!(args.first(), Some(Expr::Number(n)) if (1.0..=13.0).contains(n));
+                let ref_slot = |slot: usize| ref_only_slot(name, slot) || (ref_form && slot == 4);
+                if let Some(i) = args.iter().enumerate().position(|(i, a)| ref_slot(i + 1) && !is_reference_expr(a)) {
+                    bad = Some(format!("{name} needs a reference for argument {}", i + 1));
+                } else if let Some(i) = name_slot_violation(name, args) {
+                    bad = Some(format!("{name} needs a name for argument {}", i + 1));
+                }
+            }
+            _ => {}
+        }
+    });
+    match bad {
+        Some(why) => Err(EngineError::Other(format!("There's a problem with this formula. {why}."))),
+        None => Ok(()),
+    }
+}
+
+/// The error constants the formula grammar lets a formula spell out.
+fn error_literal_allowed(err: gridcraft_core::CellError) -> bool {
+    use gridcraft_core::CellError as E;
+    matches!(err, E::Null | E::Div0 | E::Value | E::Ref | E::Name | E::Num | E::NA | E::GettingData)
+}
+
+/// Whether argument `slot` (1-based) of a call to `name` may only hold a reference.
+fn ref_only_slot(name: &str, slot: usize) -> bool {
+    match name {
+        "AREAS" | "COUNTBLANK" | "FORMULATEXT" | "ISFORMULA" | "PHONETIC" | "ROW" | "COLUMN" | "COUNTIF" | "OFFSET" => slot == 1,
+        "DAVERAGE" | "DCOUNT" | "DCOUNTA" | "DGET" | "DMAX" | "DMIN" | "DPRODUCT" | "DSTDEV" | "DSTDEVP" | "DSUM" | "DVAR" | "DVARP" => slot == 1,
+        "CELL" | "RANK" | "RANK.EQ" | "RANK.AVG" => slot == 2,
+        "SUMIF" | "AVERAGEIF" => slot == 1 || slot == 3,
+        "SUMIFS" | "AVERAGEIFS" | "MAXIFS" | "MINIFS" => slot == 1 || slot % 2 == 0,
+        "COUNTIFS" => slot % 2 == 1,
+        "SUBTOTAL" => slot >= 2,
+        "AGGREGATE" => slot >= 5,
+        _ => false,
+    }
+}
+
+/// Whether `e` is a reference expression in the grammar's sense. Every function call counts.
+fn is_reference_expr(e: &gridcraft_formula::Expr) -> bool {
+    use gridcraft_formula::{BinOp, Expr};
+    let mut e = e;
+    // Unwrap parentheses and walk left-recursive operator chains without recursing per level.
+    let mut pending = vec![];
+    loop {
+        while let Expr::Paren(inner) = e {
+            e = inner;
+        }
+        let ok = match e {
+            Expr::Ref(_)
+            | Expr::Name(_)
+            | Expr::Struct(_)
+            | Expr::SheetRefError(_)
+            | Expr::LinkedRefError(_)
+            | Expr::Missing
+            | Expr::Call(..)
+            | Expr::Invoke(..)
+            | Expr::Error(gridcraft_core::CellError::Ref) => true,
+            Expr::Binary(BinOp::Range | BinOp::Intersect | BinOp::Union, a, b) => {
+                pending.push(&**b);
+                e = a;
+                continue;
+            }
+            _ => false,
+        };
+        if !ok {
+            return false;
+        }
+        match pending.pop() {
+            Some(next) => e = next,
+            None => return true,
+        }
+    }
+}
+
+/// The index of the first LET or LAMBDA name slot that doesn't hold a name.
+fn name_slot_violation(name: &str, args: &[gridcraft_formula::Expr]) -> Option<usize> {
+    use gridcraft_formula::Expr;
+    let last = args.len().checked_sub(1)?;
+    match name {
+        "LET" => (0..last).step_by(2).find(|&i| !matches!(args.get(i), Some(Expr::Name(_)))),
+        // An optional parameter written `[x]` is left as the parser reads it.
+        "LAMBDA" => (0..last).find(|&i| !matches!(args.get(i), Some(Expr::Name(_) | Expr::Struct(_) | Expr::Missing))),
+        _ => None,
     }
 }
 
