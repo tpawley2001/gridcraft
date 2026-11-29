@@ -650,11 +650,8 @@ fn f_quantile(p: f64, d1: f64, d2: f64, upper: bool) -> f64 {
     let below = |x: f64| if upper { tail(x) > p } else { tail(x) < p };
     // Leading-order tails: P(F > x) ~ (d1 x / d2)^(-d2/2) / (d2/2 B) and P(F <= x) ~ (d1 x / d2)^(d1/2) / (d1/2 B).
     let lb = ln_beta(d1 / 2.0, d2 / 2.0);
-    let ln_guess = if upper {
-        (d2 / d1).ln() - 2.0 / d2 * (p.ln() + (d2 / 2.0).ln() + lb)
-    } else {
-        (d2 / d1).ln() + 2.0 / d1 * (p.ln() + (d1 / 2.0).ln() + lb)
-    };
+    let ln_guess =
+        if upper { (d2 / d1).ln() - 2.0 / d2 * (p.ln() + (d2 / 2.0).ln() + lb) } else { (d2 / d1).ln() + 2.0 / d1 * (p.ln() + (d1 / 2.0).ln() + lb) };
     let guess = ln_guess.exp();
     let guess = if guess.is_finite() && guess > 0.0 { guess.clamp(1e-300, 1e300) } else { 1.0 };
     // Bracket by widening a geometric window around the guess (the factor squares each step).
