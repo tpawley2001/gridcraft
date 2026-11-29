@@ -10459,3 +10459,22 @@ fn a_refused_cut_paste_leaves_the_cut_to_paste_plainly() {
     s.execute("edit.paste", json!({})).unwrap();
     assert_eq!((v(&s, "E1"), v(&s, "C3"), v(&s, "D3")), (Value::Empty, Value::Number(1.0), Value::Number(2.0)));
 }
+
+/// File › Info › Encrypt with Password is not an edit: it makes the workbook need saving, undo
+/// doesn't take it back, and the journal never records the password.
+#[test]
+fn a_file_password_dirties_the_workbook_and_survives_undo() {
+    const PW: &str = "synthetic-pw-5521";
+    let mut s = s();
+    assert!(!s.doc().unwrap().is_dirty());
+    s.execute("file.encryptWithPassword", json!({"password": PW})).unwrap();
+    assert!(s.doc().unwrap().is_dirty());
+    s.execute("cell.set", json!({"cell": "A1", "input": "1"})).unwrap();
+    s.execute("edit.undo", json!({})).unwrap();
+    assert!(s.doc().unwrap().wb.open_password.is_some(), "undo kept the password");
+    s.execute("file.encryptWithPassword", json!({"password": ""})).unwrap();
+    s.execute("edit.redo", json!({})).unwrap();
+    assert!(s.doc().unwrap().wb.open_password.is_none(), "redo kept it removed");
+    let journal = serde_json::to_string(&s.journal).unwrap();
+    assert!(!journal.contains(PW), "{journal}");
+}
