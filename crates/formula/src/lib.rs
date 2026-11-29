@@ -42,6 +42,8 @@ pub fn fold_name(s: &str) -> String {
 }
 
 #[cfg(test)]
+mod row_range_intersection_tests;
+#[cfg(test)]
 mod sheet_ref_error_tests;
 #[cfg(test)]
 mod tests;
