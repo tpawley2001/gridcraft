@@ -1405,7 +1405,7 @@ pub(crate) mod tests {
                         1 => CellRef::new(start.row + pick(&mut s, 40), start.col + pick(&mut s, 5)),
                         _ => CellRef::new(start.row + pick(&mut s, 20), start.col + 65 + pick(&mut s, 30)),
                     };
-                    areas.push(Area { sheet: 0, range: RangeRef::new(start, end) });
+                    areas.push(Area { zero_blanks: false, sheet: 0, range: RangeRef::new(start, end) });
                 }
                 if let Some(sh) = wb.sheet_mut(0) {
                     sh.cells.set(k.1, Cell::formula(Formula::new("=1")));

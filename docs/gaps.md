@@ -334,7 +334,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
-| 2026-11-28 | minor | G0773: TRIMRANGE returns the trimmed reference with its interior empty cells still empty (COUNT, COUNTA, COUNTBLANK, AVERAGE, MIN, TEXTJOIN, ISBLANK). TOCOL/TOROW of a reference still show blank cells as 0, but COUNT and the number aggregates skip them while COUNTA counts them. No score change. |
+| 2026-11-28 | minor | G0773: TRIMRANGE returns the trimmed reference with its interior empty cells still empty (COUNT, COUNTA, COUNTBLANK, AVERAGE, MIN, TEXTJOIN, ISBLANK); IFERROR/IFNA over it still give 0 for them. TOCOL/TOROW of a reference still show blank cells as 0, but COUNT and the number aggregates skip them while COUNTA counts them. No score change. |
 | 2026-11-28 | minor | G0757: TOCOL/TOROW, WRAPROWS/WRAPCOLS and HSTACK/VSTACK return zero for empty referenced cells; TOCOL/TOROW filter blanks before conversion. TRIMRANGE converts retained blanks to zero and returns `#REF!` when trimming an all-empty range. Plain-range TEXTJOIN is unchanged; no score change. |
 | 2026-11-28 | minor | G0758: DSUM propagates the first error in a selected record's field and returns `#VALUE!` for header-only criteria; text and empty field cells are skipped. Other database functions and criteria matching are unchanged. No score change. |
 | 2026-11-28 | minor | G0764: §6: legacy-formula implicit intersection follows the parameter's class (array, reference, value) in calculation and on `.xlsx` open; MATCH with a logical lookup_array that is neither a reference nor an array is `#N/A`. No score change. |

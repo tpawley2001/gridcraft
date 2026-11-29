@@ -275,12 +275,23 @@ impl<'h> Evaluator<'h> {
     }
 
     fn if_error_reference(&mut self, value: Ev, args: &[Expr], catches: impl Fn(CellError) -> bool + Copy) -> Ev {
-        match self.deref(value.clone()) {
+        // A TRIMRANGE result that IFERROR turns into values has 0 for its empty cells.
+        let zero_blanks = matches!(&value, Ev::R(areas) if areas.iter().any(|a| a.zero_blanks));
+        let zeroed = |v: Value| match v {
+            Value::Array(a) if zero_blanks => {
+                let data = a.data.iter().cloned().map(Value::empty_to_zero).collect();
+                Array::new(a.rows, a.cols, data).map(Value::from).unwrap_or(Value::Error(CellError::Value))
+            }
+            v if zero_blanks => v.empty_to_zero(),
+            v => v,
+        };
+        match zeroed(self.deref(value.clone())) {
             Value::Error(error) if catches(error) => self.eval(&args[1]),
             Value::Array(ref array) if array.data.iter().any(|item| item.as_error().is_some_and(catches)) => {
                 let alternate = self.arg_val(args, 1).unwrap_or_default();
                 Ev::V(if_error_elements(array, &alternate, catches))
             }
+            v if zero_blanks => Ev::V(v),
             _ => value,
         }
     }
@@ -533,7 +544,7 @@ impl<'h> Evaluator<'h> {
                 && let (Some((h, w)), Ev::R(areas)) = (state.criteria_shape, &ev)
                 && let [area] = areas.as_slice()
             {
-                ev = Ev::R(vec![Area { sheet: area.sheet, range: resized_sum_range(area.range, h, w) }]);
+                ev = Ev::R(vec![Area { zero_blanks: false, sheet: area.sheet, range: resized_sum_range(area.range, h, w) }]);
             }
         }
         let from_ref = matches!(ev, Ev::R(_));
