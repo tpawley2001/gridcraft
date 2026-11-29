@@ -120,8 +120,9 @@ fn significant_spaces(toks: Vec<Token>) -> Vec<Token> {
     let mut out: Vec<Token> = Vec::with_capacity(toks.len());
     for (i, t) in toks.iter().enumerate() {
         if t.tok == Tok::Space {
-            let prev_end =
-                out.last().is_some_and(|p| matches!(p.tok, Tok::Word(_) | Tok::RParen | Tok::Struct(_) | Tok::Error(_))) || ends_row_range(&out);
+            let prev_end = out.last().is_some_and(|p| matches!(p.tok, Tok::Word(_) | Tok::RParen | Tok::Struct(_) | Tok::Error(_)))
+                || ends_row_range(&out)
+                || ends_spill_ref(&out);
             let next_start =
                 toks.get(i + 1).is_some_and(|n| matches!(n.tok, Tok::Word(_) | Tok::Sheet(..) | Tok::LParen | Tok::Func(_) | Tok::Error(_)))
                     || starts_row_range(toks.get(i + 1..).unwrap_or_default());
@@ -150,6 +151,12 @@ fn ends_row_range(out: &[Token]) -> bool {
         }
         _ => false,
     }
+}
+
+/// The kept tokens end with a spill reference: a reference or call, then the spill postfix
+/// (`A1#`, `Sheet1!A1#`, `INDEX(A:A,1)#`). A number never spills, so `1# A2` stays an error.
+fn ends_spill_ref(out: &[Token]) -> bool {
+    matches!(out, [.., prev, hash] if hash.tok == Tok::Op("#") && matches!(prev.tok, Tok::Word(_) | Tok::RParen))
 }
 
 /// The tokens start with a whole-row range whose first row is a number: `2:4`.
