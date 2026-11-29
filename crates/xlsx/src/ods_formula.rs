@@ -245,8 +245,13 @@ fn last_outside_quotes(s: &str, needle: char) -> Option<usize> {
 }
 
 /// Whether a parsed formula only calls functions `known` accepts and only uses names in `names`
-/// (upper-case): otherwise recalculating would turn the saved result into `#NAME?`.
+/// (upper-case): otherwise recalculating would turn the saved result into `#NAME?`. A formula the
+/// file-format formula grammar forbids (`RANK(2,{1,2,3})`) isn't supported either: Excel won't open
+/// an .xlsx that holds one.
 pub fn is_supported(e: &Expr, names: &[String], known: &dyn Fn(&str) -> bool) -> bool {
+    if gridcraft_formula::grammar_violation(e).is_some() {
+        return false;
+    }
     let mut ok = true;
     e.walk(&mut |n| match n {
         Expr::Call(f, _) if !known(f) => ok = false,
