@@ -2,6 +2,7 @@
 
 mod app_props_manager_tests;
 mod app_version_tests;
+mod array_constant_ref_args_export;
 mod array_export;
 mod autofilter_buttons;
 mod autofilter_date_tests;
