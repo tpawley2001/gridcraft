@@ -64,7 +64,7 @@ pub const MODIFY_PASSWORD_REQUIRED: &str = "is reserved by its author. Enter the
 /// The error for a wrong password contains this.
 pub const WRONG_PASSWORD: &str = "The password is incorrect.";
 /// The first open warning of a workbook decrypted with its password.
-pub const DECRYPTED_NOTICE: &str = "This workbook was password-protected. It will be saved without the password.";
+pub const DECRYPTED_NOTICE: &str = "This workbook was password-protected. It will be saved with the same password.";
 
 /// Parses a file's bytes into a workbook. `name` picks the format by extension when the bytes
 /// don't say. An encrypted workbook needs [`open_bytes_with_password`].
@@ -101,7 +101,9 @@ pub fn open_bytes_with(name: &str, bytes: &[u8], password: Option<&str>, csv_as_
         return Err(EngineError::Other(format!("'{name}' {PASSWORD_REQUIRED}")));
     };
     let plain = gridcraft_xlsx::decrypt(bytes, password).map_err(decrypt_error)?;
-    let (wb, mut warnings) = open_decrypted(name, &plain, csv_as_text)?;
+    let (mut wb, mut warnings) = open_decrypted(name, &plain, csv_as_text)?;
+    // Kept so a save encrypts the workbook with it again, as Excel does.
+    wb.open_password = Some(gridcraft_model::OpenPassword::new(password));
     warnings.insert(0, DECRYPTED_NOTICE.into());
     Ok((wb, warnings))
 }
@@ -377,7 +379,9 @@ fn read_xls(name: &str, bytes: &[u8], password: Option<&str>) -> Result<(Workboo
     match gridcraft_xlsx::read_xls_with_password_using(bytes, None, XLSX_FUNCTIONS) {
         Ok((wb, report)) => Ok((wb, report.warnings)),
         Err(XlsOpenError::PasswordRequired) if password.is_some() => {
-            let (wb, mut report) = gridcraft_xlsx::read_xls_with_password_using(bytes, password, XLSX_FUNCTIONS).map_err(error)?;
+            let (mut wb, mut report) = gridcraft_xlsx::read_xls_with_password_using(bytes, password, XLSX_FUNCTIONS).map_err(error)?;
+            // Kept so Save As `.xlsx` encrypts the workbook with it, as Excel does.
+            wb.open_password = password.map(gridcraft_model::OpenPassword::new);
             report.warnings.insert(0, DECRYPTED_NOTICE.into());
             Ok((wb, report.warnings))
         }
@@ -712,8 +716,16 @@ pub fn save_bytes_as(wb: &Workbook, path: &str, kind: FileKind) -> Result<Vec<u8
                 None => named,
             };
             let book = std::path::Path::new(path).file_name().and_then(std::ffi::OsStr::to_str).unwrap_or_default();
-            gridcraft_xlsx::write_xlsx_named_with(named.as_ref().unwrap_or(wb), gridcraft_xlsx::XlsxKind::from_path(path), book, XLSX_FUNCTIONS)
-                .map_err(|e| EngineError::Other(e.to_string()))
+            let package =
+                gridcraft_xlsx::write_xlsx_named_with(named.as_ref().unwrap_or(wb), gridcraft_xlsx::XlsxKind::from_path(path), book, XLSX_FUNCTIONS)
+                    .map_err(|e| EngineError::Other(e.to_string()))?;
+            // A workbook opened with its password is saved encrypted with it (Agile, AES-256).
+            match &wb.open_password {
+                Some(password) => {
+                    gridcraft_xlsx::encrypt(&package, password.reveal()).map_err(|e| EngineError::Other(format!("We can't save '{book}': {e}")))
+                }
+                None => Ok(package),
+            }
         }
         FileKind::Xls => {
             Err(EngineError::Other("Excel 97-2003 (.xls) is supported for import only. Save as .xlsx or another supported export format.".into()))

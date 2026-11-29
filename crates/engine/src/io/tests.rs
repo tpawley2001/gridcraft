@@ -1576,12 +1576,14 @@ fn xls_with_user_password_asks_for_it_and_opens_with_it() {
     assert!(!warnings.iter().any(|w| w.contains("hunter2")), "{warnings:?}");
     let a1 = |wb: &Workbook| wb.sheets[0].cell(CellRef::parse("A1").unwrap()).map(|c| c.value.clone());
     assert_eq!(a1(&wb), Some(gridcraft_core::Value::Number(42.0)));
-    // Saved without the password: it opens again with none.
+    // Saved As .xlsx encrypted with the same password: it needs it to open again.
     let saved = save_bytes(&wb, "a.xlsx").unwrap();
-    assert_ne!(gridcraft_xlsx::sniff(&saved), gridcraft_xlsx::Format::Encrypted);
-    let (again, warnings) = open_bytes("a.xlsx", &saved).unwrap();
+    assert_eq!(gridcraft_xlsx::sniff(&saved), gridcraft_xlsx::Format::Encrypted);
+    let msg = open_bytes("a.xlsx", &saved).unwrap_err().to_string();
+    assert!(msg.contains(PASSWORD_REQUIRED), "{msg}");
+    let (again, warnings) = open_bytes_with_password("a.xlsx", &saved, Some("hunter2")).unwrap();
     assert_eq!(a1(&again), Some(gridcraft_core::Value::Number(42.0)));
-    assert!(!warnings.iter().any(|w| w == DECRYPTED_NOTICE), "{warnings:?}");
+    assert_eq!(warnings.first().map(String::as_str), Some(DECRYPTED_NOTICE), "{warnings:?}");
 }
 
 #[test]

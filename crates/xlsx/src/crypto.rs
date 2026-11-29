@@ -44,3 +44,14 @@ pub fn check_encryption(bytes: &[u8]) -> Result<(), DecryptError> {
 pub(crate) fn is_encrypted(bytes: &[u8]) -> bool {
     ["EncryptedPackage", "EncryptionInfo"].iter().any(|n| craft_cfb::has_entry_named(bytes, n, &craft_cfb::Limits::default()))
 }
+
+/// Excel's spin count for a new encryption password ([MS-OFFCRYPTO] 2.3.4.10).
+pub const ENCRYPT_SPIN_COUNT: u32 = 100_000;
+
+/// `package` (a plain OOXML package) encrypted with `password` as Excel's "Encrypt with Password"
+/// stores it: Agile encryption, AES-256 with SHA-512 and [`ENCRYPT_SPIN_COUNT`], fresh random
+/// salts and key each time. Fails, rather than writing weaker output, where no secure random
+/// source is available. The error never quotes the password.
+pub fn encrypt(package: &[u8], password: &str) -> Result<Vec<u8>, String> {
+    craft_offcrypto::encrypt_with_spin_count(package, password, ENCRYPT_SPIN_COUNT).map_err(|e| format!("the workbook couldn't be encrypted ({e})"))
+}
