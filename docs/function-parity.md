@@ -80,6 +80,8 @@ series, so 24 monthly points with one smooth yearly wave report no season (0), a
 FORECAST.ETS and FORECAST.ETS.CONFINT accept a target on the first point of the timeline, as
 observed in Excel; other targets before the last point, and targets before the first, stay `#NUM!`.
 The historical value itself is not yet matched digit for digit.
+With a single data point all four FORECAST.ETS functions return `#DIV/0!`, as Excel does,
+before any other argument is range-checked.
 EDATE rejects a logical start date with `#VALUE!`. Numeric serials and month offsets still
 truncate, with destination-month day clamping and the existing serial 0/60 handling
 (`day_edate_logical_start.rs`). This adds measured calculation depth; no frozen-score change is claimed.
@@ -195,6 +197,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-29 | minor | G0795: FORECAST.ETS, .CONFINT, .SEASONALITY and .STAT with a single data point return `#DIV/0!` (was `#NUM!`), checked before the other arguments' ranges; 9 measured rows. No score change. |
 | 2026-11-29 | minor | AMORDEGRC: coefficient 1.5 for a life up to 4 years, 2 up to 6, 2.5 beyond, `#NUM!` only for a life of 2 years or less (rate 0.21 and 0.4 now compute); the last two periods of the life share the remaining book value and later periods charge 0; once a charge takes the book value below salvage, later periods charge 0 (`amordegrc_schedule_measured.rs`, 97 measured rows) |
 | 2026-11-29 | minor | Arrays of references: SUM and MAX walk the elements, ROWS/COLUMNS give the array's shape, ISREF is FALSE, INDEX picks an element, AGGREGATE's reference form is `#VALUE!`, a value context is `#VALUE!` per element (`offset_indirect_reference_consumers.rs`, 14 measured rows) |
 | 2026-11-29 | minor | OFFSET and INDIRECT with array arguments give an array of references: SUBTOTAL, AGGREGATE, N, T, COUNTBLANK, ROWS, COLUMNS, ISREF and the *IF(S) ranges take one reference per element (`SUMPRODUCT(SUBTOTAL(3,OFFSET(...)))` visible rows); `--` or SUM of it is `#VALUE!` instead of the first reference (`offset_indirect_reference_arrays.rs`, 2 measured rows) |

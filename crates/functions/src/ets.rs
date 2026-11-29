@@ -822,7 +822,19 @@ fn options(a: &[Arg], season: Option<usize>, completion: usize, aggregation: usi
     })
 }
 
+/// Excel answers #DIV/0! when the values and timeline hold a single point, before it checks
+/// the other arguments' ranges. An error in that point still propagates.
+fn single_point(a: &[Arg], values: usize, timeline: usize) -> R<()> {
+    let (va, ta) = (as_array(&arg(a, values)?.value), as_array(&arg(a, timeline)?.value));
+    match (va.data.as_slice(), ta.data.as_slice()) {
+        ([Value::Error(e)], [_]) | ([_], [Value::Error(e)]) => Err(*e),
+        ([_], [_]) => Err(CellError::Div0),
+        _ => Ok(()),
+    }
+}
+
 fn forecast_ets(a: &[Arg], c: C) -> R<Value> {
+    single_point(a, 1, 2)?;
     let target = num(a, 0)?;
     let opts = options(a, Some(3), 4, 5)?;
     let p = prepare(a, c, 1, 2, opts)?;
@@ -831,6 +843,7 @@ fn forecast_ets(a: &[Arg], c: C) -> R<Value> {
 }
 
 fn forecast_ets_confint(a: &[Arg], c: C) -> R<Value> {
+    single_point(a, 1, 2)?;
     let target = num(a, 0)?;
     let level = if has(a, 3) { num(a, 3)? } else { 0.95 };
     if !(level > 0.0 && level < 1.0) {
@@ -844,12 +857,14 @@ fn forecast_ets_confint(a: &[Arg], c: C) -> R<Value> {
 }
 
 fn forecast_ets_seasonality(a: &[Arg], c: C) -> R<Value> {
+    single_point(a, 0, 1)?;
     let opts = options(a, None, 2, 3)?;
     let p = prepare(a, c, 0, 1, opts)?;
     num_val(p.m as f64)
 }
 
 fn forecast_ets_stat(a: &[Arg], c: C) -> R<Value> {
+    single_point(a, 0, 1)?;
     let kind = num(a, 2)?;
     if !kind.is_finite() || !(1.0..9.0).contains(&kind.trunc()) {
         return Err(CellError::Num);
