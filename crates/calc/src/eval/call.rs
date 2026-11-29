@@ -41,7 +41,11 @@ impl<'h> Evaluator<'h> {
                     return err(CellError::Value);
                 }
                 let is_rows = name == "ROWS";
-                let arg = self.ref_arg(&args[0]);
+                // An array of references is one argument: its own shape, not each element's.
+                let arg = match self.ref_arg(&args[0]) {
+                    RefArg::Many(m) => return Ev::V(Value::number(if is_rows { m.rows } else { m.cols } as f64)),
+                    one => one,
+                };
                 self.lift_refs(vec![arg], |_, mut evs| match evs.pop() {
                     Some(Ev::R(a)) => match a.as_slice() {
                         [a] => Ev::V(Value::number(if is_rows { a.range.height() } else { a.range.width() } as f64)),
@@ -70,11 +74,8 @@ impl<'h> Evaluator<'h> {
                 let Some(a) = args.first() else { return Ev::V(Value::Bool(false)) };
                 match self.ref_arg(a) {
                     RefArg::One(ev) => Ev::V(Value::Bool(matches!(ev, Ev::R(_)))),
-                    // An element that is an error (`#REF!` off the sheet) isn't a reference.
-                    RefArg::Many(m) => {
-                        let data = m.refs.iter().map(|ev| Value::Bool(matches!(ev, Ev::R(_)))).collect();
-                        Array::new(m.rows, m.cols, data).map_or(err(CellError::Value), |a| Ev::V(Value::from(a)))
-                    }
+                    // An array of references is an array, not a reference.
+                    RefArg::Many(_) => Ev::V(Value::Bool(false)),
                 }
             }
             "ISFORMULA" | "FORMULATEXT" => {
@@ -466,7 +467,8 @@ impl<'h> Evaluator<'h> {
         let mut state = ArgState::default();
         let mut evaluated = Vec::with_capacity(args.len());
         for (i, a) in args.iter().enumerate() {
-            let ev = self.eval_param(spec.name, i, a);
+            // MAX walks an array of references element by element, as SUM does.
+            let ev = if spec.name == "MAX" { self.walked_ref_arg(a) } else { self.eval_param(spec.name, i, a) };
             if let Some(refused) = self.refused_reference(spec.name, i, &ev, a) {
                 return refused;
             }
@@ -831,7 +833,9 @@ impl<'h> Evaluator<'h> {
         // as in `gridcraft_functions::computed_error`; otherwise the first error in order.
         let (mut ref_error, mut computed_error) = (None, None);
         for a in args {
-            let ev = self.eval(a);
+            // SUM walks an array of references element by element; COUNT and AVERAGE read it as
+            // values (`#VALUE!` per element).
+            let ev = if kind == Agg::Sum { self.walked_ref_arg(a) } else { self.eval(a) };
             let (steps, slot) = match ev {
                 Ev::R(areas) => (areas.iter().map(|area| self.aggregate_area(kind, area, &mut acc)).collect::<Vec<_>>(), &mut ref_error),
                 ev => {
