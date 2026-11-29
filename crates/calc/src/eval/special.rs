@@ -254,7 +254,10 @@ impl Precedents<'_> {
                 _ => self.dynamic = true,
             },
             Expr::Call(n, _)
-                if matches!(n.as_str(), "INDIRECT" | "OFFSET" | "NOW" | "TODAY" | "RAND" | "RANDBETWEEN" | "RANDARRAY" | "CELL" | "INFO") =>
+                if matches!(
+                    n.as_str(),
+                    "INDIRECT" | "OFFSET" | "ANCHORARRAY" | "NOW" | "TODAY" | "RAND" | "RANDBETWEEN" | "RANDARRAY" | "CELL" | "INFO"
+                ) =>
             {
                 self.dynamic = true
             }
@@ -363,7 +366,10 @@ fn collect_dynamic_reads(wb: &Workbook, sheet: usize, e: &Expr, out: &mut Dynami
             }
         }
         Expr::Call(n, _)
-            if matches!(n.as_str(), "INDIRECT" | "OFFSET" | "CELL" | "INFO" | "NOW" | "TODAY" | "RAND" | "RANDBETWEEN" | "RANDARRAY") =>
+            if matches!(
+                n.as_str(),
+                "INDIRECT" | "OFFSET" | "ANCHORARRAY" | "CELL" | "INFO" | "NOW" | "TODAY" | "RAND" | "RANDBETWEEN" | "RANDARRAY"
+            ) =>
         {
             known = false
         }
@@ -399,6 +405,7 @@ pub(super) fn is_special(n: &str) -> bool {
             | "SHEETS"
             | "OFFSET"
             | "INDIRECT"
+            | "ANCHORARRAY"
             | "INDEX"
             | "CELL"
             | "TRIMRANGE"

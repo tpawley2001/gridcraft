@@ -104,7 +104,7 @@ FORECAST is Statistical.
 
 ## Formula language
 
-ANCHORARRAY with one cell-range argument uses spill evaluation: multi-cell and blank anchors return `#REF!`, while a scalar formula anchor remains 1×1 (G0722; calculation depth only, no frozen-score change).
+ANCHORARRAY with one cell-range argument uses spill evaluation: multi-cell and blank anchors return `#REF!`, while a scalar formula anchor remains 1×1 (G0722; calculation depth only, no frozen-score change). Any other argument that gives a reference (`INDEX`, `OFFSET`, `INDIRECT`, `IF`, parentheses) is evaluated the same way instead of `#NAME?`; such a formula recalculates every time (G0798).
 
 | Feature | Status |
 |---|---|
@@ -232,6 +232,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 | 2026-11-27 | minor | FORECAST.ETS and .CONFINT accept a target on the first timeline point (was `#NUM!`); other historical targets stay `#NUM!` |
 | 2026-11-26 | minor | G0704: odd-first bonds reject the measured off-schedule coupon months and regular first period; odd-first and odd-last bonds preserve February quasi-period dates and individual basis 0/1/4 denominators (`day_odd_coupon_schedules.rs`, #4052). Function counts and parity scores unchanged. |
 | 2026-11-27 | minor | G0720: BYROW/BYCOL keep one `#VALUE!` per input row/column when arithmetic returns several values; a directly returned multi-cell reference or literal array still gives `#CALC!`. REDUCE returns its final result whole (array accumulators keep working, SUM reads a returned range), and a REDUCE given directly to a scalar parameter reads a returned reference by implicit intersection (`ERROR.TYPE` sees `#VALUE!`). MAP, SCAN and MAKEARRAY still require scalar results. No frozen-score improvement claimed. |
+| 2026-11-29 | minor | G0798: `_xlfn.ANCHORARRAY(<expression>)` with a reference-valued argument (INDEX, OFFSET, INDIRECT, IF, parentheses) evaluates like the spill operator instead of `#NAME?` (`anchorarray_expression.rs`). |
 | 2026-11-27 | minor | G0722: ANCHORARRAY over a multi-cell range returns `#REF!` through spill evaluation; scalar formula anchors remain 1×1 and blank anchors return `#REF!`. No frozen-score change. |
 | 2026-11-27 | minor | G0731: T.INV(0, df) is `#DIV/0!` only when df truncates to 1 and `#NUM!` for df >= 2 (#4488); DAYS360's US method treats the fictitious 29 February 1900 as February's end (#4252); TBILLPRICE and TBILLEQ return 0 at the zero-price boundary (#4466). Function counts and parity scores unchanged. |
 | 2026-11-27 | minor | G0721: EDATE rejects a logical start date before numeric date conversion; numeric truncation, serials 0/60 and leap-day clamping are unchanged. No frozen-score improvement claimed. |

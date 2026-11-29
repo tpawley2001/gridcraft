@@ -358,6 +358,9 @@ mod tests {
         let deleted = Formula::from_expr(Expr::Unary(gridcraft_formula::UnOp::Spill, Box::new(Expr::Error(gridcraft_core::CellError::Ref))));
         assert_eq!(deleted.text, "#REF!");
         assert_eq!(to_file(&deleted), "#REF!");
+        // An argument that isn't a plain reference stays a call and keeps its prefix both ways.
+        assert_eq!(text_to_file("=SUM(_xlfn.ANCHORARRAY(INDEX(M:M,1)))"), "SUM(_xlfn.ANCHORARRAY(INDEX(M:M,1)))");
+        assert_eq!(from_file("_xlfn.ANCHORARRAY(IF(TRUE,M1))"), "ANCHORARRAY(IF(TRUE,M1))");
     }
 
     #[test]
