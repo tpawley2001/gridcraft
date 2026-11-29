@@ -1,6 +1,7 @@
-//! Array-shaping functions (TOCOL, HSTACK, WRAPROWS, TRIMRANGE) turn empty referenced cells into 0 in the array they
-//! return, as measured in Microsoft 365 Excel (en-US, CalculateFull) on a synthetic probe workbook. TOCOL's "ignore
-//! blanks" drops empties before that conversion; TRIMRANGE over an all-empty range is #REF!. Formulas only.
+//! Array-shaping functions (TOCOL, HSTACK, WRAPROWS) turn empty referenced cells into 0 in the array they return, as
+//! measured in Microsoft 365 Excel (en-US, CalculateFull) on a synthetic probe workbook. TOCOL's "ignore blanks" drops
+//! empties before that conversion. TRIMRANGE returns a reference, so its interior empty cells stay empty (re-measured
+//! 2026-11-28, see `trimrange_blanks_measured.rs`); over an all-empty range it is #REF!. Formulas only.
 
 use gridcraft_calc::Calc;
 use gridcraft_core::{CellError, CellRef, Value};
@@ -31,7 +32,11 @@ fn shaping_functions_return_zero_for_empty_referenced_cells() {
     text("=TEXTJOIN(\"|\",FALSE,TOCOL(J1:M1,2))", "1|0|t|0");
     text("=TEXTJOIN(\"|\",FALSE,HSTACK(K1,1))", "0|1");
     text("=TEXTJOIN(\"|\",FALSE,IFERROR(WRAPROWS(J1:M1,3),\"E\"))", "1|0|t|0|E|E");
-    text("=TEXTJOIN(\"|\",FALSE,TRIMRANGE(J1:M1))", "1|0|t");
+}
+
+#[test]
+fn trimrange_keeps_interior_empty_cells_empty() {
+    text("=TEXTJOIN(\"|\",FALSE,TRIMRANGE(J1:M1))", "1||t");
 }
 
 #[test]

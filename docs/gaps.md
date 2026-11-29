@@ -255,7 +255,7 @@ Whole-workbook output includes visible Excel 5 dialog sheets in tab order, drawi
   Margins are dragged on the rulers (#792). Remaining: pictures in headers/footers, Different First Page / Odd & Even pages. Desktop now submits directly through craft-print with printer choice, copies, duplex and grayscale; browser printing stays available. Print Selection landed (File › Print › Settings); Set Print Area is in Page Layout. Driver tray/options UI remains. **Estimate:** 5–10 h.
 
 ### 15. Remaining functions and an oracle suite (F)
-- **Progress (2026-11-28):** array shaping converts empty referenced cells to zero after filtering or trimming; an all-empty TRIMRANGE returns `#REF!` (G0757).
+- **Progress (2026-11-28):** array shaping converts empty referenced cells to zero after filtering or trimming; an all-empty TRIMRANGE returns `#REF!` (G0757). TRIMRANGE keeps interior empty cells empty, and TOCOL's blank cells are not numbers to COUNT (G0773).
 - **Progress (2026-11-27):** approximate MATCH and LOOKUP search forward from a wrong-type midpoint in mixed-type data, matching 99 operator-supplied measured cases (G0750).
 - **Progress (2026-11-27):** basis 0 discount securities, ACCRINTM and AMOR first periods retain a 31st end date after a February-end start (G0742, #2124); PRICEMAT/YIELDMAT already follow this rule. Function counts and parity scores are unchanged.
 - **Progress (2026-11-27):** negative serials in 1904 workbooks render with a leading minus in TEXT and cell date/time formats, including calendar sections (G0734; 42 measured TEXT cases).
@@ -336,6 +336,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-28 | minor | G0773: TRIMRANGE returns the trimmed reference with its interior empty cells still empty (COUNT, COUNTA, COUNTBLANK, AVERAGE, MIN, TEXTJOIN, ISBLANK); IFERROR/IFNA over it still give 0 for them. TOCOL/TOROW of a reference still show blank cells as 0, but COUNT and the number aggregates skip them while COUNTA counts them. No score change. |
 | 2026-11-28 | minor | G0768: typed formulas the file-format formula grammar forbids are refused at entry, since Excel won't open a workbook holding one: error literals other than the eight the grammar lists (`#SPILL!`, `#CALC!`), constants in reference-only arguments (`RANK(2,{1,2})`, `PHONETIC("a")`, COUNTIF/SUMIF ranges, SUBTOTAL/AGGREGATE references), and non-names in LET/LAMBDA name slots. Any function call counts as a reference. Files read are not checked. |
 | 2026-11-28 | minor | G0757: TOCOL/TOROW, WRAPROWS/WRAPCOLS and HSTACK/VSTACK return zero for empty referenced cells; TOCOL/TOROW filter blanks before conversion. TRIMRANGE converts retained blanks to zero and returns `#REF!` when trimming an all-empty range. Plain-range TEXTJOIN is unchanged; no score change. |
 | 2026-11-28 | minor | G0758: DSUM propagates the first error in a selected record's field and returns `#VALUE!` for header-only criteria; text and empty field cells are skipped. Other database functions and criteria matching are unchanged. No score change. |

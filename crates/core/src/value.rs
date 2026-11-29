@@ -114,6 +114,12 @@ pub struct Array {
     pub rows: usize,
     pub cols: usize,
     pub data: Vec<Value>,
+    /// Which elements are the blank cells of a reference that an array function laid out
+    /// (`TOCOL(A1:A5)`), row-major like `data`. Such an element holds 0 and shows and computes as
+    /// 0, but it is not a number to COUNT and the number aggregates, as in Excel. `None` when there
+    /// are none; an array built from this one by another operation drops the marks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blanks: Option<Vec<bool>>,
 }
 
 impl Array {
@@ -121,26 +127,26 @@ impl Array {
         if rows == 0 || cols == 0 || rows.checked_mul(cols)? != data.len() {
             return None;
         }
-        Some(Array { rows, cols, data })
+        Some(Array { rows, cols, data, blanks: None })
     }
     pub fn filled(rows: usize, cols: usize, v: Value) -> Array {
         let (rows, cols) = (rows.max(1), cols.max(1));
-        Array { rows, cols, data: vec![v; rows.saturating_mul(cols)] }
+        Array { rows, cols, data: vec![v; rows.saturating_mul(cols)], blanks: None }
     }
     pub fn scalar(v: Value) -> Array {
-        Array { rows: 1, cols: 1, data: vec![v] }
+        Array { rows: 1, cols: 1, data: vec![v], blanks: None }
     }
     pub fn column(v: Vec<Value>) -> Array {
         if v.is_empty() {
             return Array::scalar(Value::Error(CellError::Calc));
         }
-        Array { rows: v.len(), cols: 1, data: v }
+        Array { rows: v.len(), cols: 1, data: v, blanks: None }
     }
     pub fn row(v: Vec<Value>) -> Array {
         if v.is_empty() {
             return Array::scalar(Value::Error(CellError::Calc));
         }
-        Array { rows: 1, cols: v.len(), data: v }
+        Array { rows: 1, cols: v.len(), data: v, blanks: None }
     }
     pub fn get(&self, r: usize, c: usize) -> Option<&Value> {
         if r >= self.rows || c >= self.cols {
@@ -162,10 +168,24 @@ impl Array {
                 data.push(self.get(r, c).cloned().unwrap_or(Value::Empty));
             }
         }
-        Array { rows: self.cols, cols: self.rows, data }
+        Array { rows: self.cols, cols: self.rows, data, blanks: None }
     }
     pub fn iter(&self) -> impl Iterator<Item = &Value> {
         self.data.iter()
+    }
+    /// The elements that are numbers, leaving out the marked blanks of a reference (see
+    /// [`Array::blanks`]).
+    pub fn numbers(&self) -> impl Iterator<Item = &Value> {
+        let marks = self.blanks.as_deref().unwrap_or(&[]);
+        self.data.iter().enumerate().filter(move |(i, _)| !marks.get(*i).copied().unwrap_or(false)).map(|(_, v)| v)
+    }
+    /// Values with the blank cells of a reference as 0, each marked as such (see [`Array::blanks`]).
+    pub fn with_blanks_as_zero(rows: usize, cols: usize, data: Vec<Value>) -> Option<Array> {
+        let marks: Vec<bool> = data.iter().map(Value::is_empty).collect();
+        let data = data.into_iter().map(Value::empty_to_zero).collect();
+        let mut a = Array::new(rows, cols, data)?;
+        a.blanks = marks.contains(&true).then_some(marks);
+        Some(a)
     }
 }
 

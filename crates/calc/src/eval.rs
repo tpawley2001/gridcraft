@@ -63,7 +63,8 @@ const EVAL_WORK: u64 = 16 * MAX_CELLS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Area {
-    /// Materialized TRIMRANGE values use zero for blank cells, retaining reference coordinates.
+    /// A TRIMRANGE result: it is still a reference, so its empty cells stay empty to COUNTA,
+    /// ISBLANK or TEXTJOIN, but when IFERROR/IFNA turns it into values they become 0 (as Excel).
     pub zero_blanks: bool,
     pub sheet: usize,
     pub range: RangeRef,
@@ -549,8 +550,7 @@ impl<'h> Evaluator<'h> {
 
     pub fn area_value(&mut self, a: &Area) -> Value {
         if a.range.is_single() {
-            let v = self.cell(a.sheet, a.range.start);
-            return if a.zero_blanks { v.empty_to_zero() } else { v };
+            return self.cell(a.sheet, a.range.start);
         }
         // A reference keeps its size, so the array has its shape and its blanks count
         // (`=A1:A10`, `SUMPRODUCT(--(A1:A10=""))`).
@@ -562,10 +562,7 @@ impl<'h> Evaluator<'h> {
         if !self.spend((h as u64) * (w as u64)) {
             return Value::Error(CellError::Calc);
         }
-        let mut data = self.block_values(a.sheet, range);
-        if a.zero_blanks {
-            data = data.into_iter().map(Value::empty_to_zero).collect();
-        }
+        let data = self.block_values(a.sheet, range);
         Array::new(h, w, data).map(Value::from).unwrap_or(Value::Error(CellError::Value))
     }
 

@@ -245,7 +245,7 @@ impl<'h> Evaluator<'h> {
                 data.push(out);
             }
         }
-        Ev::V(Value::from(Array { rows, cols, data }))
+        Ev::V(Value::from(Array { rows, cols, data, blanks: None }))
     }
 
     /// The value of a chosen result, for an element-wise pick: an omitted one is 0.
@@ -275,12 +275,23 @@ impl<'h> Evaluator<'h> {
     }
 
     fn if_error_reference(&mut self, value: Ev, args: &[Expr], catches: impl Fn(CellError) -> bool + Copy) -> Ev {
-        match self.deref(value.clone()) {
+        // A TRIMRANGE result that IFERROR turns into values has 0 for its empty cells.
+        let zero_blanks = matches!(&value, Ev::R(areas) if areas.iter().any(|a| a.zero_blanks));
+        let zeroed = |v: Value| match v {
+            Value::Array(a) if zero_blanks => {
+                let data = a.data.iter().cloned().map(Value::empty_to_zero).collect();
+                Array::new(a.rows, a.cols, data).map(Value::from).unwrap_or(Value::Error(CellError::Value))
+            }
+            v if zero_blanks => v.empty_to_zero(),
+            v => v,
+        };
+        match zeroed(self.deref(value.clone())) {
             Value::Error(error) if catches(error) => self.eval(&args[1]),
             Value::Array(ref array) if array.data.iter().any(|item| item.as_error().is_some_and(catches)) => {
                 let alternate = self.arg_val(args, 1).unwrap_or_default();
                 Ev::V(if_error_elements(array, &alternate, catches))
             }
+            v if zero_blanks => Ev::V(v),
             _ => value,
         }
     }
@@ -826,7 +837,7 @@ impl<'h> Evaluator<'h> {
 
     /// Adds one area to `acc`; `Err` is the result the function ends with.
     fn aggregate_area(&mut self, kind: Agg, a: &Area, acc: &mut Acc) -> Result<(), Ev> {
-        if !a.zero_blanks && !a.range.is_single() && linked_parts(a.sheet).is_none() {
+        if !a.range.is_single() && linked_parts(a.sheet).is_none() {
             // Adding the block's remembered sum to anything but +0.0 would add in another order.
             // COUNT never reads the sum, so it may reuse every block.
             if (kind == Agg::Count || acc.sum.sum.to_bits() == 0)

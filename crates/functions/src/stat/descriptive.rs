@@ -336,7 +336,7 @@ pub(super) fn count_impl(a: &[Arg]) -> f64 {
     let mut c = 0usize;
     for x in a {
         match &x.value {
-            Value::Array(arr) => c += arr.iter().filter(|v| v.is_number()).count(),
+            Value::Array(arr) => c += arr.numbers().filter(|v| v.is_number()).count(),
             Value::Number(_) => c += 1,
             _ if x.from_ref => {}
             // The empty value a formula argument returns (`COUNT(IF(TRUE,))`) counts as one number.

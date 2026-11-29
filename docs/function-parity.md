@@ -11,7 +11,9 @@ DSUM returns the first error in the selected records' field cells and rejects cr
 
 ## How this is measured
 
-G0757: TOCOL/TOROW, WRAPROWS/WRAPCOLS and HSTACK/VSTACK return zero for empty referenced cells; TOCOL/TOROW filter blanks before conversion. TRIMRANGE converts retained blanks to zero and returns `#REF!` when trimming an all-empty range. Plain-range TEXTJOIN is unchanged; no score change. The operator-supplied synthetic probes are covered by `shaping_fns_empty_cells_become_zero_measured.rs`; sibling functions and reference-coordinate behavior have regression coverage.
+G0757: TOCOL/TOROW, WRAPROWS/WRAPCOLS and HSTACK/VSTACK return zero for empty referenced cells; TOCOL/TOROW filter blanks before conversion. TRIMRANGE returns `#REF!` when trimming an all-empty range. Plain-range TEXTJOIN is unchanged; no score change. The operator-supplied synthetic probes are covered by `shaping_fns_empty_cells_become_zero_measured.rs`; sibling functions and reference-coordinate behavior have regression coverage.
+
+G0773: TRIMRANGE returns the trimmed reference, so its interior empty cells stay empty (COUNTA, COUNTBLANK, AVERAGE, TEXTJOIN treat them as in the plain range); IFERROR/IFNA over it turn them into 0, as Excel. TOCOL/TOROW of a reference show blank cells as 0, but COUNT and the number aggregates skip them; COUNTA counts them. Covered by `trimrange_blanks_measured.rs` and `iferror_trimrange_blanks_measured.rs`.
 
 XNPV rejects dates whose truncated serial exceeds 2958465 (9999-12-31) with `#NUM!`. Non-numeric text dates give `#VALUE!` in the first row and `#NUM!` in later rows; numeric text dates still work. ACCRINTM gives `#N/A` for an omitted issue or settlement before checking other arguments, including an invalid basis. These measured cases are covered by `xnpv_accrintm_edges_measured.rs` (G0754); XIRR behavior, function counts and parity scores are unchanged.
 

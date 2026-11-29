@@ -154,7 +154,7 @@ pub(crate) fn numbers(args: &[Arg]) -> R<Vec<f64>> {
     for a in args {
         match &a.value {
             Value::Array(arr) => {
-                for v in arr.iter() {
+                for v in arr.numbers() {
                     match v {
                         Value::Number(n) => out.push(*n),
                         Value::Error(e) => return Err(*e),
