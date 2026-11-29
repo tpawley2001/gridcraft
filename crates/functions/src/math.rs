@@ -638,11 +638,16 @@ fn atan2(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     }
     num_val(y.atan2(x))
 }
+/// Excel builds SINH/COSH from `exp(|x|)`, so they are #NUM! as soon as that overflows
+/// (|x| above ln of the largest double), even where the true result would still fit.
+fn exp_overflows(x: f64) -> bool {
+    x.abs().exp().is_infinite()
+}
 fn sinh(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    unary(a, |x| Ok(x.sinh()))
+    unary(a, |x| if exp_overflows(x) { Err(CellError::Num) } else { Ok(x.sinh()) })
 }
 fn cosh(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    unary(a, |x| Ok(x.cosh()))
+    unary(a, |x| if exp_overflows(x) { Err(CellError::Num) } else { Ok(x.cosh()) })
 }
 fn tanh(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     unary(a, |x| Ok(x.tanh()))
@@ -659,7 +664,11 @@ fn acosh(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     unary(a, |x| if x < 1.0 { Err(CellError::Num) } else { Ok(hyp_arg(x)?.acosh()) })
 }
 fn atanh(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    unary(a, |x| if x.abs() >= 1.0 { Err(CellError::Num) } else { Ok(x.atanh()) })
+    // Odd, symmetric form: `f64::atanh` loses accuracy for inputs close to -1.
+    unary(a, |x| {
+        let t = x.abs();
+        if t >= 1.0 { Err(CellError::Num) } else { Ok((0.5 * (2.0 * t / (1.0 - t)).ln_1p()).copysign(x)) }
+    })
 }
 fn cot(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     unary(a, |x| Ok(1.0 / nonzero(trig_arg(x)?)?.tan()))
@@ -677,7 +686,8 @@ fn sec(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     unary(a, |x| Ok(1.0 / trig_arg(x)?.cos()))
 }
 fn sech(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    unary(a, |x| Ok(1.0 / trig_arg(x)?.cosh()))
+    // Excel's cosh is infinite once `exp(|x|)` overflows, so SECH is exactly 0 there.
+    unary(a, |x| if exp_overflows(x) { Ok(0.0) } else { Ok(1.0 / x.cosh()) })
 }
 fn acot(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     unary(a, |x| Ok(PI / 2.0 - x.atan()))
@@ -689,7 +699,7 @@ fn degrees(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     unary(a, |x| Ok(x * 180.0 / PI))
 }
 fn radians(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    unary(a, |x| Ok(x * PI / 180.0))
+    unary(a, |x| Ok(x * (PI / 180.0)))
 }
 
 fn seriessum(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
