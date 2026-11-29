@@ -4239,3 +4239,16 @@ fn shaping_reference_blanks_in_sibling_functions() {
     t.set("A1", "=SUMPRODUCT(--ISBLANK(TRIMRANGE(J1:M1)))");
     assert_eq!(t.num("A1"), 0.0);
 }
+
+#[test]
+fn match_takes_a_comparison_as_an_array_in_a_dynamic_formula() {
+    let mut t = T::new();
+    for r in 1..=40 {
+        t.set(&format!("E{r}"), &(r * 10).to_string());
+    }
+    t.set("B1", "=MATCH(TRUE,E1:E40>100,0)");
+    t.set("B2", "=MATCH(TRUE,TRUE,0)");
+    assert_eq!(t.num("B1"), 11.0);
+    // A logical value that is neither a reference nor an array is no lookup array.
+    assert_eq!(t.get("B2"), Value::Error(CellError::NA));
+}
