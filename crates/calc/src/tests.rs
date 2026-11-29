@@ -3841,16 +3841,20 @@ fn row_of_whole_rows_lists_every_row_on_an_empty_sheet() {
 }
 
 #[test]
-fn indirect_of_text_arrays_outside_the_criteria_functions_uses_the_first_text() {
+fn indirect_of_text_arrays_where_values_are_needed_is_value_error() {
+    // An array of references is never read as its first reference.
     let mut t = T::new();
     t.set("A1", "5");
     t.set("A2", "7");
     t.set("D1", "=INDIRECT({\"A1\",\"A2\"})");
-    assert_eq!(t.num("D1"), 5.0);
+    assert_eq!(t.get("D1"), Value::Error(CellError::Value));
     t.set("D2", "=SUM(INDIRECT({\"A2\",\"A1\"}))");
-    assert_eq!(t.num("D2"), 7.0);
+    assert_eq!(t.get("D2"), Value::Error(CellError::Value));
     t.set("D3", "=AREAS(INDIRECT({\"A1\",\"A2\"}))");
-    assert_eq!(t.num("D3"), 1.0);
+    assert_eq!(t.get("D3"), Value::Error(CellError::Value));
+    // A one-element array is a single reference.
+    t.set("D4", "=SUM(INDIRECT({\"A2\"}))");
+    assert_eq!(t.num("D4"), 7.0);
 }
 
 #[test]

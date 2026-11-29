@@ -116,3 +116,34 @@ fn recalculates_after_a_referenced_sheet_changes() {
     t.calc.cells_changed(&mut t.wb, &[(2, c("B1"))]);
     assert_eq!(t.num("D1"), 435.0);
 }
+
+/// Sheet1 with 1..5 in H1:H5; each formula in D1.
+fn on_h(formula: &str) -> Value {
+    let mut t = T::new();
+    for r in 1..=5 {
+        t.set(&format!("H{r}"), &r.to_string());
+    }
+    t.set("D1", formula);
+    t.get("D1")
+}
+
+#[test]
+fn offset_with_array_arguments_is_an_array_of_references() {
+    // Rows {0;1} against cols {0,1}: a 2x2 array of one-cell references.
+    assert_eq!(on_h("=SUMPRODUCT(N(OFFSET(H1,{0;1},{0,1})))"), Value::Number(3.0));
+    assert_eq!(on_h("=SUMPRODUCT(ROWS(OFFSET(H1,0,0,{1,2,3})))"), Value::Number(6.0));
+    assert_eq!(on_h("=SUMPRODUCT(MAXIFS(OFFSET(H1,{0,3},0,2),OFFSET(H1,{0,3},0,2),\">0\"))"), Value::Number(7.0));
+    // In a value context the whole array of references is #VALUE!.
+    assert_eq!(on_h("=SUM(OFFSET(H1,{0,2},0))"), Value::Error(CellError::Value));
+    // Scalar arguments still give one reference.
+    assert_eq!(on_h("=SUM(OFFSET(H1,1,0,3))"), Value::Number(9.0));
+}
+
+#[test]
+fn offset_array_elements_off_the_sheet_or_unmatched_are_element_errors() {
+    assert_eq!(on_h("=INDEX(SUBTOTAL(9,OFFSET(H1,{0,-1},0)),1,2)"), Value::Error(CellError::Ref));
+    assert_eq!(on_h("=INDEX(SUBTOTAL(9,OFFSET(H1,{0,-1},0)),1,1)"), Value::Number(1.0));
+    assert_eq!(on_h("=INDEX(ISREF(OFFSET(H1,{0,-1},0)),1,2)"), Value::Bool(false));
+    // Rows {0,1} against cols {0,1,2}: the third column has no row offset.
+    assert_eq!(on_h("=INDEX(N(OFFSET(H1,{0,1},{0,1,2})),1,3)"), Value::Error(CellError::NA));
+}

@@ -26,29 +26,57 @@ impl<'h> Evaluator<'h> {
             "CHOOSE" => self.choose_call(args),
             "SWITCH" => self.switch_call(args),
             "ROW" | "COLUMN" => self.row_column_call(name, args),
-            "T" => self.t_call(args),
+            "T" => {
+                if args.len() != 1 {
+                    return err(CellError::Value);
+                }
+                let arg = self.ref_arg(&args[0]);
+                self.lift_refs(vec![arg], |s, mut evs| match evs.pop() {
+                    Some(ev) => s.t_of(ev),
+                    None => err(CellError::Value),
+                })
+            }
             "ROWS" | "COLUMNS" => {
                 if args.len() != 1 {
                     return err(CellError::Value);
                 }
                 let is_rows = name == "ROWS";
-                match self.eval(&args[0]) {
-                    Ev::R(a) => match a.as_slice() {
+                let arg = self.ref_arg(&args[0]);
+                self.lift_refs(vec![arg], |_, mut evs| match evs.pop() {
+                    Some(Ev::R(a)) => match a.as_slice() {
                         [a] => Ev::V(Value::number(if is_rows { a.range.height() } else { a.range.width() } as f64)),
                         _ => err(CellError::Ref),
                     },
-                    Ev::V(Value::Array(arr)) => Ev::V(Value::number(if is_rows { arr.rows } else { arr.cols } as f64)),
-                    Ev::V(Value::Error(e)) => err(e),
-                    Ev::V(_) | Ev::CappedText(_) => Ev::V(Value::Number(1.0)),
-                    Ev::L(_) => err(CellError::Value),
-                }
+                    Some(Ev::V(Value::Array(arr))) => Ev::V(Value::number(if is_rows { arr.rows } else { arr.cols } as f64)),
+                    Some(Ev::V(Value::Error(e))) => err(e),
+                    Some(Ev::V(_) | Ev::CappedText(_)) => Ev::V(Value::Number(1.0)),
+                    Some(Ev::L(_)) | None => err(CellError::Value),
+                })
+            }
+            // N and COUNTBLANK of OFFSET/INDIRECT with array arguments: one result per reference.
+            "N" | "COUNTBLANK" if args.len() == 1 && makes_reference_array(&args[0]) => {
+                let arg = self.ref_arg(&args[0]);
+                self.lift_refs(vec![arg], |s, mut evs| match evs.pop() {
+                    Some(ev) => s.builtin_evaluated(name, args, ev),
+                    None => err(CellError::Value),
+                })
             }
             "AREAS" => match args.first().map(|a| self.eval(a)) {
                 Some(Ev::R(a)) => Ev::V(Value::number(a.len() as f64)),
                 Some(Ev::V(Value::Error(e))) => err(e),
                 _ => err(CellError::Value),
             },
-            "ISREF" => Ev::V(Value::Bool(matches!(args.first().map(|a| self.eval(a)), Some(Ev::R(_))))),
+            "ISREF" => {
+                let Some(a) = args.first() else { return Ev::V(Value::Bool(false)) };
+                match self.ref_arg(a) {
+                    RefArg::One(ev) => Ev::V(Value::Bool(matches!(ev, Ev::R(_)))),
+                    // An element that is an error (`#REF!` off the sheet) isn't a reference.
+                    RefArg::Many(m) => {
+                        let data = m.refs.iter().map(|ev| Value::Bool(matches!(ev, Ev::R(_)))).collect();
+                        Array::new(m.rows, m.cols, data).map_or(err(CellError::Value), |a| Ev::V(Value::from(a)))
+                    }
+                }
+            }
             "ISFORMULA" | "FORMULATEXT" => {
                 let Some(Ev::R(a)) = args.first().map(|a| self.eval(a)) else { return err(CellError::NA) };
                 let Some(a) = a.first() else { return err(CellError::NA) };
@@ -344,11 +372,9 @@ impl<'h> Evaluator<'h> {
     /// `T(value)`: text as it is, anything else empty text. A reference to more than one cell is
     /// read at its top-left cell, not by implicit intersection (`T(A1:C1)` in row 5 is `""` when
     /// A1 is a number, where `@A1:C1` would be `#VALUE!`).
-    fn t_call(&mut self, args: &[Expr]) -> Ev {
-        if args.len() != 1 {
-            return err(CellError::Value);
-        }
-        let value = match self.eval(&args[0]) {
+    /// T of its evaluated argument.
+    fn t_of(&mut self, ev: Ev) -> Ev {
+        let value = match ev {
             Ev::R(areas) => match areas.as_slice() {
                 [area] if !area.range.is_single() => self.host.cell_value(area.sheet, area.range.start),
                 _ => self.deref(Ev::R(areas)).scalar(),
@@ -425,18 +451,6 @@ impl<'h> Evaluator<'h> {
         }
         if let Some(is_range) = criteria_ranges(spec.name) {
             return self.criteria_call(spec, args, is_range);
-        }
-        if matches!(spec.name, "MAXIFS" | "MINIFS") {
-            let mut evs = Vec::with_capacity(args.len());
-            for (i, a) in args.iter().enumerate() {
-                let ev = self.eval(a);
-                if let Some(refused) = self.refused_reference(spec.name, i, &ev, a) {
-                    return refused;
-                }
-                evs.push(ev);
-            }
-            let evaluated = self.criteria_args(spec, args, evs);
-            return Ev::V(self.call_builtin(spec, &evaluated, None, None));
         }
         let mut state = ArgState::default();
         let mut evaluated = Vec::with_capacity(args.len());
@@ -613,8 +627,8 @@ impl<'h> Evaluator<'h> {
         if capped_text && let Value::Text(t) = v { Ev::CappedText(t) } else { Ev::V(v) }
     }
 
-    /// SUMIF, COUNTIF, AVERAGEIF and the *IFS functions. A range given as `INDIRECT` of an array
-    /// of texts is an array of references: the function is called once per reference and the
+    /// SUMIF, COUNTIF, AVERAGEIF and the *IFS functions. A range given as `INDIRECT` or `OFFSET`
+    /// with array arguments is an array of references: the function is called once per reference and the
     /// results form an array of that shape (several such ranges broadcast together; a position one
     /// of them lacks is `#N/A`, a text that isn't a reference is `#REF!` in its position).
     fn criteria_call(&mut self, spec: &gridcraft_functions::FnSpec, args: &[Expr], is_range: fn(usize) -> bool) -> Ev {
@@ -928,11 +942,21 @@ struct ArgState {
 }
 
 /// The criteria functions, with which of their arguments are ranges (references).
+/// `e` is OFFSET or INDIRECT (in parentheses or not), which give an array of references for
+/// array arguments.
+fn makes_reference_array(e: &Expr) -> bool {
+    let mut inner = e;
+    while let Expr::Paren(x) = inner {
+        inner = x;
+    }
+    matches!(inner, Expr::Call(n, _) if n.eq_ignore_ascii_case("OFFSET") || n.eq_ignore_ascii_case("INDIRECT"))
+}
+
 fn criteria_ranges(name: &str) -> Option<fn(usize) -> bool> {
     Some(match name {
         "SUMIF" | "AVERAGEIF" => |i| i == 0 || i == 2,
         "COUNTIF" => |i| i == 0,
-        "SUMIFS" | "AVERAGEIFS" => |i| i == 0 || i % 2 == 1,
+        "SUMIFS" | "AVERAGEIFS" | "MAXIFS" | "MINIFS" => |i| i == 0 || i % 2 == 1,
         "COUNTIFS" => |i| i % 2 == 0,
         _ => return None,
     })
