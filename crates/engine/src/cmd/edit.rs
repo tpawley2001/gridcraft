@@ -287,6 +287,10 @@ pub(crate) fn history_step(d: &mut crate::DocState, undo: bool) -> Option<(Strin
     // Step by step: a rename and a new sheet undone together match up only one step apart.
     super::extra::keep_view_modes(d, &cur_wb);
     super::view::keep_zoom(d, &cur_wb);
+    // The file password (File › Info › Encrypt with Password) is not an edit: undo keeps it.
+    if d.wb.open_password != cur_wb.open_password {
+        std::sync::Arc::make_mut(&mut d.wb).open_password = cur_wb.open_password.clone();
+    }
     if undo {
         // Undo only moves snapshots that already exist, and any new edit clears the redo stack, so the
         // byte budget does not bound redo: charged against the older state, a bulk step would push it

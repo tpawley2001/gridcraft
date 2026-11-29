@@ -18,6 +18,15 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "file.close", "Close", ["File"], Some("Cmd+W"), "{force?: bool, document?: bool} (closes the active window, or with `document` the workbook and all its windows; the workbook closes with its last window)", has_doc, close),
         cmd!(noundo "file.exportCsv", "Export as CSV", ["File", "Export"], None, "{path, sheet?, values?: bool} → {path, bytes}: writes the cells as displayed, like Excel's Save As CSV; `values: true` writes raw values instead (full-precision numbers, ISO 8601 dates and times, TRUE/FALSE)", has_doc, |s, p| export(s, p, "csv")),
         cmd!(noundo "file.exportHtml", "Save as Web Page", ["File", "Export"], None, "{path}", has_doc, |s, p| export(s, p, "html")),
+        cmd!(
+            noundo "file.encryptWithPassword",
+            "Encrypt with Password",
+            ["File", "Info"],
+            None,
+            "{password?: string} → {encrypted: bool}: the password the workbook is encrypted with when saved as .xlsx/.xlsm (case-sensitive, at most 255 characters); \"\" removes it; {} only reports",
+            has_doc,
+            encrypt_with_password
+        ),
         cmd!("file.properties", "Properties", ["File"], None, "{title?, subject?, author?, company?, keywords?, description?}", has_doc, properties),
         cmd!(
             query "options.fillTableFormulas",
@@ -434,6 +443,33 @@ fn export(s: &mut Session, p: &Json, ext: &str) -> Result<Json> {
     };
     crate::io::write_file(&target, &bytes)?;
     Ok(json!({"path": target, "bytes": bytes.len()}))
+}
+
+/// The longest file password, in characters (Excel's Encrypt Document box stops there).
+pub const MAX_OPEN_PASSWORD_CHARS: usize = 255;
+
+/// File › Info › Protect Workbook › Encrypt with Password: sets, replaces or (with `""`) removes
+/// the password `.xlsx`/`.xlsm` saves are encrypted with. Not undoable, but the workbook then
+/// needs saving. Neither the result nor an error ever holds the password.
+fn encrypt_with_password(s: &mut Session, p: &Json) -> Result<Json> {
+    const ID: &str = "file.encryptWithPassword";
+    let password = match p.get("password") {
+        None | Some(Json::Null) => None,
+        Some(Json::String(pw)) => Some(pw.as_str()),
+        Some(_) => return Err(bad(ID, "the password must be text")),
+    };
+    let d = s.doc_mut()?;
+    let Some(pw) = password else {
+        return Ok(json!({"encrypted": d.wb.open_password.is_some()}));
+    };
+    if pw.chars().count() > MAX_OPEN_PASSWORD_CHARS {
+        return Err(bad(ID, format!("a password can be at most {MAX_OPEN_PASSWORD_CHARS} characters")));
+    }
+    let new = (!pw.is_empty()).then(|| gridcraft_model::OpenPassword::new(pw));
+    // A changed workbook (a new `Arc`, unlike the saved one) needs saving.
+    std::sync::Arc::make_mut(&mut d.wb).open_password = new;
+    d.revision += 1;
+    Ok(json!({"encrypted": d.wb.open_password.is_some()}))
 }
 
 fn properties(s: &mut Session, p: &Json) -> Result<Json> {
