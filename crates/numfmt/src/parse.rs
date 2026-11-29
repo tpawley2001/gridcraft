@@ -142,6 +142,12 @@ pub(crate) struct Section {
     /// A currency sign written bare (`$#,##0`), not escaped (`\$`) or quoted: what CELL("format")
     /// reports as a currency format.
     pub bare_currency: bool,
+    /// A quoted literal that is exactly `"$"` (`"$"#,##0.00`, the Accounting `_("$"* ...`):
+    /// CELL("format") counts it as currency too.
+    pub quoted_dollar: bool,
+    /// The locale tag is the Windows system long date or system time LCID (`[$-F800]`,
+    /// `[$-F400]`): CELL("format") reports such a section as G.
+    pub system_lcid: bool,
     pub fill: bool,
     /// Date sections: the most digits of any `.0`/`.00`/`.000` part (at most 3), which decides how
     /// the time of day is rounded.
@@ -304,6 +310,8 @@ struct LocaleTag {
     /// An explicit Korean locale (`ko-KR` or LCID `0412`).
     korean: bool,
     system: Option<SystemTag>,
+    /// The LCID is exactly `F800` or `F400` (hex, any case).
+    system_lcid: bool,
 }
 
 impl LocaleTag {
@@ -316,7 +324,7 @@ impl LocaleTag {
             "ko-kr" => self.korean = true,
             "th" => self.thai = true,
             _ if lc.starts_with("th-") => self.thai = true,
-            _ => match u64::from_str_radix(&lc, 16).map(|n| n & 0xFFFF) {
+            _ => match u64::from_str_radix(&lc, 16).inspect(|n| self.system_lcid |= matches!(n, 0xF800 | 0xF400)).map(|n| n & 0xFFFF) {
                 Ok(0xF800) => self.system = Some(SystemTag::LongDate),
                 Ok(0xF400) => self.system = Some(SystemTag::LongTime),
                 Ok(0x041E) => self.thai = true,
@@ -333,6 +341,7 @@ struct Raw {
     cond: Option<Cond>,
     currency: bool,
     bare_currency: bool,
+    quoted_dollar: bool,
     calendar: Calendar,
     /// The section's calendar prefix as written, `'1'` or `'2'` (whether or not a locale tag
     /// cancels it).
@@ -367,6 +376,7 @@ fn tokenize(src: &str) -> Raw {
         cond: None,
         currency: false,
         bare_currency: false,
+        quoted_dollar: false,
         calendar: Calendar::Gregorian,
         prefix: None,
         invalid: false,
@@ -409,6 +419,7 @@ fn tokenize(src: &str) -> Raw {
                 if s.chars().any(is_currency_char) {
                     raw.currency = true;
                 }
+                raw.quoted_dollar |= s == "$";
                 push_lit(toks, &s);
                 continue;
             }
@@ -625,7 +636,7 @@ fn date_part(t: &Tok) -> Option<DatePart> {
 }
 
 fn analyze(raw: Raw) -> Section {
-    let Raw { mut toks, color, cond, currency, bare_currency, calendar, prefix, invalid, locale } = raw;
+    let Raw { mut toks, color, cond, currency, bare_currency, quoted_dollar, calendar, prefix, invalid, locale } = raw;
     // A system long date or time tag replaces the section's own tokens, except in a text section.
     if let Some(sys) = locale.system
         && !toks.iter().any(|t| matches!(t, Tok::At))
@@ -648,6 +659,8 @@ fn analyze(raw: Raw) -> Section {
         fraction: false,
         currency,
         bare_currency,
+        quoted_dollar,
+        system_lcid: locale.system_lcid,
         fill: toks.iter().any(|t| matches!(t, Tok::Fill(_))),
         sub_digits: 0,
         needs_date: false,

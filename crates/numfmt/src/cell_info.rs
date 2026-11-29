@@ -6,11 +6,12 @@ use crate::parse::{DatePart, SecKind, Section, Tok};
 
 impl NumberFormat {
     /// The code `CELL("format", ref)` returns for this format: `G` General (and every shape with
-    /// no code of its own: fractions, text, elapsed time, year-first dates), `Fn` fixed, `,n` with
-    /// a thousands separator, `Cn` currency, `Pn` percent, `Sn` scientific (n = decimals shown,
-    /// for scientific those of the mantissa), `D1`-`D9` dates and times, and `H` when every
-    /// section is empty (`;;;`). A trailing `-` marks a colour on negative numbers, then `()` an escaped `\(`
-    /// in the first section.
+    /// no code of its own: fractions, text, elapsed time, year-first dates, the system long date
+    /// and time tags `[$-F800]`/`[$-F400]`), `Fn` fixed, `,n` with a thousands separator, `Cn`
+    /// currency (a bare `$` or a quoted `"$"`, not an escaped `\$`), `Pn` percent, `Sn`
+    /// scientific (n = decimals shown, for scientific those of the mantissa), `D1`-`D9` dates and
+    /// times, and `H` when every section is empty (`;;;`). A trailing `-` marks a colour on
+    /// negative numbers, then `()` an escaped `\(` in the first section.
     pub fn cell_format_code(&self) -> String {
         if self.is_general() {
             return "G".into();
@@ -85,6 +86,7 @@ fn first_section_has_escaped_paren(code: &str) -> bool {
 fn section_code(s: &Section) -> String {
     match s.kind {
         SecKind::General | SecKind::Text => "G".into(),
+        _ if s.system_lcid => "G".into(),
         SecKind::Date => date_code(s).into(),
         SecKind::Number => {
             if s.fraction || !s.has_digits {
@@ -102,7 +104,7 @@ fn section_code(s: &Section) -> String {
                 "S"
             } else if s.percent > 0 {
                 "P"
-            } else if s.bare_currency {
+            } else if s.bare_currency || s.quoted_dollar {
                 "C"
             } else if s.thousands {
                 ","
