@@ -102,6 +102,44 @@ fn vdb_schedule(cost: f64, salvage: f64, life: f64, factor: f64, no_switch: bool
     out
 }
 
+/// VDB with switching allowed and a fractional start: Excel slices the schedule at `0, f, f+1, f+2, ...`
+/// (`f` the fractional part of `start`) instead of at whole periods. The first slice `[0, f]` takes `f` of a full
+/// period's depreciation; every later slice is a full period computed from the book value left before it, with
+/// the slice start as the elapsed time for the straight-line amount. Slices cut by `end` count linearly.
+/// Measured: VDB(1000,100,5,0.5,1) is 160 and VDB(1000,100,5,4.5,5) is 1.84.
+fn vdb_sliced(cost: f64, salvage: f64, life: f64, factor: f64, start: f64, end: f64, frac: f64) -> f64 {
+    let mut book = cost;
+    let mut sl: Option<f64> = None;
+    let mut total = 0.0;
+    // Slice k covers [s0, s1]; slice 0 is [0, frac], slice k >= 1 is [frac + k - 1, frac + k].
+    let (mut s0, mut s1) = (0.0, frac);
+    while s0 < end {
+        let full = if let Some(s) = sl {
+            s.min((book - salvage).max(0.0))
+        } else {
+            let ddb = (book * factor / life).min((book - salvage).max(0.0));
+            let remaining = life - s0;
+            let slv = if remaining > 0.0 { (book - salvage) / remaining.max(1.0) } else { 0.0 };
+            if slv > ddb {
+                sl = Some(slv);
+                slv.min((book - salvage).max(0.0))
+            } else {
+                ddb
+            }
+        };
+        let len = s1 - s0;
+        let dep = if len < 1.0 { full * len } else { full };
+        let overlap = (s1.min(end) - s0.max(start)).max(0.0);
+        if overlap > 0.0 {
+            total += if overlap < len { dep * (overlap / len) } else { dep };
+        }
+        book -= dep;
+        s0 = s1;
+        s1 += 1.0;
+    }
+    total
+}
+
 pub(super) fn vdb(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let (cost, salvage, life, start, end) = (num(a, 0)?, num(a, 1)?, num(a, 2)?, num(a, 3)?, num(a, 4)?);
     let factor = opt_num(a, 5, 2.0)?;
@@ -112,6 +150,10 @@ pub(super) fn vdb(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let periods = end.ceil();
     if periods > 1e7 {
         return Err(CellError::Num);
+    }
+    let frac = start - start.floor();
+    if !no_switch && frac > 0.0 {
+        return num_val(vdb_sliced(cost, salvage, life, factor, start, end, frac));
     }
     let sched = vdb_schedule(cost, salvage, life, factor, no_switch, periods as usize);
     let mut total = 0.0;
