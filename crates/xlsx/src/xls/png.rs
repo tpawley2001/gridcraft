@@ -67,6 +67,46 @@ pub(super) fn bitmap_to_png(dib: &[u8]) -> Option<Vec<u8>> {
 /// [`bitmap_to_png`], or `None` when the PNG would be longer than `limit` bytes (checked before
 /// any pixel is converted).
 pub(super) fn bitmap_to_png_within(dib: &[u8], limit: usize) -> Option<Vec<u8>> {
+    let Layout { width, height, bottom_up, bits, pixels, rows_at } = layout(dib)?;
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_PIXELS {
+        return None;
+    }
+    let (w, h) = (usize::try_from(width).ok()?, usize::try_from(height).ok()?);
+    let row_bytes = w.checked_mul(3)?;
+    let raw_len = row_bytes.checked_add(1)?.checked_mul(h)?;
+    if encoded_len(raw_len)? > limit {
+        return None;
+    }
+    let stride = w.checked_mul(usize::from(bits))?.checked_add(31)? / 32 * 4;
+    let rows = dib.get(rows_at..rows_at.checked_add(stride.checked_mul(h)?)?)?;
+    // PNG scanlines: a filter byte (0, none) then R, G, B per pixel, top row first.
+    let mut raw = Vec::with_capacity(raw_len);
+    for y in 0..h {
+        let src = if bottom_up { h - 1 - y } else { y };
+        let at = src.checked_mul(stride)?;
+        let row = rows.get(at..at.checked_add(stride)?)?;
+        raw.push(0);
+        for x in 0..w {
+            raw.extend_from_slice(&pixel(row, x, bits, &pixels)?);
+        }
+    }
+    Some(encode_rgb(width, height, &raw))
+}
+
+/// What a bitmap's header, colour masks and colour table say.
+struct Layout {
+    width: u32,
+    height: u32,
+    bottom_up: bool,
+    bits: u16,
+    pixels: Pixels,
+    /// Where the pixel rows start.
+    rows_at: usize,
+}
+
+/// The layout of a bitmap with a core, info, V4 or V5 header. `None` for an unknown header, bit
+/// count or compression, or a colour table running past the data.
+fn layout(dib: &[u8]) -> Option<Layout> {
     let size = u32_at(dib, 0)?;
     let (width, height, bottom_up, bits, compression, clr_used, entry) = match size {
         12 => {
@@ -100,36 +140,14 @@ pub(super) fn bitmap_to_png_within(dib: &[u8], limit: usize) -> Option<Vec<u8>> 
         (None, 0) if bits <= 8 => 1usize << bits,
         _ => usize::try_from(clr_used).ok()?,
     };
-    let table = dib.get(table_at..table_at.checked_add(colours.checked_mul(entry)?)?)?;
+    let rows_at = table_at.checked_add(colours.checked_mul(entry)?)?;
+    let table = dib.get(table_at..rows_at)?;
     let pixels = match masks {
         Some([r, g, b]) => Pixels::Masked([Mask::new(r), Mask::new(g), Mask::new(b)]),
         None if bits == 24 => Pixels::Rgb24,
         None => Pixels::Indexed(table.chunks_exact(entry).filter_map(|c| Some([*c.get(2)?, *c.get(1)?, *c.first()?])).collect()),
     };
-    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_PIXELS {
-        return None;
-    }
-    let (w, h) = (usize::try_from(width).ok()?, usize::try_from(height).ok()?);
-    let row_bytes = w.checked_mul(3)?;
-    let raw_len = row_bytes.checked_add(1)?.checked_mul(h)?;
-    if encoded_len(raw_len)? > limit {
-        return None;
-    }
-    let stride = w.checked_mul(usize::from(bits))?.checked_add(31)? / 32 * 4;
-    let start = table_at.checked_add(table.len())?;
-    let rows = dib.get(start..start.checked_add(stride.checked_mul(h)?)?)?;
-    // PNG scanlines: a filter byte (0, none) then R, G, B per pixel, top row first.
-    let mut raw = Vec::with_capacity(raw_len);
-    for y in 0..h {
-        let src = if bottom_up { h - 1 - y } else { y };
-        let at = src.checked_mul(stride)?;
-        let row = rows.get(at..at.checked_add(stride)?)?;
-        raw.push(0);
-        for x in 0..w {
-            raw.extend_from_slice(&pixel(row, x, bits, &pixels)?);
-        }
-    }
-    Some(encode_rgb(width, height, &raw))
+    Some(Layout { width, height, bottom_up, bits, pixels, rows_at })
 }
 
 /// The R, G, B colour of pixel `x` of `row`.
