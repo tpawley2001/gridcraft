@@ -25,7 +25,7 @@ pub mod workbook;
 pub use cell::{Cell, CellPicture, Formula};
 pub use features::*;
 pub use macros::*;
-pub use password::PasswordHash;
+pub use password::{OpenPassword, PasswordHash};
 pub use preserved::{
     MdxMetadata, Preserved, PreservedAnchor, PreservedChart, PreservedPart, PreservedPivot, PreservedRel, PreservedSheet, PreservedVbaSignature,
     PreservedXml,

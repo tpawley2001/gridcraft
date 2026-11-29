@@ -335,3 +335,26 @@ mod tests {
         Ok(())
     }
 }
+
+/// The password a workbook was opened with (file encryption, [MS-OFFCRYPTO]), kept in memory so
+/// a save encrypts the file with it again. It is never serialized, and `Debug` prints
+/// `<redacted>` instead of it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OpenPassword(String);
+
+impl OpenPassword {
+    pub fn new(password: &str) -> Self {
+        OpenPassword(password.to_owned())
+    }
+
+    /// The password itself, for encrypting a save. Never log or show it.
+    pub fn reveal(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for OpenPassword {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
+}

@@ -77,7 +77,7 @@ mod tests;
 use gridcraft_core::DateSystem;
 use gridcraft_model::Workbook;
 
-pub use crypto::{DecryptError, check_encryption, decrypt};
+pub use crypto::{DecryptError, ENCRYPT_SPIN_COUNT, check_encryption, decrypt, encrypt};
 pub use csv::{MAX_CSV_BYTES, decode_codepage, decode_text, read_csv, read_csv_with_report, write_csv, write_csv_limited, write_tsv};
 pub use dif::{read_dif, write_dif};
 pub use ods::{read_ods, read_ods_with};

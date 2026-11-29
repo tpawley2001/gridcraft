@@ -723,6 +723,12 @@ pub struct Workbook {
     /// the links in memory are still written for the old one. Not in JSON.
     #[serde(skip)]
     pub source_path: Option<std::path::PathBuf>,
+    /// The password the file was decrypted with when it was opened, so saving it as `.xlsx` or
+    /// `.xlsm` encrypts it with the same password, as Excel does. `None` for a workbook that was
+    /// not encrypted, or that opened with Excel's default password. Memory only: never in JSON,
+    /// session files or messages, and redacted in `Debug`.
+    #[serde(skip)]
+    pub open_password: Option<crate::OpenPassword>,
 }
 
 impl Default for Workbook {
@@ -1073,6 +1079,7 @@ impl Workbook {
             source_dir: None,
             external_books: Arc::default(),
             region: gridcraft_core::region::default_region(),
+            open_password: None,
             source_path: None,
         }
     }
