@@ -167,16 +167,16 @@ impl Precedents<'_> {
 
     fn push(&mut self, r: &Reference, range: RangeRef, boxes: Option<usize>) {
         match &r.sheet {
-            SheetSel::Current => self.add(Area { zero_blanks: false, sheet: self.sheet, range }, boxes),
+            SheetSel::Current => self.add(Area { sheet: self.sheet, range }, boxes),
             SheetSel::Named(n) => {
                 if let Some(i) = self.wb.sheet_index(n) {
-                    self.add(Area { zero_blanks: false, sheet: i, range }, boxes);
+                    self.add(Area { sheet: i, range }, boxes);
                 }
             }
             SheetSel::Span(a, b) => {
                 if let (Some(i), Some(j)) = (self.wb.sheet_index(a), self.wb.sheet_index(b)) {
                     for s in i.min(j)..=i.max(j) {
-                        self.add(Area { zero_blanks: false, sheet: s, range }, boxes);
+                        self.add(Area { sheet: s, range }, boxes);
                     }
                 }
             }
@@ -318,7 +318,7 @@ fn collect_dynamic_reads(wb: &Workbook, sheet: usize, e: &Expr, out: &mut Dynami
             if !out.names.iter().any(|n| n.eq_ignore_ascii_case(&t.name)) {
                 out.names.push(t.name.clone());
             }
-            out.areas.push(Area { zero_blanks: false, sheet: si, range: t.range });
+            out.areas.push(Area { sheet: si, range: t.range });
         }
     };
     let name = |out: &mut DynamicReads, n: &str| -> bool {

@@ -63,8 +63,6 @@ const EVAL_WORK: u64 = 16 * MAX_CELLS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Area {
-    /// Materialized TRIMRANGE values use zero for blank cells, retaining reference coordinates.
-    pub zero_blanks: bool,
     pub sheet: usize,
     pub range: RangeRef,
 }
@@ -423,7 +421,7 @@ impl<'h> Evaluator<'h> {
 
     pub fn reference_areas(&self, r: &Reference) -> Result<Vec<Area>, CellError> {
         let range = r.range();
-        Ok(self.resolve_sheet(&r.sheet)?.into_iter().map(|sheet| Area { zero_blanks: false, sheet, range }).collect())
+        Ok(self.resolve_sheet(&r.sheet)?.into_iter().map(|sheet| Area { sheet, range }).collect())
     }
 
     /// A reference into a linked workbook (`'[2]Prices'!B2`, `[2]Prices!A:A`): an area that keeps
@@ -441,12 +439,7 @@ impl<'h> Evaluator<'h> {
             return Some(Err(CellError::Ref));
         }
         let found = linked.and_then(|(b, l)| Some((b, l.sheet_index(sheet)?)));
-        Some(
-            found
-                .and_then(|(b, s)| linked_sheet_number(b, s))
-                .map(|sheet| Area { zero_blanks: false, sheet, range: r.range() })
-                .ok_or(CellError::Ref),
-        )
+        Some(found.and_then(|(b, s)| linked_sheet_number(b, s)).map(|sheet| Area { sheet, range: r.range() }).ok_or(CellError::Ref))
     }
 
     /// The saved sheet of a linked workbook that an area's sheet number stands for.
@@ -549,8 +542,7 @@ impl<'h> Evaluator<'h> {
 
     pub fn area_value(&mut self, a: &Area) -> Value {
         if a.range.is_single() {
-            let v = self.cell(a.sheet, a.range.start);
-            return if a.zero_blanks { v.empty_to_zero() } else { v };
+            return self.cell(a.sheet, a.range.start);
         }
         // A reference keeps its size, so the array has its shape and its blanks count
         // (`=A1:A10`, `SUMPRODUCT(--(A1:A10=""))`).
@@ -562,10 +554,7 @@ impl<'h> Evaluator<'h> {
         if !self.spend((h as u64) * (w as u64)) {
             return Value::Error(CellError::Calc);
         }
-        let mut data = self.block_values(a.sheet, range);
-        if a.zero_blanks {
-            data = data.into_iter().map(Value::empty_to_zero).collect();
-        }
+        let data = self.block_values(a.sheet, range);
         Array::new(h, w, data).map(Value::from).unwrap_or(Value::Error(CellError::Value))
     }
 
@@ -741,7 +730,7 @@ impl<'h> Evaluator<'h> {
             && let Some(t) = wb.sheet(si).and_then(|s| s.tables.get(ti))
             && let Some(d) = t.data_range()
         {
-            return Ev::R(vec![Area { zero_blanks: false, sheet: si, range: d }]);
+            return Ev::R(vec![Area { sheet: si, range: d }]);
         }
         err(CellError::Name)
     }
@@ -818,7 +807,7 @@ impl<'h> Evaluator<'h> {
                 c1 = c1.max(cj);
             }
         }
-        Ev::R(vec![Area { zero_blanks: false, sheet: si, range: RangeRef::new(CellRef::new(r0, c0), CellRef::new(r1, c1)) }])
+        Ev::R(vec![Area { sheet: si, range: RangeRef::new(CellRef::new(r0, c0), CellRef::new(r1, c1)) }])
     }
 
     /// Whether the cell holds a formula.
@@ -834,7 +823,7 @@ impl<'h> Evaluator<'h> {
             return match self.eval(x) {
                 Ev::R(areas) => match areas.as_slice() {
                     [a] if a.range.is_single() => match self.host.spill_range(a.sheet, a.range.start) {
-                        Some(range) => Ev::R(vec![Area { zero_blanks: false, sheet: a.sheet, range }]),
+                        Some(range) => Ev::R(vec![Area { sheet: a.sheet, range }]),
                         // A formula cell that doesn't spill (one value, an error, a blocked spill)
                         // is its own 1x1 spill range; anything else (a constant, a blank) is #REF!.
                         None if self.holds_formula(a.sheet, a.range.start) => Ev::R(vec![*a]),
@@ -924,7 +913,7 @@ impl<'h> Evaluator<'h> {
                 for ar in &all {
                     r = r.union(&ar.range);
                 }
-                Ev::R(vec![Area { zero_blanks: false, sheet: first.sheet, range: r }])
+                Ev::R(vec![Area { sheet: first.sheet, range: r }])
             }
             BinOp::Union => {
                 let (x, y) = (self.eval(a), self.eval(b));
@@ -956,7 +945,7 @@ impl<'h> Evaluator<'h> {
                                 if p.sheet == q.sheet
                                     && let Some(i) = p.range.intersection(&q.range)
                                 {
-                                    out.push(Area { zero_blanks: false, sheet: p.sheet, range: i });
+                                    out.push(Area { sheet: p.sheet, range: i });
                                 }
                             }
                         }

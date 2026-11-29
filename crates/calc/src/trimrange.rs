@@ -89,7 +89,7 @@ impl Evaluator<'_> {
             Ev::R(areas) => {
                 let [a] = areas.as_slice() else { return Err(CellError::Value) };
                 if none {
-                    return Ok(Ev::R(vec![Area { zero_blanks: true, ..*a }]));
+                    return Ok(Ev::R(vec![*a]));
                 }
                 // Cells past the used range are blank: only the used part is read.
                 let part = self.trim(a);
@@ -103,7 +103,7 @@ impl Evaluator<'_> {
                 let (kr0, kr1) = keep(h_all, (r0, r1), rows);
                 let (kc0, kc1) = keep(w_all, (c0, c1), cols);
                 let at = |r: usize, c: usize| CellRef::new(a.range.start.row.saturating_add(r as u32), a.range.start.col.saturating_add(c as u32));
-                Ok(Ev::R(vec![Area { zero_blanks: true, sheet: a.sheet, range: RangeRef::new(at(kr0, kc0), at(kr1, kc1)) }]))
+                Ok(Ev::R(vec![Area { sheet: a.sheet, range: RangeRef::new(at(kr0, kc0), at(kr1, kc1)) }]))
             }
             Ev::V(Value::Array(arr)) => {
                 if none {

@@ -350,6 +350,7 @@ The inventory carried over from the 2026-10-07 ROADMAP.md, updated for what land
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-28 | minor | G0773: TRIMRANGE returns the trimmed reference with its interior empty cells still empty (COUNT, COUNTA, COUNTBLANK, AVERAGE, MIN, TEXTJOIN, ISBLANK). TOCOL/TOROW of a reference still show blank cells as 0, but COUNT and the number aggregates skip them while COUNTA counts them. No score change. |
 | 2026-11-28 | minor | G0757: TOCOL/TOROW, WRAPROWS/WRAPCOLS and HSTACK/VSTACK return zero for empty referenced cells; TOCOL/TOROW filter blanks before conversion. TRIMRANGE converts retained blanks to zero and returns `#REF!` when trimming an all-empty range. Plain-range TEXTJOIN is unchanged; no score change. |
 | 2026-11-28 | minor | G0758: DSUM propagates the first error in a selected record's field and returns `#VALUE!` for header-only criteria; text and empty field cells are skipped. Other database functions and criteria matching are unchanged. No score change. |
 | 2026-11-27 | minor | Worksheet functions 506 working (96.7%): FILTERXML added; WEBSERVICE has its host hook and stays a stub until the app ships a fetcher |

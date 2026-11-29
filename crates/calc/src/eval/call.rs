@@ -245,7 +245,7 @@ impl<'h> Evaluator<'h> {
                 data.push(out);
             }
         }
-        Ev::V(Value::from(Array { rows, cols, data }))
+        Ev::V(Value::from(Array { rows, cols, data, blanks: None }))
     }
 
     /// The value of a chosen result, for an element-wise pick: an omitted one is 0.
@@ -533,7 +533,7 @@ impl<'h> Evaluator<'h> {
                 && let (Some((h, w)), Ev::R(areas)) = (state.criteria_shape, &ev)
                 && let [area] = areas.as_slice()
             {
-                ev = Ev::R(vec![Area { zero_blanks: false, sheet: area.sheet, range: resized_sum_range(area.range, h, w) }]);
+                ev = Ev::R(vec![Area { sheet: area.sheet, range: resized_sum_range(area.range, h, w) }]);
             }
         }
         let from_ref = matches!(ev, Ev::R(_));
@@ -807,7 +807,7 @@ impl<'h> Evaluator<'h> {
 
     /// Adds one area to `acc`; `Err` is the result the function ends with.
     fn aggregate_area(&mut self, kind: Agg, a: &Area, acc: &mut Acc) -> Result<(), Ev> {
-        if !a.zero_blanks && !a.range.is_single() && linked_parts(a.sheet).is_none() {
+        if !a.range.is_single() && linked_parts(a.sheet).is_none() {
             // Adding the block's remembered sum to anything but +0.0 would add in another order.
             // COUNT never reads the sum, so it may reuse every block.
             if (kind == Agg::Count || acc.sum.sum.to_bits() == 0)

@@ -76,11 +76,7 @@ impl<'h> Evaluator<'h> {
         if r0 < 0 || c0 < 0 || r1 >= MAX_ROWS as i64 || c1 >= MAX_COLS as i64 {
             return err(CellError::Ref);
         }
-        Ev::R(vec![Area {
-            zero_blanks: false,
-            sheet: base.sheet,
-            range: RangeRef::new(CellRef::new(r0 as u32, c0 as u32), CellRef::new(r1 as u32, c1 as u32)),
-        }])
+        Ev::R(vec![Area { sheet: base.sheet, range: RangeRef::new(CellRef::new(r0 as u32, c0 as u32), CellRef::new(r1 as u32, c1 as u32)) }])
     }
 
     pub(super) fn indirect(&mut self, args: &[Expr]) -> Ev {
@@ -274,7 +270,7 @@ impl<'h> Evaluator<'h> {
                 }
                 let (r0, r1) = if row == 0 { (r.start.row, r.end.row) } else { (r.start.row + row as u32 - 1, r.start.row + row as u32 - 1) };
                 let (c0, c1) = if col == 0 { (r.start.col, r.end.col) } else { (r.start.col + col as u32 - 1, r.start.col + col as u32 - 1) };
-                Ev::R(vec![Area { zero_blanks: false, sheet: a.sheet, range: RangeRef::new(CellRef::new(r0, c0), CellRef::new(r1, c1)) }])
+                Ev::R(vec![Area { sheet: a.sheet, range: RangeRef::new(CellRef::new(r0, c0), CellRef::new(r1, c1)) }])
             }
             Ev::V(Value::Array(arr)) => {
                 let (row, col) = if two_args && arr.rows == 1 { (1, row) } else { (row, col) };
@@ -357,7 +353,7 @@ impl<'h> Evaluator<'h> {
                                 CellRef::new(r.range.end.row, r.range.start.col + k),
                             )
                         };
-                        Ev::R(vec![Area { zero_blanks: false, sheet: r.sheet, range }])
+                        Ev::R(vec![Area { sheet: r.sheet, range }])
                     }
                     Value::Error(CellError::NA) if args.get(3).is_some_and(|e| !matches!(e, Expr::Missing)) => self.eval(&args[3]),
                     Value::Error(e) => err(e),
@@ -381,7 +377,7 @@ impl<'h> Evaluator<'h> {
             None => {
                 let wb = self.host.workbook();
                 let sheet = wb.active_sheet();
-                Some(Area { zero_blanks: false, sheet, range: RangeRef::cell(wb.sheet(sheet).map_or(self.at, |s| s.view_active)) })
+                Some(Area { sheet, range: RangeRef::cell(wb.sheet(sheet).map_or(self.at, |s| s.view_active)) })
             }
             _ => return err(CellError::Value),
         };

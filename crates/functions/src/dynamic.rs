@@ -374,8 +374,9 @@ fn hstack(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     from_rows(rows, &Value::Error(CellError::NA))
 }
 
-/// Flattened values for TOROW/TOCOL with the ignore filter applied.
-fn flat_filtered(args: &[Arg]) -> R<Vec<Value>> {
+/// Flattened values for TOROW/TOCOL with the ignore filter applied, and whether they came from a
+/// reference (whose kept blank cells become marked zeros, see [`Array::blanks`]).
+fn flat_filtered(args: &[Arg]) -> R<(Vec<Value>, bool)> {
     let from_ref = arg(args, 0)?.from_ref;
     let a = arr_arg(args, 0)?;
     let ignore = if has(args, 1) { num(args, 1)?.trunc() as i64 } else { 0 };
@@ -384,31 +385,40 @@ fn flat_filtered(args: &[Arg]) -> R<Vec<Value>> {
     }
     let by_col = opt_bool(args, 2, false)?;
     let a = if by_col { a.transpose() } else { a };
-    Ok(a.data
+    let kept = a
+        .data
         .into_iter()
         .filter(|v| match v {
             Value::Empty => ignore & 1 == 0,
             Value::Error(_) => ignore & 2 == 0,
             _ => true,
         })
-        .map(|v| if from_ref { v.empty_to_zero() } else { v })
-        .collect())
+        .collect();
+    Ok((kept, from_ref))
+}
+
+/// The TOROW/TOCOL result: blank cells of a reference show as 0 but stay out of COUNT, as Excel.
+fn flat_array(rows: usize, cols: usize, v: Vec<Value>, from_ref: bool) -> R<Value> {
+    if v.is_empty() {
+        return Err(CellError::Calc);
+    }
+    if !from_ref {
+        return array_val(rows, cols, v);
+    }
+    if rows.checked_mul(cols).is_none_or(|n| n > MAX_CELLS) {
+        return Err(CellError::Num);
+    }
+    Array::with_blanks_as_zero(rows, cols, v).map(Value::from).ok_or(CellError::Calc)
 }
 
 fn torow(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let v = flat_filtered(args)?;
-    if v.is_empty() {
-        return Err(CellError::Calc);
-    }
-    array_val(1, v.len(), v)
+    let (v, from_ref) = flat_filtered(args)?;
+    flat_array(1, v.len(), v, from_ref)
 }
 
 fn tocol(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let v = flat_filtered(args)?;
-    if v.is_empty() {
-        return Err(CellError::Calc);
-    }
-    array_val(v.len(), 1, v)
+    let (v, from_ref) = flat_filtered(args)?;
+    flat_array(v.len(), 1, v, from_ref)
 }
 
 fn wrap(args: &[Arg], rows: bool) -> R<Value> {
