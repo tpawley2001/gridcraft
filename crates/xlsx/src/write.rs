@@ -600,7 +600,7 @@ pub fn write_xlsx_named_with(wb: &Workbook, kind: XlsxKind, book_name: Option<&s
     w.push_str(&pivots.workbook_xml(&mut wb_rels));
     // CT_Workbook: after pivotCaches/smartTagTypes, before fileRecoveryPr/webPublishObjects/extLst.
     crate::web_publishing::write(wb, &mut w);
-    let exts = crate::passthrough::workbook_elements(wb, "ext");
+    let exts = crate::passthrough::workbook_elements(wb, "ext") + &crate::passthrough::data_model_entry(wb);
     if !exts.is_empty() {
         let _ = write!(w, "<extLst>{exts}</extLst>");
     }
