@@ -9,7 +9,8 @@ impl NumberFormat {
     /// no code of its own: fractions, text, elapsed time, year-first dates), `Fn` fixed, `,n` with
     /// a thousands separator, `Cn` currency, `Pn` percent, `Sn` scientific (n = decimals shown,
     /// for scientific those of the mantissa), `D1`-`D9` dates and times, and `H` when every
-    /// section is empty (`;;;`). A trailing `-` marks a colour on negative numbers.
+    /// section is empty (`;;;`). A trailing `-` marks a colour on negative numbers, then `()` an escaped `\(`
+    /// in the first section.
     pub fn cell_format_code(&self) -> String {
         if self.is_general() {
             return "G".into();
@@ -22,15 +23,63 @@ impl NumberFormat {
             Some(s) => section_code(s),
             None => "G".into(),
         };
-        if self.negative_color() { format!("{base}-") } else { base }
+        let color = if self.negative_color() { "-" } else { "" };
+        let parens = if self.parentheses() { "()" } else { "" };
+        format!("{base}{color}{parens}")
     }
 
-    /// True when the negative-number section (the second one) carries a `[Color]` tag: what
-    /// `CELL("color", ref)` reports as 1. A colour on a single-section format such as
-    /// `[Red]0.00` applies to every number, so it does not count.
+    /// What `CELL("color", ref)` reports as 1: a format with at least two number sections whose
+    /// first or second section carries a `[Color]` tag. A colour on a single-section format such
+    /// as `[Red]0.00` applies to every number, so it does not count.
     pub fn negative_color(&self) -> bool {
-        !self.is_general() && self.num_sections().get(1).is_some_and(|s| s.color.is_some())
+        let secs = self.num_sections();
+        !self.is_general() && secs.len() >= 2 && secs.iter().take(2).any(|s| s.color.is_some())
     }
+
+    /// What `CELL("parentheses", ref)` reports as 1 (and what adds `()` to `CELL("format")`): the
+    /// first section is a number, General or date section (not text) and holds a backslash-escaped
+    /// `\(`. A quoted `"("` and the `_(` padding do not count, nor a `\(` in a later section.
+    pub fn parentheses(&self) -> bool {
+        if self.is_general() || self.inner.sections.first().is_none_or(|s| s.kind == SecKind::Text) {
+            return false;
+        }
+        first_section_has_escaped_paren(&self.inner.code)
+    }
+}
+
+/// Scans the raw text of the first section of `code` for a `\(`, skipping quoted text, `[...]`
+/// tags and the character after `_` or `*`.
+fn first_section_has_escaped_paren(code: &str) -> bool {
+    let mut chars = code.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            ';' => return false,
+            '\\' => {
+                if chars.next() == Some('(') {
+                    return true;
+                }
+            }
+            '_' | '*' => {
+                chars.next();
+            }
+            '"' => {
+                for q in chars.by_ref() {
+                    if q == '"' {
+                        break;
+                    }
+                }
+            }
+            '[' => {
+                for q in chars.by_ref() {
+                    if q == ']' {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn section_code(s: &Section) -> String {

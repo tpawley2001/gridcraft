@@ -2629,6 +2629,18 @@ fn cell_width_is_the_column_width_dialog_value_rounded() {
     assert_eq!([t.num("H1"), t.num("H2"), t.num("H3"), t.num("H4"), t.num("H5")], [8.0, 11.0, 12.0, 11.0, 3.0]);
 }
 
+#[test]
+fn legacy_cell_width_formula_shows_the_first_item_without_spilling() {
+    // CELL("width") is a {width, is_default} array; a legacy formula takes its first item.
+    let mut t = T::new();
+    let mut f = Formula::new("=CELL(\"width\",B1)");
+    f.legacy = true;
+    t.wb.sheet_mut(0).unwrap().cells.set(c("H1"), Cell::formula(f));
+    t.calc.recalc_all(&mut t.wb);
+    assert!(matches!(t.get("H1"), Value::Number(n) if n > 0.0), "{:?}", t.get("H1"));
+    assert_eq!(t.get("I1"), Value::Empty);
+}
+
 /// Expected results are Excel's, from Apache POI's `DGet.xls` (rows 46-49): a criteria cell holding
 /// a formula under a label that names no field is evaluated for every record.
 #[test]

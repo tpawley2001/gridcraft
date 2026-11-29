@@ -402,8 +402,15 @@ impl<'h> Evaluator<'h> {
                     _ => "v",
                 }))
             }
+            // Excel returns `{width, is_default}`: the second item is TRUE only for a column with no
+            // width of its own that is not hidden. A legacy cell formula shows the first item.
             "width" => {
-                Ev::V(Value::number(sheet.map_or(8.43, |s| gridcraft_model::points_to_chars(s.col_width(c.col) as f64, wb.digit_width())).round()))
+                let width = sheet.map_or(8.43, |s| gridcraft_model::points_to_chars(s.col_width(c.col) as f64, wb.digit_width())).round();
+                let is_default = sheet.is_none_or(|s| s.cols.get(&c.col).is_none_or(|info| info.size.is_none() && !info.hidden));
+                match gridcraft_core::Array::new(1, 2, vec![Value::number(width), Value::Bool(is_default)]) {
+                    Some(arr) => Ev::V(Value::from(arr)),
+                    None => Ev::V(Value::number(width)),
+                }
             }
             // Excel's `<folder>/[<file>]<sheet>`, which the classic sheet-name formula splits on
             // the `]`. Empty until the workbook has a file of its own, as in Excel (#1489).
@@ -426,8 +433,12 @@ impl<'h> Evaluator<'h> {
                     Value::number(if fmt.negative_color() { 1.0 } else { 0.0 })
                 })
             }
-            // Measured: 0 for every format, even those that put negatives in parentheses.
-            "parentheses" => Ev::V(Value::Number(0.0)),
+            // 1 when the first section is a number section with an escaped `\(` literal.
+            "parentheses" => {
+                let code = sheet.map(|s| wb.styles.get(s.style_id(c)).num_fmt.as_str().to_string()).unwrap_or_default();
+                let fmt = gridcraft_numfmt::NumberFormat::parse(&code);
+                Ev::V(Value::number(if fmt.parentheses() { 1.0 } else { 0.0 }))
+            }
             // Text cells report their horizontal alignment; numbers and empty cells report "".
             "prefix" => {
                 let text = matches!(self.cell(a.sheet, c), Value::Text(_));
