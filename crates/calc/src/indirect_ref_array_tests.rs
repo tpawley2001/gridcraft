@@ -131,10 +131,12 @@ fn on_h(formula: &str) -> Value {
 fn offset_with_array_arguments_is_an_array_of_references() {
     // Rows {0;1} against cols {0,1}: a 2x2 array of one-cell references.
     assert_eq!(on_h("=SUMPRODUCT(N(OFFSET(H1,{0;1},{0,1})))"), Value::Number(3.0));
-    assert_eq!(on_h("=SUMPRODUCT(ROWS(OFFSET(H1,0,0,{1,2,3})))"), Value::Number(6.0));
+    // ROWS takes the array itself (1x3), not each element's range.
+    assert_eq!(on_h("=SUMPRODUCT(ROWS(OFFSET(H1,0,0,{1,2,3})))"), Value::Number(1.0));
     assert_eq!(on_h("=SUMPRODUCT(MAXIFS(OFFSET(H1,{0,3},0,2),OFFSET(H1,{0,3},0,2),\">0\"))"), Value::Number(7.0));
-    // In a value context the whole array of references is #VALUE!.
-    assert_eq!(on_h("=SUM(OFFSET(H1,{0,2},0))"), Value::Error(CellError::Value));
+    // SUM walks the elements: H1 + H3; COUNT reads them as values (#VALUE! each).
+    assert_eq!(on_h("=SUM(OFFSET(H1,{0,2},0))"), Value::Number(4.0));
+    assert_eq!(on_h("=COUNT(OFFSET(H1,{0,2},0))"), Value::Number(0.0));
     // Scalar arguments still give one reference.
     assert_eq!(on_h("=SUM(OFFSET(H1,1,0,3))"), Value::Number(9.0));
 }
@@ -143,7 +145,13 @@ fn offset_with_array_arguments_is_an_array_of_references() {
 fn offset_array_elements_off_the_sheet_or_unmatched_are_element_errors() {
     assert_eq!(on_h("=INDEX(SUBTOTAL(9,OFFSET(H1,{0,-1},0)),1,2)"), Value::Error(CellError::Ref));
     assert_eq!(on_h("=INDEX(SUBTOTAL(9,OFFSET(H1,{0,-1},0)),1,1)"), Value::Number(1.0));
-    assert_eq!(on_h("=INDEX(ISREF(OFFSET(H1,{0,-1},0)),1,2)"), Value::Bool(false));
+    // An array of references is not a reference.
+    assert_eq!(on_h("=ISREF(OFFSET(H1,{0,-1},0))"), Value::Bool(false));
+    // INDEX picks an element: off the sheet it is that element's #REF!.
+    assert_eq!(on_h("=INDEX(OFFSET(H1,{0,-1},0),1,2)"), Value::Error(CellError::Ref));
+    assert_eq!(on_h("=INDEX(OFFSET(H1,{0,2},0),2)"), Value::Number(3.0));
+    // SUM stops at an element that is an error.
+    assert_eq!(on_h("=SUM(OFFSET(H1,{0,-1},0))"), Value::Error(CellError::Ref));
     // Rows {0,1} against cols {0,1,2}: the third column has no row offset.
     assert_eq!(on_h("=INDEX(N(OFFSET(H1,{0,1},{0,1,2})),1,3)"), Value::Error(CellError::NA));
 }

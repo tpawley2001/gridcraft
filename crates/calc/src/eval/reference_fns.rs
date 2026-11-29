@@ -12,6 +12,47 @@ pub(super) struct RefArray {
 }
 
 impl RefArray {
+    /// The array read where values are needed (`+0`, `--`, a cell): `#VALUE!` per element, or
+    /// the element's own error.
+    pub(super) fn as_values(&self) -> Ev {
+        let data = self
+            .refs
+            .iter()
+            .map(|ev| match ev {
+                Ev::V(Value::Error(e)) => Value::Error(*e),
+                _ => Value::Error(CellError::Value),
+            })
+            .collect();
+        Array::new(self.rows, self.cols, data).map_or(err(CellError::Value), |a| Ev::V(Value::from(a)))
+    }
+
+    /// The elements walked in order as one multi-area reference, as SUM and MAX read it; the
+    /// first element that is an error (`#REF!` off the sheet) is the result instead.
+    pub(super) fn walked(self) -> Ev {
+        let mut areas = Vec::with_capacity(self.refs.len());
+        for ev in self.refs {
+            match ev {
+                Ev::R(a) => areas.extend(a),
+                Ev::V(Value::Error(e)) => return err(e),
+                _ => return err(CellError::Value),
+            }
+        }
+        Ev::R(areas)
+    }
+
+    /// The selected element (1-based row and column), `#REF!` outside the array.
+    pub(super) fn pick(&self, r: usize, c: usize) -> Ev {
+        if r == 0 || c == 0 || r > self.rows || c > self.cols {
+            return err(CellError::Ref);
+        }
+        (r - 1)
+            .checked_mul(self.cols)
+            .and_then(|i| i.checked_add(c - 1))
+            .and_then(|i| self.refs.get(i))
+            .cloned()
+            .unwrap_or_else(|| err(CellError::Ref))
+    }
+
     /// The reference at a broadcast position (`#N/A` outside, as for arrays).
     pub(super) fn get_broadcast(&self, r: usize, c: usize) -> Ev {
         let r = if self.rows == 1 { 0 } else { r };
@@ -40,11 +81,12 @@ impl<'h> Evaluator<'h> {
     }
 
     /// OFFSET outside a parameter that takes references one by one: an array of references
-    /// (array arguments) is `#VALUE!` there, never its first reference.
+    /// (array arguments) is read as values there, `#VALUE!` per element (an element's own error
+    /// where it is one), never its first reference.
     pub(super) fn offset(&mut self, args: &[Expr]) -> Ev {
         match self.offset_refs(args) {
             RefArg::One(ev) => ev,
-            RefArg::Many(_) => err(CellError::Value),
+            RefArg::Many(m) => m.as_values(),
         }
     }
 
@@ -117,11 +159,11 @@ impl<'h> Evaluator<'h> {
     }
 
     /// INDIRECT outside a parameter that takes references one by one: an array of texts (an
-    /// array of references) is `#VALUE!` there, never its first reference.
+    /// array of references) is `#VALUE!` per element there (see `offset`).
     pub(super) fn indirect(&mut self, args: &[Expr]) -> Ev {
         match self.indirect_refs(args) {
             RefArg::One(ev) => ev,
-            RefArg::Many(_) => err(CellError::Value),
+            RefArg::Many(m) => m.as_values(),
         }
     }
 
@@ -137,6 +179,15 @@ impl<'h> Evaluator<'h> {
             Expr::Call(name, args) if name.eq_ignore_ascii_case("INDIRECT") => self.indirect_refs(args),
             Expr::Call(name, args) if name.eq_ignore_ascii_case("OFFSET") => self.offset_refs(args),
             _ => RefArg::One(self.eval(e)),
+        }
+    }
+
+    /// An argument of SUM or MAX: an array of references is walked element by element as one
+    /// multi-area reference (`SUM(OFFSET(H1,{0,2},0))` is H1+H3).
+    pub(super) fn walked_ref_arg(&mut self, e: &Expr) -> Ev {
+        match self.ref_arg(e) {
+            RefArg::One(ev) => ev,
+            RefArg::Many(m) => m.walked(),
         }
     }
 
@@ -262,11 +313,61 @@ impl<'h> Evaluator<'h> {
         }
     }
 
+    /// INDEX of an array of references (OFFSET/INDIRECT with array arguments): the selected
+    /// element, a reference. A row or column of 0, or an array of positions, would select several
+    /// references, which a cell can't hold: `#VALUE!`.
+    fn index_of_refs(&mut self, m: &RefArray, args: &[Expr]) -> Ev {
+        if args.len() > 3 {
+            return err(CellError::Value);
+        }
+        let mut pos = [1usize; 2];
+        for (slot, i) in pos.iter_mut().zip(1..3) {
+            let v = match args.get(i) {
+                None | Some(Expr::Missing) => Value::Number(if i == 1 { 0.0 } else { 1.0 }),
+                Some(e) => self.value(e),
+            };
+            let n = match v {
+                Value::Array(_) => return err(CellError::Value),
+                v => match v.to_number() {
+                    Ok(n) => n.trunc(),
+                    Err(e) => return err(e),
+                },
+            };
+            if n < 0.0 {
+                return err(CellError::Value);
+            }
+            *slot = if n > usize::MAX as f64 { usize::MAX } else { n as usize };
+        }
+        let [mut r, mut c] = pos;
+        // INDEX(refs, n) on one row or one column counts along it.
+        if args.len() == 2 {
+            if m.rows == 1 {
+                (r, c) = (1, r);
+            } else if m.cols != 1 {
+                return err(CellError::Ref);
+            }
+        }
+        // A row or column of 0 takes the whole of a dimension that has only one element.
+        if r == 0 && m.rows == 1 {
+            r = 1;
+        }
+        if c == 0 && m.cols == 1 {
+            c = 1;
+        }
+        if r == 0 || c == 0 {
+            return err(CellError::Value);
+        }
+        m.pick(r, c)
+    }
+
     pub(super) fn index(&mut self, args: &[Expr]) -> Ev {
         if args.is_empty() || args.len() > 4 {
             return err(CellError::Value);
         }
-        let src = self.eval(&args[0]);
+        let src = match self.ref_arg(&args[0]) {
+            RefArg::One(ev) => ev,
+            RefArg::Many(m) => return self.index_of_refs(&m, args),
+        };
         let mut arg = |i: usize| match args.get(i) {
             None | Some(Expr::Missing) => None,
             Some(e) => Some(self.value(e)),
@@ -594,6 +695,10 @@ impl<'h> Evaluator<'h> {
             }
         }
         let refs: Vec<RefArg> = refs.iter().map(|e| self.ref_arg(e)).collect();
+        // AGGREGATE's reference form takes references, not an array of them (SUBTOTAL lifts it).
+        if name == "AGGREGATE" && func <= 13 && refs.iter().any(|r| matches!(r, RefArg::Many(_))) {
+            return err(CellError::Value);
+        }
         self.lift_refs(refs, |s, evs| s.subtotal_of(name, func, options, k.as_ref(), evs))
     }
 
