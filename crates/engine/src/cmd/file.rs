@@ -29,6 +29,15 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         cmd!("file.properties", "Properties", ["File"], None, "{title?, subject?, author?, company?, keywords?, description?}", has_doc, properties),
         cmd!(
+            "file.generalOptions",
+            "General Options",
+            ["File", "Save As"],
+            None,
+            "{modifyPassword?: string (\"\" removes it), readOnlyRecommended?: bool} → {modifyPassword: bool, readOnlyRecommended: bool}: the workbook's password to modify (saved in .xlsx as Excel does, legacy hash) and its read-only recommendation; {} only reports",
+            has_doc,
+            general_options
+        ),
+        cmd!(
             query "options.fillTableFormulas",
             "Fill Formulas in Tables to Create Calculated Columns",
             [],
@@ -488,6 +497,55 @@ fn properties(s: &mut Session, p: &Json) -> Result<Json> {
             }
         }
         Ok(serde_json::to_value(&cx.wb.props).unwrap_or_default())
+    })
+}
+
+/// The longest password to modify: the legacy hash `.xlsx` stores it as keeps 15 characters.
+const MAX_MODIFY_PASSWORD_CHARS: usize = 15;
+/// The longest `userName` kept beside a password to modify in `<fileSharing>`.
+const MAX_RESERVATION_USER_CHARS: usize = 54;
+
+fn reservation_report(r: Option<&gridcraft_model::WriteReservation>) -> Json {
+    json!({
+        "modifyPassword": r.is_some_and(|r| r.password.is_some()),
+        "readOnlyRecommended": r.is_some_and(|r| r.read_only_recommended),
+    })
+}
+
+/// Save As › Tools › General Options: the password to modify and read-only recommended. Every
+/// value is checked before anything changes; the password never appears in a result or error.
+fn general_options(s: &mut Session, p: &Json) -> Result<Json> {
+    const ID: &str = "file.generalOptions";
+    let password = match p.get("modifyPassword") {
+        None | Some(Json::Null) => None,
+        Some(Json::String(pw)) if pw.chars().count() <= MAX_MODIFY_PASSWORD_CHARS => Some(pw.clone()),
+        Some(Json::String(_)) => return Err(bad(ID, "`modifyPassword` can be at most 15 characters")),
+        Some(_) => return Err(bad(ID, "`modifyPassword` must be a string")),
+    };
+    let recommended = match p.get("readOnlyRecommended") {
+        None | Some(Json::Null) => None,
+        Some(Json::Bool(b)) => Some(*b),
+        Some(_) => return Err(bad(ID, "`readOnlyRecommended` must be true or false")),
+    };
+    if password.is_none() && recommended.is_none() {
+        return Ok(reservation_report(s.doc()?.wb.write_reservation.as_ref()));
+    }
+    let user: String = s.prefs.user_name.chars().take(MAX_RESERVATION_USER_CHARS).collect::<String>().trim().to_string();
+    let user = if user.is_empty() { gridcraft_core::brand::DEFAULT_USER.to_string() } else { user };
+    let sets_password = password.as_deref().is_some_and(|pw| !pw.is_empty());
+    edit(s, |cx| {
+        let mut r = cx.wb.write_reservation.take().unwrap_or_default();
+        if let Some(pw) = password {
+            r.password = (!pw.is_empty()).then(|| gridcraft_model::PasswordHash::Legacy(gridcraft_model::password::legacy_hash(&pw)));
+        }
+        if let Some(b) = recommended {
+            r.read_only_recommended = b;
+        }
+        if r.user_name.is_empty() || sets_password {
+            r.user_name = user;
+        }
+        cx.wb.write_reservation = (r.password.is_some() || r.read_only_recommended).then_some(r);
+        Ok(reservation_report(cx.wb.write_reservation.as_ref()))
     })
 }
 
