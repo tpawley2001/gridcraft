@@ -428,8 +428,14 @@ impl KeptReader {
             x.push_str("/>");
             p.elements.push(PreservedXml { slot: "fileVersion".into(), xml: x });
         }
+        // The Data Model's description (its tables and relationships) goes with the kept model.
+        let model_entry = data_model_entry(cx, wb_part, wb_xml, &p);
+        let model_uri = model_entry.is_some().then_some(DATA_MODEL_EXT_URI);
+        if let Some(xml) = model_entry {
+            p.elements.push(PreservedXml { slot: DATA_MODEL_SLOT.into(), xml });
+        }
         // calcFeatures and the self-contained extensions (x14/x15 workbookPr, Mac entries).
-        crate::extlist::keep_workbook(cx, wb_xml.child("extLst"), &mut p);
+        crate::extlist::keep_workbook(cx, wb_xml.child("extLst"), &mut p, model_uri);
         (!p.is_empty()).then(|| Arc::new(p))
     }
 
@@ -1425,6 +1431,84 @@ fn data_model_ext_rel_id(bytes: &[u8]) -> Option<String> {
             _ => {}
         }
     }
+}
+
+/// The workbook's `<extLst>` entry describing the Data Model (`x15:dataModel`), as written in
+/// the workbook part with the namespace declarations of its ancestors added, when the model
+/// itself is kept in `p`.
+fn data_model_entry(cx: &mut Ctx<'_>, wb_part: &str, wb_xml: &xml::El, p: &Preserved) -> Option<String> {
+    if !p.rels.iter().any(|r| is_kind(r, DATA_MODEL_GRAPH)) {
+        return None;
+    }
+    wb_xml.child("extLst")?.kids("ext").find(|e| e.attr("uri").is_some_and(|u| u.trim().eq_ignore_ascii_case(DATA_MODEL_EXT_URI)))?;
+    let part = if cx.pkg.has(wb_part) { wb_part } else { "xl/workbook.xml" };
+    let bytes = cx.pkg.read_limited(part, MAX_KEPT_PART).ok().flatten()?;
+    workbook_ext_fragment(&bytes, DATA_MODEL_EXT_URI)
+}
+
+/// The `<ext>` child of the workbook's `<extLst>` whose `uri` is `uri` (the first one), as written,
+/// with the namespace declarations of the root and of `<extLst>` added to it so it stands on its
+/// own. `None` when there is none, it is too large or the XML is damaged.
+fn workbook_ext_fragment(bytes: &[u8], uri: &str) -> Option<String> {
+    let data = xml::to_utf8(bytes);
+    let text = std::str::from_utf8(&data).ok()?;
+    let mut reader = Reader::from_str(text);
+    let mut decls: Vec<(String, String)> = vec![];
+    let collect = |e: &BytesStart<'_>, decls: &mut Vec<(String, String)>| {
+        for a in e.attributes().with_checks(false).flatten() {
+            let key = a.key.as_ref();
+            let prefix = if key == b"xmlns" { Some(&b""[..]) } else { key.strip_prefix(b"xmlns:") };
+            if let Some(pfx) = prefix
+                && let (Ok(pfx), Ok(v)) = (std::str::from_utf8(pfx), std::str::from_utf8(&a.value))
+                && !v.contains('"')
+                && !v.contains('<')
+                && !v.contains('&')
+            {
+                decls.retain(|(k, _)| k != pfx);
+                decls.push((pfx.to_string(), v.to_string()));
+            }
+        }
+    };
+    let mut depth = 0usize;
+    loop {
+        let start = usize::try_from(reader.buffer_position()).ok()?;
+        match reader.read_event().ok()? {
+            Event::Eof => return None,
+            Event::Start(e) if depth == 0 => {
+                collect(&e, &mut decls);
+                depth = 1;
+            }
+            Event::Start(e) if depth == 1 && e.local_name().as_ref() == b"extLst" => {
+                collect(&e, &mut decls);
+                depth = 2;
+            }
+            Event::Start(e) => {
+                let found = depth == 2 && e.local_name().as_ref() == b"ext" && ext_uri_is(&e, uri);
+                reader.read_to_end(e.name()).ok()?;
+                if found {
+                    let end = usize::try_from(reader.buffer_position()).ok()?;
+                    if end.saturating_sub(start) > MAX_FRAGMENT {
+                        return None;
+                    }
+                    let frag = text.get(start..end)?;
+                    // Only the prefixes the entry uses (and the default namespace), so a save of a
+                    // saved file writes the same entry; declarations on the `<ext>` itself win.
+                    decls.retain(|(p, _)| p.is_empty() || frag.contains(&format!("{p}:")));
+                    return Some(with_decls(frag, &decls));
+                }
+            }
+            Event::End(_) => return None,
+            _ => {}
+        }
+    }
+}
+
+/// Whether the `uri` attribute of `e` is `uri` (case and surrounding space ignored).
+fn ext_uri_is(e: &BytesStart<'_>, uri: &str) -> bool {
+    e.attributes()
+        .with_checks(false)
+        .flatten()
+        .any(|a| a.key.as_ref() == b"uri" && std::str::from_utf8(&a.value).is_ok_and(|v| v.trim().eq_ignore_ascii_case(uri)))
 }
 
 /// The children of a drawing part's root GridCraft keeps as they are (`mc:AlternateContent`

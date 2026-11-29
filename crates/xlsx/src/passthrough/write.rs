@@ -796,6 +796,16 @@ pub fn workbook_elements(wb: &Workbook, slot: &str) -> String {
     p.elements.iter().filter(|e| e.slot == slot).map(|e| e.xml.as_str()).collect()
 }
 
+/// The workbook's kept Data Model entry (`<ext>` of the workbook's `<extLst>`), written only
+/// together with the Data Model part it describes.
+pub fn data_model_entry(wb: &Workbook) -> String {
+    let Some(p) = wb.preserved.as_deref() else { return String::new() };
+    if !p.rels.iter().any(|r| !r.external && is_kind(r, DATA_MODEL_GRAPH)) {
+        return String::new();
+    }
+    workbook_elements(wb, DATA_MODEL_SLOT)
+}
+
 /// The workbook's kept `<customWorkbookViews>` once its sheets are written (`ids`): a view whose
 /// active sheet is no longer written under the id it had (deleted) shows the first sheet.
 pub fn custom_workbook_views(wb: &Workbook, ids: &SheetIds) -> String {

@@ -23,7 +23,8 @@
 //! `<fileVersion>` and the
 //! calcFeatures extension, which Excel needs to trust the saved values, and its Custom Views
 //! (`<customWorkbookViews>`): a sheet keeps only the views the workbook still lists. The workbook's
-//! Data Model (`xl/model/item.data`) is kept with its data connections. PivotTables whose source is
+//! Data Model (`xl/model/item.data`) is kept with its data connections and with the workbook's
+//! `<extLst>` entry describing it (`x15:dataModel`, kept as written). PivotTables whose source is
 //! in another workbook, a data connection or the Data Model are kept too: the PivotTable parts with
 //! their sheet, the cache definition and records parts (with the cache's link to the other
 //! workbook's path) with the workbook and its `<pivotCache>` entry, its `cacheId` unchanged; a cache
@@ -92,8 +93,8 @@ pub(crate) use write::keep_style_ids;
 #[cfg(test)]
 pub(crate) use write::sheet_names_in;
 pub use write::{
-    KeptOut, SheetIds, WorkbookKept, custom_view_guids, custom_workbook_views, finish_style_ids, kept_chart, workbook_elements, write_kept_chart,
-    write_package_rels, write_theme_relationships, write_workbook,
+    KeptOut, SheetIds, WorkbookKept, custom_view_guids, custom_workbook_views, data_model_entry, finish_style_ids, kept_chart, workbook_elements,
+    write_kept_chart, write_package_rels, write_theme_relationships, write_workbook,
 };
 
 /// Most bytes kept for one workbook.
@@ -211,6 +212,11 @@ const PIVOT_TABLE_GRAPH: &[&str] = &["pivotTable", "pivotCacheDefinition"];
 const PIVOT_CACHE_GRAPH: &[&str] = &["pivotCacheDefinition", "pivotCacheRecords"];
 /// The workbook's Data Model part (Power Pivot), kept byte for byte when its connections are.
 const DATA_MODEL_GRAPH: &[&str] = &["powerPivotData"];
+/// The workbook `<extLst>` entry describing the Data Model ([MS-XLSX] 2.4.62 dataModel): kept
+/// verbatim with the model, written only when the model is.
+const DATA_MODEL_EXT_URI: &str = "{FCE2AD5D-F65C-4FA6-A056-5C36A1767C68}";
+/// The slot of [`DATA_MODEL_EXT_URI`]'s `<ext>` among the workbook's kept elements.
+const DATA_MODEL_SLOT: &str = "dataModelExt";
 
 /// Relationship kinds GridCraft reads and rewrites, or that depend on content it rewrites:
 /// kept content whose graph reaches one of them is dropped.

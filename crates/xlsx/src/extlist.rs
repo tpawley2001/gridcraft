@@ -147,14 +147,15 @@ fn warn_dropped(cx: &mut Ctx<'_>, owner: &str, list: &[String]) {
 }
 
 /// Keeps the workbook's calcFeatures and allowlisted extensions from `ext_lst` (the workbook's
-/// `<extLst>`), in source order, as elements of slot `"ext"` of `p`; warns about the others.
-pub(crate) fn keep_workbook(cx: &mut Ctx<'_>, ext_lst: Option<&El>, p: &mut Preserved) {
+/// `<extLst>`), in source order, as elements of slot `"ext"` of `p`; warns about the others but
+/// `kept_elsewhere` (an entry the caller keeps with the content it belongs to).
+pub(crate) fn keep_workbook(cx: &mut Ctx<'_>, ext_lst: Option<&El>, p: &mut Preserved, kept_elsewhere: Option<&str>) {
     let Some(list) = ext_lst else { return };
     let mut kept: Vec<String> = vec![];
     let mut lost = vec![];
     for ext in list.kids("ext") {
         let u = uri(ext);
-        if kept.iter().any(|k| k.eq_ignore_ascii_case(u)) {
+        if kept.iter().any(|k| k.eq_ignore_ascii_case(u)) || kept_elsewhere.is_some_and(|k| k.eq_ignore_ascii_case(u)) {
             continue;
         }
         let x = if u.eq_ignore_ascii_case(CALC_FEATURES_URI) { calc_features(ext) } else { rebuild(ext, WORKBOOK) };
