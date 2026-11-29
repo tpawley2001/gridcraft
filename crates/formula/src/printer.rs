@@ -360,7 +360,15 @@ fn write_expr(s: &mut String, e: &Expr, r1c1: Option<CellRef>) {
             write_expr(s, first, r1c1);
             for (op, right) in rest.into_iter().rev() {
                 s.push_str(op.symbol());
-                write_expr(s, right, r1c1);
+                // `A1:B1#` does not parse (only a cell can spill), so a spill operand on the right
+                // of the range operator keeps parentheses: `A1:(B1#)`.
+                if matches!(op, BinOp::Range) && matches!(right, Expr::Unary(UnOp::Spill, _)) {
+                    s.push('(');
+                    write_expr(s, right, r1c1);
+                    s.push(')');
+                } else {
+                    write_expr(s, right, r1c1);
+                }
             }
         }
         Expr::Call(name, args) => {
