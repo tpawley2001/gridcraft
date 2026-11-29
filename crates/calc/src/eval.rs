@@ -392,10 +392,11 @@ impl<'h> Evaluator<'h> {
     }
 
     /// The value of a whole cell formula: as [`Self::value`], with Excel's snap to zero on a root
-    /// `+`/`-` (see [`Self::eval_root`]).
+    /// `+`/`-` (see [`Self::eval_root`]). A finished number smaller in size than the smallest
+    /// normal double is held as 0, as Excel holds it (`=EXP(-720)` is 0).
     pub fn formula_value(&mut self, e: &Expr) -> Value {
         let ev = self.eval_root(e);
-        self.deref(ev)
+        flush_finished(self.deref(ev))
     }
 
     /// Evaluates the root of a formula, a defined name's body or a LAMBDA's body. When it is a
@@ -1031,6 +1032,24 @@ trait Pipe: Sized {
     }
 }
 impl<T> Pipe for T {}
+
+/// `v` with its subnormal numbers, and those of an array it holds, as 0.
+fn flush_finished(v: Value) -> Value {
+    use gridcraft_core::arith::flush_subnormal;
+    let tiny = |x: &Value| matches!(x, Value::Number(n) if flush_subnormal(*n) != *n);
+    match v {
+        Value::Number(n) => Value::Number(flush_subnormal(n)),
+        Value::Array(mut a) if a.data.iter().any(tiny) => {
+            for x in std::sync::Arc::make_mut(&mut a).data.iter_mut() {
+                if let Value::Number(n) = x {
+                    *n = flush_subnormal(*n);
+                }
+            }
+            Value::Array(a)
+        }
+        other => other,
+    }
+}
 
 #[cfg(test)]
 mod fuel_tests {

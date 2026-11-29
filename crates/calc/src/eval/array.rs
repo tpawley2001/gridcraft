@@ -212,6 +212,7 @@ fn concat_arrays(x: &Value, y: &Value, sys: gridcraft_core::DateSystem, budget: 
 }
 
 fn binary_scalar(op: BinOp, a: &Value, b: &Value, sys: gridcraft_core::DateSystem) -> Value {
+    use gridcraft_core::arith::flush_subnormal;
     if let Value::Error(e) = a {
         return Value::Error(*e);
     }
@@ -226,8 +227,8 @@ fn binary_scalar(op: BinOp, a: &Value, b: &Value, sys: gridcraft_core::DateSyste
     match op {
         BinOp::Add => num(|x, y| Value::number(x + y)),
         BinOp::Sub => num(|x, y| Value::number(x - y)),
-        BinOp::Mul => num(|x, y| Value::number(x * y)),
-        BinOp::Div => num(|x, y| if y == 0.0 { Value::Error(CellError::Div0) } else { Value::number(x / y) }),
+        BinOp::Mul => num(|x, y| Value::number(flush_subnormal(x * y))),
+        BinOp::Div => num(|x, y| if y == 0.0 { Value::Error(CellError::Div0) } else { Value::number(flush_subnormal(x / y)) }),
         // Same rules as POWER, including the real odd roots of a negative base: `(-8)^(1/3)` is -2.
         BinOp::Pow => num(|x, y| gridcraft_functions::power_of(x, y).map_or_else(Value::Error, Value::number)),
         BinOp::Concat => match (a.to_text(), b.to_text()) {
