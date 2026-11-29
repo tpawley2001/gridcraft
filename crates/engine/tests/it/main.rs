@@ -68,6 +68,7 @@ mod font_scheme_minor;
 mod form_control_print;
 mod format_as_table_restyle;
 mod formula_bar_short_date;
+mod formula_grammar_refusals;
 mod go_to_special_options;
 mod go_to_special_same_rules;
 mod hidden_column_refit_on_open;
