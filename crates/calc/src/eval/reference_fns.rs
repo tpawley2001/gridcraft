@@ -1,9 +1,10 @@
+use super::array::{broadcast_dim, broadcast_len};
 use super::format::r1c1_to_a1;
 use super::{Area, Arg, Array, CellError, Ev, Evaluator, Expr, FnCtx, MAX_CELLS, Value, err, linked_parts};
 
-/// INDIRECT of an array of texts: one reference (or `#REF!`) per text, in the texts' shape. Only
-/// the criteria functions take it apart (one call per element); elsewhere the first one is used.
-/// Not a union (`Ev::R` with several areas), which AREAS and INDEX's area number count.
+/// OFFSET or INDIRECT with array arguments: one reference (or an error) per element, in the
+/// arguments' broadcast shape. Only parameters that take references one by one take it apart (one
+/// call per element, see `lift_refs`); anywhere else it is `#VALUE!`. Not a union (`Ev::R` with several areas), which AREAS and INDEX's area number count.
 pub(super) struct RefArray {
     pub(super) rows: usize,
     pub(super) cols: usize,
@@ -38,71 +39,110 @@ impl<'h> Evaluator<'h> {
         if long { self.trim(a) } else { a.range }
     }
 
+    /// OFFSET outside a parameter that takes references one by one: an array of references
+    /// (array arguments) is `#VALUE!` there, never its first reference.
     pub(super) fn offset(&mut self, args: &[Expr]) -> Ev {
+        match self.offset_refs(args) {
+            RefArg::One(ev) => ev,
+            RefArg::Many(_) => err(CellError::Value),
+        }
+    }
+
+    /// OFFSET: one reference, or one per element when rows, cols, height or width is an array
+    /// (broadcast against each other; `#N/A` where a dimension is missing, `#REF!` for an element
+    /// off the sheet).
+    fn offset_refs(&mut self, args: &[Expr]) -> RefArg {
         self.host.note_volatile();
         if args.len() < 3 || args.len() > 5 {
-            return err(CellError::Value);
+            return RefArg::One(err(CellError::Value));
         }
         let base = match self.eval(&args[0]) {
             // OFFSET needs the source workbook open: a closed linked one hands it values, not a
             // reference, which is `#VALUE!` as for the *IF(S) range parameters.
             Ev::R(a) if a.len() == 1 && linked_parts(a[0].sheet).is_none() => a[0],
-            Ev::V(Value::Error(e)) => return err(e),
-            _ => return err(CellError::Value),
+            Ev::V(Value::Error(e)) => return RefArg::One(err(e)),
+            _ => return RefArg::One(err(CellError::Value)),
         };
-        let rows = match self.arg_num(args, 1, 0.0) {
-            Ok(n) => n.trunc() as i64,
-            Err(e) => return err(e),
-        };
-        let cols = match self.arg_num(args, 2, 0.0) {
-            Ok(n) => n.trunc() as i64,
-            Err(e) => return err(e),
-        };
-        let h = match self.arg_num(args, 3, base.range.height() as f64) {
-            Ok(n) => n.trunc() as i64,
-            Err(e) => return err(e),
-        };
-        let w = match self.arg_num(args, 4, base.range.width() as f64) {
-            Ok(n) => n.trunc() as i64,
-            Err(e) => return err(e),
-        };
-        if h == 0 || w == 0 {
-            return err(CellError::Ref);
+        let defaults = [0.0, 0.0, base.range.height() as f64, base.range.width() as f64];
+        let mut vals: [Value; 4] = Default::default();
+        for (i, (slot, default)) in vals.iter_mut().zip(defaults).enumerate() {
+            *slot = match args.get(i + 1) {
+                None | Some(Expr::Missing) => Value::Number(default),
+                Some(e) => self.value(e),
+            };
         }
-        let r0 = (base.range.start.row as i64).saturating_add(rows);
-        let c0 = (base.range.start.col as i64).saturating_add(cols);
-        let (r0, r1) = if h > 0 { (r0, r0.saturating_add(h - 1)) } else { (r0.saturating_add(h + 1), r0) };
-        let (c0, c1) = if w > 0 { (c0, c0.saturating_add(w - 1)) } else { (c0.saturating_add(w + 1), c0) };
-        if r0 < 0 || c0 < 0 || r1 >= MAX_ROWS as i64 || c1 >= MAX_COLS as i64 {
-            return err(CellError::Ref);
+        let lifted = vals.iter().any(|v| matches!(v, Value::Array(a) if a.data.len() > 1));
+        if !lifted {
+            let mut n = [0i64; 4];
+            for (slot, v) in n.iter_mut().zip(&vals) {
+                match v.scalar().to_number() {
+                    Ok(x) => *slot = x.trunc() as i64,
+                    Err(e) => return RefArg::One(err(e)),
+                }
+            }
+            return RefArg::One(offset_area(base, n));
         }
-        Ev::R(vec![Area {
-            zero_blanks: false,
-            sheet: base.sheet,
-            range: RangeRef::new(CellRef::new(r0 as u32, c0 as u32), CellRef::new(r1 as u32, c1 as u32)),
-        }])
+        let dims = |v: &Value| if let Value::Array(a) = v { (a.rows, a.cols) } else { (1, 1) };
+        let (mut rows, mut cols) = (1, 1);
+        for v in &vals {
+            let (r, c) = dims(v);
+            (rows, cols) = (broadcast_dim(rows, r), broadcast_dim(cols, c));
+        }
+        let Some(len) = broadcast_len(rows, cols) else { return RefArg::One(err(CellError::Num)) };
+        let mut refs = Vec::with_capacity(len);
+        for r in 0..rows {
+            for c in 0..cols {
+                let mut n = [0i64; 4];
+                let mut failed = None;
+                for (slot, v) in n.iter_mut().zip(&vals) {
+                    let x = match v {
+                        Value::Array(a) => a.get_broadcast(r, c),
+                        v => v.clone(),
+                    };
+                    match x.to_number() {
+                        Ok(x) => *slot = x.trunc() as i64,
+                        Err(e) => {
+                            failed = Some(e);
+                            break;
+                        }
+                    }
+                }
+                refs.push(match failed {
+                    Some(e) => err(e),
+                    None => offset_area(base, n),
+                });
+            }
+        }
+        RefArg::Many(RefArray { rows, cols, refs })
     }
 
+    /// INDIRECT outside a parameter that takes references one by one: an array of texts (an
+    /// array of references) is `#VALUE!` there, never its first reference.
     pub(super) fn indirect(&mut self, args: &[Expr]) -> Ev {
-        // Outside the criteria functions an array of texts keeps the first one.
-        match self.indirect_refs(args, false) {
+        match self.indirect_refs(args) {
             RefArg::One(ev) => ev,
-            RefArg::Many(refs) => refs.refs.into_iter().next().unwrap_or_else(|| err(CellError::Ref)),
+            RefArg::Many(_) => err(CellError::Value),
         }
     }
 
-    /// The argument of a criteria function where a range goes: `INDIRECT` of an array of texts
-    /// gives one reference per text, anything else is evaluated as usual.
+    /// The argument of a parameter that takes references one by one (SUBTOTAL's refs, N, the
+    /// *IF(S) ranges, ...): `INDIRECT` or `OFFSET` with array arguments gives one reference per
+    /// element, anything else is evaluated as usual.
     pub(super) fn ref_arg(&mut self, e: &Expr) -> RefArg {
-        match e {
-            Expr::Call(name, args) if name.eq_ignore_ascii_case("INDIRECT") => self.indirect_refs(args, true),
-            e => RefArg::One(self.eval(e)),
+        let mut inner = e;
+        while let Expr::Paren(x) = inner {
+            inner = x;
+        }
+        match inner {
+            Expr::Call(name, args) if name.eq_ignore_ascii_case("INDIRECT") => self.indirect_refs(args),
+            Expr::Call(name, args) if name.eq_ignore_ascii_case("OFFSET") => self.offset_refs(args),
+            _ => RefArg::One(self.eval(e)),
         }
     }
 
     /// INDIRECT: one reference, or one per element when the text is an array (`#REF!` for an
-    /// element that isn't a reference text). Without `per_element` only the first text is used.
-    fn indirect_refs(&mut self, args: &[Expr], per_element: bool) -> RefArg {
+    /// element that isn't a reference text).
+    fn indirect_refs(&mut self, args: &[Expr]) -> RefArg {
         self.host.note_volatile();
         if args.is_empty() || args.len() > 2 {
             return RefArg::One(err(CellError::Value));
@@ -116,7 +156,7 @@ impl<'h> Evaluator<'h> {
             }
         };
         match text {
-            Value::Array(arr) if per_element && arr.data.len() > 1 => {
+            Value::Array(arr) if arr.data.len() > 1 => {
                 let refs = arr
                     .data
                     .iter()
@@ -132,6 +172,59 @@ impl<'h> Evaluator<'h> {
                 Err(e) => err(e),
             }),
         }
+    }
+
+    /// Calls `f` with the evaluated `args`, or, when some of them are arrays of references, once
+    /// per element with that element's reference: an array of the results, in the references'
+    /// broadcast shape (`#N/A` where one lacks the position, an element's own error where it is
+    /// an error).
+    pub(super) fn lift_refs(&mut self, args: Vec<RefArg>, mut f: impl FnMut(&mut Self, Vec<Ev>) -> Ev) -> Ev {
+        let mut shape = None;
+        for a in &args {
+            if let RefArg::Many(m) = a {
+                shape = Some(match shape {
+                    None => (m.rows, m.cols),
+                    Some((r, c)) => (broadcast_dim(r, m.rows), broadcast_dim(c, m.cols)),
+                });
+            }
+        }
+        let Some((rows, cols)) = shape else {
+            let evs = args
+                .into_iter()
+                .map(|a| match a {
+                    RefArg::One(ev) => ev,
+                    RefArg::Many(_) => err(CellError::Value),
+                })
+                .collect();
+            return f(self, evs);
+        };
+        let Some(len) = broadcast_len(rows, cols) else { return err(CellError::Num) };
+        let mut out = Vec::with_capacity(len);
+        for r in 0..rows {
+            for c in 0..cols {
+                let mut evs = Vec::with_capacity(args.len());
+                let mut failed = None;
+                for a in &args {
+                    let ev = match a {
+                        RefArg::One(ev) => ev.clone(),
+                        RefArg::Many(m) => m.get_broadcast(r, c),
+                    };
+                    if let (RefArg::Many(_), Ev::V(Value::Error(e))) = (a, &ev) {
+                        failed = Some(*e);
+                        break;
+                    }
+                    evs.push(ev);
+                }
+                out.push(match failed {
+                    Some(e) => Value::Error(e),
+                    None => {
+                        let ev = f(self, evs);
+                        self.deref(ev).scalar()
+                    }
+                });
+            }
+        }
+        Array::new(rows, cols, out).map_or(err(CellError::Value), |a| Ev::V(Value::from(a)))
     }
 
     fn indirect_text(&mut self, text: String, a1: bool) -> Ev {
@@ -485,14 +578,6 @@ impl<'h> Evaluator<'h> {
         if !(1..=19).contains(&func) || (name == "SUBTOTAL" && func > 11) {
             return err(CellError::Value);
         }
-        let skip_hidden = matches!(options, 1 | 3 | 5 | 7);
-        // SUBTOTAL leaves out rows a filter hides whatever the function number (Microsoft's
-        // SUBTOTAL documentation); 101-111 also leave out rows hidden by hand.
-        let skip_filtered = name == "SUBTOTAL";
-        let skip_errors = matches!(options, 2 | 3 | 6 | 7);
-        // SUBTOTAL always leaves out nested SUBTOTAL/AGGREGATE cells (101-111 too); AGGREGATE does so for options 0-3.
-        let skip_nested = name == "SUBTOTAL" || options <= 3;
-        let mut values = Vec::new();
         let mut k = None;
         let refs = if name == "AGGREGATE" && func >= 14 { &rest[..1.min(rest.len())] } else { rest };
         if name == "AGGREGATE" && func >= 14 {
@@ -508,6 +593,20 @@ impl<'h> Evaluator<'h> {
                 k = Some(v);
             }
         }
+        let refs: Vec<RefArg> = refs.iter().map(|e| self.ref_arg(e)).collect();
+        self.lift_refs(refs, |s, evs| s.subtotal_of(name, func, options, k.as_ref(), evs))
+    }
+
+    /// SUBTOTAL or AGGREGATE of evaluated references (`func` and `options` already checked).
+    fn subtotal_of(&mut self, name: &str, func: u32, options: u32, k: Option<&Value>, refs: Vec<Ev>) -> Ev {
+        let skip_hidden = matches!(options, 1 | 3 | 5 | 7);
+        // SUBTOTAL leaves out rows a filter hides whatever the function number (Microsoft's
+        // SUBTOTAL documentation); 101-111 also leave out rows hidden by hand.
+        let skip_filtered = name == "SUBTOTAL";
+        let skip_errors = matches!(options, 2 | 3 | 6 | 7);
+        // SUBTOTAL always leaves out nested SUBTOTAL/AGGREGATE cells (101-111 too); AGGREGATE does so for options 0-3.
+        let skip_nested = name == "SUBTOTAL" || options <= 3;
+        let mut values = Vec::new();
         // Every cell visited (even one skipped as hidden, nested or an error) and every value
         // counts against one budget for the whole call. All arguments are evaluated (references
         // stay lazy) and charged before any cell is read: a value stored in XFD1048576 makes
@@ -518,8 +617,8 @@ impl<'h> Evaluator<'h> {
         }
         let mut inputs = Vec::new();
         let mut budget = MAX_CELLS;
-        for e in refs {
-            match self.eval(e) {
+        for ev in refs {
+            match ev {
                 Ev::R(areas) => {
                     for a in areas {
                         let range = self.trim(&a);
@@ -582,10 +681,30 @@ impl<'h> Evaluator<'h> {
             }
         }
         if let Some(k) = k {
-            return Ev::V(gridcraft_functions::aggregate_values_k(func, &values, &k));
+            return Ev::V(gridcraft_functions::aggregate_values_k(func, &values, k));
         }
         Ev::V(gridcraft_functions::aggregate_values(func, &values))
     }
+}
+
+/// The reference `[rows, cols, height, width]` away from `base` (OFFSET's single-reference rule):
+/// `#REF!` for a zero size or a range off the sheet.
+fn offset_area(base: Area, [rows, cols, h, w]: [i64; 4]) -> Ev {
+    if h == 0 || w == 0 {
+        return err(CellError::Ref);
+    }
+    let r0 = (base.range.start.row as i64).saturating_add(rows);
+    let c0 = (base.range.start.col as i64).saturating_add(cols);
+    let (r0, r1) = if h > 0 { (r0, r0.saturating_add(h - 1)) } else { (r0.saturating_add(h + 1), r0) };
+    let (c0, c1) = if w > 0 { (c0, c0.saturating_add(w - 1)) } else { (c0.saturating_add(w + 1), c0) };
+    if r0 < 0 || c0 < 0 || r1 >= MAX_ROWS as i64 || c1 >= MAX_COLS as i64 {
+        return err(CellError::Ref);
+    }
+    Ev::R(vec![Area {
+        zero_blanks: false,
+        sheet: base.sheet,
+        range: RangeRef::new(CellRef::new(r0 as u32, c0 as u32), CellRef::new(r1 as u32, c1 as u32)),
+    }])
 }
 
 #[cfg(test)]
