@@ -64,7 +64,7 @@ pub fn flush_subnormal(x: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{flush_subnormal, snap_add, sum_snapped};
+    use super::{snap_add, sum_snapped};
 
     const EPS: f64 = f64::EPSILON;
 
