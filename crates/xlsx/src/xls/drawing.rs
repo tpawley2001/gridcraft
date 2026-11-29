@@ -2,14 +2,15 @@
 //! the workbook globals' MsoDrawingGroup holds an OfficeArtDggContainer whose
 //! OfficeArtBStoreContainer lists the pictures (OfficeArtFBSE entries, each embedding its blip);
 //! a picture shape on a sheet names its entry by the 1-based `pib` property of its
-//! OfficeArtFOPT. PNG and JPEG blips are kept as their encoded bytes, EMF and WMF blips as their
-//! (inflated) metafiles; other blip types are not imported.
+//! OfficeArtFOPT. PNG, JPEG (RGB and CMYK) and TIFF blips are kept as their encoded bytes, EMF and
+//! WMF blips as their (inflated) metafiles, DIB blips as PNG files; other blip types (PICT) are not
+//! imported.
 
 use std::sync::Arc;
 
 use gridcraft_model::{Color, GeometryPath, PathCommand};
 
-use super::{Budget, MAX_PICTURE_BYTES, inflate};
+use super::{Budget, MAX_PICTURE_BYTES, inflate, png};
 use crate::ReadReport;
 
 /// OfficeArt record types ([MS-ODRAW] 2.1.1, 2.2).
@@ -20,6 +21,9 @@ const BLIP_EMF: u16 = 0xF01A;
 const BLIP_WMF: u16 = 0xF01B;
 const BLIP_JPEG: u16 = 0xF01D;
 const BLIP_PNG: u16 = 0xF01E;
+const BLIP_DIB: u16 = 0xF01F;
+const BLIP_TIFF: u16 = 0xF029;
+const BLIP_CMYK_JPEG: u16 = 0xF02A;
 pub(super) const FSP: u16 = 0xF00A;
 pub(super) const FOPT: u16 = 0xF00B;
 pub(super) const TERTIARY_FOPT: u16 = 0xF122;
@@ -192,12 +196,27 @@ fn blip_record(inst: u16, ty: u16, body: &[u8], room: usize) -> Blip {
         (BLIP_JPEG, 0x46B | 0x6E3) => ("image/jpeg", 2),
         (BLIP_PNG, 0x6E0) => ("image/png", 1),
         (BLIP_PNG, 0x6E1) => ("image/png", 2),
+        (BLIP_DIB, 0x7A8) => return dib(body, 1, room).unwrap_or(Blip::Other),
+        (BLIP_DIB, 0x7A9) => return dib(body, 2, room).unwrap_or(Blip::Other),
+        (BLIP_TIFF, 0x6E4) => ("image/tiff", 1),
+        (BLIP_TIFF, 0x6E5) => ("image/tiff", 2),
+        (BLIP_CMYK_JPEG, 0x6E2) => ("image/jpeg", 1),
+        (BLIP_CMYK_JPEG, 0x6E3) => ("image/jpeg", 2),
         _ => return Blip::Other,
     };
     match body.get(16 * uids + 1..) {
         Some(file) if !file.is_empty() => Blip::Picture { data: Arc::new(file.to_vec()), mime },
         _ => Blip::Other,
     }
+}
+
+/// A DIB blip body: `uids` UIDs, the tag, then a device-independent bitmap
+/// without a file header, converted to a PNG of at most `room` bytes. `None` when the bitmap
+/// can't be converted or the PNG would be longer.
+fn dib(body: &[u8], uids: usize, room: usize) -> Option<Blip> {
+    let file = body.get(16usize.checked_mul(uids)?.checked_add(1)?..)?;
+    let png = png::bitmap_to_png_within(file, room)?;
+    Some(Blip::Picture { data: Arc::new(png), mime: "image/png" })
 }
 
 /// An EMF or WMF blip body ([MS-ODRAW] 2.2.24, 2.2.25): `uids` UIDs, the 34-byte
