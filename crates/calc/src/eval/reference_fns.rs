@@ -374,11 +374,16 @@ impl<'h> Evaluator<'h> {
                 if row as usize > arr.rows || col as usize > arr.cols {
                     return err(CellError::Ref);
                 }
+                // An element a shape function marked as a blank cell (`TOCOL(A1:A3)`) is blank again.
+                let at = |r: usize, c: usize| -> Option<Value> {
+                    let blank = arr.blanks.as_ref().is_some_and(|m| m.get(r * arr.cols + c).copied().unwrap_or(false));
+                    if blank && r < arr.rows && c < arr.cols { Some(Value::Empty) } else { arr.get(r, c).cloned() }
+                };
                 match (row, col) {
                     (0, 0) => Ev::V(Value::Array(arr)),
-                    (0, c) => Ev::V(Array::column((0..arr.rows).map(|r| arr.get(r, c as usize - 1).cloned().unwrap_or_default()).collect()).into()),
-                    (r, 0) => Ev::V(Array::row((0..arr.cols).map(|c| arr.get(r as usize - 1, c).cloned().unwrap_or_default()).collect()).into()),
-                    (r, c) => Ev::V(arr.get(r as usize - 1, c as usize - 1).cloned().unwrap_or(Value::Error(CellError::Ref))),
+                    (0, c) => Ev::V(Array::column((0..arr.rows).map(|r| at(r, c as usize - 1).unwrap_or_default()).collect()).into()),
+                    (r, 0) => Ev::V(Array::row((0..arr.cols).map(|c| at(r as usize - 1, c).unwrap_or_default()).collect()).into()),
+                    (r, c) => Ev::V(at(r as usize - 1, c as usize - 1).unwrap_or(Value::Error(CellError::Ref))),
                 }
             }
             Ev::V(Value::Error(e)) => err(e),
@@ -398,6 +403,42 @@ impl<'h> Evaluator<'h> {
             }
             Ev::L(_) => err(CellError::Value),
         }
+    }
+
+    /// DROP of a single-area reference returns the remaining cells as a reference, as Excel does,
+    /// so INDEX of it is a cell (an empty one stays blank, `TYPE` 1). Whole rows or columns,
+    /// TRIMRANGE results, unions and counts that aren't plain numbers go to the library function.
+    pub(super) fn drop_ref(&mut self, args: &[Expr]) -> Ev {
+        if (2..=3).contains(&args.len())
+            && let Ev::R(areas) = self.eval(&args[0])
+            && let [a] = areas.as_slice()
+            && !a.zero_blanks
+            && !a.range.is_full_rows()
+            && !a.range.is_full_cols()
+        {
+            let a = *a;
+            let mut count = |i: usize| -> Option<Option<i64>> {
+                match args.get(i) {
+                    None | Some(Expr::Missing) => Some(None),
+                    Some(e) => match self.value(e) {
+                        Value::Number(n) if n.is_finite() && n.abs() <= 1e15 => Some(Some(n.trunc() as i64)),
+                        _ => None,
+                    },
+                }
+            };
+            if let (Some(dr), Some(dc)) = (count(1), count(2)) {
+                let r = a.range;
+                let rows = drop_span(r.start.row, r.height(), dr);
+                let cols = drop_span(r.start.col, r.width(), dc);
+                return match (rows, cols) {
+                    (Some((r0, r1)), Some((c0, c1))) => {
+                        Ev::R(vec![Area { zero_blanks: false, sheet: a.sheet, range: RangeRef::new(CellRef::new(r0, c0), CellRef::new(r1, c1)) }])
+                    }
+                    _ => err(CellError::Calc),
+                };
+            }
+        }
+        self.builtin("DROP", args)
     }
 
     /// XLOOKUP whose result range is a reference returns a reference, as in Excel, so that it can
@@ -892,4 +933,12 @@ mod tests {
         let (v, _) = eval("=INDEX({1,2,3;4,5,6;7,8,9},{1,3},2)");
         assert!(matches!(&v, Value::Array(a) if a.data == vec![Value::number(2.0), Value::number(8.0)]), "{v:?}");
     }
+}
+
+/// The first and last index DROP keeps along an axis starting at `start` with `len` cells:
+/// `n` > 0 drops from the start, `n` < 0 from the end, none keeps all. `None` when nothing is left.
+fn drop_span(start: u32, len: u32, n: Option<i64>) -> Option<(u32, u32)> {
+    let k = n.map_or(0, |n| u32::try_from(n.unsigned_abs()).unwrap_or(u32::MAX).min(len));
+    let (lo, hi) = if n.is_some_and(|n| n >= 0) { (k, len) } else { (0, len - k) };
+    (lo < hi).then(|| (start + lo, start + hi - 1))
 }
