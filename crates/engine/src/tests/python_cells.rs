@@ -205,11 +205,18 @@ fn new_errors_parse_and_have_error_type_numbers() {
         assert_eq!(CellError::parse(text), Some(e));
         assert_eq!(e.as_str(), text);
     }
+    // The file-format grammar doesn't list these errors, so typing one in a formula is refused;
+    // a formula that meets the error value (read from a file, or from a Python cell) still classifies it.
     let mut s = s();
-    s.execute("cell.set", json!({"cell": "A1", "input": "=ERROR.TYPE(#BLOCKED!)"})).unwrap();
-    assert_eq!(super::v(&s, "A1"), Value::Number(11.0));
-    s.execute("cell.set", json!({"cell": "A2", "input": "=ISERROR(#PYTHON!)"})).unwrap();
-    assert_eq!(super::v(&s, "A2"), Value::Bool(true));
+    assert!(s.execute("cell.set", json!({"cell": "A1", "input": "=ERROR.TYPE(#BLOCKED!)"})).is_err());
+    let d = s.doc().unwrap();
+    let at = gridcraft_core::CellRef::parse("A1").unwrap();
+    let eval = |f: &str| {
+        let expr = gridcraft_formula::parse(f).unwrap();
+        gridcraft_calc::recalc::evaluate_formula_expr(&d.wb, d.wb.active_sheet(), at, &expr)
+    };
+    assert_eq!(eval("ERROR.TYPE(#BLOCKED!)"), Value::Number(11.0));
+    assert_eq!(eval("ISERROR(#PYTHON!)"), Value::Bool(true));
 }
 
 #[test]

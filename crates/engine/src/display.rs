@@ -101,7 +101,8 @@ fn text_needs_quote_prefix(t: &str, sys: gridcraft_core::date::DateSystem) -> bo
     // stays text (`--`, `+49 170 1234567`), as `input_to_cell` decides it.
     if matches!(first, Some('+' | '-'))
         && gridcraft_core::parse::starts_formula(t)
-        && crate::cmd::edit::parse_typed_formula(t).is_ok_and(|e| crate::cmd::edit::check_arg_counts(&e).is_ok())
+        && crate::cmd::edit::parse_typed_formula(t)
+            .is_ok_and(|e| crate::cmd::edit::check_arg_counts(&e).is_ok() && crate::cmd::edit::check_formula_grammar(&e).is_ok())
     {
         return true;
     }
