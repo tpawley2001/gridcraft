@@ -632,13 +632,7 @@ impl<'a> Legacy<'a> {
         let mut kinds = Vec::with_capacity(args.len());
         let mut out = Vec::with_capacity(args.len());
         for (i, arg) in args.into_iter().enumerate() {
-            let param = match param(&name, i, self.functions) {
-                // TRANSPOSE's argument is an array only under array evaluation (SUMPRODUCT's
-                // arguments, a name); elsewhere legacy Excel reads it as one value, so a range
-                // there is intersected: `SUM(TRANSPOSE(E1:E3))` is #VALUE! in a row outside 1:3.
-                Param::Array if name == "TRANSPOSE" && ctx != Ctx::Array => Param::Value,
-                p => p,
-            };
+            let param = call_param(&name, i, ctx, self.functions);
             let arg_ctx = match param {
                 Param::Value | Param::Single => Ctx::Value,
                 Param::Ref | Param::First => Ctx::Ref,
@@ -656,24 +650,7 @@ impl<'a> Legacy<'a> {
                 operand = x;
             }
             self.union_arg = arg_ctx == Ctx::Value && matches!(operand, Expr::Binary(BinOp::Union, ..));
-            // Value-class positions legacy Excel reduces to one value even when they hold an
-            // array ([MS-XLS] operand classes, observed): the condition of an IF whose result is
-            // itself one value (the cell's, or a single-value parameter's or operator's), an
-            // array constant as a lookup value, and INDEX's, OFFSET's and INDIRECT's single-value
-            // parameters. Arrays elsewhere still lift the function.
-            self.first_of_array = !self.discarded
-                && arg_ctx == Ctx::Value
-                && match name.as_str() {
-                    "IF" => i == 0 && ctx == Ctx::Value,
-                    "VLOOKUP" | "HLOOKUP" | "MATCH" | "LOOKUP" => i == 0 && matches!(operand, Expr::Array(_)),
-                    "INDEX" | "OFFSET" | "INDIRECT" => param == Param::Single,
-                    // IFERROR's and IFNA's arguments take one value, so where the call's own
-                    // result may be several (SUM's or TEXTJOIN's arguments) an array computed
-                    // there, such as a scalar function lifted over array constants, is reduced to
-                    // its top-left value. An array constant written there is left as it is.
-                    "IFERROR" | "IFNA" => ctx == Ctx::Ref && !matches!(operand, Expr::Array(_)),
-                    _ => false,
-                };
+            self.first_of_array = !self.discarded && arg_ctx == Ctx::Value && reduced_to_first(&name, i, param, ctx, operand);
             let (arg, kind) = self.expr(arg, sheet, arg_ctx, depth);
             // A value parameter given several values evaluates the function once per value.
             lifted |= match param {
@@ -711,14 +688,11 @@ impl<'a> Legacy<'a> {
             // CELL("width") gives the column width and whether it is the sheet's default; legacy
             // Excel keeps only the width except under array evaluation (INDEX's array parameter
             // still sees both).
-            "CELL" if !lifted && matches!(out.first(), Some(Expr::Text(t)) if t.eq_ignore_ascii_case("width")) => {
-                if ctx == Ctx::Array {
-                    Kind::Array
-                } else {
-                    self.inserted += 1;
-                    return (at(Expr::Call(name, out)), Kind::Scalar);
-                }
+            "CELL" if !lifted && ctx != Ctx::Array && cell_width(&out) => {
+                self.inserted += 1;
+                return (at(Expr::Call(name, out)), Kind::Scalar);
             }
+            "CELL" if !lifted && cell_width(&out) => Kind::Array,
             "OFFSET" => offset_kind(&out, first, lifted),
             "INDEX" => index_kind(&out, &kinds, first, lifted),
             "XLOOKUP" if !lifted => match (out.get(1), out.get(2)) {
@@ -747,6 +721,40 @@ impl<'a> Legacy<'a> {
         };
         (Expr::Call(name, out), kind)
     }
+}
+
+/// The parameter class of a call's argument in the context the call is evaluated in.
+fn call_param(name: &str, i: usize, ctx: Ctx, functions: FunctionInfo) -> Param {
+    match param(name, i, functions) {
+        // TRANSPOSE's argument is an array only under array evaluation (SUMPRODUCT's arguments, a
+        // name); elsewhere legacy Excel reads it as one value, so a range there is intersected:
+        // `SUM(TRANSPOSE(E1:E3))` is #VALUE! in a row outside 1:3.
+        Param::Array if name == "TRANSPOSE" && ctx != Ctx::Array => Param::Value,
+        p => p,
+    }
+}
+
+/// Value-class positions legacy Excel reduces to one value even when they hold an array ([MS-XLS]
+/// operand classes, observed): the condition of an IF whose result is itself one value (the
+/// cell's, or a single-value parameter's or operator's), an array constant as a lookup value,
+/// INDEX's, OFFSET's and INDIRECT's single-value parameters, and IFERROR's and IFNA's arguments
+/// where the call's own result may be several values (SUM's or TEXTJOIN's arguments): an array
+/// computed there, such as a scalar function lifted over array constants, gives its top-left
+/// value. An array constant written as IFERROR's argument is left as it is. Arrays elsewhere still
+/// lift the function.
+fn reduced_to_first(name: &str, i: usize, param: Param, ctx: Ctx, operand: &Expr) -> bool {
+    match name {
+        "IF" => i == 0 && ctx == Ctx::Value,
+        "VLOOKUP" | "HLOOKUP" | "MATCH" | "LOOKUP" => i == 0 && matches!(operand, Expr::Array(_)),
+        "INDEX" | "OFFSET" | "INDIRECT" => param == Param::Single,
+        "IFERROR" | "IFNA" => ctx == Ctx::Ref && !matches!(operand, Expr::Array(_)),
+        _ => false,
+    }
+}
+
+/// `CELL("width", …)`, whose result is the column width and whether it is the default width.
+fn cell_width(out: &[Expr]) -> bool {
+    matches!(out.first(), Some(Expr::Text(t)) if t.eq_ignore_ascii_case("width"))
 }
 
 fn offset_kind(out: &[Expr], first: Kind, lifted: bool) -> Kind {
