@@ -120,9 +120,11 @@ fn significant_spaces(toks: Vec<Token>) -> Vec<Token> {
     let mut out: Vec<Token> = Vec::with_capacity(toks.len());
     for (i, t) in toks.iter().enumerate() {
         if t.tok == Tok::Space {
-            let prev_end = out.last().is_some_and(|p| matches!(p.tok, Tok::Word(_) | Tok::RParen | Tok::Struct(_) | Tok::Error(_)));
+            let prev_end =
+                out.last().is_some_and(|p| matches!(p.tok, Tok::Word(_) | Tok::RParen | Tok::Struct(_) | Tok::Error(_))) || ends_row_range(&out);
             let next_start =
-                toks.get(i + 1).is_some_and(|n| matches!(n.tok, Tok::Word(_) | Tok::Sheet(..) | Tok::LParen | Tok::Func(_) | Tok::Error(_)));
+                toks.get(i + 1).is_some_and(|n| matches!(n.tok, Tok::Word(_) | Tok::Sheet(..) | Tok::LParen | Tok::Func(_) | Tok::Error(_)))
+                    || starts_row_range(toks.get(i + 1..).unwrap_or_default());
             if prev_end && next_start {
                 out.push(t.clone());
             }
@@ -131,6 +133,28 @@ fn significant_spaces(toks: Vec<Token>) -> Vec<Token> {
         out.push(t.clone());
     }
     out
+}
+
+/// A row number token: a positive whole number within the sheet (`3` in `1:3`).
+fn number_is_row(t: &Tok) -> bool {
+    matches!(t, Tok::Number(n) if n.fract() == 0.0 && *n >= 1.0 && *n <= f64::from(MAX_ROWS))
+}
+
+/// The kept tokens end with a whole-row range whose last row is a number: `1:3`, `$1:3`.
+fn ends_row_range(out: &[Token]) -> bool {
+    match out {
+        [.., first, colon, last] => {
+            colon.tok == Tok::Colon
+                && number_is_row(&last.tok)
+                && (number_is_row(&first.tok) || matches!(&first.tok, Tok::Word(w) if word_is_row(w).is_some()))
+        }
+        _ => false,
+    }
+}
+
+/// The tokens start with a whole-row range whose first row is a number: `2:4`.
+fn starts_row_range(toks: &[Token]) -> bool {
+    matches!(toks, [first, colon, ..] if number_is_row(&first.tok) && colon.tok == Tok::Colon)
 }
 
 struct Parser {
