@@ -205,7 +205,8 @@ fn open(path: &str) -> Result<Session, String> {
 }
 
 /// Opens `path`. A workbook reserved with a password to modify opens read-only, as Excel's Read
-/// Only choice does, unless `modify_password` is given; then a wrong password fails the open.
+/// Only choice does, unless `modify_password` is given; then a wrong password fails the open. A
+/// workbook saved read-only recommended opens read-only too.
 fn open_with(path: &str, modify_password: Option<&str>) -> Result<Session, String> {
     let mut s = Session::new();
     let p = match modify_password {
@@ -213,8 +214,12 @@ fn open_with(path: &str, modify_password: Option<&str>) -> Result<Session, Strin
         None => json!({"path": path, "readOnly": true}),
     };
     exec(&mut s, "file.open", p)?;
-    if s.active().is_some_and(|d| d.read_only_source.is_some()) {
-        eprintln!("Note: '{path}' is reserved by its author; opened read-only.");
+    if let Some(d) = s.active().filter(|d| d.read_only_source.is_some()) {
+        if d.wb.write_reservation.as_ref().is_some_and(|r| r.password.is_some()) {
+            eprintln!("Note: '{path}' is reserved by its author; opened read-only.");
+        } else {
+            eprintln!("Note: '{path}' is recommended read-only by its author; opened read-only.");
+        }
     }
     Ok(s)
 }

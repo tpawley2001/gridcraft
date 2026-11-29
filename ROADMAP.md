@@ -135,6 +135,7 @@ Ranked; estimates in Opus 5.5 agent-hours. Detail and the full beta-gate list in
 
 | Date | What landed |
 |---|---|
+| 2026-11-29 | XLSX: a workbook saved read-only recommended asks on open whether to open it read-only (Yes / No / Cancel), as Excel does; `file.open` reports `readOnlyRecommended` and opens it read-only with `readOnly: true`; the CLI opens it read-only with a note (never checked against Excel) |
 | 2026-11-27 | G0740: CLI check compares relationship losses only for source OPC ZIP packages and ignores embedded ZIP calculation flags in binary files; measurement correction, no workbook feature change. |
 | 2026-11-27 | FILTERXML works (XPath 1.0 over a strict XML reader; several matches fill a column). WEBSERVICE follows Excel's URL and response limits and fetches through a host-installed `WebFetcher` (none ships yet, so it is still `#VALUE!` in the app) |
 | 2026-11-27 | G0721: EDATE rejects logical start dates with `#VALUE!` while preserving numeric serial/month truncation, serials 0/60 and leap-day clamping; measured calculation depth only, no frozen-score improvement claimed. |
