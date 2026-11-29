@@ -52,6 +52,7 @@ mod csv_tests;
 mod custom_table_styles_tests;
 mod custom_views_tests;
 mod data_consolidate_kept_tests;
+mod data_model_ext_tests;
 mod data_table_formula_tests;
 mod data_table_text_results_tests;
 mod dialog_print_view;
