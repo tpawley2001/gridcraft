@@ -1,4 +1,4 @@
-use super::array::{Acc, Agg, broadcast_dim, broadcast_len, zip2, zip3};
+use super::array::{Acc, Agg, broadcast_dim, broadcast_len, map_unary, zip2, zip3};
 use super::format::same_kind;
 use super::reference_fns::RefArg;
 use super::special::{ev_shape, linked_parts, resized_sum_range, resizes_sum_range, takes_reference};
@@ -464,6 +464,11 @@ impl<'h> Evaluator<'h> {
     /// Evaluates argument `i` of the worksheet function `name`. A REDUCE given directly to a
     /// scalar parameter learns so, as its final result is then consumed as one value.
     fn eval_param(&mut self, name: &str, i: usize, a: &Expr) -> Ev {
+        if matches!(name, "SUMPRODUCT" | "SUMX2MY2" | "SUMXMY2")
+            && let Some(x) = unary_plus_operand(a)
+        {
+            return self.plus_keeping_empty_cell(x);
+        }
         let mut inner = a;
         while let Expr::Paren(x) = inner {
             inner = x;
@@ -475,6 +480,19 @@ impl<'h> Evaluator<'h> {
         let ev = self.eval(a);
         self.scalar_reduce = false;
         ev
+    }
+
+    /// `+x` as an argument of SUMPRODUCT, SUMX2MY2 or SUMXMY2: a reference to one empty cell stays
+    /// that reference, which those functions reject (`SUMPRODUCT(+D6)` is `#VALUE!` in Excel);
+    /// anything else is `+x`'s value.
+    fn plus_keeping_empty_cell(&mut self, x: &Expr) -> Ev {
+        let ev = self.eval(x);
+        let v = self.deref(ev.clone());
+        if v == Value::Empty && matches!(&ev, Ev::R(areas) if matches!(areas.as_slice(), [a] if a.range.is_single())) {
+            return ev;
+        }
+        let sys = self.host.workbook().date_system;
+        Ev::V(map_unary(&v, &Value::number, true, sys))
     }
 
     fn builtin_evaluated(&mut self, name: &str, args: &[Expr], ev: Ev) -> Ev {
@@ -537,6 +555,7 @@ impl<'h> Evaluator<'h> {
             }
         }
         let from_ref = matches!(ev, Ev::R(_));
+        let multi_area = matches!(&ev, Ev::R(areas) if areas.len() > 1);
         let trimmed_blanks = match &ev {
             Ev::R(areas) => match areas.as_slice() {
                 [area] => self.trimmed_blanks(area),
@@ -560,7 +579,7 @@ impl<'h> Evaluator<'h> {
         };
         // Only an argument left out (`f(a,,b)`) is omitted; one that computes a blank is given.
         let blank_value = !from_ref && value == Value::Empty && lambda_at != Some(i) && !missing;
-        Arg { value, from_ref, blank_value, trimmed_blanks }
+        Arg { value, from_ref, blank_value, trimmed_blanks, multi_area }
     }
 
     /// Calls a worksheet function with its evaluated arguments.
@@ -708,7 +727,7 @@ impl<'h> Evaluator<'h> {
             let arg = if let Some(&(_, area, _)) = ranges.iter().find(|(r, _, _)| *r == i) {
                 // Blank counts (COUNTIFS with `""`) add the cells reading the range leaves out.
                 let trimmed_blanks = self.trimmed_blanks(&area);
-                Arg { value: Value::Empty, from_ref: true, blank_value: false, trimmed_blanks }
+                Arg { value: Value::Empty, from_ref: true, blank_value: false, trimmed_blanks, multi_area: false }
             } else {
                 let missing = args.get(i).is_some_and(|a| matches!(a, Expr::Missing));
                 self.builtin_arg(spec, n, i, ev, missing, &mut state)
@@ -848,7 +867,7 @@ impl<'h> Evaluator<'h> {
         let (Some(sum), Some(count)) = (gridcraft_functions::lookup("SUM"), gridcraft_functions::lookup("COUNT")) else {
             return Err(err(CellError::Name));
         };
-        let args = [Arg { value, from_ref, blank_value, trimmed_blanks: 0 }];
+        let args = [Arg { value, from_ref, blank_value, trimmed_blanks: 0, multi_area: false }];
         if kind != Agg::Count {
             match gridcraft_functions::call(sum, &args, &mut FnCtx { ev: self, criteria: None, lambda: None, capped_text: false }) {
                 Value::Number(n) => acc.sum.add(n),
@@ -933,4 +952,21 @@ fn if_error_elements(array: &Arc<Array>, alternate: &Value, catches: impl Fn(Cel
             if item.as_error().is_some_and(&catches) { fallback.clone() } else { item.clone() }
         },
     )
+}
+
+/// The operand under a unary `+` (through parentheses and repeated `+`), or `None` when `a` is not
+/// a unary `+`. Applying `+` again changes nothing, so `++x` is `+x`.
+fn unary_plus_operand(a: &Expr) -> Option<&Expr> {
+    let mut inner = a;
+    let mut plus = false;
+    loop {
+        match inner {
+            Expr::Paren(x) => inner = x,
+            Expr::Unary(gridcraft_formula::UnOp::Plus, x) => {
+                plus = true;
+                inner = x;
+            }
+            _ => return plus.then_some(inner),
+        }
+    }
 }

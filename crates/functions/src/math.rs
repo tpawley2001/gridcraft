@@ -129,6 +129,7 @@ fn product(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 /// but a literal scalar argument holding text is `#VALUE!` (Microsoft 365 Excel:
 /// `SUMPRODUCT(G30:G30,I30:I30)` with G30 = the text "4" is 0).
 fn sumproduct(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
+    reject_empty_cell_refs(a)?;
     // A reference is an array even when it is one cell (`SUMPRODUCT(A1:A1,B1:B1)`), so text in it
     // counts as zero; only a literal scalar argument is `#VALUE!` when it is text.
     let arrays: Vec<_> = a.iter().map(|x| (as_array(&x.value), !x.from_ref && !matches!(x.value, Value::Array(_)))).collect();
@@ -153,7 +154,19 @@ fn sumproduct(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     num_val(total)
 }
 
+/// SUMPRODUCT, SUMX2MY2 and SUMXMY2 are `#VALUE!` when an argument is a reference to one empty
+/// cell (`SUMPRODUCT(D6)`, also through INDEX, OFFSET, IF or LET) or a reference of several areas
+/// (`SUMPRODUCT((D6,D7))`), as Microsoft 365 Excel computes them. A blank range of several cells,
+/// an expression over the empty cell (`D6*1`) or a cell holding `""` is not rejected.
+fn reject_empty_cell_refs(a: &[Arg]) -> R<()> {
+    if a.iter().any(|x| x.multi_area || (x.from_ref && x.value == Value::Empty)) {
+        return Err(CellError::Value);
+    }
+    Ok(())
+}
+
 fn pair_sum(a: &[Arg], f: fn(f64, f64) -> f64) -> R<Value> {
+    reject_empty_cell_refs(a)?;
     let x = as_array(&crate::util::arg(a, 0)?.value);
     let y = as_array(&crate::util::arg(a, 1)?.value);
     if x.data.len() != y.data.len() {

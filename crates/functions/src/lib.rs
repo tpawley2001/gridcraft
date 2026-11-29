@@ -102,16 +102,19 @@ pub struct Arg {
     /// `1:1`) is read only up to the sheet's used range, and the cells past it are all empty.
     /// Functions that count blanks (COUNTBLANK, COUNTIF with `""`) add these; 0 otherwise.
     pub trimmed_blanks: u64,
+    /// A reference of several areas (a union such as `(A1,B2)`), whose cells `value` holds as
+    /// one flattened row.
+    pub multi_area: bool,
 }
 
 impl Arg {
     /// A literal (non-reference) argument.
     pub fn val(value: impl Into<Value>) -> Arg {
-        Arg { value: value.into(), from_ref: false, blank_value: false, trimmed_blanks: 0 }
+        Arg { value: value.into(), from_ref: false, blank_value: false, trimmed_blanks: 0, multi_area: false }
     }
     /// An argument that came from a cell or range reference.
     pub fn reference(value: impl Into<Value>) -> Arg {
-        Arg { value: value.into(), from_ref: true, blank_value: false, trimmed_blanks: 0 }
+        Arg { value: value.into(), from_ref: true, blank_value: false, trimmed_blanks: 0, multi_area: false }
     }
 }
 
