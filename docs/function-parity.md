@@ -195,6 +195,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-29 | minor | G0796: TEXTJOIN with its ignore_empty argument left empty (`TEXTJOIN("\|",,...)`) skips empty texts, as Excel does; an explicit FALSE/0 or a blank cell reference there still keeps them (`textjoin_omitted_ignore_empty_measured.rs`, measured in Excel) |
 | 2026-11-29 | minor | OFFSET and INDIRECT with array arguments give an array of references: SUBTOTAL, AGGREGATE, N, T, COUNTBLANK, ROWS, COLUMNS, ISREF and the *IF(S) ranges take one reference per element (`SUMPRODUCT(SUBTOTAL(3,OFFSET(...)))` visible rows); `--` or SUM of it is `#VALUE!` instead of the first reference (`offset_indirect_reference_arrays.rs`, 2 measured rows) |
 | 2026-11-28 | minor | AMORDEGRC gives `#NUM!` for an asset life of exactly 1 or 2 (rate 1 or 0.5; rule from storytold/gridcraft#2797), and each of the two final periods charges half the book value without a cap at salvage (`AMORDEGRC(2400,DATE(2008,8,19),DATE(2008,12,31),300,5,0.15,1)` = 158); `amordegrc_measured.rs`, 106 measured rows |
 | 2026-11-28 | minor | G0775: CELL("format") reports `Cn` for a quoted `"$"` too (`"$"#,##0.00`, the Accounting code; an escaped `\$` stays `,n`), and `G` for the system long date and time tags `[$-F800]`/`[$-F400]` (`cell_format_currency_system_tags_measured.rs`, measured in Excel) |

@@ -111,7 +111,9 @@ fn textjoin(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if let Some(e) = delims.iter().find_map(text_error) {
         return Err(e);
     }
-    let ignore = boolean(a, 1)?;
+    // An empty ignore_empty slot (`TEXTJOIN("|",,...)`) means TRUE, as in Excel; a blank cell
+    // reference there still reads as FALSE.
+    let ignore = if has(a, 1) { boolean(a, 1)? } else { true };
     let items: Vec<_> = a.iter().skip(2).map(|x| as_array(&x.value)).collect();
     if let Some(e) = items.iter().flat_map(|x| x.iter()).find_map(text_error) {
         return Err(e);
@@ -2221,6 +2223,9 @@ mod tests {
         is_err(ev("TEXTJOIN", vec![av(arr(vec![vec![tv(","), Value::Error(CellError::NA)]])), b(true), t("a")]), CellError::NA);
         // Delimiters cycle and are converted only where used.
         is_text(ev("TEXTJOIN", vec![av(arr(vec![vec![nv(1.0), tv(";")]])), b(false), t("a"), t("b"), t("c"), t("d")]), "a1b;c1d");
+        // An empty ignore_empty slot skips empty texts; a blank reference there keeps them.
+        is_text(ev("TEXTJOIN", vec![t("-"), empty(), t("a"), t(""), t("b")]), "a-b");
+        is_text(ev("TEXTJOIN", vec![t("-"), crate::Arg::reference(Value::Empty), t("a"), t(""), t("b")]), "a--b");
     }
 
     fn row_t(xs: &[&str]) -> Value {
