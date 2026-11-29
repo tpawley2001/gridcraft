@@ -4228,16 +4228,17 @@ fn shaping_reference_blanks_in_sibling_functions() {
         ("=TEXTJOIN(\"|\",FALSE,TOROW(J1:M1,3))", "1|t"),
         ("=TEXTJOIN(\"|\",FALSE,IFERROR(WRAPCOLS(J1:M1,3),\"E\"))", "1|0|0|E|t|E"),
         ("=TEXTJOIN(\"|\",FALSE,VSTACK(K1,1))", "0|1"),
-        ("=TEXTJOIN(\"|\",FALSE,TRIMRANGE(J1:M1,0,0))", "1|0|t|0"),
-        ("=LET(a,TRIMRANGE(J1:M1),TEXTJOIN(\"|\",FALSE,a))", "1|0|t"),
+        ("=TEXTJOIN(\"|\",FALSE,TRIMRANGE(J1:M1,0,0))", "1||t|"),
+        ("=LET(a,TRIMRANGE(J1:M1),TEXTJOIN(\"|\",FALSE,a))", "1||t"),
     ] {
         t.set("A1", formula);
         assert_eq!(t.get("A1"), Value::text(expected), "{formula}");
     }
+    // TRIMRANGE hands on the trimmed reference, so its interior empty cell stays empty (as Excel).
     t.set("A1", "=COUNT(TRIMRANGE(J1:M1))");
-    assert_eq!(t.num("A1"), 2.0);
+    assert_eq!(t.num("A1"), 1.0);
     t.set("A1", "=SUMPRODUCT(--ISBLANK(TRIMRANGE(J1:M1)))");
-    assert_eq!(t.num("A1"), 0.0);
+    assert_eq!(t.num("A1"), 1.0);
 }
 
 #[test]
