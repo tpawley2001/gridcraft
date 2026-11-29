@@ -46,4 +46,6 @@ mod row_range_intersection_tests;
 #[cfg(test)]
 mod sheet_ref_error_tests;
 #[cfg(test)]
+mod spill_ref_intersection_tests;
+#[cfg(test)]
 mod tests;
