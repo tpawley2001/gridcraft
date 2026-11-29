@@ -54,6 +54,14 @@ pub fn sum_snapped(values: &[f64]) -> f64 {
     s.snapped()
 }
 
+/// `x`, or plain 0 when it is smaller in size than the smallest normal double
+/// (2.2250738585072014E-308). Excel holds such results as 0: the product, quotient and power
+/// operators, PRODUCT, CSCH and SECH flush what they give, and so does a finished cell value.
+/// Addition, subtraction, SUM and EXP keep their subnormal intermediates.
+pub fn flush_subnormal(x: f64) -> f64 {
+    if x.abs() < f64::MIN_POSITIVE { 0.0 } else { x }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{snap_add, sum_snapped};

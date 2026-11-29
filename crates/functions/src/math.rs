@@ -3,6 +3,7 @@
 
 use std::f64::consts::PI;
 
+use gridcraft_core::arith::flush_subnormal;
 use gridcraft_core::{Array, CellError, Value};
 
 use crate::criteria::Criterion;
@@ -122,7 +123,7 @@ fn product(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if v.is_empty() {
         return Ok(Value::Number(0.0));
     }
-    num_val(v.iter().product())
+    num_val(flush_subnormal(v.iter().product()))
 }
 
 /// SUMPRODUCT: non-numeric entries of arrays and ranges (including one-cell ranges) count as 0,
@@ -417,12 +418,12 @@ pub fn power_of(x: f64, y: f64) -> R<f64> {
             return Err(CellError::Num);
         }
         let r = -(-x).powf(y);
-        return if r.is_finite() { Ok(r) } else { Err(CellError::Num) };
+        return if r.is_finite() { Ok(flush_subnormal(r)) } else { Err(CellError::Num) };
     }
     // Half powers follow square-root rounding; other positive fractional powers use
     // the measured logarithm-exponential rounding. Keep integer powers on their existing path.
     let r = if x > 0.0 && y.fract() != 0.0 { if y == 0.5 { x.sqrt() } else { (y * x.ln()).exp() } } else { x.powf(y) };
-    if r.is_finite() { Ok(r) } else { Err(CellError::Num) }
+    if r.is_finite() { Ok(flush_subnormal(r)) } else { Err(CellError::Num) }
 }
 fn power(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     num_val(power_of(num(a, 0)?, num(a, 1)?)?)
@@ -693,14 +694,14 @@ fn csc(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     unary(a, |x| Ok(1.0 / nonzero(trig_arg(x)?)?.sin()))
 }
 fn csch(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    unary(a, |x| Ok(1.0 / nonzero(x)?.sinh()))
+    unary(a, |x| Ok(flush_subnormal(1.0 / nonzero(x)?.sinh())))
 }
 fn sec(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     unary(a, |x| Ok(1.0 / trig_arg(x)?.cos()))
 }
 fn sech(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     // Excel's cosh is infinite once `exp(|x|)` overflows, so SECH is exactly 0 there.
-    unary(a, |x| if exp_overflows(x) { Ok(0.0) } else { Ok(1.0 / x.cosh()) })
+    unary(a, |x| if exp_overflows(x) { Ok(0.0) } else { Ok(flush_subnormal(1.0 / x.cosh())) })
 }
 fn acot(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     unary(a, |x| Ok(PI / 2.0 - x.atan()))
