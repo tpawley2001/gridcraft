@@ -220,15 +220,14 @@ pub(super) fn amordegrc(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
         return Err(CellError::Num);
     }
     let life = 1.0 / rate;
-    // Excel answers #NUM! for a life under 3 years (measured: rate 0.5, a life of exactly 2), a life
-    // strictly between 4 and 5 years, and a first period that ends on the purchase date.
-    if life < 3.0 || (life > 4.0 && life < 5.0) {
+    // Excel answers #NUM! for a life of two years or less (measured: rate 0.5 is #NUM!, 0.4999 computes) and
+    // for a first period that ends on the purchase date.
+    if life <= 2.0 || first == purchased {
         return Err(CellError::Num);
     }
-    if first == purchased {
-        return Err(CellError::Num);
-    }
-    let coef = if life < 5.0 {
+    // Depreciation coefficient by life: 1.5 up to 4 years, 2 up to 6, 2.5 beyond (measured: rate 0.21, a life
+    // of 4.76 years, takes 2).
+    let coef = if life <= 4.0 {
         1.5
     } else if life <= 6.0 {
         2.0
@@ -236,33 +235,44 @@ pub(super) fn amordegrc(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
         2.5
     };
     let r = rate * coef;
-    // The first-period charge is rounded before it leaves the book value; later charges are taken on the
-    // unrounded book value and only the returned charge is rounded. No charge takes the book value below
-    // salvage.
-    let mut dep = (amor_first_frac(c, purchased, first, basis)? * r * cost).round().min(cost - salvage);
+    // The first-period charge is rounded before it leaves the book value and never goes below salvage. Later
+    // charges are taken on the unrounded book value and only the returned charge is rounded.
+    let dep0 = (amor_first_frac(c, purchased, first, basis)? * r * cost).round().min(cost - salvage);
     if raw_period == 0.0 {
-        return num_val(dep.round());
+        return num_val(dep0);
     }
     // A positive fraction below one is not the purchase period; it matches no period and charges nothing
     // (measured: 0.5 answers 0).
     if period == 0.0 {
         return num_val(0.0);
     }
-    let mut book = cost - dep;
-    let mut rest = book - salvage;
+    // The life ends with period `end - 1`; its last two periods share the book value left before them equally,
+    // and every period after it charges nothing (measured: life 5 charges the same in periods 3 and 4, then 0).
+    let end = (life - 1e-9).ceil();
+    if period >= end {
+        return num_val(0.0);
+    }
+    let mut book = cost - dep0;
     let mut n = 1.0;
-    while n <= period {
-        dep = r * book;
-        rest -= dep;
-        if rest < 0.0 {
-            // Each of the two final periods charges half the book value, salvage notwithstanding
-            // (measured); afterwards nothing is left.
-            let left = period - n;
-            let last = if left <= 1.0 { (book * 0.5).max(0.0) } else { 0.0 };
-            return num_val(last.round());
+    loop {
+        // Once a charge has taken the book value below salvage, later periods charge nothing (measured: the
+        // crossing period keeps its full charge).
+        if book < salvage {
+            return num_val(0.0);
+        }
+        let dep = if n >= end - 2.0 { book * 0.5 } else { r * book };
+        if n >= period {
+            return num_val(dep.round());
+        }
+        if n >= end - 2.0 {
+            // Both final periods charge the same half.
+            book -= dep;
+            if book < salvage {
+                return num_val(0.0);
+            }
+            return num_val(dep.round());
         }
         book -= dep;
         n += 1.0;
     }
-    num_val(dep.round())
 }
