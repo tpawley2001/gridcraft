@@ -220,9 +220,9 @@ pub(super) fn amordegrc(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
         return Err(CellError::Num);
     }
     let life = 1.0 / rate;
-    // Excel answers #NUM! for a life under 3 years other than 1 or 2, a life strictly between 4 and 5
-    // years, and a first period that ends on the purchase date.
-    if (life > 0.0 && life < 1.0) || (life > 1.0 && life < 2.0) || (life > 2.0 && life < 3.0) || (life > 4.0 && life < 5.0) {
+    // Excel answers #NUM! for a life under 3 years (measured: rate 0.5, a life of exactly 2), a life
+    // strictly between 4 and 5 years, and a first period that ends on the purchase date.
+    if life < 3.0 || (life > 4.0 && life < 5.0) {
         return Err(CellError::Num);
     }
     if first == purchased {
@@ -255,9 +255,10 @@ pub(super) fn amordegrc(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
         dep = r * book;
         rest -= dep;
         if rest < 0.0 {
-            // The two final periods split what remains; afterwards nothing is left.
+            // Each of the two final periods charges half the book value, salvage notwithstanding
+            // (measured); afterwards nothing is left.
             let left = period - n;
-            let last = if left <= 1.0 { (book * 0.5).min(book - salvage).max(0.0) } else { 0.0 };
+            let last = if left <= 1.0 { (book * 0.5).max(0.0) } else { 0.0 };
             return num_val(last.round());
         }
         book -= dep;
