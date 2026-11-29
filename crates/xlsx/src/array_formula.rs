@@ -321,6 +321,10 @@ struct Legacy<'a> {
     /// Analysing an argument that legacy Excel reduces to its first value when it is an array
     /// (see [`Legacy::call`]).
     first_of_array: bool,
+    /// Analysing a range argument of a criteria function (SUMIF's range, COUNTIFS' criteria
+    /// ranges) evaluated as an array, where `INDIRECT` of several texts gives one reference per
+    /// text (see [`Legacy::call`]).
+    criteria_range: bool,
     /// The kind of the whole formula, before any whole-formula `@`.
     top: Kind,
 }
@@ -349,6 +353,7 @@ impl<'a> Legacy<'a> {
             discarded: false,
             union_arg: false,
             first_of_array: false,
+            criteria_range: false,
             top: Kind::Scalar,
         }
     }
@@ -446,9 +451,13 @@ impl<'a> Legacy<'a> {
         // The flag reaches the operand of an `@` the reader put on the argument.
         let first_of_array = std::mem::take(&mut self.first_of_array);
         self.first_of_array = first_of_array && matches!(e, Expr::Unary(UnOp::At, _));
+        // The flag reaches the INDIRECT call through parentheses, and not its arguments.
+        let criteria_range = std::mem::take(&mut self.criteria_range);
+        self.criteria_range = criteria_range && matches!(e, Expr::Paren(_) | Expr::Call(..));
         let (e, kind) = self.node(e, sheet, ctx, depth);
         self.union_arg = false;
         self.first_of_array = false;
+        self.criteria_range = false;
         if first_of_array && ctx == Ctx::Value && kind == Kind::Array {
             // Legacy Excel evaluates the argument once, with its first (top-left) value.
             self.inserted += 1;
@@ -620,6 +629,11 @@ impl<'a> Legacy<'a> {
         if name == "LET" && args.len() >= 3 {
             return self.let_(args, sheet, ctx, depth);
         }
+        // An INDIRECT that is the range of a criteria function evaluated as an array (inside
+        // SUMPRODUCT) takes its text as an array: SUMIF then runs once per reference, so
+        // `SUMPRODUCT(SUMIF(INDIRECT(ROW(INDIRECT("1:3"))&"M!A:A"),k,INDIRECT(…&"M!H:H")))` adds
+        // the SUMIF of sheets 1M, 2M and 3M, as legacy Excel computes it.
+        let criteria_range = std::mem::take(&mut self.criteria_range) && ctx == Ctx::Array && name == "INDIRECT";
         let lambda_name = !(self.functions.is_builtin)(&name) && !host_function(&name) && self.wb.name(&name, sheet).is_some();
         if args.len() > 255
             || lambda_name
@@ -632,7 +646,7 @@ impl<'a> Legacy<'a> {
         let mut kinds = Vec::with_capacity(args.len());
         let mut out = Vec::with_capacity(args.len());
         for (i, arg) in args.into_iter().enumerate() {
-            let param = call_param(&name, i, ctx, self.functions);
+            let param = if criteria_range && i == 0 { Param::Value } else { call_param(&name, i, ctx, self.functions) };
             let arg_ctx = match param {
                 Param::Value | Param::Single => Ctx::Value,
                 Param::Ref | Param::First => Ctx::Ref,
@@ -650,6 +664,7 @@ impl<'a> Legacy<'a> {
                 operand = x;
             }
             self.union_arg = arg_ctx == Ctx::Value && matches!(operand, Expr::Binary(BinOp::Union, ..));
+            self.criteria_range = arg_ctx == Ctx::Array && criteria_range_param(&name, i);
             self.first_of_array = !self.discarded && arg_ctx == Ctx::Value && reduced_to_first(&name, i, param, ctx, operand);
             let (arg, kind) = self.expr(arg, sheet, arg_ctx, depth);
             // A value parameter given several values evaluates the function once per value.
@@ -927,6 +942,12 @@ fn host_function(name: &str) -> bool {
             | "ANCHORARRAY"
             | "GETPIVOTDATA"
     )
+}
+
+/// Whether argument `i` of `name` is a range of a criteria function, which the calculation
+/// engine evaluates once per reference when it is `INDIRECT` of several texts.
+fn criteria_range_param(name: &str, i: usize) -> bool {
+    matches!(name, "SUMIF" | "AVERAGEIF" | "COUNTIF" | "SUMIFS" | "AVERAGEIFS" | "COUNTIFS") && !scalar_arg(name, i)
 }
 
 /// Not a built-in worksheet function: an add-in or VBA function.
