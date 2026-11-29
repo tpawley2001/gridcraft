@@ -646,7 +646,7 @@ impl<'a> Legacy<'a> {
         let mut kinds = Vec::with_capacity(args.len());
         let mut out = Vec::with_capacity(args.len());
         for (i, arg) in args.into_iter().enumerate() {
-            let param = if criteria_range && i == 0 { Param::Value } else { call_param(&name, i, ctx, self.functions) };
+            let param = if criteria_range && i == 0 { Param::Value } else { call_param(&name, i, self.functions) };
             let arg_ctx = match param {
                 Param::Value | Param::Single => Ctx::Value,
                 Param::Ref | Param::First => Ctx::Ref,
@@ -657,12 +657,19 @@ impl<'a> Legacy<'a> {
                     Ctx::Array
                 }
             };
-            let arg_ctx = if ctx == Ctx::Array && (param != Param::Single || self.discarded) { Ctx::Array } else { arg_ctx };
             // A union argument, under the file's parentheses and any `@` the reader put on it.
             let mut operand = &arg;
             while let Expr::Paren(x) | Expr::Unary(UnOp::At, x) = operand {
                 operand = x;
             }
+            let arg_ctx = if ctx == Ctx::Array && (param != Param::Single || self.discarded) {
+                // Array evaluation does not reach into a value list (MAX's, SUM's arguments) that
+                // is computed rather than referenced: `SUMPRODUCT(MAX(LEN(G1:G3)))` intersects
+                // G1:G3 (measured in Excel), as `MAX(LEN(G1:G3))` does.
+                if param == Param::Ref && !self.discarded && computed(operand) { Ctx::Ref } else { Ctx::Array }
+            } else {
+                arg_ctx
+            };
             self.union_arg = arg_ctx == Ctx::Value && matches!(operand, Expr::Binary(BinOp::Union, ..));
             self.criteria_range = arg_ctx == Ctx::Array && criteria_range_param(&name, i);
             self.first_of_array = !self.discarded && arg_ctx == Ctx::Value && reduced_to_first(&name, i, param, ctx, operand);
@@ -739,13 +746,30 @@ impl<'a> Legacy<'a> {
 }
 
 /// The parameter class of a call's argument in the context the call is evaluated in.
-fn call_param(name: &str, i: usize, ctx: Ctx, functions: FunctionInfo) -> Param {
+fn call_param(name: &str, i: usize, functions: FunctionInfo) -> Param {
     match param(name, i, functions) {
-        // TRANSPOSE's argument is an array only under array evaluation (SUMPRODUCT's arguments, a
-        // name); elsewhere legacy Excel reads it as one value, so a range there is intersected:
-        // `SUM(TRANSPOSE(E1:E3))` is #VALUE! in a row outside 1:3.
-        Param::Array if name == "TRANSPOSE" && ctx != Ctx::Array => Param::Value,
+        // TRANSPOSE's argument is one value in a cell formula, even under array evaluation
+        // (SUMPRODUCT's, MMULT's or INDEX's array argument): a range there is intersected, so
+        // `SUM(TRANSPOSE(E1:E3))` and `SUMPRODUCT(TRANSPOSE(F1:F3)*{1,1,1})` are #VALUE! in a row
+        // outside the range (measured in Excel). Only a name's definition evaluates it as an
+        // array ([`Legacy::kind_of`]).
+        Param::Array if name == "TRANSPOSE" => Param::Single,
         p => p,
+    }
+}
+
+/// An argument that computes values rather than naming a reference: an operation, or a call to a
+/// function whose result is never a reference.
+fn computed(e: &Expr) -> bool {
+    match e {
+        Expr::Unary(UnOp::Spill | UnOp::Trim(_), _) => false,
+        Expr::Unary(..) => true,
+        Expr::Binary(op, ..) => !matches!(op, BinOp::Range | BinOp::Union | BinOp::Intersect),
+        Expr::Call(name, _) => !matches!(
+            name.as_str(),
+            "INDIRECT" | "OFFSET" | "INDEX" | "CHOOSE" | "IF" | "IFS" | "SWITCH" | "XLOOKUP" | "LET" | "ANCHORARRAY" | "TRIMRANGE"
+        ),
+        _ => false,
     }
 }
 
