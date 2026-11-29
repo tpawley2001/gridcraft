@@ -50,6 +50,7 @@ mod drawing_alt_text;
 mod drawing_print_object;
 mod dynamicmetadata;
 mod embedded_object_preview;
+mod encrypted_save;
 mod error_precedence;
 mod extreme_selection_moves;
 mod fill_multi_area;
