@@ -706,16 +706,18 @@ mod tests {
     fn bessel() {
         close_tol(ev("BESSELJ", vec![n(1.9), n(2.0)]), 0.329_925_829, 1e-6);
         close_tol(ev("BESSELY", vec![n(2.5), n(1.0)]), 0.145_918_138, 1e-6);
-        close_tol(ev("BESSELJ", vec![n(1.0), n(0.0)]), 0.765_197_686_557_966_6, 1e-12);
-        close_tol(ev("BESSELJ", vec![n(1.0), n(1.0)]), 0.440_050_585_744_933_5, 1e-12);
-        close_tol(ev("BESSELJ", vec![n(-1.0), n(1.0)]), -0.440_050_585_744_933_5, 1e-12);
-        close_tol(ev("BESSELY", vec![n(1.0), n(0.0)]), 0.088_256_964_215_676_96, 1e-11);
-        close_tol(ev("BESSELY", vec![n(1.0), n(1.0)]), -0.781_212_821_300_288_7, 1e-11);
+        // Excel's values (published table approximations), not the exact functions.
+        close_tol(ev("BESSELJ", vec![n(1.0), n(0.0)]), 0.765_197_683_754_859_2, 1e-12);
+        close_tol(ev("BESSELJ", vec![n(1.0), n(1.0)]), 0.440_050_585_677_130_1, 1e-12);
+        close_tol(ev("BESSELJ", vec![n(-1.0), n(1.0)]), -0.440_050_585_677_130_1, 1e-12);
+        close_tol(ev("BESSELY", vec![n(1.0), n(0.0)]), 0.088_256_971_397_708_06, 1e-11);
+        close_tol(ev("BESSELY", vec![n(1.0), n(1.0)]), -0.781_212_820_953_119_7, 1e-11);
         is_err(ev("BESSELJ", vec![n(1.0), n(-1.0)]), CellError::Num);
         is_err(ev("BESSELY", vec![n(0.0), n(1.0)]), CellError::Num);
         is_err(ev("BESSELK", vec![n(-1.0), n(1.0)]), CellError::Num);
         is_err(ev("BESSELJ", vec![t("x"), n(1.0)]), CellError::Value);
-        // Wronskian J_{1}Y_0 − J_0Y_1 = 2/(πx), checking series and asymptotic regimes.
+        // Wronskian J_{1}Y_0 − J_0Y_1 = 2/(πx), checking the rational and asymptotic regimes. Excel's
+        // table approximations are good to about 1e-7 relative, so the identity holds only that well.
         for x in [0.5, 7.0, 15.0, 24.0, 30.0, 80.0] {
             let j0 = match ev("BESSELJ", vec![n(x), n(0.0)]) {
                 Value::Number(v) => v,
@@ -735,7 +737,7 @@ mod tests {
             };
             let w = j1 * y0 - j0 * y1;
             let expect = 2.0 / (std::f64::consts::PI * x);
-            assert!((w - expect).abs() < 1e-9 * expect.max(1.0), "x={x}: {w} vs {expect}");
+            assert!((w - expect).abs() < 1e-6 * expect, "x={x}: {w} vs {expect}");
         }
         // Large orders and arguments stay finite.
         assert!(matches!(ev("BESSELJ", vec![n(50.0), n(3.0)]), Value::Number(_)));
