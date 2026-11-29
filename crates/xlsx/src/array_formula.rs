@@ -632,7 +632,13 @@ impl<'a> Legacy<'a> {
         let mut kinds = Vec::with_capacity(args.len());
         let mut out = Vec::with_capacity(args.len());
         for (i, arg) in args.into_iter().enumerate() {
-            let param = param(&name, i, self.functions);
+            let param = match param(&name, i, self.functions) {
+                // TRANSPOSE's argument is an array only under array evaluation (SUMPRODUCT's
+                // arguments, a name); elsewhere legacy Excel reads it as one value, so a range
+                // there is intersected: `SUM(TRANSPOSE(E1:E3))` is #VALUE! in a row outside 1:3.
+                Param::Array if name == "TRANSPOSE" && ctx != Ctx::Array => Param::Value,
+                p => p,
+            };
             let arg_ctx = match param {
                 Param::Value | Param::Single => Ctx::Value,
                 Param::Ref | Param::First => Ctx::Ref,
@@ -661,6 +667,11 @@ impl<'a> Legacy<'a> {
                     "IF" => i == 0 && ctx == Ctx::Value,
                     "VLOOKUP" | "HLOOKUP" | "MATCH" | "LOOKUP" => i == 0 && matches!(operand, Expr::Array(_)),
                     "INDEX" | "OFFSET" | "INDIRECT" => param == Param::Single,
+                    // IFERROR's and IFNA's arguments take one value, so where the call's own
+                    // result may be several (SUM's or TEXTJOIN's arguments) an array computed
+                    // there, such as a scalar function lifted over array constants, is reduced to
+                    // its top-left value. An array constant written there is left as it is.
+                    "IFERROR" | "IFNA" => ctx == Ctx::Ref && !matches!(operand, Expr::Array(_)),
                     _ => false,
                 };
             let (arg, kind) = self.expr(arg, sheet, arg_ctx, depth);
@@ -697,6 +708,17 @@ impl<'a> Legacy<'a> {
                 },
                 _ => Kind::Ref,
             },
+            // CELL("width") gives the column width and whether it is the sheet's default; legacy
+            // Excel keeps only the width except under array evaluation (INDEX's array parameter
+            // still sees both).
+            "CELL" if !lifted && matches!(out.first(), Some(Expr::Text(t)) if t.eq_ignore_ascii_case("width")) => {
+                if ctx == Ctx::Array {
+                    Kind::Array
+                } else {
+                    self.inserted += 1;
+                    return (at(Expr::Call(name, out)), Kind::Scalar);
+                }
+            }
             "OFFSET" => offset_kind(&out, first, lifted),
             "INDEX" => index_kind(&out, &kinds, first, lifted),
             "XLOOKUP" if !lifted => match (out.get(1), out.get(2)) {
