@@ -63,5 +63,5 @@ fn legacy_formulas_intersect_by_parameter_class() {
 #[test]
 fn dynamic_formulas_keep_array_arguments() {
     assert_eq!(eval_at(1, "=ROWS(E1:E40+0)", false), Value::Number(40.0));
-    assert_eq!(eval_at(10, "=MATCH(TRUE,E1:E40>5,0)", false), Value::Number(6.0));
+    assert_eq!(eval_at(10, "=MATCH(TRUE,E1:E40>55,0)", false), Value::Number(6.0));
 }
