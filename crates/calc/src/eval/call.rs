@@ -97,6 +97,17 @@ impl<'h> Evaluator<'h> {
             "SHEET" | "SHEETS" => self.sheet_call(name, args),
             "OFFSET" => self.offset(args),
             "INDIRECT" => self.indirect(args),
+            // A file's `_xlfn.ANCHORARRAY(<expression>)` whose argument isn't a plain reference (the
+            // parser turns `ANCHORARRAY(A1)` into `A1#`): the spill operator applied to whatever
+            // reference the expression gives. The anchor isn't known before evaluation, so the
+            // formula recalculates every time, like OFFSET.
+            "ANCHORARRAY" => {
+                self.host.note_volatile();
+                match args {
+                    [x] => self.unary(super::UnOp::Spill, x),
+                    _ => err(CellError::Value),
+                }
+            }
             "INDEX" => self.index(args),
             "XLOOKUP" => self.xlookup(args),
             "CELL" => self.cell_info(args),
