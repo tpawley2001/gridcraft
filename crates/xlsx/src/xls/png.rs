@@ -1,11 +1,17 @@
-//! Device-independent bitmaps from `.xls` IMDATA records ([MS-XLS] 2.4.140) as PNG files: the
-//! 24-bit BITMAPCOREINFO that Excel 5.0/95 writes (and a 24-bit BITMAPINFOHEADER), encoded as an
-//! 8-bit RGB PNG with stored (uncompressed) deflate blocks.
+//! Device-independent bitmaps ([MS-WMF] BitmapCoreHeader, BitmapInfoHeader, BitmapV4Header and
+//! BitmapV5Header) as PNG files: the bitmaps of `.xls` IMDATA
+//! records ([MS-XLS] 2.4.140) and of OfficeArt DIB blips ([MS-ODRAW] 2.2.23). 1-, 4- and 8-bit
+//! indexed, 16- and 32-bit (BI_RGB or BI_BITFIELDS) and 24-bit bitmaps are encoded as an 8-bit RGB
+//! PNG with stored (uncompressed) deflate blocks; run-length and embedded JPEG/PNG compression are
+//! not converted.
 
 /// Pixels a bitmap may have at most (64 Mi).
 const MAX_PIXELS: u64 = 64 * 1024 * 1024;
 /// Bytes a stored deflate block holds at most.
 const MAX_STORED: usize = 65_535;
+/// Compression values ([MS-WMF] Compression enumeration): none, and colour masks.
+const BI_RGB: u32 = 0;
+const BI_BITFIELDS: u32 = 3;
 
 fn u16_at(b: &[u8], at: usize) -> Option<u16> {
     let s = b.get(at..at.checked_add(2)?)?;
@@ -17,51 +23,144 @@ fn u32_at(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes([*s.first()?, *s.get(1)?, *s.get(2)?, *s.get(3)?]))
 }
 
-/// A 24-bit device-independent bitmap (a 12-byte BITMAPCOREHEADER or a 40-byte
-/// BITMAPINFOHEADER, then the pixel rows) as a PNG. `None` for any other header, bit count or
-/// compression, a zero or oversized size, or rows running past the data.
-pub(super) fn bitmap_to_png(dib: &[u8]) -> Option<Vec<u8>> {
-    let (width, height, bottom_up, pixels) = match u32_at(dib, 0)? {
-        12 => {
-            if u16_at(dib, 8)? != 1 || u16_at(dib, 10)? != 24 {
-                return None;
-            }
-            (u32::from(u16_at(dib, 4)?), u32::from(u16_at(dib, 6)?), true, 12usize)
+/// A colour mask of a 16- or 32-bit pixel: its lowest set bit and the largest value it holds.
+#[derive(Clone, Copy)]
+struct Mask {
+    shift: u32,
+    max: u32,
+}
+
+impl Mask {
+    fn new(mask: u32) -> Self {
+        let shift = mask.trailing_zeros().min(31);
+        Self { shift, max: mask.checked_shr(shift).unwrap_or(0) }
+    }
+
+    /// The channel of `pixel` scaled to 0..=255, rounded to the nearest value.
+    fn channel(self, pixel: u32) -> u8 {
+        if self.max == 0 {
+            return 0;
         }
-        40 => {
-            let w = i32::try_from(u32_at(dib, 4)?).ok()?;
-            let h = u32_at(dib, 8)? as i32;
-            // Planes 1, 24 bits per pixel, BI_RGB (no compression).
-            if u16_at(dib, 12)? != 1 || u16_at(dib, 14)? != 24 || u32_at(dib, 16)? != 0 {
-                return None;
-            }
-            // A colour table (biClrUsed entries of 4 bytes) may come before the pixels.
-            let colors = usize::try_from(u32_at(dib, 32)?).ok()?;
-            let pixels = colors.checked_mul(4)?.checked_add(40)?;
-            (u32::try_from(w).ok()?, h.unsigned_abs(), h > 0, pixels)
+        let v = u64::from((pixel >> self.shift) & self.max);
+        let max = u64::from(self.max);
+        u8::try_from((v * 255 + max / 2) / max).unwrap_or(u8::MAX)
+    }
+}
+
+/// How the pixels of a bitmap give their colours.
+enum Pixels {
+    /// 1, 4 or 8 bits of index into a table of R, G, B colours.
+    Indexed(Vec<[u8; 3]>),
+    /// B, G, R bytes.
+    Rgb24,
+    /// 16- or 32-bit little-endian values split by red, green and blue masks.
+    Masked([Mask; 3]),
+}
+
+/// A device-independent bitmap (header, optional colour masks and colour table, then the pixel
+/// rows; no BITMAPFILEHEADER) as a PNG. `None` for an unknown header, bit count or compression, a
+/// zero or oversized size, a colour index past the table, or rows running past the data.
+pub(super) fn bitmap_to_png(dib: &[u8]) -> Option<Vec<u8>> {
+    bitmap_to_png_within(dib, usize::MAX)
+}
+
+/// [`bitmap_to_png`], or `None` when the PNG would be longer than `limit` bytes (checked before
+/// any pixel is converted).
+pub(super) fn bitmap_to_png_within(dib: &[u8], limit: usize) -> Option<Vec<u8>> {
+    let size = u32_at(dib, 0)?;
+    let (width, height, bottom_up, bits, compression, clr_used, entry) = match size {
+        12 => {
+            let (w, h) = (u32::from(u16_at(dib, 4)?), u32::from(u16_at(dib, 6)?));
+            (w, h, true, u16_at(dib, 10)?, BI_RGB, 0, 3usize)
+        }
+        40 | 108 | 124 => {
+            let w = u32::try_from(i32::from_le_bytes(u32_at(dib, 4)?.to_le_bytes())).ok()?;
+            let h = i32::from_le_bytes(u32_at(dib, 8)?.to_le_bytes());
+            (w, h.unsigned_abs(), h > 0, u16_at(dib, 14)?, u32_at(dib, 16)?, u32_at(dib, 32)?, 4)
         }
         _ => return None,
+    };
+    // Planes 1 (at offset 8 in a core header, 12 otherwise).
+    if u16_at(dib, if size == 12 { 8 } else { 12 })? != 1 {
+        return None;
+    }
+    let header = usize::try_from(size).ok()?;
+    let (masks, table_at) = match (compression, bits) {
+        (BI_RGB, 1 | 4 | 8 | 24) => (None, header),
+        (BI_RGB, 16) if size != 12 => (Some([0x7C00, 0x03E0, 0x001F]), header),
+        (BI_RGB, 32) if size != 12 => (Some([0x00FF_0000, 0x0000_FF00, 0x0000_00FF]), header),
+        // The masks follow a 40-byte header and sit at the same place inside the longer ones.
+        (BI_BITFIELDS, 16 | 32) if size != 12 => {
+            let m = [u32_at(dib, 40)?, u32_at(dib, 44)?, u32_at(dib, 48)?];
+            (Some(m), if size == 40 { 52 } else { header })
+        }
+        _ => return None,
+    };
+    let colours = match (masks, clr_used) {
+        (None, 0) if bits <= 8 => 1usize << bits,
+        _ => usize::try_from(clr_used).ok()?,
+    };
+    let table = dib.get(table_at..table_at.checked_add(colours.checked_mul(entry)?)?)?;
+    let pixels = match masks {
+        Some([r, g, b]) => Pixels::Masked([Mask::new(r), Mask::new(g), Mask::new(b)]),
+        None if bits == 24 => Pixels::Rgb24,
+        None => Pixels::Indexed(table.chunks_exact(entry).filter_map(|c| Some([*c.get(2)?, *c.get(1)?, *c.first()?])).collect()),
     };
     if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_PIXELS {
         return None;
     }
     let (w, h) = (usize::try_from(width).ok()?, usize::try_from(height).ok()?);
     let row_bytes = w.checked_mul(3)?;
-    let stride = row_bytes.checked_add(3)? / 4 * 4;
-    let end = stride.checked_mul(h)?.checked_add(pixels)?;
-    let rows = dib.get(pixels..end)?;
+    let raw_len = row_bytes.checked_add(1)?.checked_mul(h)?;
+    if encoded_len(raw_len)? > limit {
+        return None;
+    }
+    let stride = w.checked_mul(usize::from(bits))?.checked_add(31)? / 32 * 4;
+    let start = table_at.checked_add(table.len())?;
+    let rows = dib.get(start..start.checked_add(stride.checked_mul(h)?)?)?;
     // PNG scanlines: a filter byte (0, none) then R, G, B per pixel, top row first.
-    let mut raw = Vec::with_capacity(row_bytes.checked_add(1)?.checked_mul(h)?);
+    let mut raw = Vec::with_capacity(raw_len);
     for y in 0..h {
         let src = if bottom_up { h - 1 - y } else { y };
-        let start = src.checked_mul(stride)?;
-        let row = rows.get(start..start.checked_add(row_bytes)?)?;
+        let at = src.checked_mul(stride)?;
+        let row = rows.get(at..at.checked_add(stride)?)?;
         raw.push(0);
-        for [b, g, r] in row.as_chunks::<3>().0 {
-            raw.extend_from_slice(&[*r, *g, *b]);
+        for x in 0..w {
+            raw.extend_from_slice(&pixel(row, x, bits, &pixels)?);
         }
     }
     Some(encode_rgb(width, height, &raw))
+}
+
+/// The R, G, B colour of pixel `x` of `row`.
+fn pixel(row: &[u8], x: usize, bits: u16, pixels: &Pixels) -> Option<[u8; 3]> {
+    match pixels {
+        Pixels::Indexed(table) => {
+            // Packed most significant bits first.
+            let bit = x.checked_mul(usize::from(bits))?;
+            let byte = *row.get(bit / 8)?;
+            let shift = 8usize.checked_sub(usize::from(bits))?.checked_sub(bit % 8)?;
+            let mask = (1u16 << bits) - 1;
+            let index = (u16::from(byte) >> shift) & mask;
+            table.get(usize::from(index)).copied()
+        }
+        Pixels::Rgb24 => {
+            let at = x.checked_mul(3)?;
+            let p = row.get(at..at.checked_add(3)?)?;
+            Some([*p.get(2)?, *p.get(1)?, *p.first()?])
+        }
+        Pixels::Masked(masks) => {
+            let value = if bits == 16 { u32::from(u16_at(row, x.checked_mul(2)?)?) } else { u32_at(row, x.checked_mul(4)?)? };
+            Some(masks.map(|m| m.channel(value)))
+        }
+    }
+}
+
+/// The length of the PNG [`encode_rgb`] writes for `raw` bytes of scanlines.
+fn encoded_len(raw: usize) -> Option<usize> {
+    let blocks = raw.div_ceil(MAX_STORED).max(1);
+    // Signature, IHDR chunk, IDAT chunk (zlib header, block headers, data, Adler-32), IEND chunk.
+    raw.checked_add(blocks.checked_mul(5)?)?.checked_add(8 + 25 + 12 + 2 + 4 + 12)
 }
 
 /// An 8-bit RGB PNG (colour type 2) from its filtered scanlines.
@@ -180,6 +279,21 @@ mod tests {
         // then the zlib header (2) and the stored block header (5).
         let at = 8 + 25 + 8 + 2 + 5;
         assert_eq!(&png[at..at + 8], &[0, 255, 0, 0, 0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn limit_refuses_a_png_longer_than_it() {
+        // 2 x 2, 1-bit, two-colour table.
+        let mut dib = 40u32.to_le_bytes().to_vec();
+        dib.extend_from_slice(&2i32.to_le_bytes());
+        dib.extend_from_slice(&2i32.to_le_bytes());
+        dib.extend_from_slice(&[1, 0, 1, 0]);
+        dib.extend_from_slice(&[0; 24]);
+        dib.extend_from_slice(&[0, 0, 0, 0, 255, 255, 255, 0]);
+        dib.extend_from_slice(&[0x40, 0, 0, 0, 0x80, 0, 0, 0]);
+        let png = bitmap_to_png(&dib).unwrap();
+        assert_eq!(bitmap_to_png_within(&dib, png.len()), Some(png.clone()));
+        assert!(bitmap_to_png_within(&dib, png.len() - 1).is_none());
     }
 
     #[test]
