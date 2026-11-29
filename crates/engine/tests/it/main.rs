@@ -82,6 +82,7 @@ mod legacy_array_value_positions;
 mod legacy_groupby_filter_array;
 mod legacy_implicit_intersection;
 mod legacy_param_class_xlsx;
+mod legacy_regressions_1129_xlsx;
 mod legacy_t_sumproduct;
 mod line_count_overflow;
 mod local_document_links;
