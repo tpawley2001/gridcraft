@@ -149,11 +149,20 @@ fn select<'a>(a: &'a [Arg], ctx: &mut dyn Ctx) -> R<Selection<'a>> {
     Ok(Selection { db, field, records })
 }
 
-/// Numbers of the field among matching records (field required).
+/// Numbers of the field among matching records (field required). The first
+/// error in a selected record's field is returned, as in DSUM.
 fn field_numbers(a: &[Arg], c: &mut dyn Ctx) -> R<Vec<f64>> {
     let s = select(a, c)?;
     let f = s.field.ok_or(CellError::Value)?;
-    Ok(s.records.iter().filter_map(|&r| s.db.get(r, f).and_then(Value::as_f64)).collect())
+    let mut out = Vec::new();
+    for &r in &s.records {
+        match s.db.get(r, f) {
+            Some(Value::Error(e)) => return Err(*e),
+            Some(v) => out.extend(v.as_f64()),
+            None => {}
+        }
+    }
+    Ok(out)
 }
 
 fn dsum(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
