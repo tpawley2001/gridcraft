@@ -420,6 +420,22 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
                         }
                     }
                 }
+                "readOnlyRecommended" => {
+                    let title = d.values.get("title").and_then(Json::as_str).unwrap_or("This workbook");
+                    ui.label(format!(
+                        "The author would like you to open '{title}' as read-only unless you need to make changes. Open as read-only?"
+                    ));
+                    let doc = d.values.get("doc").and_then(Json::as_u64).unwrap_or(0);
+                    let source = d.values.get("open").cloned().unwrap_or(Json::Null);
+                    ui.horizontal(|ui| {
+                        for (label, answer) in [("Yes", Some(true)), ("No", Some(false)), ("Cancel", None)] {
+                            if ui.button(label).clicked() {
+                                open = false;
+                                app.answer_read_only_recommended(answer, doc, &source);
+                            }
+                        }
+                    });
+                }
                 "saveChanges" => {
                     ui.label(format!("Do you want to save the changes you made to {}?", d.values.get("title").and_then(Json::as_str).unwrap_or("this workbook")));
                     let quitting = d.values.get("quit").and_then(Json::as_bool) == Some(true);
@@ -524,6 +540,7 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
                 } else if d.name == "openPassword" {
                     let path = d.values.get("path").and_then(Json::as_str).map(str::to_string);
                     app.after_open(path.as_deref(), &r);
+                    app.ask_read_only_recommended(&r, params);
                 }
             }
             Err(e) => {
