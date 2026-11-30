@@ -140,8 +140,9 @@ impl Criterion {
     fn matches_number(&self, v: &Value, n: f64) -> bool {
         let cell = match v {
             Value::Number(x) => Some(*x),
-            // Numeric text matches only for equality (COUNTIF("1") counts text "1").
-            Value::Text(t) if matches!(self.op, Op::Eq | Op::Ne) => parse_number_text(t),
+            // Numeric text matches only for equality (COUNTIF("1") counts text "1"); "<>3" is every
+            // cell that is not the number 3, so it counts the text "3" (measured).
+            Value::Text(t) if self.op == Op::Eq => parse_number_text(t),
             _ => None,
         };
         match cell {
@@ -150,7 +151,7 @@ impl Criterion {
         }
     }
 
-    fn matches_text(&self, v: &Value, pat: &str, escape_any: bool) -> bool {
+    fn matches_text(&self, v: &Value, pat: &str) -> bool {
         match self.op {
             Op::Eq | Op::Ne => {
                 // Blank cells hold no text: `"*"` skips them and `"<>*"` counts them.
@@ -158,7 +159,9 @@ impl Criterion {
                     Value::Text(t) => Some(t.to_string()),
                     _ => None,
                 };
-                let m = cell_text.is_some_and(|t| wildcard_match_with_escapes(pat, &t, escape_any));
+                // A tilde escapes only `*` and `?`; elsewhere it is an ordinary character, so
+                // "a~b" matches the text "a~b" and "a~~b" only "a~~b" (measured).
+                let m = cell_text.is_some_and(|t| wildcard_match_with_escapes(pat, &t, false));
                 if self.op == Op::Eq { m } else { !m }
             }
             _ => match v {
@@ -179,15 +182,6 @@ impl Criterion {
 
     /// Whether a cell value satisfies the criterion.
     pub(crate) fn matches(&self, v: &Value) -> bool {
-        self.matches_with_escapes(v, true)
-    }
-
-    /// Database criteria escape only `*` and `?`; other tildes remain literal.
-    pub(crate) fn matches_database(&self, v: &Value) -> bool {
-        self.matches_with_escapes(v, false)
-    }
-
-    fn matches_with_escapes(&self, v: &Value, escape_any: bool) -> bool {
         let v = match v {
             Value::Array(a) => a.data.first().cloned().unwrap_or(Value::Empty),
             other => other.clone(),
@@ -206,7 +200,7 @@ impl Criterion {
                 Value::Error(x) => cmp_op(self.op, x.code().cmp(&e.code())),
                 _ => self.op == Op::Ne,
             },
-            Operand::Text(pat) => self.matches_text(&v, pat, escape_any),
+            Operand::Text(pat) => self.matches_text(&v, pat),
             Operand::CutText(kept) => self.matches_cut_text(&v, kept),
         }
     }
@@ -543,21 +537,23 @@ mod tests {
     }
 
     #[test]
-    fn database_tilde_escapes_are_separate() {
-        for (pattern, text, database, default) in [
-            ("=cap~~", "cap~", false, true),
-            ("=cap~~", "cap~~", true, false),
-            ("=cap~?", "cap?", true, true),
-            ("=cap~*", "cap*", true, true),
-            ("=cap~x", "cap~x", true, false),
-            ("=cap~", "cap~", true, true),
-            ("<>cap~~", "cap~", true, false),
+    fn tilde_escapes_only_wildcards() {
+        // COUNTIF and the database functions agree: `~` escapes `*` and `?` only (measured).
+        for (pattern, text, matched) in [
+            ("=cap~~", "cap~", false),
+            ("=cap~~", "cap~~", true),
+            ("=cap~?", "cap?", true),
+            ("=cap~*", "cap*", true),
+            ("=cap~x", "cap~x", true),
+            ("=cap~", "cap~", true),
+            ("<>cap~~", "cap~", true),
         ] {
-            let criterion = Criterion::parse(&Value::from(pattern));
-            let value = Value::from(text);
-            assert_eq!(criterion.matches_database(&value), database, "database: {pattern}");
-            assert_eq!(criterion.matches(&value), default, "default: {pattern}");
+            assert_eq!(Criterion::parse(&Value::from(pattern)).matches(&Value::from(text)), matched, "{pattern}");
         }
+        // "<>3" counts the text "3"; "=3" still matches it.
+        assert!(m("<>3", Value::from("3")));
+        assert!(m("3", Value::from("3")));
+        assert!(!m("<>3", Value::Number(3.0)));
     }
 
     #[test]

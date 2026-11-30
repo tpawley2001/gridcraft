@@ -406,21 +406,21 @@ fn parse_time(t: &str) -> Option<(f64, bool, bool)> {
         return None;
     }
     let mut h = plain_number(parts.first()?, false)?;
-    // Only h: permits an empty field. Minute and second integer fields have at most two digits.
+    // Only h: permits an empty field. Minute and second integer fields have at most four digits.
     let m = match parts.get(1) {
         Some(&"") if parts.len() == 2 => 0.0,
-        Some(p) if p.len() <= 2 => plain_number(p, false)?,
+        Some(p) if p.len() <= 4 => plain_number(p, false)?,
         None => 0.0,
         _ => return None,
     };
     let s = match parts.get(2) {
-        Some(p) if p.split('.').next()?.len() <= 2 => plain_number(p, true)?,
+        Some(p) if p.split('.').next()?.len() <= 4 => plain_number(p, true)?,
         None => 0.0,
         _ => return None,
     };
-    // Seconds carry over; minutes also carry over when no AM/PM suffix is present, but not once the
-    // hours are past a day ("12:60" is 13:00, "25:61" is no time; measured).
-    if (ampm.is_some() || h >= 24.0) && m >= 60.0 || h < 0.0 || m < 0.0 || s < 0.0 {
+    // Below hour 24, minutes and seconds carry ("0:120" is 2:00, "0:0:3600" is 1:00); from hour 24
+    // on both must stay under 60 ("25:61" and "25:59:60" are no time). With AM/PM minutes never carry.
+    if (ampm.is_some() || h >= 24.0) && m >= 60.0 || h >= 24.0 && s >= 60.0 || h < 0.0 || m < 0.0 || s < 0.0 {
         return None;
     }
     if let Some(pm) = ampm {
@@ -752,7 +752,12 @@ mod tests {
         assert_eq!(parse_number_text("0:60:00 PM"), None);
         assert_eq!(parse_number_text("25:61"), None);
         assert_eq!(parse_number_text("25:59"), Some(25.0 / 24.0 + 59.0 / 1440.0));
-        for text in ["0:100:00", "0:0:86400", "1::2", "1:2:", ":30"] {
+        // Fields of up to four digits carry below hour 24 ("0:120" is 2:00, measured); from 24 on
+        // seconds must stay under 60 too.
+        assert_eq!(parse_number_text("0:100:00"), parse_number_text("1:40:00"));
+        assert_eq!(parse_number_text("0:0:3600"), parse_number_text("1:00:00"));
+        assert_eq!(parse_number_text("25:59:60"), None);
+        for text in ["0:0:86400", "1::2", "1:2:", ":30"] {
             assert_eq!(parse_number_text(text), None, "{text}");
             assert_eq!(p(text).value, Value::text(text), "{text}");
         }

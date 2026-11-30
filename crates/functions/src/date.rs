@@ -75,7 +75,12 @@ fn time(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 /// A serial rounded to the nearest second, as (whole day, seconds into that day). A serial that
 /// rounds past the last supported day is `#NUM!`.
 fn rounded_serial(a: &[Arg], sys: DateSystem) -> R<(f64, i64)> {
-    let s = serial_arg(a, 0, sys)?;
+    rounded_serial_at(a, 0, sys)
+}
+
+/// [`rounded_serial`] of argument `i`.
+fn rounded_serial_at(a: &[Arg], i: usize, sys: DateSystem) -> R<(f64, i64)> {
+    let s = serial_arg(a, i, sys)?;
     let mut day = s.floor();
     let mut secs = ((s - day) * 86400.0).round() as i64;
     if secs >= 86400 {
@@ -128,7 +133,8 @@ fn today(_a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
 
 fn weekday(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let sys = c.date_system();
-    let s = day_arg(a, 0, sys)?;
+    // Like DAY, a serial a hair below midnight rounds (to the second) into the next day.
+    let s = rounded_serial(a, sys)?.0 as i64;
     let t = to_int(opt_num(a, 1, 1.0)?)?;
     let wd = weekday0(sys, s) as i64;
     let r = match t {
@@ -230,6 +236,10 @@ fn datedif(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let s = day_arg(a, 0, sys)?;
     let e = day_arg(a, 1, sys)?;
     let unit = text(a, 2)?.to_ascii_uppercase();
+    // Days count from the truncated serials, but a date that rounds (to the second) past the last
+    // supported day is #NUM!.
+    rounded_serial_at(a, 0, sys)?;
+    rounded_serial_at(a, 1, sys)?;
     if s > e {
         return Err(CellError::Num);
     }
