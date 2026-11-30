@@ -673,25 +673,7 @@ impl<'a> Legacy<'a> {
             while let Expr::Paren(x) | Expr::Unary(UnOp::At, x) = operand {
                 operand = x;
             }
-            let arg_ctx = if !ctx.arrays() || arg_ctx == Ctx::Array {
-                arg_ctx
-            } else if self.discarded || criteria_function(&name) {
-                // A name's definition, and a criteria function's arguments, are arrays throughout.
-                if param == Param::Single && !self.discarded { Ctx::Value } else { Ctx::Array }
-            } else if param == Param::Ref || (name == "IF" && ctx == Ctx::List) {
-                // A value list under array evaluation keeps it for operators, IF and reference
-                // functions, not for a nested function's value parameter: `SUMPRODUCT(MAX(E1:E3*F1:F3))`
-                // multiplies the ranges, `SUMPRODUCT(MAX(LEN(G1:G3)))` and
-                // `SUMPRODUCT(MAX(ABS(E1:E3-21)))` intersect them (measured in Excel).
-                Ctx::List
-            } else if ctx == Ctx::List && param == Param::Pass {
-                // CHOOSE's values in a value list read as outside array evaluation.
-                Ctx::Ref
-            } else if ctx == Ctx::List || param == Param::Single {
-                arg_ctx
-            } else {
-                Ctx::Array
-            };
+            let arg_ctx = array_arg_ctx(&name, param, ctx, arg_ctx, self.discarded);
             self.union_arg = arg_ctx == Ctx::Value && matches!(operand, Expr::Binary(BinOp::Union, ..));
             self.criteria_range = arg_ctx == Ctx::Array && criteria_range_param(&name, i);
             self.first_of_array = !self.discarded && arg_ctx == Ctx::Value && reduced_to_first(&name, i, param, ctx, operand);
@@ -777,6 +759,30 @@ fn call_param(name: &str, i: usize, functions: FunctionInfo) -> Param {
         // array ([`Legacy::kind_of`]).
         Param::Array if name == "TRANSPOSE" => Param::Single,
         p => p,
+    }
+}
+
+/// The context of an argument evaluated in `ctx` when the call is under array evaluation, given
+/// the context `own` its parameter class gives outside it.
+fn array_arg_ctx(name: &str, param: Param, ctx: Ctx, own: Ctx, discarded: bool) -> Ctx {
+    if !ctx.arrays() || own == Ctx::Array {
+        own
+    } else if discarded || criteria_function(name) {
+        // A name's definition, and a criteria function's arguments, are arrays throughout.
+        if param == Param::Single && !discarded { Ctx::Value } else { Ctx::Array }
+    } else if param == Param::Ref || (name == "IF" && ctx == Ctx::List) {
+        // A value list under array evaluation keeps it for operators, IF and reference
+        // functions, not for a nested function's value parameter: `SUMPRODUCT(MAX(E1:E3*F1:F3))`
+        // multiplies the ranges, `SUMPRODUCT(MAX(LEN(G1:G3)))` and
+        // `SUMPRODUCT(MAX(ABS(E1:E3-21)))` intersect them (measured in Excel).
+        Ctx::List
+    } else if ctx == Ctx::List && param == Param::Pass {
+        // CHOOSE's values in a value list read as outside array evaluation.
+        Ctx::Ref
+    } else if ctx == Ctx::List || param == Param::Single {
+        own
+    } else {
+        Ctx::Array
     }
 }
 
