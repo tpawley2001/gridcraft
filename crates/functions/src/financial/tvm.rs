@@ -117,13 +117,26 @@ pub(super) fn nper(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     num_val(q.ln() / ln_growth)
 }
 
+/// The balance after `k` of `nper` periods, signed like FV. Early in the loan it is grown forward
+/// from `pv`; nearer the end it is the discounted value of the `nper - k` payments and `fv` still
+/// to come. The forward form subtracts two large values late in a long, high-rate loan
+/// ((1.07)^359 is about 3.6E10), losing digits the backward form keeps.
+fn balance_before(rate: f64, k: f64, nper: f64, p: f64, pv: f64, fv: f64, typ: f64) -> f64 {
+    let left = nper - k;
+    if rate == 0.0 || rate <= -1.0 || left >= k {
+        return fv_calc(rate, k, p, pv, typ);
+    }
+    // (1 + rate)^-left - 1, without the cancellation of forming the power first.
+    let shrink = (-left * rate.ln_1p()).exp_m1();
+    fv * (shrink + 1.0) - p * (1.0 + rate * typ) * shrink / rate
+}
+
 fn ipmt_calc(rate: f64, per: f64, nper: f64, pv: f64, fv: f64, typ: f64) -> f64 {
     let p = pmt_calc(rate, nper, pv, fv, typ);
     if typ == 1.0 && per == 1.0 {
         return 0.0;
     }
-    let bal = fv_calc(rate, per - 1.0, p, pv, typ);
-    let i = bal * rate;
+    let i = balance_before(rate, per - 1.0, nper, p, pv, fv, typ) * rate;
     if typ == 1.0 { i / (1.0 + rate) } else { i }
 }
 

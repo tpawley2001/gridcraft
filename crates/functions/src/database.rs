@@ -117,7 +117,7 @@ fn matching_records(db: &Array, crit: &Array, ctx: &mut dyn Ctx) -> R<Vec<usize>
                     && rows.iter().any(|(r, conds)| {
                         !ctx.exhausted()
                             && conds.iter().all(|(c, col, cr)| !ctx.exhausted() && match col {
-                                Some(f) => cr.matches_database(db.get(rec, *f).unwrap_or(&Value::Empty)),
+                                Some(f) => cr.matches(db.get(rec, *f).unwrap_or(&Value::Empty)),
                                 // Under a label that names no field, only a formula (a computed
                                 // criterion) can hold.
                                 None => ctx.computed_criterion(*r, *c, db, rec).unwrap_or(false),
