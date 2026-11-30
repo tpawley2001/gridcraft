@@ -997,8 +997,44 @@ pub(super) fn beta_inv(a: &[Arg], _: C) -> R<Value> {
     if al <= 0.0 || be <= 0.0 || p <= 0.0 || p >= 1.0 {
         return Err(CellError::Num);
     }
-    let z = invert(|x| reg_inc_beta(x, al, be), p, 0.0, 1.0, 1.0);
+    // Above the median, the lower-tail residual has no digits left near 1, so invert the upper tail
+    // through 1 - I_x(a, b) = I_{1-x}(b, a), where 1 - p is exact.
+    let z = if p > 0.5 { 1.0 - beta_lower_quantile(1.0 - p, be, al) } else { beta_lower_quantile(p, al, be) };
     num_val(lo + z * (hi - lo))
+}
+
+/// `x` with `I_x(a, b) = p` for `p <= 0.5`: bisection for a start, then Newton on the residual (the
+/// beta density as the slope) kept inside the bracket, to a relative step near 1e-15. The prefactor
+/// comes from [`beta_front`], so huge shapes keep their digits.
+fn beta_lower_quantile(p: f64, a: f64, b: f64) -> f64 {
+    let cdf = |x: f64| reg_inc_beta_split(x, 1.0 - x, a, b, beta_front(x, 1.0 - x, a, b));
+    let mut x = invert(cdf, p, 0.0, 1.0, 1.0);
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..50 {
+        if !(x > 0.0 && x < 1.0) {
+            break;
+        }
+        let r = cdf(x) - p;
+        if r == 0.0 || r.is_nan() {
+            break;
+        }
+        if r < 0.0 {
+            lo = x;
+        } else {
+            hi = x;
+        }
+        let density = beta_front(x, 1.0 - x, a, b) / (x * (1.0 - x));
+        let mut next = x - r / density;
+        if !(next.is_finite() && next > lo && next < hi) {
+            next = 0.5 * (lo + hi);
+        }
+        let done = (next - x).abs() <= 1e-15 * x;
+        x = next;
+        if done {
+            break;
+        }
+    }
+    x
 }
 
 pub(super) fn lognorm_dist(a: &[Arg], _: C) -> R<Value> {
@@ -1006,6 +1042,10 @@ pub(super) fn lognorm_dist(a: &[Arg], _: C) -> R<Value> {
     let cum = if a.len() > 3 { boolean(a, 3)? } else { true };
     if x <= 0.0 || sd <= 0.0 {
         return Err(CellError::Num);
+    }
+    // Excel's density divides by 2 sd^2: a variance that underflows to zero is #DIV/0!.
+    if !cum && sd * sd == 0.0 {
+        return Err(CellError::Div0);
     }
     let z = (x.ln() - m) / sd;
     num_val(if cum { norm_cdf(z) } else { norm_pdf(z) / (x * sd) })

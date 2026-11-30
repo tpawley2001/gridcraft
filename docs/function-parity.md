@@ -197,6 +197,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-30 | minor | G0809: BETA.INV/BETAINV invert the upper tail through `1 - I_x(a,b) = I_{1-x}(b,a)` for p above 0.5 and polish by Newton with a saddle-point prefactor, so p = 1-1E-16 and shapes of 100000 are exact; LOGNORM.DIST density is `#DIV/0!` when sd² underflows (`betainv_upper_tail_measured.rs`, measured in Excel). No score change. |
 | 2026-11-30 | minor | G0808: IRR allows 250 Newton steps (was 100), so a root far from the guess after a long run of zero flows is found as in Excel: `IRR({-100, 0 x39, 1})` = -0.1087 (was `#NUM!`); `IRR({-100, 0 x19, 1E-5})` stays `#NUM!` as measured (`irr_far_root_measured.rs`) |
 | 2026-11-30 | minor | G0807: ODDLPRICE/ODDLYIELD on actual/360 and actual/365 take each quasi-coupon period's actual length as its normal length (basis 2 now equals basis 1); ODDFPRICE/ODDFYIELD on those bases count each whole quasi-coupon period after the issue date as one full period (`odd_period_actual_bases_measured.rs`, measured in Excel; rule from storytold/gridcraft#4113) |
 | 2026-11-29 | minor | G0805: PV and FV form (1+rate)^nper for a whole nper by square-and-multiply (reciprocal for a negative nper), matching Excel bit for bit, including the 9th digit of `PV(1E-10,360,-1000)`; fractional nper unchanged (`pv_growth_factor_measured.rs`, measured in Excel) |
