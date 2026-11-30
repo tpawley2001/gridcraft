@@ -625,7 +625,7 @@ pub(super) fn f_inv(a: &[Arg], _: C) -> R<Value> {
     if p == 0.0 {
         return num_val(0.0);
     }
-    let value = if p < 0.5 { invert(|x| f_cdf(x, d1, d2), p, 0.0, 1.0, 1e60) } else { invert(|x| f_upper(x, d1, d2), 1.0 - p, 0.0, 1.0, 1e60) };
+    let value = if p < 0.5 { f_quantile(p, d1, d2, false) } else { f_quantile(1.0 - p, d1, d2, true) };
     num_val(value)
 }
 
@@ -637,7 +637,65 @@ pub(super) fn f_inv_rt(a: &[Arg], _: C) -> R<Value> {
     if p == 1.0 {
         return num_val(0.0);
     }
-    num_val(invert(|x| f_upper(x, d1, d2), p, 0.0, 1.0, 1e60))
+    num_val(f_quantile(p, d1, d2, true))
+}
+
+/// The `x` whose F tail probability is `p`: the right tail `P(F > x)` when `upper`, else the left tail
+/// `P(F <= x)`. The tail is evaluated directly (never as `1 - p`), the search starts from the tail's
+/// leading-order asymptote and runs in log x, so it reaches probabilities near the smallest double
+/// (answers from about 1e-308 to 1e308; beyond that #NUM!).
+fn f_quantile(p: f64, d1: f64, d2: f64, upper: bool) -> f64 {
+    let tail = |x: f64| if upper { f_upper(x, d1, d2) } else { f_cdf(x, d1, d2) };
+    // `below(x)`: x lies below the answer.
+    let below = |x: f64| if upper { tail(x) > p } else { tail(x) < p };
+    // Leading-order tails: P(F > x) ~ (d1 x / d2)^(-d2/2) / (d2/2 B) and P(F <= x) ~ (d1 x / d2)^(d1/2) / (d1/2 B).
+    let lb = ln_beta(d1 / 2.0, d2 / 2.0);
+    let ln_guess =
+        if upper { (d2 / d1).ln() - 2.0 / d2 * (p.ln() + (d2 / 2.0).ln() + lb) } else { (d2 / d1).ln() + 2.0 / d1 * (p.ln() + (d1 / 2.0).ln() + lb) };
+    let guess = ln_guess.exp();
+    let guess = if guess.is_finite() && guess > 0.0 { guess.clamp(1e-300, 1e300) } else { 1.0 };
+    // Bracket by widening a geometric window around the guess (the factor squares each step).
+    let (min, max) = (f64::MIN_POSITIVE, f64::MAX);
+    let (mut lo, mut hi) = (guess / 2.0, guess * 2.0);
+    let mut factor = 2.0_f64;
+    let mut lo_ok = below(lo);
+    let mut hi_ok = !below(hi);
+    let mut guard = 0;
+    while !(lo_ok && hi_ok) && guard < 64 {
+        factor = (factor * factor).min(1e300);
+        if !lo_ok {
+            hi = lo;
+            lo = if lo <= min * factor { min } else { lo / factor };
+            lo_ok = below(lo);
+            if !lo_ok && lo == min {
+                return min;
+            }
+        } else {
+            lo = hi;
+            hi = if hi >= max / factor { max } else { hi * factor };
+            hi_ok = !below(hi);
+            if !hi_ok && hi == max {
+                return f64::NAN;
+            }
+        }
+        guard += 1;
+    }
+    if !(lo_ok && hi_ok) {
+        return f64::NAN;
+    }
+    // Bisect: geometrically while the bracket is wide, arithmetically once it is within a factor of 2.
+    for _ in 0..400 {
+        let mid = if hi / lo > 2.0 { lo.sqrt() * hi.sqrt() } else { lo + 0.5 * (hi - lo) };
+        if mid <= lo || mid >= hi {
+            break;
+        }
+        if below(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    lo + 0.5 * (hi - lo)
 }
 
 pub(super) fn f_test(a: &[Arg], _: C) -> R<Value> {
