@@ -157,44 +157,59 @@ struct QrFit {
     quad: f64,
 }
 
-/// Least squares by Householder QR on unit-norm columns, instead of the normal equations, whose
-/// condition number is the square of the data's. Columns are taken left to right; one whose part
-/// outside the span of the kept columns is under 1e-6 of its own length (the 1e-12 relative
-/// pivot of the earlier normal-equation solver, on squares) is collinear: it is dropped, with
-/// coefficient and standard error 0, as Excel does.
+/// Least squares by Householder QR with column pivoting, instead of the normal equations, whose
+/// condition number is the square of the data's. At each step the column with the largest part
+/// outside the span of the columns already taken is factored next (the later one on an exact
+/// tie); a column whose remaining part is under 1e-6 of its own length (the 1e-12 relative pivot
+/// of the earlier normal-equation solver, on squares) is collinear: it is dropped, with
+/// coefficient and standard error 0, as Excel does. So with `X2 = 2*X1` the longer X2 is kept and
+/// X1 dropped, and of two identical columns the later one is kept. Pivoting only decides which
+/// columns are kept; the coefficients come back in the caller's column order.
 ///
 /// `constant[j]` says column `j` was constant before centring. Centring it leaves rounding
 /// residue, not 0 (`[0.1; 3]` centres to about -1.4e-17): it is collinear with the intercept, so
-/// it is dropped instead of being scaled up to unit length. Whether a column is constant is
-/// decided on its raw values, not by comparing the centred length with the offset: a predictor
-/// like `[1e13, 1e13 + 1, 1e13 + 2]` is far smaller than its offset and still varies.
+/// it is dropped up front. Whether a column is constant is decided on its raw values, not by
+/// comparing the centred length with the offset: a predictor like `[1e13, 1e13 + 1, 1e13 + 2]`
+/// is far smaller than its offset and still varies.
 fn qr_solve(mut cols: Vec<Vec<f64>>, mut y: Vec<f64>, xm: &[f64], constant: &[bool]) -> QrFit {
     let n = y.len();
     let k = cols.len();
-    let mut scale = vec![1.0; k];
     let mut dropped = vec![false; k];
-    // Householder vectors (unit norm, acting on rows `at..n`) and the columns of R.
+    // Each column's own length, the reference for its collinearity tolerance.
+    let lens: Vec<f64> = cols.iter().map(|c| norm2(c)).collect();
+    for (j, d) in dropped.iter_mut().enumerate() {
+        let len = lens.get(j).copied().unwrap_or(0.0);
+        if constant.get(j).copied().unwrap_or(false) || !(len > 1e-300 && len.is_finite()) {
+            *d = true;
+        }
+    }
+    // Householder vectors (unit norm, acting on rows `at..n`) and the columns of R, in pivot order.
     let mut refl: Vec<(usize, Vec<f64>)> = Vec::new();
     let mut r_cols: Vec<Vec<f64>> = Vec::new();
     let mut kept: Vec<usize> = Vec::new();
-    for (j, col) in cols.iter_mut().enumerate() {
-        let len = norm2(col);
-        if constant.get(j).copied().unwrap_or(false) || !(len > 1e-300 && len.is_finite()) {
-            dropped[j] = true;
-            continue;
-        }
-        col.iter_mut().for_each(|v| *v /= len);
-        scale[j] = len;
-        for (at, v) in &refl {
-            apply_reflector(*at, v, col);
-        }
+    loop {
         let at = refl.len();
-        let tail = col.get(at..).unwrap_or(&[]);
-        let alpha = norm2(tail);
-        if alpha * alpha <= 1e-12 {
-            dropped[j] = true;
-            continue;
+        // Largest remaining part among the columns not yet taken or dropped.
+        let mut best: Option<(usize, f64)> = None;
+        for (j, col) in cols.iter().enumerate() {
+            if dropped.get(j).copied().unwrap_or(true) || kept.contains(&j) {
+                continue;
+            }
+            let alpha = norm2(col.get(at..).unwrap_or(&[]));
+            let len = lens.get(j).copied().unwrap_or(0.0);
+            if alpha.is_nan() || alpha <= 1e-6 * len {
+                if let Some(d) = dropped.get_mut(j) {
+                    *d = true;
+                }
+                continue;
+            }
+            if best.is_none_or(|(_, b)| alpha >= b) {
+                best = Some((j, alpha));
+            }
         }
+        let Some((j, alpha)) = best else { break };
+        let Some(col) = cols.get(j) else { break };
+        let tail = col.get(at..).unwrap_or(&[]);
         let sign = if tail.first().is_some_and(|t| *t < 0.0) { -1.0 } else { 1.0 };
         let mut v: Vec<f64> = tail.to_vec();
         if let Some(h) = v.first_mut() {
@@ -205,8 +220,14 @@ fn qr_solve(mut cols: Vec<Vec<f64>>, mut y: Vec<f64>, xm: &[f64], constant: &[bo
         let mut rc: Vec<f64> = col.get(..at).unwrap_or(&[]).to_vec();
         rc.push(-sign * alpha);
         r_cols.push(rc);
-        refl.push((at, v));
         kept.push(j);
+        // Reflect the columns still in play.
+        for (jj, other) in cols.iter_mut().enumerate() {
+            if !dropped.get(jj).copied().unwrap_or(true) && !kept.contains(&jj) {
+                apply_reflector(at, &v, other);
+            }
+        }
+        refl.push((at, v));
     }
     for (at, v) in &refl {
         apply_reflector(*at, v, &mut y);
@@ -241,17 +262,16 @@ fn qr_solve(mut cols: Vec<Vec<f64>>, mut y: Vec<f64>, xm: &[f64], constant: &[bo
     let mut coef = vec![0.0; k];
     let mut diag = vec![0.0; k];
     for (i, &j) in kept.iter().enumerate() {
-        let s = scale.get(j).copied().unwrap_or(1.0);
         if let Some(v) = coef.get_mut(j) {
-            *v = c.get(i).copied().unwrap_or(0.0) / s;
+            *v = c.get(i).copied().unwrap_or(0.0);
         }
         let row = rinv.get(i);
         if let Some(v) = diag.get_mut(j) {
-            *v = row.map_or(0.0, |rw| rw.iter().map(|x| x * x).sum::<f64>()) / (s * s);
+            *v = row.map_or(0.0, |rw| rw.iter().map(|x| x * x).sum::<f64>());
         }
     }
-    // xm' (S R'R S)^-1 xm = |R^-T S^-1 xm|².
-    let w: Vec<f64> = kept.iter().map(|&j| xm.get(j).copied().unwrap_or(0.0) / scale.get(j).copied().unwrap_or(1.0)).collect();
+    // xm' (R'R)^-1 xm = |R^-T xm|², over the kept columns in pivot order.
+    let w: Vec<f64> = kept.iter().map(|&j| xm.get(j).copied().unwrap_or(0.0)).collect();
     let quad = (0..r)
         .map(|t| {
             (0..=t).map(|i| rinv.get(i).and_then(|row| row.get(t)).copied().unwrap_or(0.0) * w.get(i).copied().unwrap_or(0.0)).sum::<f64>().powi(2)
@@ -321,10 +341,14 @@ fn regress(y: &[f64], x: &[Vec<f64>], k: usize, constant: bool) -> R<Fit> {
         }
     }
     let b = if constant { ym - coef.iter().zip(&xm).map(|(c, m)| c * m).sum::<f64>() } else { 0.0 };
-    let used = dropped.iter().filter(|d| !**d).count() + usize::from(constant);
+    // A constant x column (with an intercept) gets coefficient 0 but still counts against df, as in
+    // Excel; a dropped collinear column does not.
+    let constant_dropped = if n > 1 { constant_cols.iter().zip(&dropped).filter(|(c, d)| **c && **d).count() } else { 0 };
+    let used = dropped.iter().filter(|d| !**d).count() + usize::from(constant) + constant_dropped;
     let df = nf - used as f64;
     let ssreg = sstot - ssresid;
-    let r2 = if sstot == 0.0 { Err(CellError::Num) } else { Ok(ssreg / sstot) };
+    // A constant y fitted exactly explains all of its (zero) variation.
+    let r2 = if sstot == 0.0 { if ssresid == 0.0 { Ok(1.0) } else { Err(CellError::Num) } } else { Ok(ssreg / sstot) };
     let sey2 = if df > 0.0 { Ok(ssresid / df) } else { Err(CellError::Num) };
     let sey = sey2.map(f64::sqrt);
     let v1 = if constant { nf - df - 1.0 } else { nf - df };

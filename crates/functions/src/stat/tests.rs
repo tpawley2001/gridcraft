@@ -561,18 +561,18 @@ fn linest_noisy_fits_match_exact_rational_least_squares() {
 
 #[test]
 fn linest_drops_collinear_columns() {
-    // x2 = 2·x1: the later column is dropped (coefficient and standard error 0), the fit is the
-    // one on x1 alone, and the degrees of freedom count only the kept column.
+    // x2 = 2·x1: as in Excel the longer x2 is kept and x1 dropped (coefficient and standard
+    // error 0), the fit is the one on x2 alone, and the degrees of freedom count only the kept column.
     let x1 = [1.0, 2.0, 3.0, 4.0, 5.0];
     let y = [2.0, 4.0, 5.0, 4.0, 5.0];
     let x2: Vec<f64> = x1.iter().map(|v| 2.0 * v).collect();
     let r = linest_rows(&y, &[x1.to_vec(), x2], true);
-    // Exact: slope 0.6, intercept 2.2, ssresid 2.4, ssreg 3.6, df 3 (Fraction arithmetic).
-    assert_eq!(r[0][0], Some(0.0));
-    rel_close(r[0][1], 0.6, 1e-12, "slope");
+    // Exact: slope 0.6 on x1 = 0.3 on x2, intercept 2.2, ssresid 2.4, ssreg 3.6, df 3 (Fraction arithmetic).
+    rel_close(r[0][0], 0.3, 1e-12, "slope");
+    assert_eq!(r[0][1], Some(0.0));
     rel_close(r[0][2], 2.2, 1e-12, "intercept");
-    assert_eq!(r[1][0], Some(0.0));
-    rel_close(r[1][1], (0.8f64 / 10.0).sqrt(), 1e-12, "se slope");
+    rel_close(r[1][0], (0.8f64 / 10.0).sqrt() / 2.0, 1e-12, "se slope");
+    assert_eq!(r[1][1], Some(0.0));
     assert_eq!(r[3][1], Some(3.0));
     rel_close(r[4][0], 3.6, 1e-12, "ssreg");
     rel_close(r[4][1], 2.4, 1e-12, "ssresid");
@@ -592,7 +592,8 @@ fn linest_drops_collinear_columns() {
             let r = linest_rows(&ys, &[vec![c; n as usize], xs], true);
             assert_eq!(r[0][1], Some(0.0), "coefficient of the constant {c}, n={n}");
             assert_eq!(r[1][1], Some(0.0), "standard error of the constant {c}, n={n}");
-            assert_eq!(r[3][1], Some(f64::from(n) - 2.0), "df with the constant {c}, n={n}");
+            // As in Excel, the dropped constant column still counts against df.
+            assert_eq!(r[3][1], Some(f64::from(n) - 3.0), "df with the constant {c}, n={n}");
         }
     }
     // A column that merely sits far from zero is not noise and is kept.

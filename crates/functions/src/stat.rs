@@ -719,6 +719,9 @@ mod excel_edge_1124_tests;
 #[allow(clippy::type_complexity)]
 mod hypgeom_support_tests;
 #[cfg(test)]
+#[allow(clippy::excessive_precision)]
+mod linest_collinear_1130m_tests;
+#[cfg(test)]
 mod one_obs_shape_tests;
 #[cfg(test)]
 mod tests;
