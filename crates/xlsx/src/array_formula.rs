@@ -57,6 +57,17 @@ enum Ctx {
     Ref,
     /// Array evaluation of everything inside (SUMPRODUCT's arguments): nothing is intersected.
     Array,
+    /// A value list (MAX's, SUM's arguments) under array evaluation: operators, IF, reference
+    /// functions and criteria functions still see whole ranges, but a nested function's value
+    /// parameter (LEN's, ABS's, CHOOSE's values) takes one value and is intersected.
+    List,
+}
+
+impl Ctx {
+    /// Operators evaluate their operands as arrays.
+    fn arrays(self) -> bool {
+        matches!(self, Ctx::Array | Ctx::List)
+    }
 }
 /// A function parameter's legacy evaluation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -478,7 +489,7 @@ impl<'a> Legacy<'a> {
     }
 
     fn node(&mut self, e: Expr, sheet: usize, ctx: Ctx, depth: usize) -> (Expr, Kind) {
-        let inner = |wanted: Ctx| if ctx == Ctx::Array { Ctx::Array } else { wanted };
+        let inner = |wanted: Ctx| if ctx.arrays() { ctx } else { wanted };
         match e {
             Expr::Ref(r) => {
                 let one_cell_range = r.range().is_single() && !matches!(r.sheet, SheetSel::Span(_, _)) && matches!(r.kind, RefKind::Range(..));
@@ -662,21 +673,14 @@ impl<'a> Legacy<'a> {
             while let Expr::Paren(x) | Expr::Unary(UnOp::At, x) = operand {
                 operand = x;
             }
-            let arg_ctx = if ctx == Ctx::Array && (param != Param::Single || self.discarded) {
-                // Array evaluation does not reach into a value list (MAX's, SUM's arguments) that
-                // is computed rather than referenced: `SUMPRODUCT(MAX(LEN(G1:G3)))` intersects
-                // G1:G3 (measured in Excel), as `MAX(LEN(G1:G3))` does.
-                if param == Param::Ref && !self.discarded && computed(operand) { Ctx::Ref } else { Ctx::Array }
-            } else {
-                arg_ctx
-            };
+            let arg_ctx = array_arg_ctx(&name, param, ctx, arg_ctx, self.discarded);
             self.union_arg = arg_ctx == Ctx::Value && matches!(operand, Expr::Binary(BinOp::Union, ..));
             self.criteria_range = arg_ctx == Ctx::Array && criteria_range_param(&name, i);
             self.first_of_array = !self.discarded && arg_ctx == Ctx::Value && reduced_to_first(&name, i, param, ctx, operand);
             let (arg, kind) = self.expr(arg, sheet, arg_ctx, depth);
             // A value parameter given several values evaluates the function once per value.
             lifted |= match param {
-                Param::Value | Param::Single => kind == Kind::Array || (kind == Kind::Ref && arg_ctx == Ctx::Array),
+                Param::Value | Param::Single => kind == Kind::Array || (kind == Kind::Ref && arg_ctx.arrays()),
                 Param::First => kind != Kind::Scalar,
                 _ => false,
             };
@@ -689,7 +693,7 @@ impl<'a> Legacy<'a> {
             "ROW" | "COLUMN" => {
                 if first == Kind::Scalar {
                     Kind::Scalar
-                } else if ctx == Ctx::Array {
+                } else if ctx.arrays() {
                     Kind::Array
                 } else {
                     // Outside array evaluation, ROW and COLUMN of a range give its first row or column.
@@ -758,18 +762,27 @@ fn call_param(name: &str, i: usize, functions: FunctionInfo) -> Param {
     }
 }
 
-/// An argument that computes values rather than naming a reference: an operation, or a call to a
-/// function whose result is never a reference.
-fn computed(e: &Expr) -> bool {
-    match e {
-        Expr::Unary(UnOp::Spill | UnOp::Trim(_), _) => false,
-        Expr::Unary(..) => true,
-        Expr::Binary(op, ..) => !matches!(op, BinOp::Range | BinOp::Union | BinOp::Intersect),
-        Expr::Call(name, _) => !matches!(
-            name.as_str(),
-            "INDIRECT" | "OFFSET" | "INDEX" | "CHOOSE" | "IF" | "IFS" | "SWITCH" | "XLOOKUP" | "LET" | "ANCHORARRAY" | "TRIMRANGE"
-        ),
-        _ => false,
+/// The context of an argument evaluated in `ctx` when the call is under array evaluation, given
+/// the context `own` its parameter class gives outside it.
+fn array_arg_ctx(name: &str, param: Param, ctx: Ctx, own: Ctx, discarded: bool) -> Ctx {
+    if !ctx.arrays() || own == Ctx::Array {
+        own
+    } else if discarded || criteria_function(name) {
+        // A name's definition, and a criteria function's arguments, are arrays throughout.
+        if param == Param::Single && !discarded { Ctx::Value } else { Ctx::Array }
+    } else if param == Param::Ref || (name == "IF" && ctx == Ctx::List) {
+        // A value list under array evaluation keeps it for operators, IF and reference
+        // functions, not for a nested function's value parameter: `SUMPRODUCT(MAX(E1:E3*F1:F3))`
+        // multiplies the ranges, `SUMPRODUCT(MAX(LEN(G1:G3)))` and
+        // `SUMPRODUCT(MAX(ABS(E1:E3-21)))` intersect them (measured in Excel).
+        Ctx::List
+    } else if ctx == Ctx::List && param == Param::Pass {
+        // CHOOSE's values in a value list read as outside array evaluation.
+        Ctx::Ref
+    } else if ctx == Ctx::List || param == Param::Single {
+        own
+    } else {
+        Ctx::Array
     }
 }
 
@@ -786,7 +799,7 @@ fn reduced_to_first(name: &str, i: usize, param: Param, ctx: Ctx, operand: &Expr
         "IF" => i == 0 && ctx == Ctx::Value,
         "VLOOKUP" | "HLOOKUP" | "MATCH" | "LOOKUP" => i == 0 && matches!(operand, Expr::Array(_)),
         "INDEX" | "OFFSET" | "INDIRECT" => param == Param::Single,
-        "IFERROR" | "IFNA" => ctx == Ctx::Ref && !matches!(operand, Expr::Array(_)),
+        "IFERROR" | "IFNA" => matches!(ctx, Ctx::Ref | Ctx::List) && !matches!(operand, Expr::Array(_)),
         _ => false,
     }
 }
@@ -831,8 +844,8 @@ impl Legacy<'_> {
     /// costs one node of the budget.
     fn binary(&mut self, e: Expr, sheet: usize, ctx: Ctx, depth: usize) -> (Expr, Kind) {
         let operand = |op: BinOp, node: Ctx| {
-            if node == Ctx::Array {
-                Ctx::Array
+            if node.arrays() {
+                node
             } else if matches!(op, BinOp::Range | BinOp::Union | BinOp::Intersect) {
                 Ctx::Ref
             } else {
@@ -896,7 +909,7 @@ impl Legacy<'_> {
                 };
                 out.push(arg);
             } else {
-                let value_ctx = if ctx == Ctx::Array { Ctx::Array } else { Ctx::Ref };
+                let value_ctx = if ctx.arrays() { ctx } else { Ctx::Ref };
                 let (value, k) = self.expr(arg, sheet, value_ctx, depth);
                 if let Some(n) = pending.take() {
                     self.locals.push((n, k));
@@ -971,7 +984,14 @@ fn host_function(name: &str) -> bool {
 /// Whether argument `i` of `name` is a range of a criteria function, which the calculation
 /// engine evaluates once per reference when it is `INDIRECT` of several texts.
 fn criteria_range_param(name: &str, i: usize) -> bool {
-    matches!(name, "SUMIF" | "AVERAGEIF" | "COUNTIF" | "SUMIFS" | "AVERAGEIFS" | "COUNTIFS") && !scalar_arg(name, i)
+    criteria_function(name) && !scalar_arg(name, i)
+}
+
+/// A function matching criteria against ranges: under array evaluation, even inside a value list,
+/// its criteria are evaluated as arrays (`SUMPRODUCT(COUNTIF(G1:G3,G1:G3&""))` counts each value,
+/// measured in Excel).
+fn criteria_function(name: &str) -> bool {
+    matches!(name, "SUMIF" | "AVERAGEIF" | "COUNTIF" | "SUMIFS" | "AVERAGEIFS" | "COUNTIFS")
 }
 
 /// Not a built-in worksheet function: an add-in or VBA function.
