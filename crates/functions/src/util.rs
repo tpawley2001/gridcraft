@@ -60,6 +60,15 @@ pub(crate) fn num(args: &[Arg], i: usize) -> R<f64> {
     scalar(a).to_number()
 }
 
+/// Number coercion that refuses a logical (`#VALUE!`), as the Analysis ToolPak functions do
+/// (`QUOTIENT(TRUE,1)`, `ERFC(TRUE)`); numeric text still converts.
+pub(crate) fn num_no_bool(args: &[Arg], i: usize) -> R<f64> {
+    match scalar(arg(args, i)?) {
+        Value::Bool(_) => Err(CellError::Value),
+        v => v.to_number(),
+    }
+}
+
 /// Optional number: `default` when missing, otherwise coerced (an explicit empty is 0).
 pub(crate) fn opt_num(args: &[Arg], i: usize, default: f64) -> R<f64> {
     match args.get(i) {

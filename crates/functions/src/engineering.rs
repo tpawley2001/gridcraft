@@ -252,7 +252,7 @@ fn erf_precise(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     num_val(erf(num(a, 0)?))
 }
 fn erfc_fn(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    num_val(erfc(num(a, 0)?))
+    num_val(erfc(crate::util::num_no_bool(a, 0)?))
 }
 
 macro_rules! im1 {

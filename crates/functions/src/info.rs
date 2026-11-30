@@ -43,11 +43,8 @@ fn parity(a: &[Arg]) -> R<f64> {
     match first(a) {
         Value::Bool(_) => Err(CellError::Value),
         v => {
-            let n = v.to_number()?;
-            if n.abs() > 9.007_199_254_740_992e15 {
-                return Err(CellError::Num);
-            }
-            Ok(n.trunc().abs() % 2.0)
+            // No upper limit: every double of magnitude 2^53 or more is an even whole number.
+            Ok(v.to_number()?.trunc().abs() % 2.0)
         }
     }
 }

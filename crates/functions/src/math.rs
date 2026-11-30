@@ -66,6 +66,11 @@ fn digits_arg(a: &[Arg], i: usize) -> R<i32> {
     Ok(d.clamp(-400.0, 400.0) as i32)
 }
 
+/// 10^k correctly rounded (`powi` accumulates error at large k, so 1E300 / 10^300 would not be 1).
+fn pow10(k: i32) -> f64 {
+    format!("1e{k}").parse().unwrap_or(f64::INFINITY)
+}
+
 /// Rounds |x| scaled by 10^digits with `op` (ceil / floor), keeping sign.
 fn round_dir(x: f64, digits: i32, up: bool) -> f64 {
     if x == 0.0 || !x.is_finite() {
@@ -73,10 +78,10 @@ fn round_dir(x: f64, digits: i32, up: bool) -> f64 {
     }
     let ax = clean(x.abs());
     let (scaled, f, neg) = if digits >= 0 {
-        let f = 10f64.powi(digits);
+        let f = pow10(digits);
         (ax * f, f, false)
     } else {
-        let f = 10f64.powi(-digits);
+        let f = pow10(-digits);
         (ax / f, f, true)
     };
     if !scaled.is_finite() || scaled >= 1e17 {
@@ -371,7 +376,7 @@ fn mod_fn(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     num_val(modulo(num(a, 0)?, num(a, 1)?)?)
 }
 fn quotient(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let (x, d) = (num(a, 0)?, num(a, 1)?);
+    let (x, d) = (crate::util::num_no_bool(a, 0)?, crate::util::num_no_bool(a, 1)?);
     num_val(clean(x / nonzero(d)?).trunc())
 }
 fn abs(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
@@ -500,10 +505,12 @@ fn fact(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     num_val(fact_of(n)?)
 }
 fn factdouble(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let n = num(a, 0)?.trunc();
-    if n < -1.0 {
+    // The domain check comes before truncation: FACTDOUBLE(-1.5) is #NUM!, FACTDOUBLE(-1) is 1.
+    let x = num(a, 0)?;
+    if x < -1.0 {
         return Err(CellError::Num);
     }
+    let n = x.trunc();
     if n > 300.0 {
         return Err(CellError::Num);
     }
@@ -671,6 +678,18 @@ fn lcm(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     num_val(acc)
 }
 fn multinomial(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
+    // A text or logical value inside a range is #VALUE!, checked before any negative number's #NUM!.
+    for x in a {
+        if let Value::Array(arr) = &x.value {
+            for v in &arr.data {
+                match v {
+                    Value::Error(e) => return Err(*e),
+                    Value::Text(_) | Value::Bool(_) => return Err(CellError::Value),
+                    _ => {}
+                }
+            }
+        }
+    }
     let v = numbers(a)?;
     let mut total = 0.0;
     let mut r = 1.0f64;

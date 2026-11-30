@@ -22,12 +22,22 @@ impl Cx {
     fn mul(self, o: Cx) -> Cx {
         Cx::new(self.re * o.re - self.im * o.im, self.re * o.im + self.im * o.re)
     }
+    /// Quotient by scaling with the ratio of the divisor's parts (Smith's method), so a tiny or huge
+    /// divisor does not underflow or overflow through its squared magnitude. A result part that
+    /// truly overflows is left infinite for the caller to report.
     pub(super) fn div(self, o: Cx) -> R<Cx> {
-        let d = o.re * o.re + o.im * o.im;
-        if d == 0.0 {
+        if o.re == 0.0 && o.im == 0.0 {
             return Err(CellError::Num);
         }
-        Ok(Cx::new((self.re * o.re + self.im * o.im) / d, (self.im * o.re - self.re * o.im) / d))
+        if o.re.abs() >= o.im.abs() {
+            let r = o.im / o.re;
+            let den = o.re + o.im * r;
+            Ok(Cx::new((self.re + self.im * r) / den, (self.im - self.re * r) / den))
+        } else {
+            let r = o.re / o.im;
+            let den = o.re * r + o.im;
+            Ok(Cx::new((self.re * r + self.im) / den, (self.im * r - self.re) / den))
+        }
     }
     pub(super) fn abs(self) -> f64 {
         self.re.hypot(self.im)
@@ -440,6 +450,10 @@ fn im_fold(a: &[Arg], init: Cx, f: fn(Cx, Cx) -> Cx) -> R<Value> {
             sfx = merge_suffix(sfx, s, CellError::Value)?;
             acc = f(acc, z);
         }
+    }
+    // A sum or product part beyond the double range is #VALUE! here (IMDIV and the others give #NUM!).
+    if !acc.re.is_finite() || !acc.im.is_finite() {
+        return Err(CellError::Value);
     }
     fmt_complex(acc, sfx.unwrap_or('i'))
 }
