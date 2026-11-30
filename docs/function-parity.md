@@ -197,6 +197,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-30 | minor | G0809: BETA.INV/BETAINV invert the upper tail through `1 - I_x(a,b) = I_{1-x}(b,a)` for p above 0.5 and polish by Newton with a saddle-point prefactor, so p = 1-1E-16 and shapes of 100000 are exact; LOGNORM.DIST density is `#DIV/0!` when sd² underflows (`betainv_upper_tail_measured.rs`, measured in Excel). No score change. |
 | 2026-11-29 | minor | G0804: NORMSINV, GAMMAINV, CHIINV/CHISQ.INV(.RT), TINV/T.INV(.2T) and T.DIST.2T/.RT/TDIST keep full precision in the far tails (p down to 1E-300, 1 - p down to 1E-16) and with up to 1E10 degrees of freedom: the small tail is inverted directly by Newton in log space, the incomplete-gamma prefactor uses Stirling's error, the t tail forms both beta arguments from t²/v and one degree of freedom uses the Cauchy closed form (`dist_tails_huge_df_measured.rs`, measured in Excel) |
 | 2026-11-29 | minor | G0796: TEXTJOIN with its ignore_empty argument left empty (`TEXTJOIN("\|",,...)`) skips empty texts, as Excel does; an explicit FALSE/0 or a blank cell reference there still keeps them (`textjoin_omitted_ignore_empty_measured.rs`, measured in Excel) |
 | 2026-11-29 | minor | G0795: FORECAST.ETS, .CONFINT, .SEASONALITY and .STAT with a single data point return `#DIV/0!` (was `#NUM!`), checked before the other arguments' ranges; 9 measured rows. No score change. |
