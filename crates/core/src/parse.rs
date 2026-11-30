@@ -418,8 +418,9 @@ fn parse_time(t: &str) -> Option<(f64, bool, bool)> {
         None => 0.0,
         _ => return None,
     };
-    // Seconds carry over; minutes also carry over when no AM/PM suffix is present.
-    if ampm.is_some() && m >= 60.0 || h < 0.0 || m < 0.0 || s < 0.0 {
+    // Seconds carry over; minutes also carry over when no AM/PM suffix is present, but not once the
+    // hours are past a day ("12:60" is 13:00, "25:61" is no time; measured).
+    if (ampm.is_some() || h >= 24.0) && m >= 60.0 || h < 0.0 || m < 0.0 || s < 0.0 {
         return None;
     }
     if let Some(pm) = ampm {
@@ -749,6 +750,8 @@ mod tests {
         assert_eq!(p("0:60:00").value, p("1:00:00").value);
         assert_eq!(parse_number_text("0:60:00 AM"), None);
         assert_eq!(parse_number_text("0:60:00 PM"), None);
+        assert_eq!(parse_number_text("25:61"), None);
+        assert_eq!(parse_number_text("25:59"), Some(25.0 / 24.0 + 59.0 / 1440.0));
         for text in ["0:100:00", "0:0:86400", "1::2", "1:2:", ":30"] {
             assert_eq!(parse_number_text(text), None, "{text}");
             assert_eq!(p(text).value, Value::text(text), "{text}");

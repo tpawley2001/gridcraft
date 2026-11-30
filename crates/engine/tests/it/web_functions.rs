@@ -54,7 +54,7 @@ const SCALAR_CASES: &[Case] = &[
     // ENCODEURL
     case("ENCODEURL", "Space and reserved characters", "=ENCODEURL(\"a b&c/d\")", "a%20b%26c%2Fd"),
     case("ENCODEURL", "Non-ASCII is UTF-8 percent-encoded", "=ENCODEURL(\"é\")", "%C3%A9"),
-    case("ENCODEURL", "Unreserved characters are kept", "=ENCODEURL(\"A-z_0.9~\")", "A-z_0.9~"),
+    case("ENCODEURL", "Letters, digits and - _ . are kept; ~ is encoded", "=ENCODEURL(\"A-z_0.9~\")", "A-z_0.9%7E"),
     case("ENCODEURL", "Empty text", "=ENCODEURL(\"\")", ""),
     // FILTERXML: single values
     case("FILTERXML", "Element text", "=FILTERXML(\"<r><a>hello</a></r>\",\"//a\")", "hello"),
