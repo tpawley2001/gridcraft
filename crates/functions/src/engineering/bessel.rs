@@ -348,7 +348,8 @@ fn bessel_k(n: u32, x: f64) -> Option<f64> {
 
 fn bessel_args(a: &[Arg]) -> R<(f64, u32)> {
     let x = num(a, 0)?;
-    let n = num(a, 1)?.trunc();
+    // The order refuses a logical (BESSELI(x, TRUE) is #VALUE!).
+    let n = super::num_no_logical(a, 1)?.trunc();
     if n < 0.0 {
         return Err(CellError::Num);
     }

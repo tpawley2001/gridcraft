@@ -64,6 +64,10 @@ pub(super) fn fv(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 
 pub(super) fn pv(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let (rate, nper, pmt) = (num(a, 0)?, num(a, 1)?, num(a, 2)?);
+    // The present value divides by (1 + rate)^nper; a zero there (rate = -1) is #DIV/0!.
+    if rate != 0.0 && (1.0 + rate).powf(nper) == 0.0 {
+        return Err(CellError::Div0);
+    }
     num_val(pv_calc(rate, nper, pmt, opt_num(a, 3, 0.0)?, type_arg(a, 4)?))
 }
 

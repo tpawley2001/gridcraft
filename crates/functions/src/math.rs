@@ -492,7 +492,12 @@ fn fact_of(n: f64) -> R<f64> {
     Ok(f)
 }
 fn fact(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    num_val(fact_of(num(a, 0)?)?)
+    let n = num(a, 0)?;
+    // Excel refuses a negative number before truncating it (FACT(-0.5) is #NUM!).
+    if n < 0.0 {
+        return Err(CellError::Num);
+    }
+    num_val(fact_of(n)?)
 }
 fn factdouble(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let n = num(a, 0)?.trunc();
@@ -524,13 +529,32 @@ fn combin_of(n: f64, k: f64) -> R<f64> {
     let mut r = 1.0f64;
     let mut i = 1.0;
     while i <= k {
-        r = r * (n - k + i) / i;
+        let p = r * (n - k + i);
+        if !p.is_finite() {
+            // Near the top of the double range the product overflows before the division.
+            return combin_divide_first(n, k);
+        }
+        r = p / i;
+        i += 1.0;
+    }
+    Ok(if r < 9e15 { r.round() } else { r })
+}
+
+/// C(n, k) for results near the top of the double range: each step divides before it
+/// multiplies, so no intermediate exceeds the result. It runs over the larger of k and n - k
+/// (whose rounding matches Excel's last digit) when that is a bounded number of steps.
+fn combin_divide_first(n: f64, k: f64) -> R<f64> {
+    let steps = if n - k <= 1e7 { n - k } else { k };
+    let mut r = 1.0f64;
+    let mut i = 1.0;
+    while i <= steps {
+        r = r / i * (n - steps + i);
         if !r.is_finite() {
             return Err(CellError::Num);
         }
         i += 1.0;
     }
-    Ok(if r < 9e15 { r.round() } else { r })
+    Ok(r)
 }
 fn combin(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     num_val(combin_of(num(a, 0)?, num(a, 1)?)?)
@@ -574,7 +598,7 @@ fn integer_args(a: &[Arg]) -> R<Vec<u64>> {
     v.iter()
         .map(|x| {
             let t = x.trunc();
-            if !(0.0..9.007_199_254_740_992e15).contains(x) { Err(CellError::Num) } else { Ok(t as u64) }
+            if !(0.0..=9.007_199_254_740_992e15).contains(x) { Err(CellError::Num) } else { Ok(t as u64) }
         })
         .collect()
 }
@@ -616,6 +640,10 @@ fn multinomial(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
             return Err(CellError::Num);
         }
         total += k;
+        // Excel forms (sum of the numbers)! first, so a sum above 170 overflows.
+        if total > 170.0 {
+            return Err(CellError::Num);
+        }
         r *= combin_of(total, k)?;
         if !r.is_finite() {
             return Err(CellError::Num);
@@ -726,7 +754,12 @@ fn seriessum(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
             Value::Error(e) => return Err(*e),
             _ => return Err(CellError::Value),
         };
-        total += c * power_of(x, n + i as f64 * m)?;
+        let p = n + i as f64 * m;
+        // Zero raised to a negative power in a term is #NUM! here (not #DIV/0! as in POWER).
+        if x == 0.0 && p < 0.0 {
+            return Err(CellError::Num);
+        }
+        total += c * power_of(x, p)?;
     }
     num_val(total)
 }
