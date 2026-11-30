@@ -169,6 +169,8 @@ pub(super) fn minverse(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     to_value_array(n, n, inv)
 }
 
+/// The dimension is one value: an array argument does not lift MUNIT over its elements; its
+/// top-left element is the size (`ROWS(MUNIT({2,3}))` is 2, measured).
 pub(super) fn munit(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let n = num(a, 0)?.trunc();
     let (r, _) = check_size(n, n)?;

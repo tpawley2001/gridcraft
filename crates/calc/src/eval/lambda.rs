@@ -238,6 +238,10 @@ impl<'h> Evaluator<'h> {
                 }
             }
             "BYROW" | "BYCOL" => {
+                // A missing function is #CALC! (BYCOL(J1:K5), measured).
+                if args.len() == 1 {
+                    return err(CellError::Calc);
+                }
                 if args.len() != 2 {
                     return err(CellError::Value);
                 }

@@ -259,7 +259,10 @@ fn trim(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 
 fn clean(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    text_val(text(a, 0)?.chars().filter(|c| (*c as u32) >= 32).collect::<String>())
+    // C0 controls go, as do the five code points CHAR gives for the undefined Windows-1252
+    // positions (129, 141, 143, 144, 157); DEL and the other C1 code points stay (measured).
+    let removed = |c: char| (c as u32) < 32 || matches!(c, '\u{81}' | '\u{8d}' | '\u{8f}' | '\u{90}' | '\u{9d}');
+    text_val(text(a, 0)?.chars().filter(|c| !removed(*c)).collect::<String>())
 }
 
 fn substitute(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
