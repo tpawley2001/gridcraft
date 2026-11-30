@@ -332,6 +332,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "System" => "시스템",
         "Light" => "밝게",
         "Dark" => "어둡게",
+        "High contrast" => "고대비",
         "Sheet Options|View" => "화면",
         "Print" => "인쇄",
         "Print What" => "인쇄할 내용",

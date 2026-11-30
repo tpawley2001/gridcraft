@@ -270,7 +270,7 @@ pub fn handle(app: &mut SheetApp, ctx: &egui::Context, method: &str, p: &Json) -
                 ),
                 ("ui.pythonMode", "Python Mode", "{on?: bool} (toggles without it) → {on}; a refused start is an error"),
                 ("view.darkMode", "Dark Mode", ""),
-                ("view.theme", "Display Theme", ""),
+                ("view.theme", "Display Theme", "{mode: \"system\" | \"light\" | \"dark\" | \"highContrast\"} → {mode}"),
                 ("view.animations", "Animations", "{on?: bool} (toggles without it) → {on}"),
                 (
                     "options.autoCorrect",
@@ -350,6 +350,7 @@ pub fn handle(app: &mut SheetApp, ctx: &egui::Context, method: &str, p: &Json) -
             if let Some(v) = p.get("dark").and_then(Json::as_bool) {
                 app.ui.dark = v;
                 app.ui.system_theme = false;
+                app.ui.high_contrast = false;
             }
             if let Some(v) = p.get("formulaBar").and_then(Json::as_bool) {
                 let _ = app.run("view.formulaBar", json!({"on": v}));

@@ -249,6 +249,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "System" => "Systeem",
         "Light" => "Licht",
         "Dark" => "Donker",
+        "High contrast" => "Hoog contrast",
         "Interface language" => "Weergavetaal",
         "Interface size" => "Grootte van de interface",
         "Auto" => "Automatisch",

@@ -249,6 +249,7 @@ pub(super) const CORE: &[(&str, &str)] = &[
     ("System", "システム"),
     ("Light", "ライト"),
     ("Dark", "ダーク"),
+    ("High contrast", "ハイコントラスト"),
     ("Interface language", "表示言語"),
     ("Interface size", "表示サイズ"),
     ("Auto", "自動"),

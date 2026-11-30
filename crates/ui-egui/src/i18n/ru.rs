@@ -331,6 +331,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "System" => "Системная",
         "Light" => "Светлая",
         "Dark" => "Тёмная",
+        "High contrast" => "Высокая контрастность",
         "Sheet Options|View" => "На экране",
         "Print" => "Печать",
         "Print What" => "Что печатать",

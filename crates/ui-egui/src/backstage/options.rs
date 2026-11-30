@@ -107,13 +107,14 @@ fn general_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
         let current = match mode {
             "system" => "System",
             "dark" => "Dark",
+            "highContrast" => "High contrast",
             _ => "Light",
         };
         egui::ComboBox::from_id_salt("backstage_theme")
             .width(160.0)
             .selected_text(lang.tr(current))
             .show_ui(ui, |ui| {
-                for (value, label) in [("system", "System"), ("light", "Light"), ("dark", "Dark")] {
+                for (value, label) in [("system", "System"), ("light", "Light"), ("dark", "Dark"), ("highContrast", "High contrast")] {
                     if ui.selectable_label(mode == value, lang.tr(label)).clicked() {
                         app.run_or_alert("view.theme", json!({"mode": value}));
                     }

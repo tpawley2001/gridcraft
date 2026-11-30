@@ -248,6 +248,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "System" => "Sistem",
         "Light" => "Svetla",
         "Dark" => "Tamna",
+        "High contrast" => "Visok kontrast",
         "Interface language" => "Jezik interfejsa",
         "Interface size" => "Veličina interfejsa",
         "Auto" => "Automatski",

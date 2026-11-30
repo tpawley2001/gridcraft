@@ -330,6 +330,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "System" => "系统",
         "Light" => "浅色",
         "Dark" => "深色",
+        "High contrast" => "高对比度",
         "Sheet Options|View" => "屏幕",
         "Print" => "打印",
         "Print What" => "打印内容",
