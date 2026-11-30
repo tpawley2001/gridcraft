@@ -17,6 +17,12 @@ pub(super) fn ymd(sys: DateSystem, s: f64) -> R<(i32, u32, u32)> {
     Ok((dt.year, dt.month, dt.day.max(1)))
 }
 
+/// [`ymd`] for 30/360 counts: serial 0 of the 1900 system stays day 0 ("1900-01-00"), one day before serial 1.
+fn ymd_360(sys: DateSystem, s: f64) -> R<(i32, u32, u32)> {
+    let dt = datetime_from_serial(sys, s.trunc()).ok_or(CellError::Num)?;
+    Ok((dt.year, dt.month, dt.day))
+}
+
 fn serial(sys: DateSystem, y: i32, m: u32, d: u32) -> R<f64> {
     serial_from_ymd(sys, y as i64, m as i64, d as i64).ok_or(CellError::Num)
 }
@@ -50,7 +56,7 @@ fn days360(sys: DateSystem, s1: f64, s2: f64, us: bool) -> R<f64> {
 /// 30/360 day count. With `d31_before_feb`, the US rule that turns an end day of 31 into 30 looks at the start day
 /// as written, before an end-of-February start becomes the 30th (Excel's COUPDAYBS: 28 Feb to 31 Aug is 181 days).
 fn days360_with(sys: DateSystem, s1: f64, s2: f64, us: bool, d31_before_feb: bool) -> R<f64> {
-    Ok(days360_ymd(ymd(sys, s1)?, ymd(sys, s2)?, us, d31_before_feb))
+    Ok(days360_ymd(ymd_360(sys, s1)?, ymd_360(sys, s2)?, us, d31_before_feb))
 }
 
 /// [`days360_with`] on calendar dates.
@@ -58,8 +64,9 @@ fn days360_ymd(start: (i32, u32, u32), end: (i32, u32, u32), us: bool, d31_befor
     let (y1, m1, mut d1) = start;
     let (y2, m2, mut d2) = end;
     if us {
-        let feb_end1 = m1 == 2 && d1 >= days_in_month(y1, 2);
-        let feb_end2 = m2 == 2 && d2 >= days_in_month(y2, 2);
+        // Only the real last day ends February: the fictitious 1900-02-29 (serial 60) counts as day 29.
+        let feb_end1 = m1 == 2 && d1 == days_in_month(y1, 2);
+        let feb_end2 = m2 == 2 && d2 == days_in_month(y2, 2);
         let d1_written = d1;
         if feb_end1 && feb_end2 {
             d2 = 30;

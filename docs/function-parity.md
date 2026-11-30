@@ -197,6 +197,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-30 | minor | 30/360 counts (DISC, INTRATE, PRICEDISC, YIELDDISC, ACCRINTM, PRICEMAT, YIELDMAT, YEARFRAC on bases 0 and 4) read serial 0 as day 0 of January 1900, not 1 January, and the US method ends February 1900 on the 28th only (serial 60, the fictitious 29th, counts as day 29) (`nper_days360_serial_edges_measured.rs`, from storytold/gridcraft#4241) |
 | 2026-11-30 | minor | NPER with a nonzero rate so small that 1 + rate rounds to 1 (below about 1.1E-16) is #DIV/0!, as Excel, not #NUM! (`nper_days360_serial_edges_measured.rs`, from storytold/gridcraft#3969) |
 | 2026-11-29 | minor | G0805: PV and FV form (1+rate)^nper for a whole nper by square-and-multiply (reciprocal for a negative nper), matching Excel bit for bit, including the 9th digit of `PV(1E-10,360,-1000)`; fractional nper unchanged (`pv_growth_factor_measured.rs`, measured in Excel) |
 | 2026-11-29 | minor | G0804: NORMSINV, GAMMAINV, CHIINV/CHISQ.INV(.RT), TINV/T.INV(.2T) and T.DIST.2T/.RT/TDIST keep full precision in the far tails (p down to 1E-300, 1 - p down to 1E-16) and with up to 1E10 degrees of freedom: the small tail is inverted directly by Newton in log space, the incomplete-gamma prefactor uses Stirling's error, the t tail forms both beta arguments from t²/v and one degree of freedom uses the Cauchy closed form (`dist_tails_huge_df_measured.rs`, measured in Excel) |
