@@ -26,13 +26,18 @@ impl RefArray {
         Array::new(self.rows, self.cols, data).map_or(err(CellError::Value), |a| Ev::V(Value::from(a)))
     }
 
-    /// The elements walked in order as one multi-area reference, as SUM and MAX read it; the
-    /// first element that is an error (`#REF!` off the sheet) is the result instead.
+    /// The elements read in order as one multi-area reference of their top-left cells, as the
+    /// number-list functions (SUM, MIN, AVERAGE, STDEV, ...) read it: each element gives one value,
+    /// as a single reference converted to a value does. The first element that is an error
+    /// (`#REF!` off the sheet) is the result instead.
     pub(super) fn walked(self) -> Ev {
         let mut areas = Vec::with_capacity(self.refs.len());
         for ev in self.refs {
             match ev {
-                Ev::R(a) => areas.extend(a),
+                Ev::R(a) => match a.first() {
+                    Some(first) => areas.push(Area { range: RangeRef::cell(first.range.start), ..*first }),
+                    None => return err(CellError::Ref),
+                },
                 Ev::V(Value::Error(e)) => return err(e),
                 _ => return err(CellError::Value),
             }
@@ -182,8 +187,9 @@ impl<'h> Evaluator<'h> {
         }
     }
 
-    /// An argument of SUM or MAX: an array of references is walked element by element as one
-    /// multi-area reference (`SUM(OFFSET(H1,{0,2},0))` is H1+H3).
+    /// An argument of a number-list function (`walks_reference_arrays`): an array of references
+    /// is read element by element, each element's top-left cell (`SUM(OFFSET(H1,{0,2},0,2))` is
+    /// H1+H3).
     pub(super) fn walked_ref_arg(&mut self, e: &Expr) -> Ev {
         match self.ref_arg(e) {
             RefArg::One(ev) => ev,
@@ -471,7 +477,18 @@ impl<'h> Evaluator<'h> {
                 Ev::R(vec![Area { zero_blanks: false, sheet: a.sheet, range: RangeRef::new(CellRef::new(r0, c0), CellRef::new(r1, c1)) }])
             }
             Ev::V(Value::Array(arr)) => {
-                let (row, col) = if two_args && arr.rows == 1 { (1, row) } else { (row, col) };
+                // One index into a one-row array, or into a one-column array of values
+                // (`{10;20;30}`, `SEQUENCE(3)`), picks a single value along it. A column an array
+                // function laid out from a reference with blank cells (`TOCOL(D6:D8)`,
+                // `VSTACK(D6,G1)`, `FILTER(D6:D8,...)` over empty D6:D8) keeps the 1x1 array, as
+                // measured in Excel.
+                let (row, col) = if two_args && arr.rows == 1 {
+                    (1, row)
+                } else if two_args && arr.cols == 1 && arr.blanks.is_none() && !arr.data.iter().any(|v| matches!(v, Value::Empty)) {
+                    (row, 1)
+                } else {
+                    (row, col)
+                };
                 if row as usize > arr.rows || col as usize > arr.cols {
                     return err(CellError::Ref);
                 }
@@ -737,7 +754,8 @@ impl<'h> Evaluator<'h> {
         }
         let refs: Vec<RefArg> = refs.iter().map(|e| self.ref_arg(e)).collect();
         // AGGREGATE's reference form takes references, not an array of them (SUBTOTAL lifts it).
-        if name == "AGGREGATE" && func <= 13 && refs.iter().any(|r| matches!(r, RefArg::Many(_))) {
+        // Its array form (14-19) does not lift it either.
+        if name == "AGGREGATE" && refs.iter().any(|r| matches!(r, RefArg::Many(_))) {
             return err(CellError::Value);
         }
         self.lift_refs(refs, |s, evs| s.subtotal_of(name, func, options, k.as_ref(), evs))

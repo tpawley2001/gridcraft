@@ -479,8 +479,19 @@ impl<'h> Evaluator<'h> {
         let mut state = ArgState::default();
         let mut evaluated = Vec::with_capacity(args.len());
         for (i, a) in args.iter().enumerate() {
-            // MAX walks an array of references element by element, as SUM does.
-            let ev = if spec.name == "MAX" { self.walked_ref_arg(a) } else { self.eval_param(spec.name, i, a) };
+            // The number-list functions read an array of references one top-left cell per
+            // element, as SUM does.
+            // AND/OR/XOR of an array of references is #N/A.
+            let ev = if walks_reference_arrays(spec.name) {
+                self.walked_ref_arg(a)
+            } else if matches!(spec.name, "AND" | "OR" | "XOR") {
+                match self.ref_arg(a) {
+                    RefArg::One(ev) => ev,
+                    RefArg::Many(_) => return err(CellError::NA),
+                }
+            } else {
+                self.eval_param(spec.name, i, a)
+            };
             if let Some(refused) = self.refused_reference(spec.name, i, &ev, a) {
                 return refused;
             }
@@ -845,9 +856,9 @@ impl<'h> Evaluator<'h> {
         // as in `gridcraft_functions::computed_error`; otherwise the first error in order.
         let (mut ref_error, mut computed_error) = (None, None);
         for a in args {
-            // SUM walks an array of references element by element; COUNT and AVERAGE read it as
-            // values (`#VALUE!` per element).
-            let ev = if kind == Agg::Sum { self.walked_ref_arg(a) } else { self.eval(a) };
+            // SUM and AVERAGE read an array of references one top-left cell per element; COUNT
+            // reads it as values (`#VALUE!` per element).
+            let ev = if kind == Agg::Count { self.eval(a) } else { self.walked_ref_arg(a) };
             let (steps, slot) = match ev {
                 Ev::R(areas) => (areas.iter().map(|area| self.aggregate_area(kind, area, &mut acc)).collect::<Vec<_>>(), &mut ref_error),
                 ev => {
@@ -971,6 +982,32 @@ struct ArgState {
 /// The criteria functions, with which of their arguments are ranges (references).
 /// `e` is OFFSET or INDIRECT (in parentheses or not), which give an array of references for
 /// array arguments.
+/// Number-list functions that take an array of references (OFFSET/INDIRECT with array arguments)
+/// as one value per element, its top-left cell. SUM and AVERAGE go through `Agg` instead.
+fn walks_reference_arrays(name: &str) -> bool {
+    matches!(
+        name,
+        "MIN"
+            | "MAX"
+            | "PRODUCT"
+            | "SUMSQ"
+            | "STDEV"
+            | "STDEV.S"
+            | "STDEV.P"
+            | "STDEVP"
+            | "VAR"
+            | "VAR.S"
+            | "VAR.P"
+            | "VARP"
+            | "MAXA"
+            | "MINA"
+            | "AVERAGEA"
+            | "GEOMEAN"
+            | "DEVSQ"
+            | "AVEDEV"
+    )
+}
+
 fn makes_reference_array(e: &Expr) -> bool {
     let mut inner = e;
     while let Expr::Paren(x) = inner {

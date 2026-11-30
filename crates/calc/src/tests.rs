@@ -554,10 +554,10 @@ fn index_with_one_index() {
         }
     }
     for (row, (formula, expected)) in [
-        // Column arrays keep Excel's 1×1 array; row arrays and explicit columns give a value.
+        // One index into a one-column or one-row array is a single value (measured in Excel).
         ("=INDEX({10;20;30},2)", 20.0),
-        ("=TYPE(INDEX({10;20;30},2))", 64.0),
-        ("=TYPE(INDEX(SEQUENCE(3),2))", 64.0),
+        ("=TYPE(INDEX({10;20;30},2))", 1.0),
+        ("=TYPE(INDEX(SEQUENCE(3),2))", 1.0),
         ("=TYPE(INDEX({10;20;30},2,1))", 1.0),
         ("=TYPE(INDEX({10,20,30},2))", 1.0),
         ("=TYPE(INDEX(INDEX({10;20;30},2),1))", 1.0),
