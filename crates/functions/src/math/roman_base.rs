@@ -114,8 +114,7 @@ pub(super) fn decimal(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
         let Some(d) = ch.to_digit(radix) else { return Err(CellError::Num) };
         total = total * radix as f64 + d as f64;
     }
-    if total >= 9.007_199_254_740_992e15 {
-        return Err(CellError::Num);
-    }
+    // No 2^53 cap: the value is accumulated in floating point, so FFFFFFFFFFFFFFF (2^60-1) reads
+    // as 2^60 (measured); only an overflow to infinity is #NUM!.
     num_val(total)
 }

@@ -165,7 +165,7 @@ fn call_lifted_within(spec: &FnSpec, args: &[Arg], ctx: &mut dyn Ctx, budget: us
     // an array result (built in full, though only its first cell is kept), so lifting a scalar
     // argument can't multiply what one call may do into hours of work:
     // `COUNTIF(big_range, SEQUENCE(1e4))`, `CUMIPMT(0.1, 1e7, 1, 1, SEQUENCE(1e4,,1e7,0), 0)`,
-    // `MUNIT(SEQUENCE(1e4,,3000,0))`.
+    // an array-valued function lifted over `SEQUENCE(1e4,,3000,0)`.
     let per_call = scan_len(spec, args).max(1);
     let mut cell_args: Vec<Arg> = args.to_vec();
     let mut spent = needles.saturating_mul(per_call);
@@ -367,7 +367,9 @@ mod tests {
     #[test]
     fn lifted_array_results_count_against_the_budget() {
         use gridcraft_core::Array;
-        let spec = crate::lookup("MUNIT").unwrap_or_else(|| panic!("MUNIT isn't registered"));
+        // MUNIT takes one size, so this lifts its implementation as a scalar-parameter function would be.
+        let munit = crate::lookup("MUNIT").unwrap_or_else(|| panic!("MUNIT isn't registered"));
+        let spec = &FnSpec { scalar_args: &[true], ..*munit };
         let dims = |n: usize| [av(Array::filled(n, 1, nv(10.0)).into())];
         // Ten 10x10 identity matrices are 1,000 cells.
         let out = super::call_lifted_within(spec, &dims(10), &mut TestCtx::default(), 1_010);

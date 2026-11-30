@@ -339,6 +339,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-29 | minor | G0806: CLEAN also removes U+0081/8D/8F/90/9D (DEL stays); DECIMAL has no 2^53 cap; BITLSHIFT by 53 is 0; MUNIT of an array takes its top-left value as one size; BYCOL/BYROW without a function is #CALC!. 30 measured rows; no score change. |
 | 2026-11-29 | minor | G0792: VSTACK/HSTACK/TOROW/TOCOL/WRAPROWS/WRAPCOLS mark a referenced empty cell as a blank element: INDEX of it is blank (ISBLANK TRUE, `&` gives ""), while spilling and TEXTJOIN still show 0. SORT orders blank elements last in either direction. DROP of a single-area reference returns a reference. 58 measured rows; no score change. |
 | 2026-11-29 | minor | G0787: gap 7: `file.encryptWithPassword` (File › Info › Encrypt with Password) adds, changes or removes the password `.xlsx`/`.xlsm` saves are encrypted with; not undoable, marks the workbook changed, never echoes the password (`encrypt_with_password_cmd.rs`). |
 | 2026-11-29 | minor | G0785: gap 7: a workbook opened with its password (`.xlsx`, `.xlsm`, encrypted `.xls`) saves as `.xlsx`/`.xlsm` encrypted with the same password (Agile AES-256/SHA-512); the default-password workbook stays plain (`encrypted_save.rs`). |

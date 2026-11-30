@@ -195,9 +195,8 @@ fn shift(a: &[Arg], left: bool) -> R<Value> {
     let r = if s >= 0 {
         // A negative BITRSHIFT shifts within 53 bits: bits moved past bit 52 are lost before the
         // 2^48 range check, so BITRSHIFT(8,-53) is 0 while BITRSHIFT(1,-48) is #NUM! (measured).
-        // BITLSHIFT keeps every bit (BITLSHIFT(1,53) is #NUM!).
-        let r = (n as u128) << s;
-        let r = if left { r } else { r & ((1u128 << 53) - 1) };
+        // BITLSHIFT drops the same bits, so BITLSHIFT(1,53) is 0 (measured).
+        let r = ((n as u128) << s) & ((1u128 << 53) - 1);
         if r >= BIT_LIMIT as u128 {
             return Err(CellError::Num);
         }
@@ -491,11 +490,7 @@ mod tests {
             for shift in [-100.0, -54.0, 54.0, 100.0] {
                 is_err(ev(f, vec![n(1.0), n(shift)]), CellError::Num);
             }
-            if f == "BITLSHIFT" {
-                is_err(ev(f, vec![n(1.0), n(53.0)]), CellError::Num);
-            } else {
-                close(ev(f, vec![n(1.0), n(53.0)]), 0.0);
-            }
+            close(ev(f, vec![n(1.0), n(53.0)]), 0.0);
             is_err(ev(f, vec![n(0.0), t("bad")]), CellError::Value);
         }
         is_err(ev("BITRSHIFT", vec![n(-1.0), n(100.0)]), CellError::Num);
