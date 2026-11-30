@@ -281,9 +281,13 @@ im1!(imlog2, |z: Cx| z.ln().map(|l| Cx::new(l.re / std::f64::consts::LN_2, l.im 
 // Excel takes the polar route, so IMSQRT("-4") is 1.22514845490862E-16+2i, not 2i. Its cosine
 // reduces its argument with a 64-bit-mantissa pi, which is PI/2 + 2.5e-20 and shows up as the
 // stray real part. `+ 0.0` turns a -0 imaginary part into +0, so the angle stays +pi.
-// The modulus is Excel's unscaled one: #NUM! when re^2 + im^2 overflows, 0 when it underflows.
+// The modulus is Excel's unscaled one: #NUM! when re^2 + im^2 overflows, and the result is 0
+// when that sum falls below the smallest normal double (subnormal or 0).
 const HALF_PI_EXCESS: f64 = 2.508_278_806_33e-20;
 im1!(imsqrt, |z: Cx| {
+    if z.re * z.re + z.im * z.im < f64::MIN_POSITIVE {
+        return Ok(Cx::new(0.0, 0.0));
+    }
     let im = z.im + 0.0;
     let theta = match z.re {
         0.0 => {

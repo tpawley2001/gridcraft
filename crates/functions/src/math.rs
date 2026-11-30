@@ -556,12 +556,20 @@ fn combin_divide_first(n: f64, k: f64) -> R<f64> {
     }
     Ok(r)
 }
+/// Excel's PERMUT, PERMUTATIONA, COMBIN and COMBINA refuse a (truncated) n of 2^31 - 1 or more
+/// (measured: 1E9 works, 2^31 - 1 is #NUM!).
+const PERMUT_N_LIMIT: f64 = 2_147_483_647.0;
+
 fn combin(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    num_val(combin_of(num(a, 0)?, num(a, 1)?)?)
+    let n = num(a, 0)?;
+    if n.trunc() >= PERMUT_N_LIMIT {
+        return Err(CellError::Num);
+    }
+    num_val(combin_of(n, num(a, 1)?)?)
 }
 fn combina(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let (n, k) = (num(a, 0)?.trunc(), num(a, 1)?.trunc());
-    if n < 0.0 || k < 0.0 || n < k && n == 0.0 && k > 0.0 {
+    if n < 0.0 || n >= PERMUT_N_LIMIT || k < 0.0 || n < k && n == 0.0 && k > 0.0 {
         return Err(CellError::Num);
     }
     if k == 0.0 {
@@ -571,7 +579,7 @@ fn combina(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 fn permut(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let (n, k) = (num(a, 0)?.trunc(), num(a, 1)?.trunc());
-    if n < 0.0 || k < 0.0 || k > n {
+    if n < 0.0 || n >= PERMUT_N_LIMIT || k < 0.0 || k > n {
         return Err(CellError::Num);
     }
     let mut r = 1.0f64;
@@ -587,14 +595,46 @@ fn permut(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 fn permutationa(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let (n, k) = (num(a, 0)?.trunc(), num(a, 1)?.trunc());
-    if n < 0.0 || k < 0.0 {
+    if n < 0.0 || k < 0.0 || n >= PERMUT_N_LIMIT {
         return Err(CellError::Num);
     }
     num_val(n.powf(k))
 }
 
+/// Operands of GCD and LCM: every direct value, array element and range cell must be a number
+/// or text that reads as one; a logical or other text anywhere is #VALUE!. A blank cell inside a
+/// multi-cell range counts as 0, but a lone reference to a blank cell is #VALUE! (measured).
+fn gcd_operands(a: &[Arg]) -> R<Vec<f64>> {
+    let mut out = Vec::new();
+    for arg in a {
+        match &arg.value {
+            Value::Array(arr) => {
+                if arg.from_ref && arr.data.len() == 1 && matches!(arr.data.first(), Some(Value::Empty)) {
+                    return Err(CellError::Value);
+                }
+                for v in arr.iter() {
+                    out.push(gcd_operand(v)?);
+                }
+            }
+            Value::Empty if arg.from_ref || arg.blank_value => return Err(CellError::Value),
+            Value::Empty => {}
+            v => out.push(gcd_operand(v)?),
+        }
+    }
+    Ok(out)
+}
+fn gcd_operand(v: &Value) -> R<f64> {
+    match v {
+        Value::Number(n) => Ok(*n),
+        Value::Empty => Ok(0.0),
+        Value::Text(_) => v.to_number(),
+        Value::Error(e) => Err(*e),
+        Value::Bool(_) | Value::Array(_) => Err(CellError::Value),
+    }
+}
+
 fn integer_args(a: &[Arg]) -> R<Vec<u64>> {
-    let v = numbers(a)?;
+    let v = gcd_operands(a)?;
     v.iter()
         .map(|x| {
             let t = x.trunc();
@@ -677,6 +717,10 @@ fn atan2(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let (x, y) = (num(a, 0)?, num(a, 1)?);
     if x == 0.0 && y == 0.0 {
         return Err(CellError::Div0);
+    }
+    // Excel forms the quotient y/x first: #NUM! when it overflows (underflow is fine).
+    if x != 0.0 && !(y / x).is_finite() {
+        return Err(CellError::Num);
     }
     num_val(y.atan2(x))
 }

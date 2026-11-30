@@ -200,7 +200,9 @@ fn decay(y: f64) -> (f64, f64, f64) {
     ((-a).exp(), -(-2.0 * a).exp_m1(), if y < 0.0 { -1.0 } else { 1.0 })
 }
 
-/// Parses a real number written in a complex string (no spaces, optional exponent).
+/// Parses a real number written in a complex string (no spaces, optional exponent). A nonzero
+/// value below 1E-308 in magnitude (deep in the subnormal range) is refused, as Excel does
+/// (measured: "1E-310" refused, "1E-308" accepted).
 fn parse_real(s: &str) -> Option<f64> {
     if s.is_empty() || s.contains(char::is_whitespace) {
         return None;
@@ -209,7 +211,7 @@ fn parse_real(s: &str) -> Option<f64> {
     if !ok {
         return None;
     }
-    truncate_digits(s).parse::<f64>().ok().filter(|v| v.is_finite())
+    truncate_digits(s).parse::<f64>().ok().filter(|v| v.is_finite() && (*v == 0.0 || v.abs() >= 1e-308))
 }
 
 /// Like Excel's number entry, keeps only the first 15 significant digits of the mantissa and
