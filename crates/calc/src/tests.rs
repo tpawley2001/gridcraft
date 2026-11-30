@@ -3254,6 +3254,18 @@ fn precedents_of_deep_nesting_do_not_recurse() {
     assert_eq!(areas.len(), 1);
 }
 
+/// A LET name or LAMBDA parameter whose reference decides which cells are read (an operand of the
+/// intersection operator) keeps the formula dynamic; as a plain value it doesn't.
+#[test]
+fn local_names_as_reference_operands_stay_dynamic() {
+    let dynamic = |f: &str| crate::eval::precedents(&Workbook::new(), 0, &gridcraft_formula::parse(f).unwrap()).1;
+    assert!(!dynamic("=LET(x,A1,x+1)"));
+    assert!(dynamic("=LET(x,A1:C3,x B2:B9)"));
+    assert!(dynamic("=MAP(A1:A3,LAMBDA(r,SUM(r B1:B9)))"));
+    // The second LET's name is in scope only in its own body.
+    assert!(dynamic("=LET(x,1,LET(y,x,y)+y)"));
+}
+
 #[test]
 fn cell_filename_names_the_workbook_file() {
     // Excel returns `<folder>/[<file>]<sheet>`, and the classic sheet-name formula splits it on

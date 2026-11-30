@@ -1,6 +1,6 @@
 use super::{
     Area, BinOp, CellError, Ev, Expr, ExternalBook, ExternalName, ExternalSheet, LINKED_BOOK_BITS, LINKED_SHEET_BITS, LINKED_SHEETS, Reference,
-    SheetSel, Value, Workbook,
+    SheetSel, StructRef, UnOp, Value, Workbook,
 };
 use gridcraft_core::{CellRef, MAX_COLS, MAX_ROWS, RangeRef};
 
@@ -124,7 +124,7 @@ const MAX_PRECEDENT_NODES: usize = 1_000_000;
 /// (`1+1+…`, about 4,000 levels deep) never recurses. Past [`MAX_PRECEDENT_NODES`] the result
 /// is conservative: `dynamic` is set so the formula recalculates every time.
 pub fn precedents(wb: &Workbook, sheet: usize, e: &Expr) -> (Vec<Area>, bool) {
-    let mut c = Precedents { wb, sheet, out: Vec::new(), dynamic: false, boxes: Vec::new() };
+    let mut c = Precedents { wb, sheet, out: Vec::new(), dynamic: false, boxes: Vec::new(), locals: Vec::new() };
     c.collect(e);
     (c.out, c.dynamic)
 }
@@ -137,14 +137,27 @@ fn union_box(boxes: &mut Vec<Area>, area: Area) {
     }
 }
 
-/// One entry of [`Precedents::collect`]'s explicit stack. `boxes` indexes
-/// [`Precedents::boxes`]: the bounding boxes of the innermost enclosing range operator, if any.
+/// Where a node sits, for [`Precedents::visit`]. `boxes` indexes [`Precedents::boxes`]: the
+/// bounding boxes of the innermost enclosing range operator, if any. `ref_operand` is set under
+/// an operand of the spill or intersection operator, where the reference a local name holds (not
+/// only its value) decides which cells are read.
+#[derive(Clone, Copy)]
+struct Place {
+    boxes: Option<usize>,
+    ref_operand: bool,
+}
+
+/// One entry of [`Precedents::collect`]'s explicit stack.
 enum PrecedentStep<'e> {
     /// Visit an expression and queue its children.
-    Visit(&'e Expr, Option<usize>),
+    Visit(&'e Expr, Place),
     /// Both operands of a range operator have been visited: record the bounding boxes they
     /// collected in `inner`, growing the `outer` operator's boxes too.
     Close { inner: usize, outer: Option<usize> },
+    /// A LET name or LAMBDA parameter comes into scope.
+    Bind(&'e str),
+    /// A LET or LAMBDA has been visited: its names go out of scope (truncate to this length).
+    Unbind(usize),
 }
 
 struct Precedents<'w> {
@@ -154,9 +167,11 @@ struct Precedents<'w> {
     dynamic: bool,
     /// Per-sheet bounding boxes, one list per range operator (`A1:INDEX(…)`) met so far.
     boxes: Vec<Vec<Area>>,
+    /// The LET names and LAMBDA parameters in scope at the node being visited, innermost last.
+    locals: Vec<&'w str>,
 }
 
-impl Precedents<'_> {
+impl<'w> Precedents<'w> {
     /// Records `area`, also growing the bounding boxes of the enclosing range operator, if any.
     fn add(&mut self, area: Area, boxes: Option<usize>) {
         if let Some(b) = boxes.and_then(|i| self.boxes.get_mut(i)) {
@@ -185,12 +200,20 @@ impl Precedents<'_> {
 
     /// Visits every node of `root` once, parents before children, left to right. Areas found
     /// inside a range operator (`A1:INDEX(…)`) also grow that operator's per-sheet bounding boxes.
-    fn collect(&mut self, root: &Expr) {
-        let mut pending = vec![PrecedentStep::Visit(root, None)];
+    fn collect(&mut self, root: &'w Expr) {
+        let mut pending = vec![PrecedentStep::Visit(root, Place { boxes: None, ref_operand: false })];
         let mut nodes = 0usize;
         while let Some(step) = pending.pop() {
-            let (x, boxes) = match step {
-                PrecedentStep::Visit(x, boxes) => (x, boxes),
+            let (x, place) = match step {
+                PrecedentStep::Visit(x, place) => (x, place),
+                PrecedentStep::Bind(n) => {
+                    self.locals.push(n);
+                    continue;
+                }
+                PrecedentStep::Unbind(len) => {
+                    self.locals.truncate(len);
+                    continue;
+                }
                 PrecedentStep::Close { inner, outer } => {
                     let areas = self.boxes.get_mut(inner).map(std::mem::take).unwrap_or_default();
                     for area in areas {
@@ -204,12 +227,66 @@ impl Precedents<'_> {
                 self.dynamic = true;
                 return;
             }
-            self.visit(x, boxes, &mut pending);
+            self.visit(x, place, &mut pending);
         }
     }
 
+    /// Whether `n` is a LET name or LAMBDA parameter in scope, matched as the evaluator looks them up.
+    fn is_local(&self, n: &str) -> bool {
+        self.locals.iter().any(|l| gridcraft_formula::same_name(l, n))
+    }
+
+    /// Queues a LET's or LAMBDA's arguments with their scopes: a LET name is in scope in the
+    /// values after it and in the body, a LAMBDA parameter in the body only. The names themselves
+    /// are declarations, not visited. Returns false when `x` isn't such a call.
+    fn queue_scoped(&self, x: &'w Expr, place: Place, pending: &mut Vec<PrecedentStep<'w>>) -> bool {
+        let Expr::Call(n, args) = x else { return false };
+        let is_let = match n.as_str() {
+            "LET" => true,
+            "LAMBDA" => false,
+            _ => return false,
+        };
+        let Some((body, decls)) = args.split_last() else { return false };
+        // An optional LAMBDA parameter `[p]` parses as a structured reference with no table.
+        let name = |e: &'w Expr| match e {
+            Expr::Name(n) => Some(n.trim_start_matches('[').trim_end_matches(']')),
+            Expr::Struct(StructRef { table, specifiers, col_start: Some(p), col_end: None })
+                if !is_let && table.is_empty() && specifiers.is_empty() =>
+            {
+                Some(p.as_str())
+            }
+            _ => None,
+        };
+        // Pushed in reverse, so they pop in source order.
+        pending.push(PrecedentStep::Unbind(self.locals.len()));
+        pending.push(PrecedentStep::Visit(body, place));
+        if is_let {
+            for pair in decls.chunks(2).rev() {
+                match pair {
+                    [d, v] => {
+                        if let Some(d) = name(d) {
+                            pending.push(PrecedentStep::Bind(d));
+                        }
+                        pending.push(PrecedentStep::Visit(v, place));
+                    }
+                    // A malformed LET (an even argument count) is an error; visit what's there.
+                    _ => pending.extend(pair.iter().map(|e| PrecedentStep::Visit(e, place))),
+                }
+            }
+        } else {
+            for d in decls.iter().rev() {
+                match name(d) {
+                    Some(d) => pending.push(PrecedentStep::Bind(d)),
+                    None => pending.push(PrecedentStep::Visit(d, place)),
+                }
+            }
+        }
+        true
+    }
+
     /// Handles one node for [`Precedents::collect`], queueing the children still to visit.
-    fn visit<'e>(&mut self, x: &'e Expr, boxes: Option<usize>, pending: &mut Vec<PrecedentStep<'e>>) {
+    fn visit(&mut self, x: &'w Expr, place: Place, pending: &mut Vec<PrecedentStep<'w>>) {
+        let boxes = place.boxes;
         match x {
             Expr::Ref(r) => self.push(r, r.range(), boxes),
             // The cells SUMIF/AVERAGEIF really read from the sum range (see `resized_sum_range`); when
@@ -261,7 +338,16 @@ impl Precedents<'_> {
             {
                 self.dynamic = true
             }
+            // A LET name or LAMBDA parameter isn't a defined name, unless its reference decides the
+            // cells read (an operand of the range, spill or intersection operator).
+            Expr::Name(n) if self.is_local(n) => {
+                if boxes.is_some() || place.ref_operand {
+                    self.dynamic = true;
+                }
+            }
             Expr::Name(_) | Expr::Struct(_) => self.dynamic = true,
+            // A call of a LET-bound lambda; its arguments are still visited below.
+            Expr::Call(n, _) if self.is_local(n) => {}
             Expr::Call(n, _) if gridcraft_functions::lookup(n).is_none() && !is_special(n) => self.dynamic = true,
             // A range ending in a function's result (`A1:INDEX(B1:B9,n)`), or a chain of plain
             // references the parser can't fold into one (`A1:B2:C3`), covers the cells between the
@@ -271,17 +357,27 @@ impl Precedents<'_> {
                 let inner = self.boxes.len();
                 self.boxes.push(Vec::new());
                 pending.push(PrecedentStep::Close { inner, outer: boxes });
-                pending.push(PrecedentStep::Visit(b, Some(inner)));
-                pending.push(PrecedentStep::Visit(a, Some(inner)));
+                let inner = Place { boxes: Some(inner), ..place };
+                pending.push(PrecedentStep::Visit(b, inner));
+                pending.push(PrecedentStep::Visit(a, inner));
                 return;
             }
             _ => {}
         }
+        if self.queue_scoped(x, place, pending) {
+            return;
+        }
         // Children are pushed in reverse so they pop left to right.
-        let visit = |e: &'e Expr| PrecedentStep::Visit(e, boxes);
+        let visit = |e: &'w Expr| PrecedentStep::Visit(e, place);
+        let operand = |e: &'w Expr| PrecedentStep::Visit(e, Place { ref_operand: true, ..place });
         match x {
             Expr::Array(rows) => pending.extend(rows.iter().flatten().rev().map(visit)),
+            Expr::Unary(UnOp::Spill, e) => pending.push(operand(e)),
             Expr::Unary(_, e) | Expr::Paren(e) => pending.push(visit(e)),
+            Expr::Binary(BinOp::Intersect, a, b) => {
+                pending.push(operand(b));
+                pending.push(operand(a));
+            }
             Expr::Binary(_, a, b) => {
                 pending.push(visit(b));
                 pending.push(visit(a));
