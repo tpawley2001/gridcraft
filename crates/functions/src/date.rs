@@ -72,10 +72,26 @@ fn time(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     num_val(total.rem_euclid(86400.0) / 86400.0)
 }
 
+/// A serial rounded to the nearest second, as (whole day, seconds into that day). A serial that
+/// rounds past the last supported day is `#NUM!`.
+fn rounded_serial(a: &[Arg], sys: DateSystem) -> R<(f64, i64)> {
+    let s = serial_arg(a, 0, sys)?;
+    let mut day = s.floor();
+    let mut secs = ((s - day) * 86400.0).round() as i64;
+    if secs >= 86400 {
+        day += 1.0;
+        secs -= 86400;
+    }
+    if day > MAX_SERIAL {
+        return Err(CellError::Num);
+    }
+    Ok((day, secs))
+}
+
 fn part(a: &[Arg], c: &mut dyn Ctx, f: fn(&DateTime) -> f64) -> R<Value> {
     let sys = c.date_system();
-    let s = serial_arg(a, 0, sys)?;
-    num_val(f(&dt(sys, s.floor())?))
+    let (day, _) = rounded_serial(a, sys)?;
+    num_val(f(&dt(sys, day)?))
 }
 
 fn year(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
@@ -90,9 +106,7 @@ fn day(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
 
 /// Seconds into the day, rounded to the nearest second.
 fn day_seconds(a: &[Arg], sys: DateSystem) -> R<i64> {
-    let s = serial_arg(a, 0, sys)?;
-    let secs = ((s - s.floor()) * 86400.0).round() as i64;
-    Ok(if secs >= 86400 { 0 } else { secs })
+    Ok(rounded_serial(a, sys)?.1)
 }
 
 fn hour(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {

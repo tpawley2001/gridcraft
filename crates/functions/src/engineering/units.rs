@@ -93,7 +93,7 @@ const UNITS: &[Unit] = &[
     // Pressure (pascal)
     u(&["Pa", "p"], Dim::Pressure, 1.0, Pre::Si(1)),
     u(&["atm", "at"], Dim::Pressure, 101_325.0, Pre::Si(1)),
-    u(&["mmHg"], Dim::Pressure, 133.322_387_415, Pre::Si(1)),
+    u(&["mmHg"], Dim::Pressure, 133.322, Pre::Si(1)),
     u(&["psi"], Dim::Pressure, 6_894.757_293_168_36, Pre::No),
     u(&["Torr"], Dim::Pressure, 101_325.0 / 760.0, Pre::No),
     // Force (newton)
