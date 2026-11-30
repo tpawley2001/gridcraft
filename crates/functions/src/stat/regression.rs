@@ -197,7 +197,7 @@ fn qr_solve(mut cols: Vec<Vec<f64>>, mut y: Vec<f64>, xm: &[f64], constant: &[bo
             }
             let alpha = norm2(col.get(at..).unwrap_or(&[]));
             let len = lens.get(j).copied().unwrap_or(0.0);
-            if !(alpha > 1e-6 * len) {
+            if alpha.is_nan() || alpha <= 1e-6 * len {
                 if let Some(d) = dropped.get_mut(j) {
                     *d = true;
                 }
