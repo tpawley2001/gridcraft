@@ -405,6 +405,10 @@ fn accessibility(s: &mut Session, _: &Json) -> Result<Json> {
         if sheet_is_blank(sh) {
             issues.push(json!({"sheet": sh.name, "issue": "Blank sheet"}));
         }
+        let count = low_contrast_cells(sh, &d.wb);
+        if count > 0 {
+            issues.push(json!({"sheet": sh.name, "issue": "Hard-to-read text contrast", "count": count}));
+        }
     }
     Ok(Json::Array(issues))
 }
@@ -440,6 +444,45 @@ fn sheet_is_blank(sh: &gridcraft_model::Sheet) -> bool {
         && sh.controls.is_empty()
         && sh.embedded_objects.is_empty()
         && sh.diagram_frames.is_empty()
+}
+
+/// Cells with a value whose font colour is too close to the fill colour (WCAG 2.1 AA: 4.5:1, or
+/// 3:1 for text of 18 pt, or 14 pt bold). No fill reads as white, automatic text as black;
+/// conditional formats, number-format colours and non-solid patterns are not considered.
+fn low_contrast_cells(sh: &gridcraft_model::Sheet, wb: &gridcraft_model::Workbook) -> usize {
+    use gridcraft_core::Value;
+    fn luminance([r, g, b]: [u8; 3]) -> f64 {
+        let lin = |c: u8| {
+            let c = c as f64 / 255.0;
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    }
+    let mut verdicts: std::collections::HashMap<gridcraft_model::StyleId, bool> = std::collections::HashMap::new();
+    sh.cells
+        .iter()
+        .filter(|(_, c)| match &c.value {
+            Value::Empty => false,
+            Value::Text(t) => !t.is_empty(),
+            _ => true,
+        })
+        .filter(|(_, c)| {
+            *verdicts.entry(c.style).or_insert_with(|| {
+                let st = wb.styles.get(c.style);
+                let text = st.font.color.resolve(&wb.theme).unwrap_or([0, 0, 0]);
+                let back = match st.fill.pattern {
+                    gridcraft_model::PatternType::Solid => st.fill.fg.resolve(&wb.theme),
+                    _ => None,
+                }
+                .unwrap_or([255, 255, 255]);
+                let (a, b) = (luminance(text), luminance(back));
+                let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                let size = st.font.size;
+                let large = size >= 18.0 || (size >= 14.0 && st.font.bold);
+                ratio < if large { 3.0 } else { 4.5 }
+            })
+        })
+        .count()
 }
 
 /// Splits a number format code into its `;`-separated sections, ignoring separators inside quoted
