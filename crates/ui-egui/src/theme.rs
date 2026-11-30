@@ -223,6 +223,11 @@ impl Tokens {
         Tokens::palette(true)
     }
 
+    /// The High contrast display theme's palette (stub: G0815 fills it in).
+    pub fn high_contrast() -> Tokens {
+        Tokens::dark()
+    }
+
     /// One palette for both modes: each colour is written once, with its light and dark values.
     ///
     /// Jolly Roger Office's shared palette: Parchment (light) and Midnight Sea (dark). The spec's

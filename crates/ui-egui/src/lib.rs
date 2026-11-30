@@ -185,6 +185,8 @@ pub struct UiState {
     /// The manual preference, retained when following the system appearance.
     pub dark: bool,
     pub system_theme: bool,
+    /// The High contrast display theme is chosen (stub: G0815 wires it up).
+    pub high_contrast: bool,
     pub ribbon_tab: String,
     pub ribbon_collapsed: bool,
     /// Whether the current workbook window's formula bar is manually expanded. Like the ribbon
@@ -256,6 +258,7 @@ impl Default for UiState {
         UiState {
             dark: false,
             system_theme: false,
+            high_contrast: false,
             ribbon_tab: "Home".into(),
             ribbon_collapsed: false,
             formula_bar_expanded: false,
