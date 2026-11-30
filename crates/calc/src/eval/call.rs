@@ -476,6 +476,9 @@ impl<'h> Evaluator<'h> {
         if let Some(is_range) = criteria_ranges(spec.name) {
             return self.criteria_call(spec, args, is_range);
         }
+        if matches!(spec.name, "RANK" | "RANK.EQ" | "RANK.AVG") && args.get(1).is_some_and(makes_reference_array) {
+            return self.rank_of_refs(spec, args);
+        }
         let mut state = ArgState::default();
         let mut evaluated = Vec::with_capacity(args.len());
         for (i, a) in args.iter().enumerate() {
@@ -508,6 +511,25 @@ impl<'h> Evaluator<'h> {
         } else {
             result
         }
+    }
+
+    /// RANK, RANK.EQ and RANK.AVG whose `ref` is an array of references (OFFSET or INDIRECT with
+    /// array arguments): the number is ranked within each reference in turn, giving an array in
+    /// the references' shape. The number and order are evaluated once.
+    fn rank_of_refs(&mut self, spec: &gridcraft_functions::FnSpec, args: &[Expr]) -> Ev {
+        let refs =
+            args.iter().enumerate().map(|(i, a)| if i == 1 { self.ref_arg(a) } else { RefArg::One(self.eval_param(spec.name, i, a)) }).collect();
+        let missing: Vec<bool> = args.iter().map(|a| matches!(a, Expr::Missing)).collect();
+        self.lift_refs(refs, |s, evs| {
+            let mut state = ArgState::default();
+            let n = evs.len();
+            let evaluated: Vec<Arg> = evs
+                .into_iter()
+                .enumerate()
+                .map(|(i, ev)| s.builtin_arg(spec, n, i, ev, missing.get(i).copied().unwrap_or(false), &mut state))
+                .collect();
+            s.call_builtin_result(spec, &evaluated, None, None)
+        })
     }
 
     /// A one-argument worksheet function whose argument `args[0]` is already evaluated to `ev`.
