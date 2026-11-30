@@ -97,6 +97,14 @@ const ROW_PX: &[(&str, f32, u32)] = &[
     // Unverified, most likely Excel's default row for Arial 14 (18 pt): with a superscript's +4 px
     // it gives the 28 px measured for an Arial 14 superscript run in an Arial 10 cell.
     ("Arial", 14.0, 24),
+    // Measured on Excel's re-fit of non-custom rows when it opens an `.xls` file.
+    ("Cambria", 10.0, 17),
+    ("Courier New", 9.0, 16),
+    ("Frutiger 45 Light", 10.0, 17),
+    ("Rockwell", 8.0, 14),
+    ("Cordia New", 14.0, 29),
+    ("PMingLiU", 10.0, 17),
+    ("Arial Tur", 10.0, 17),
 ];
 
 /// Pixels a superscript or subscript (cell font or string run) of `font_size` points adds to its
