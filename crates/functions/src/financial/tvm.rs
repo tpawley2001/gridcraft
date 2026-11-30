@@ -519,7 +519,11 @@ pub(super) fn xirr(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 /// on which flows have no answer, apart from a few far from any guess.
 fn irr_solve(v: &[f64], guess: f64) -> R<f64> {
     let mut x = 1.0 / (1.0 + guess);
-    for _ in 0..100 {
+    // Step cap. A long run of zero flows makes the first step overshoot far past the root, and
+    // Newton then shrinks x by only about 1/n per step: IRR({-100, 0 x39, 1}) needs 186 steps and
+    // converges in Excel, while IRR({-100, 0 x19, 1E-5}) needs 282 and is #NUM! in Excel, so the
+    // search is undamped and the cap lies between the two.
+    for _ in 0..250 {
         let (mut s, mut ds, mut scale) = (0.0, 0.0, 0.0);
         for c in v.iter().rev() {
             ds = ds * x + s;
