@@ -39,6 +39,17 @@ pub fn text_to_file(text: &str) -> String {
 }
 
 const PARAM_PREFIX: &str = "_xlpm.";
+/// File prefix of an optional LAMBDA parameter's declaration ([MS-XLSX] 2.2.2 `lambda-parameter-name`);
+/// the model writes it `[y]`. Uses in the body take [`PARAM_PREFIX`].
+const OPTIONAL_PARAM_PREFIX: &str = "_xlop.";
+
+/// The name of an optional LAMBDA parameter as the model holds it: `[y]` read as a bare structured reference.
+fn optional_param_name(e: &Expr) -> Option<&str> {
+    match e {
+        Expr::Struct(st) if st.table.is_empty() && st.specifiers.is_empty() && st.col_end.is_none() => st.col_start.as_deref(),
+        _ => None,
+    }
+}
 
 /// Adds Excel's `_xlpm.` prefix to LET/LAMBDA parameter names, at the declaration and at every use in scope.
 fn prefix_params(e: Expr, scope: &[String]) -> Expr {
@@ -80,6 +91,12 @@ fn prefix_params(e: Expr, scope: &[String]) -> Expr {
                         } else {
                             sc.push(n);
                         }
+                    }
+                    // An optional parameter `[y]`: declared `_xlop.y`, used as `_xlpm.y`.
+                    ref st if declares && !is_let && optional_param_name(st).is_some() => {
+                        let n = optional_param_name(st).unwrap_or_default().to_string();
+                        out.push(Expr::Name(format!("{OPTIONAL_PARAM_PREFIX}{n}")));
+                        sc.push(n);
                     }
                     other => {
                         out.push(prefix_params(other, &sc));
@@ -144,11 +161,19 @@ fn rewrapped_by_single(e: &Expr) -> bool {
     matches!(e, Expr::Binary(op, ..) if *op != BinOp::Union) || matches!(e, Expr::Unary(UnOp::Neg | UnOp::Plus | UnOp::Percent, _))
 }
 
-/// `_xlpm.x` → `x` (any case, as the parser upper-cases function names).
+/// `x` without `prefix` (any case), or `None` when it lacks it.
+fn without_prefix<'a>(n: &'a str, prefix: &str) -> Option<&'a str> {
+    match (n.get(..prefix.len()), n.get(prefix.len()..)) {
+        (Some(p), Some(rest)) if p.eq_ignore_ascii_case(prefix) => Some(rest),
+        _ => None,
+    }
+}
+
+/// `_xlpm.x` or `_xlop.x` → `x` (any case, as the parser upper-cases function names).
 fn strip_param_prefix(n: String) -> String {
-    match (n.get(..PARAM_PREFIX.len()), n.get(PARAM_PREFIX.len()..)) {
-        (Some(p), Some(rest)) if p.eq_ignore_ascii_case(PARAM_PREFIX) => rest.to_string(),
-        _ => n,
+    match without_prefix(&n, PARAM_PREFIX).or_else(|| without_prefix(&n, OPTIONAL_PARAM_PREFIX)) {
+        Some(rest) => rest.to_string(),
+        None => n,
     }
 }
 
@@ -162,6 +187,31 @@ pub fn from_file(text: &str) -> String {
 }
 
 fn strip_param_prefixes(e: Expr) -> Expr {
+    // An optional LAMBDA parameter declared `_xlop.y` becomes the model's `[y]` first, so the
+    // general pass below only strips prefixes from uses.
+    let e = e.map(&mut |x| match x {
+        Expr::Call(name, args) if name == "LAMBDA" => {
+            let last = args.len().saturating_sub(1);
+            let args = args
+                .into_iter()
+                .enumerate()
+                .map(|(i, a)| match a {
+                    Expr::Name(n) if i < last => match without_prefix(&n, OPTIONAL_PARAM_PREFIX) {
+                        Some(rest) => Expr::Struct(gridcraft_formula::StructRef {
+                            table: String::new(),
+                            specifiers: Vec::new(),
+                            col_start: Some(rest.to_string()),
+                            col_end: None,
+                        }),
+                        None => Expr::Name(n),
+                    },
+                    other => other,
+                })
+                .collect();
+            Expr::Call(name, args)
+        }
+        other => other,
+    });
     e.map(&mut |x| match x {
         Expr::Name(n) => Expr::Name(strip_param_prefix(n)),
         Expr::Call(n, args) => Expr::Call(strip_param_prefix(n), args),
