@@ -74,12 +74,17 @@ linear work in the completed timeline length (#1042). Interpolation values, near
 endpoint handling, zero-fill mode and the existing 30% missing-point limit are unchanged.
 This improves series preparation; it does not change the model-fitting or seasonality algorithms.
 
-Automatic season detection only considers lengths that repeat at least three times in the
-series, so 24 monthly points with one smooth yearly wave report no season (0), as Excel does.
+Automatic season detection takes the highest peak of the detrended autocorrelation scaled by
+n/(n-k), among season lengths m with 2m + min(m, 3) <= n, so 24 monthly points with one smooth
+yearly wave report no season (0), as Excel does.
 
-FORECAST.ETS and FORECAST.ETS.CONFINT accept a target on the first point of the timeline, as
-observed in Excel; other targets before the last point, and targets before the first, stay `#NUM!`.
-The historical value itself is not yet matched digit for digit.
+The FORECAST.ETS fit follows Excel's measured values: trend gain β applied to the one-step
+error directly, initial trend from the least-squares slope, α/β from a grid scored on a 60%/40%
+hold-out, error statistics over the hold-out. Non-seasonal fits match Excel digit for digit;
+Excel's seasonal initial indices and seasonal parameter search are not yet reproduced.
+FORECAST.ETS and FORECAST.ETS.CONFINT accept any target from the first point of the timeline
+on (a historical target continues the final level, trend and season backwards, as Excel does);
+targets before the first point stay `#NUM!`.
 With a single data point all four FORECAST.ETS functions return `#DIV/0!`, as Excel does,
 before any other argument is range-checked.
 EDATE rejects a logical start date with `#VALUE!`. Numeric serials and month offsets still
@@ -197,6 +202,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-30 | minor | G0818: FORECAST.ETS family: β applied to the one-step error, initial trend from the least-squares slope, α/β/γ from a grid scored on a hold-out, STAT 4-7 over the hold-out, γ = machine epsilon without season, historical targets back-extrapolated (was `#NUM!`), season detection by n/(n-k)-scaled autocorrelation (`ets_fit_measured.rs`: non-seasonal series match Excel; seasonal parameters still differ). No score change. |
 | 2026-11-30 | minor | 30/360 counts (DISC, INTRATE, PRICEDISC, YIELDDISC, ACCRINTM, PRICEMAT, YIELDMAT, YEARFRAC on bases 0 and 4) read serial 0 as day 0 of January 1900, not 1 January, and the US method ends February 1900 on the 28th only (serial 60, the fictitious 29th, counts as day 29) (`nper_days360_serial_edges_measured.rs`, from storytold/gridcraft#4241) |
 | 2026-11-30 | minor | NPER with a nonzero rate so small that 1 + rate rounds to 1 (below about 1.1E-16) is #DIV/0!, as Excel, not #NUM! (`nper_days360_serial_edges_measured.rs`, from storytold/gridcraft#3969) |
 | 2026-11-30 | minor | G0809: BETA.INV/BETAINV invert the upper tail through `1 - I_x(a,b) = I_{1-x}(b,a)` for p above 0.5 and polish by Newton with a saddle-point prefactor, so p = 1-1E-16 and shapes of 100000 are exact; LOGNORM.DIST density is `#DIV/0!` when sd² underflows (`betainv_upper_tail_measured.rs`, measured in Excel). No score change. |
