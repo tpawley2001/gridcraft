@@ -19,7 +19,10 @@ fn book() -> Session {
 fn table_without_header_row_is_reported() {
     let mut s = book();
     s.execute("range.setValues", json!({"range": "A1", "values": [[1, 2], [3, 4]]})).unwrap();
-    s.execute("insert.table", json!({"range": "A1:B2", "header": false})).unwrap();
+    s.execute("insert.table", json!({"range": "A1:B2", "header": true})).unwrap();
+    // No command turns a table's header row off (Excel's Insert Table always adds one); a file
+    // whose table has headerRowCount="0" opens like this.
+    std::sync::Arc::make_mut(&mut s.active_mut().unwrap().wb).sheet_mut(0).unwrap().tables[0].header_row = false;
     let found = issues(&mut s, "Missing table header");
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0]["sheet"], "Sheet1");
