@@ -1,5 +1,6 @@
 //! The crate's integration tests, one module per file, built as one test binary.
 
+mod accessibility_more_rules;
 mod accessibility_rules;
 mod accrint_excel;
 mod amor_feb_end_excel;
