@@ -339,6 +339,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-30 | minor | G0823: chi-square P/Q at df near 1E10 use a uniform asymptotic expansion for shapes from 1e5 (exact to ~1e-16); CHIINV/CHISQ.INV.RT accept df 1E10; T.DIST/T.DIST.2T/T.DIST.RT/TDIST are #NUM! above df 1E10 or when x² overflows; NORM.DIST density is #NUM! when z² overflows; LOGNORM.DIST density is #DIV/0! for a subnormal variance. 27 measured rows; no score change. |
 | 2026-11-30 | minor | G0817: §18: Check Accessibility also counts cells with hard-to-read text contrast. |
 | 2026-11-30 | minor | G0816: §18: Check Accessibility also reports alt text that is a picture file name and blank sheets. |
 | 2026-11-30 | minor | §18: a High contrast display theme (7:1 text); it does not follow the operating system's contrast setting yet. |

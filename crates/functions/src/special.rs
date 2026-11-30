@@ -88,6 +88,9 @@ pub(crate) fn reg_gamma_p(a: f64, x: f64) -> f64 {
     if x.is_infinite() {
         return 1.0;
     }
+    if let Some((p, _)) = gamma_large_shape(a, x) {
+        return p;
+    }
     if x < a + 1.0 { gamma_series(a, x, front_of(a, x)) } else { 1.0 - gamma_cf(a, x, front_of(a, x)) }
 }
 
@@ -108,6 +111,9 @@ pub(crate) fn reg_gamma_q_front(a: f64, x: f64, front: f64) -> f64 {
     if x.is_infinite() {
         return 0.0;
     }
+    if let Some((_, q)) = gamma_large_shape(a, x) {
+        return q;
+    }
     if x < a + 1.0 { 1.0 - gamma_series(a, x, front) } else { gamma_cf(a, x, front) }
 }
 
@@ -122,7 +128,137 @@ pub(crate) fn reg_gamma_p_front(a: f64, x: f64, front: f64) -> f64 {
     if x.is_infinite() {
         return 1.0;
     }
+    if let Some((p, _)) = gamma_large_shape(a, x) {
+        return p;
+    }
     if x < a + 1.0 { gamma_series(a, x, front) } else { 1.0 - gamma_cf(a, x, front) }
+}
+
+/// Shape from which [`gamma_large_shape`] replaces the series and continued fraction: there the
+/// prefactor `e^-x x^a / Γ(a)` is the exponential of a difference of terms near `a ln a`, and its
+/// rounding error grows with `a` (about 1e-5 relative at a = 5e9).
+const LARGE_SHAPE: f64 = 1e5;
+
+/// Taylor coefficients in η of the first term c0(η) = 1/(λ-1) - 1/η of the uniform expansion
+/// (derived by series reversion of η²/2 = λ - 1 - ln λ).
+const TEMME_C0: [f64; 25] = [
+    -0.3333333333333333,
+    0.08333333333333333,
+    -0.014814814814814815,
+    0.0011574074074074073,
+    0.0003527336860670194,
+    -0.0001787551440329218,
+    3.919263178522438e-05,
+    -2.185448510679992e-06,
+    -1.85406221071516e-06,
+    8.296711340953087e-07,
+    -1.7665952736826078e-07,
+    6.707853543401498e-09,
+    1.0261809784240309e-08,
+    -4.382036018453353e-09,
+    9.14769958223679e-10,
+    -2.5514193994946248e-11,
+    -5.830772132550426e-11,
+    2.4361948020667415e-11,
+    -5.0276692801141755e-12,
+    1.1004392031956135e-13,
+    3.371763262400985e-13,
+    -1.392388722418162e-13,
+    2.8534893807047445e-14,
+    -5.139111834242572e-16,
+    -1.9752288294349442e-15,
+];
+
+/// Taylor coefficients in η of c1(η) = c0'(η)/η - γ1/(λ-1), with γ1 = 1/12 from Stirling's series.
+const TEMME_C1: [f64; 21] = [
+    -0.001851851851851852,
+    -0.003472222222222222,
+    0.0026455026455026454,
+    -0.0009902263374485596,
+    0.00020576131687242798,
+    -4.018775720164609e-07,
+    -1.8098550334489977e-05,
+    7.64916091608111e-06,
+    -1.6120900894563446e-06,
+    4.647127802807434e-09,
+    1.378633446915721e-07,
+    -5.752545603517705e-08,
+    1.1951628599778148e-08,
+    -1.7543241719747647e-11,
+    -1.0091543710600413e-09,
+    4.162792991842583e-10,
+    -8.56390702649298e-11,
+    6.067215101604758e-14,
+    7.1624989648114856e-12,
+    -2.933186643771437e-12,
+    5.996696365683689e-13,
+];
+
+/// Taylor coefficients in η of c2(η) = c1'(η)/η + γ2/(λ-1), with γ2 = 1/288.
+const TEMME_C2: [f64; 19] = [
+    0.004133597883597883,
+    -0.0026813271604938273,
+    0.0007716049382716049,
+    2.0093878600823047e-06,
+    -0.0001073665322636516,
+    5.2923448829120125e-05,
+    -1.2760635188618728e-05,
+    3.423578734096138e-08,
+    1.3721957309062934e-06,
+    -6.298992138380055e-07,
+    1.4280614206064242e-07,
+    -2.0477098421990866e-10,
+    -1.409252991086752e-08,
+    6.228974084922022e-09,
+    -1.3670488396617114e-09,
+    9.428356159014678e-13,
+    1.2872252400089318e-10,
+    -5.5645956134363323e-11,
+    1.197593554636698e-11,
+];
+
+fn horner(c: &[f64], t: f64) -> f64 {
+    c.iter().rev().fold(0.0, |acc, &k| acc * t + k)
+}
+
+/// `(P(a, x), Q(a, x))` for a large shape `a` from the uniform asymptotic expansion in
+/// η = sign(λ-1) √(2(λ - 1 - ln λ)), λ = x / a:
+/// `Q = erfc(η √(a/2)) / 2 + R`, `P = erfc(-η √(a/2)) / 2 - R`, with
+/// `R = e^(-a η²/2) / √(2πa) · (c0(η) + c1(η)/a + c2(η)/a²)`. The terms left out are below 1e-15 of
+/// `R` for `a ≥ 1e5`. `None` for smaller shapes (the series and continued fraction serve them).
+fn gamma_large_shape(a: f64, x: f64) -> Option<(f64, f64)> {
+    if !(a >= LARGE_SHAPE && x > 0.0 && x.is_finite()) {
+        return None;
+    }
+    // λ - 1 - ln λ with d = λ - 1: summed directly for small d, where d - ln(1 + d) cancels.
+    let d = (x - a) / a;
+    let half_eta2 = if d.abs() < 0.1 {
+        let mut sum = 0.0;
+        let mut pow = d;
+        for k in 2..40 {
+            pow *= -d;
+            let term = pow / k as f64;
+            sum -= term;
+            if term.abs() < 1e-18 * sum.abs() {
+                break;
+            }
+        }
+        sum
+    } else {
+        d - d.ln_1p()
+    };
+    let eta = (2.0 * half_eta2).max(0.0).sqrt().copysign(d);
+    let u = eta * (a / 2.0).sqrt();
+    // Beyond |η| = 1 the factor e^(-a η²/2) underflows for every shape served here.
+    let r = if eta.abs() <= 1.0 {
+        let series = horner(&TEMME_C0, eta) + (horner(&TEMME_C1, eta) + horner(&TEMME_C2, eta) / a) / a;
+        (-a * half_eta2).exp() / (2.0 * PI * a).sqrt() * series
+    } else {
+        0.0
+    };
+    let q = 0.5 * erfc(u) + r;
+    let p = 0.5 * erfc(-u) - r;
+    Some((p.clamp(0.0, 1.0), q.clamp(0.0, 1.0)))
 }
 
 /// `e^-x x^a / Γ(a)`.
@@ -497,5 +633,16 @@ mod tests {
         close(norm_inv(0.975), 1.959_963_984_540_054, 1e-12);
         close(norm_inv(1e-10), -6.361_340_902_404_056, 1e-10);
         close(invert(|x| x * x, 2.0, 0.0, 1.0, 10.0), 2f64.sqrt(), 1e-14);
+    }
+
+    /// The large-shape expansion keeps the small tail to full relative precision on both sides of the
+    /// mean (reference values from a 40-digit evaluation).
+    #[test]
+    fn incomplete_gamma_large_shape() {
+        let rel = |got: f64, want: f64| assert!((got - want).abs() <= 1e-13 * want, "{got} vs {want}");
+        rel(reg_gamma_q(1e5, 100_300.0), 0.171_363_688_748_792_35);
+        rel(reg_gamma_p(1e5, 100_300.0), 0.828_636_311_251_207_65);
+        rel(reg_gamma_p(1e5, 98_500.0), 9.382_554_994_077_996e-7);
+        rel(reg_gamma_q(1e5, 98_500.0), 0.999_999_061_744_500_6);
     }
 }
