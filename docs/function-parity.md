@@ -197,6 +197,8 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-30 | minor | 30/360 counts (DISC, INTRATE, PRICEDISC, YIELDDISC, ACCRINTM, PRICEMAT, YIELDMAT, YEARFRAC on bases 0 and 4) read serial 0 as day 0 of January 1900, not 1 January, and the US method ends February 1900 on the 28th only (serial 60, the fictitious 29th, counts as day 29) (`nper_days360_serial_edges_measured.rs`, from storytold/gridcraft#4241) |
+| 2026-11-30 | minor | NPER with a nonzero rate so small that 1 + rate rounds to 1 (below about 1.1E-16) is #DIV/0!, as Excel, not #NUM! (`nper_days360_serial_edges_measured.rs`, from storytold/gridcraft#3969) |
 | 2026-11-30 | minor | G0809: BETA.INV/BETAINV invert the upper tail through `1 - I_x(a,b) = I_{1-x}(b,a)` for p above 0.5 and polish by Newton with a saddle-point prefactor, so p = 1-1E-16 and shapes of 100000 are exact; LOGNORM.DIST density is `#DIV/0!` when sd² underflows (`betainv_upper_tail_measured.rs`, measured in Excel). No score change. |
 | 2026-11-30 | minor | G0808: IRR allows 250 Newton steps (was 100), so a root far from the guess after a long run of zero flows is found as in Excel: `IRR({-100, 0 x39, 1})` = -0.1087 (was `#NUM!`); `IRR({-100, 0 x19, 1E-5})` stays `#NUM!` as measured (`irr_far_root_measured.rs`) |
 | 2026-11-30 | minor | G0807: ODDLPRICE/ODDLYIELD on actual/360 and actual/365 take each quasi-coupon period's actual length as its normal length (basis 2 now equals basis 1); ODDFPRICE/ODDFYIELD on those bases count each whole quasi-coupon period after the issue date as one full period (`odd_period_actual_bases_measured.rs`, measured in Excel; rule from storytold/gridcraft#4113) |
