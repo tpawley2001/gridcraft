@@ -363,6 +363,9 @@ fn stats(s: &mut Session, _: &Json) -> Result<Json> {
 fn accessibility(s: &mut Session, _: &Json) -> Result<Json> {
     let d = s.doc()?;
     let mut issues = Vec::new();
+    // Each distinct style's format is checked once, not once per cell.
+    let red_only: std::collections::HashSet<gridcraft_model::StyleId> =
+        d.wb.styles.iter().filter(|(_, st)| negatives_only_in_red(st.num_fmt.as_str())).map(|(id, _)| id).collect();
     for sh in &d.wb.sheets {
         for im in &sh.images {
             if im.alt.is_empty() {
@@ -384,13 +387,115 @@ fn accessibility(s: &mut Session, _: &Json) -> Result<Json> {
         if sh.name.strip_prefix("Sheet").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
             issues.push(json!({"sheet": sh.name, "issue": "Default sheet name"}));
         }
+        for t in sh.tables.iter().filter(|t| !t.header_row) {
+            issues.push(json!({"sheet": sh.name, "issue": "Missing table header", "object": t.name}));
+        }
+        if !red_only.is_empty() {
+            let count = sh.cells.iter().filter(|(_, c)| matches!(c.value, gridcraft_core::Value::Number(_)) && red_only.contains(&c.style)).count();
+            if count > 0 {
+                issues.push(json!({"sheet": sh.name, "issue": "Negative numbers shown only in red", "count": count}));
+            }
+        }
     }
     Ok(Json::Array(issues))
+}
+
+/// Splits a number format code into its `;`-separated sections, ignoring separators inside quoted
+/// text, `[...]` tokens and after a backslash, `_` or `*` (which take the next character literally).
+fn format_sections(code: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut start, mut quoted, mut bracket, mut skip) = (0, false, false, false);
+    for (i, ch) in code.char_indices() {
+        if skip {
+            skip = false;
+        } else if quoted {
+            quoted = ch != '"';
+        } else if bracket {
+            bracket = ch != ']';
+        } else {
+            match ch {
+                '"' => quoted = true,
+                '[' => bracket = true,
+                '\\' | '_' | '*' => skip = true,
+                ';' => {
+                    out.push(&code[start..i]);
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    out.push(&code[start..]);
+    out
+}
+
+/// Whether a format shows negative numbers only by colour: its negative (second) section carries
+/// `[Red]` but no minus sign or parenthesis of its own. A one-section format is not: the number
+/// then keeps its own minus sign.
+fn negatives_only_in_red(code: &str) -> bool {
+    let Some(neg) = format_sections(code).get(1).copied() else { return false };
+    let is_sign = |ch: char| matches!(ch, '-' | '(' | ')');
+    let (mut red, mut sign) = (false, false);
+    let mut chars = neg.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            // Quoted text and `\-` are shown as written.
+            '"' => {
+                for q in chars.by_ref().take_while(|&q| q != '"') {
+                    sign |= is_sign(q);
+                }
+            }
+            '\\' => sign |= chars.next().is_some_and(is_sign),
+            // `_)` pads by a character's width and `*-` fills: neither shows the character as a sign.
+            '_' | '*' => {
+                chars.next();
+            }
+            '[' => {
+                let token: String = chars.by_ref().take_while(|&t| t != ']').collect();
+                red |= token.eq_ignore_ascii_case("red");
+            }
+            c => sign |= is_sign(c),
+        }
+    }
+    red && !sign
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn format_sections_skip_quoted_escaped_and_bracketed_separators() {
+        assert_eq!(format_sections("0;[Red]0;0"), ["0", "[Red]0", "0"]);
+        assert_eq!(format_sections("\"a;b\"0;0"), ["\"a;b\"0", "0"]);
+        assert_eq!(format_sections("0\\;0"), ["0\\;0"]);
+        assert_eq!(format_sections("[$;-409]0;0"), ["[$;-409]0", "0"]);
+        assert_eq!(format_sections("0"), ["0"]);
+    }
+
+    #[test]
+    fn a_table_is_reported_once_its_header_row_is_turned_off() {
+        let mut s = Session::new();
+        s.new_workbook();
+        s.execute("range.setValues", json!({"range": "A1", "values": [["a", "b"], [1, 2]]})).unwrap();
+        s.execute("insert.table", json!({"range": "A1:B2", "header": true})).unwrap();
+        let missing = |s: &mut Session| {
+            let all = s.execute("review.checkAccessibility", json!({})).unwrap();
+            all.as_array().unwrap().iter().filter(|i| i["issue"] == "Missing table header").count()
+        };
+        assert_eq!(missing(&mut s), 0);
+        // As a table part with `headerRowCount="0"` opens.
+        let d = s.doc_mut().unwrap();
+        std::sync::Arc::make_mut(&mut d.wb).sheet_mut(0).unwrap().tables[0].header_row = false;
+        assert_eq!(missing(&mut s), 1);
+    }
+
+    #[test]
+    fn padding_is_not_a_sign_but_escaped_and_quoted_signs_are() {
+        assert!(negatives_only_in_red("0_);[Red]0_)"));
+        assert!(!negatives_only_in_red("0;[Red]\"-\"0"));
+        assert!(!negatives_only_in_red("0;[Red]\\(0\\)"));
+    }
 
     fn book() -> Session {
         let mut s = Session::new();
