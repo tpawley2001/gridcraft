@@ -18,7 +18,7 @@ pub use descriptive::{aggregate_values, aggregate_values_k, subtotal_counta_valu
 use descriptive::{
     arg_nums, arg_pairs, avedev, correl, count_impl, counta_impl, countblank, devsq, frequency, geomean, harmean, intercept, kurt, large, max_of,
     mean, median, min_of, mode_mult, mode_numbers, mode_sngl, percentile_exc, percentile_inc, percentrank_impl, prob, quartile_exc, quartile_inc,
-    rank_impl, skew, skew_p, slope, small, standardize, stdev_p, trimmean, var_p, var_s,
+    rank_impl, skew, skew_p, slope, small, standardize, stdev_p, trimmean, var_p, var_p_sumsq, var_s,
 };
 use distributions::{
     beta_dist, beta_inv, betadist_legacy, binom_dist, binom_dist_range, binom_inv, chisq_dist, chisq_dist_rt, chisq_inv, chisq_inv_rt, chisq_test,
@@ -102,12 +102,12 @@ pub(crate) fn specs() -> Vec<FnSpec> {
         ),
         f!("VAR", 1, VAR, Compatibility, A, "VAR(number1, [number2], ...)", "Sample variance.", |a: &[Arg], _c: C| num_val(var_s(&numbers(a)?)?)),
         f!("VAR.S", 1, VAR, Statistical, A, "VAR.S(number1, [number2], ...)", "Sample variance.", |a: &[Arg], _c: C| num_val(var_s(&numbers(a)?)?)),
-        f!("VAR.P", 1, VAR, Statistical, A, "VAR.P(number1, [number2], ...)", "Population variance.", |a: &[Arg], _c: C| num_val(var_p(&numbers(
-            a
-        )?)?)),
-        f!("VARP", 1, VAR, Compatibility, A, "VARP(number1, [number2], ...)", "Population variance.", |a: &[Arg], _c: C| num_val(var_p(&numbers(
-            a
-        )?)?)),
+        f!("VAR.P", 1, VAR, Statistical, A, "VAR.P(number1, [number2], ...)", "Population variance.", |a: &[Arg], _c: C| num_val(var_p_sumsq(
+            &numbers(a)?
+        )?)),
+        f!("VARP", 1, VAR, Compatibility, A, "VARP(number1, [number2], ...)", "Population variance.", |a: &[Arg], _c: C| num_val(var_p_sumsq(
+            &numbers(a)?
+        )?)),
         f!(
             "VARA",
             1,

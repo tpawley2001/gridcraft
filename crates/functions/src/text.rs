@@ -828,6 +828,10 @@ fn textsplit(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if !(0..=1).contains(&mode) {
         return Err(CellError::Value);
     }
+    // Empty source text has nothing to split: #VALUE!, as Excel.
+    if s.is_empty() {
+        return Err(CellError::Value);
+    }
     let pad = if has(a, 5) { scalar(arg(a, 5)?) } else { Value::Error(CellError::NA) };
     let mut rows: Vec<Vec<String>> = Vec::new();
     for r in split_by(&s, &row_d, mode == 1)? {

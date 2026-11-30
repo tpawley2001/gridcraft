@@ -33,13 +33,18 @@ pub(super) fn var_p(x: &[f64]) -> R<f64> {
     Ok(devsq(x) / x.len() as f64)
 }
 
-/// Population standard deviation. Excel sums the squares of the numbers, so a sum of squares
-/// beyond the double range is #NUM! even where the deviations themselves are small.
-pub(super) fn stdev_p(x: &[f64]) -> R<f64> {
+/// Population variance as VAR.P / VARP compute it. Excel sums the squares of the numbers, so a sum
+/// of squares beyond the double range is #NUM! even where the deviations themselves are small.
+pub(super) fn var_p_sumsq(x: &[f64]) -> R<f64> {
     if !x.iter().map(|v| v * v).sum::<f64>().is_finite() {
         return Err(CellError::Num);
     }
-    Ok(var_p(x)?.sqrt())
+    var_p(x)
+}
+
+/// Population standard deviation, with the same sum-of-squares limit as [`var_p_sumsq`].
+pub(super) fn stdev_p(x: &[f64]) -> R<f64> {
+    Ok(var_p_sumsq(x)?.sqrt())
 }
 
 pub(super) fn sorted(mut v: Vec<f64>) -> Vec<f64> {
@@ -302,10 +307,15 @@ pub(super) fn correl(x: &[f64], y: &[f64]) -> R<f64> {
         return Err(CellError::Div0);
     }
     let (sxy, sxx, syy, _, _) = moments(x, y)?;
-    if sxx == 0.0 || syy == 0.0 {
+    // An overflowed sum is #NUM!; a sum of squared deviations below the smallest normal double
+    // counts as zero (#DIV/0!).
+    if !(sxy.is_finite() && sxx.is_finite() && syy.is_finite()) {
+        return Err(CellError::Num);
+    }
+    if sxx < f64::MIN_POSITIVE || syy < f64::MIN_POSITIVE {
         return Err(CellError::Div0);
     }
-    Ok(sxy / (sxx * syy).sqrt())
+    Ok(sxy / (sxx.sqrt() * syy.sqrt()))
 }
 
 pub(super) fn slope(y: &[f64], x: &[f64]) -> R<f64> {
@@ -482,10 +492,14 @@ pub(super) fn kurt(v: &[f64]) -> R<f64> {
     }
     let m = mean(v)?;
     let s = var_s(v)?.sqrt();
-    if s == 0.0 {
+    // A variance that is zero or not finite is no usable divisor (KURT(1E200,1,2,3)).
+    if s == 0.0 || !s.is_finite() {
         return Err(CellError::Div0);
     }
     let sum4: f64 = v.iter().map(|x| ((x - m) / s).powi(4)).sum();
+    if !sum4.is_finite() {
+        return Err(CellError::Div0);
+    }
     Ok(n * (n + 1.0) / ((n - 1.0) * (n - 2.0) * (n - 3.0)) * sum4 - 3.0 * (n - 1.0).powi(2) / ((n - 2.0) * (n - 3.0)))
 }
 

@@ -1144,6 +1144,10 @@ pub(super) fn z_test(a: &[Arg], _: C) -> R<Value> {
     if v.is_empty() {
         return Err(CellError::NA);
     }
+    // One number has no spread to test against, even with sigma given.
+    if v.len() < 2 {
+        return Err(CellError::Div0);
+    }
     let sd = if has(a, 2) { num(a, 2)? } else { var_s(&v)?.sqrt() };
     if sd <= 0.0 {
         return Err(if has(a, 2) { CellError::Num } else { CellError::Div0 });

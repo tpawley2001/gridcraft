@@ -596,6 +596,11 @@ pub(super) fn mirr(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if v.len() < 2 {
         return Err(CellError::Div0);
     }
+    // A reinvestment rate of -100% discounts by zero: #DIV/0! (a finance rate of -100% still gives
+    // a value, since only the first flow is discounted by 0^0).
+    if 1.0 + rr == 0.0 {
+        return Err(CellError::Div0);
+    }
     let (mut pos, mut neg) = (0.0, 0.0);
     for (i, x) in v.iter().enumerate() {
         if *x > 0.0 {
@@ -623,7 +628,8 @@ pub(super) fn fvschedule(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
         };
         p *= 1.0 + r;
     }
-    num_val(p)
+    // Excel reports a compounded value beyond the double range as 0, not #NUM!.
+    num_val(if p.is_finite() { p } else { 0.0 })
 }
 
 pub(super) fn effect(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
@@ -655,7 +661,12 @@ pub(super) fn pduration(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if rate <= 0.0 || pv <= 0.0 || fv <= 0.0 {
         return Err(CellError::Num);
     }
-    num_val((fv.ln() - pv.ln()) / (1.0 + rate).ln())
+    // ln(1 + rate) is formed plainly, so a rate too small to change 1 gives a zero divisor.
+    let periodic = (1.0 + rate).ln();
+    if periodic == 0.0 {
+        return Err(CellError::Div0);
+    }
+    num_val((fv.ln() - pv.ln()) / periodic)
 }
 
 pub(super) fn rri(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
