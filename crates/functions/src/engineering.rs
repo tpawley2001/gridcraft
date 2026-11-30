@@ -217,14 +217,28 @@ fn bitrshift(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 // ---------------------------------------------------------------------------------------------
 // DELTA, GESTEP, ERF
 
+/// A number argument that refuses a logical (`#VALUE!`); numeric text still converts.
+pub(crate) fn num_no_logical(a: &[Arg], i: usize) -> R<f64> {
+    match a.get(i).map(scalar) {
+        Some(Value::Bool(_)) => Err(CellError::Value),
+        _ => num(a, i),
+    }
+}
+fn opt_num_no_logical(a: &[Arg], i: usize, default: f64) -> R<f64> {
+    match a.get(i).map(scalar) {
+        Some(Value::Bool(_)) => Err(CellError::Value),
+        _ => opt_num(a, i, default),
+    }
+}
+
 fn delta(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let x = num(a, 0)?;
-    let y = opt_num(a, 1, 0.0)?;
+    let x = num_no_logical(a, 0)?;
+    let y = opt_num_no_logical(a, 1, 0.0)?;
     Ok(Value::Number(if x == y { 1.0 } else { 0.0 }))
 }
 fn gestep(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let x = num(a, 0)?;
-    let y = opt_num(a, 1, 0.0)?;
+    let x = num_no_logical(a, 0)?;
+    let y = opt_num_no_logical(a, 1, 0.0)?;
     Ok(Value::Number(if x >= y { 1.0 } else { 0.0 }))
 }
 fn erf_fn(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {

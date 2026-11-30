@@ -667,7 +667,7 @@ pub(super) fn chisq_inv(a: &[Arg], _: C) -> R<Value> {
 pub(super) fn chisq_inv_rt(a: &[Arg], _: C) -> R<Value> {
     let p = num(a, 0)?;
     let v = df_arg(a, 1)?;
-    if !(p > 0.0 && p <= 1.0) || v > 1e10 {
+    if !(p > 0.0 && p <= 1.0) || v >= 1e10 {
         return Err(CellError::Num);
     }
     num_val(chi_inv_rt(p, v))

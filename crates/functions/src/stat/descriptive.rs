@@ -33,6 +33,15 @@ pub(super) fn var_p(x: &[f64]) -> R<f64> {
     Ok(devsq(x) / x.len() as f64)
 }
 
+/// Population standard deviation. Excel sums the squares of the numbers, so a sum of squares
+/// beyond the double range is #NUM! even where the deviations themselves are small.
+pub(super) fn stdev_p(x: &[f64]) -> R<f64> {
+    if !x.iter().map(|v| v * v).sum::<f64>().is_finite() {
+        return Err(CellError::Num);
+    }
+    Ok(var_p(x)?.sqrt())
+}
+
 pub(super) fn sorted(mut v: Vec<f64>) -> Vec<f64> {
     v.sort_by(f64::total_cmp);
     v
@@ -501,7 +510,8 @@ pub(super) fn skew_p(v: &[f64]) -> R<f64> {
     }
     let m = mean(v)?;
     let s = var_p(v)?.sqrt();
-    if s == 0.0 {
+    // A variance that overflows is not a usable divisor either.
+    if s == 0.0 || !s.is_finite() {
         return Err(CellError::Div0);
     }
     Ok(v.iter().map(|x| ((x - m) / s).powi(3)).sum::<f64>() / v.len() as f64)
