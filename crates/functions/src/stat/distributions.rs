@@ -476,6 +476,10 @@ pub(super) fn norm_dist(a: &[Arg], _: C) -> R<Value> {
         return Err(CellError::Num);
     }
     let z = (x - m) / sd;
+    // Excel's density squares z: a square that overflows is #NUM!, not a zero density.
+    if !cum && !(z * z).is_finite() {
+        return Err(CellError::Num);
+    }
     num_val(if cum { norm_cdf(z) } else { norm_pdf(z) / sd })
 }
 
@@ -509,6 +513,15 @@ fn df_arg(a: &[Arg], i: usize) -> R<f64> {
     Ok(v)
 }
 
+/// Excel's Student t probabilities take degrees of freedom up to 1E10, and work through `x²`: an `x`
+/// whose square overflows is #NUM!.
+fn t_prob_args(x: f64, v: f64) -> R<()> {
+    if v > 1e10 || !(x * x).is_finite() {
+        return Err(CellError::Num);
+    }
+    Ok(())
+}
+
 pub(super) fn t_dist(a: &[Arg], _: C) -> R<Value> {
     let x = num(a, 0)?;
     let v = num(a, 1)?.trunc();
@@ -516,7 +529,7 @@ pub(super) fn t_dist(a: &[Arg], _: C) -> R<Value> {
     if v == 0.0 {
         return Err(if cum { CellError::Num } else { CellError::Div0 });
     }
-    if v < 0.0 {
+    if v < 0.0 || !(x * x).is_finite() || (cum && v > 1e10) {
         return Err(CellError::Num);
     }
     num_val(if cum { t_cdf(x, v) } else { t_pdf(x, v) })
@@ -525,6 +538,7 @@ pub(super) fn t_dist(a: &[Arg], _: C) -> R<Value> {
 pub(super) fn t_dist_2t(a: &[Arg], _: C) -> R<Value> {
     let x = num(a, 0)?;
     let v = df_arg(a, 1)?;
+    t_prob_args(x, v)?;
     if x < 0.0 {
         return Err(CellError::Num);
     }
@@ -534,6 +548,7 @@ pub(super) fn t_dist_2t(a: &[Arg], _: C) -> R<Value> {
 pub(super) fn t_dist_rt(a: &[Arg], _: C) -> R<Value> {
     let x = num(a, 0)?;
     let v = df_arg(a, 1)?;
+    t_prob_args(x, v)?;
     num_val(if x >= 0.0 { t_upper(x, v) } else { 1.0 - t_upper(-x, v) })
 }
 
@@ -541,6 +556,7 @@ pub(super) fn tdist_legacy(a: &[Arg], _: C) -> R<Value> {
     let x = num(a, 0)?;
     let v = df_arg(a, 1)?;
     let tails = num(a, 2)?.trunc();
+    t_prob_args(x, v)?;
     if x < 0.0 || !(tails == 1.0 || tails == 2.0) {
         return Err(CellError::Num);
     }
@@ -667,10 +683,16 @@ pub(super) fn chisq_inv(a: &[Arg], _: C) -> R<Value> {
 pub(super) fn chisq_inv_rt(a: &[Arg], _: C) -> R<Value> {
     let p = num(a, 0)?;
     let v = df_arg(a, 1)?;
-    if !(p > 0.0 && p <= 1.0) || v >= 1e10 {
+    if !(p > 0.0 && p <= 1.0) || v > 1e10 {
         return Err(CellError::Num);
     }
-    num_val(chi_inv_rt(p, v))
+    // Measured: at df 1E10 a quantile below 1E10 is returned (p 0.5, 0.999) and one above it is #NUM!
+    // (p 0.05); Excel's search stays within the CHISQ.DIST range. Only df near 1E10 can reach it.
+    let x = chi_inv_rt(p, v);
+    if x > 1e10 {
+        return Err(CellError::Num);
+    }
+    num_val(x)
 }
 
 pub(super) fn chisq_test(a: &[Arg], _: C) -> R<Value> {
@@ -1043,8 +1065,8 @@ pub(super) fn lognorm_dist(a: &[Arg], _: C) -> R<Value> {
     if x <= 0.0 || sd <= 0.0 {
         return Err(CellError::Num);
     }
-    // Excel's density divides by 2 sd^2: a variance that underflows to zero is #DIV/0!.
-    if !cum && sd * sd == 0.0 {
+    // Excel's density divides by 2 sd^2: a variance that underflows to zero or a subnormal is #DIV/0!.
+    if !cum && sd * sd < f64::MIN_POSITIVE {
         return Err(CellError::Div0);
     }
     let z = (x.ln() - m) / sd;
