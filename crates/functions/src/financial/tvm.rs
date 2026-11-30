@@ -109,7 +109,12 @@ pub(super) fn nper(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if q <= 0.0 || rate <= -1.0 {
         return Err(CellError::Num);
     }
-    num_val(q.ln() / (1.0 + rate).ln())
+    // A nonzero rate below about 1.1E-16 in magnitude leaves 1 + rate at exactly 1: Excel gives #DIV/0!.
+    let ln_growth = (1.0 + rate).ln();
+    if ln_growth == 0.0 {
+        return Err(CellError::Div0);
+    }
+    num_val(q.ln() / ln_growth)
 }
 
 fn ipmt_calc(rate: f64, per: f64, nper: f64, pv: f64, fv: f64, typ: f64) -> f64 {
