@@ -251,7 +251,25 @@ fn validation_formula(f: &str) -> String {
     esc(&text_to_file(f.strip_prefix('=').unwrap_or(f)))
 }
 
-pub(super) fn validation_xml(v: &Validation) -> String {
+/// A limit as saved in `formula1`/`formula2` (ECMA-376 §18.3.1.33), or `None` when it is not a
+/// formula Excel can read. A date or time limit held as typed text (`12:00`, `1/1/2026`) is
+/// saved as its serial number, as Excel stores such limits.
+fn validation_limit(f: &str, kind: ValidationKind, sys: gridcraft_core::DateSystem) -> Option<String> {
+    if !matches!(kind, ValidationKind::Date | ValidationKind::Time) {
+        return Some(validation_formula(f));
+    }
+    let body = f.trim();
+    let body = body.strip_prefix('=').unwrap_or(body);
+    if gridcraft_formula::parse(body).is_ok() {
+        return Some(validation_formula(f));
+    }
+    match gridcraft_core::parse::parse_input(body, sys).value {
+        Value::Number(n) if n.is_finite() => Some(num(n)),
+        _ => None,
+    }
+}
+
+pub(super) fn validation_xml(v: &Validation, sys: gridcraft_core::DateSystem) -> String {
     let ty = match v.kind {
         ValidationKind::Any => "none",
         ValidationKind::Whole => "whole",
@@ -304,12 +322,14 @@ pub(super) fn validation_xml(v: &Validation) -> String {
             s.push_str("</mc:Fallback></mc:AlternateContent>");
         }
         None if !v.f1.is_empty() => {
-            let _ = write!(s, "<formula1>{}</formula1>", validation_formula(&v.f1));
+            if let Some(f1) = validation_limit(&v.f1, v.kind, sys) {
+                let _ = write!(s, "<formula1>{f1}</formula1>");
+            }
         }
         None => {}
     }
-    if let Some(f2) = v.f2.as_ref().filter(|f| !f.is_empty()) {
-        let _ = write!(s, "<formula2>{}</formula2>", validation_formula(f2));
+    if let Some(f2) = v.f2.as_ref().filter(|f| !f.is_empty()).and_then(|f| validation_limit(f, v.kind, sys)) {
+        let _ = write!(s, "<formula2>{f2}</formula2>");
     }
     s.push_str("</dataValidation>");
     s

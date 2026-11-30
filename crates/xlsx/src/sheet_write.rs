@@ -278,7 +278,7 @@ pub fn write_sheet(wb: &Workbook, si: usize, selected: bool, out: &mut Out) -> (
 
     write_sheet_data(&mut s, SheetCellData { workbook: wb, index: si, sheet, overrides: &overrides, extra: &extra, dynamic: &dynamic }, &sid, out);
 
-    let (x14_cf, custom_views_at) = write_sheet_rules(&mut s, sheet, &mut rels, out);
+    let (x14_cf, custom_views_at) = write_sheet_rules(&mut s, sheet, wb.date_system, &mut rels, out);
     let part = format!("xl/worksheets/sheet{}.xml", si + 1);
     let kept = write_sheet_printing(&mut s, sheet, &part, &mut rels, out);
     // The sheet's part of the Custom Views goes between <autoFilter> and <mergeCells>; it is known
@@ -834,7 +834,7 @@ pub(crate) fn cf_priorities(sheet: &Sheet) -> Vec<u32> {
 /// Writes protection, filter, merges, conditional formats, validations and links; returns the
 /// Excel 2010 conditional formats for the worksheet extension and where `<customSheetViews>` goes
 /// (before `<mergeCells>`).
-fn write_sheet_rules(s: &mut String, sheet: &Sheet, rels: &mut Rels, out: &mut Out) -> (String, usize) {
+fn write_sheet_rules(s: &mut String, sheet: &Sheet, sys: gridcraft_core::DateSystem, rels: &mut Rels, out: &mut Out) -> (String, usize) {
     // sheetProtection
     if let Some(p) = sheet.protection.as_ref().or(sheet.inactive_protection.as_ref()) {
         let _ = write!(
@@ -953,7 +953,7 @@ fn write_sheet_rules(s: &mut String, sheet: &Sheet, rels: &mut Rels, out: &mut O
         }
         s.push('>');
         for v in vals {
-            s.push_str(&validation_xml(v));
+            s.push_str(&validation_xml(v, sys));
         }
         s.push_str("</dataValidations>");
     }

@@ -339,6 +339,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-30 | minor | G0828: data validation date and time limits typed as dates or times (`2026-01-01`, `12:00`) are stored and saved as serial numbers, as Excel stores them; the writer never saves a limit that is not a formula. |
 | 2026-11-30 | minor | G0817: §18: Check Accessibility also counts cells with hard-to-read text contrast. |
 | 2026-11-30 | minor | G0816: §18: Check Accessibility also reports alt text that is a picture file name and blank sheets. |
 | 2026-11-30 | minor | §18: a High contrast display theme (7:1 text); it does not follow the operating system's contrast setting yet. |

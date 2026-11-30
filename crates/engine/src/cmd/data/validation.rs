@@ -238,14 +238,16 @@ pub(super) fn validation(s: &mut Session, p: &Json) -> Result<Json> {
         Some("information") => ErrorStyle::Information,
         Some(other) => return Err(bad("data.validation", format!("unknown errorStyle `{other}` (stop, warning, information)"))),
     };
+    let sys = s.doc()?.wb.date_system;
+    let limit = |f: &str| typed_limit(f, kind, sys);
     let f1 = str_param(p, "formula1").unwrap_or("");
-    let f1 = if kind == ValidationKind::List { list_source(f1) } else { f1.trim_start_matches('=').to_string() };
+    let f1 = if kind == ValidationKind::List { list_source(f1) } else { limit(f1) };
     let dv = Validation {
         ranges: ranges.clone(),
         kind,
         op: op_param(str_param(p, "operator")),
         f1,
-        f2: str_param(p, "formula2").map(|f| f.trim_start_matches('=').to_string()),
+        f2: str_param(p, "formula2").map(limit),
         allow_blank: bool_param(p, "ignoreBlank").unwrap_or(true),
         in_cell_dropdown: bool_param(p, "dropdown").unwrap_or(true),
         input_title: str_param(p, "inputTitle").unwrap_or("").into(),
@@ -265,6 +267,21 @@ pub(super) fn validation(s: &mut Session, p: &Json) -> Result<Json> {
         sh.validations.push(dv.clone());
         Ok(Json::Null)
     })
+}
+
+/// A limit as typed in the dialog, stored as a formula without its `=`. A date or time rule's
+/// limit typed without `=` that reads as a number (`2026-01-01`, `12:00`) is stored as its serial
+/// number, as Excel stores it (ECMA-376 §18.3.1.33): `2026-1-1` would be arithmetic.
+fn typed_limit(f: &str, kind: ValidationKind, sys: gridcraft_core::DateSystem) -> String {
+    if matches!(kind, ValidationKind::Date | ValidationKind::Time)
+        && !f.trim_start().starts_with('=')
+        && let Value::Number(n) = gridcraft_core::parse::parse_input(f, sys).value
+        && n.is_finite()
+    {
+        // Rust's `Display` for f64 is the shortest text that reads back as the same number.
+        return n.to_string();
+    }
+    f.trim_start_matches('=').to_string()
 }
 
 /// Whether a list source typed in the Source box is a literal list (`"a,b"`, or `a,b` typed
