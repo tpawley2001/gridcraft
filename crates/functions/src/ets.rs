@@ -25,7 +25,13 @@
 //! Not yet matched: Excel's seasonal initial indices (here: a classical decomposition) and its
 //! parameter search for seasonal models (it reports values off this grid, such as 0.751 or 2/3),
 //! so seasonal fits can differ from Excel's on noisy data; exact data (straight lines, exactly
-//! repeating seasons) forecast exactly either way.
+//! repeating seasons) forecast exactly either way. Solving the measured seasonal rows for the
+//! states shows: Excel filters with its reported parameters rounded to six decimals (2/3 is used
+//! as 0.666667); the first point is fitted exactly; with 24 points and season 3 the initial trend
+//! is the least-squares slope of the whole deseasonalised series, but the seasonal differences
+//! (s1 − s0 = 14/9, s2 − s0 = −89/18 on the measured noisy trend) match no centred-moving-average,
+//! regression or cycle-mean decomposition tried; with 6 points and season 2 the trend (103/112)
+//! is not that slope. Perfectly fitted seasonal series report α 0.751, β 0.001, γ 0.001.
 //!
 //! Seasonality detection: see [`detect_season`].
 //!
