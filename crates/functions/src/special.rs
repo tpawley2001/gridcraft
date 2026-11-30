@@ -641,7 +641,7 @@ mod tests {
     fn incomplete_gamma_large_shape() {
         let rel = |got: f64, want: f64| assert!((got - want).abs() <= 1e-13 * want, "{got} vs {want}");
         rel(reg_gamma_q(1e5, 100_300.0), 0.171_363_688_748_792_35);
-        rel(reg_gamma_p(1e5, 100_300.0), 0.828_636_311_251_207_65);
+        rel(reg_gamma_p(1e5, 100_300.0), 0.828_636_311_251_207_6);
         rel(reg_gamma_p(1e5, 98_500.0), 9.382_554_994_077_996e-7);
         rel(reg_gamma_q(1e5, 98_500.0), 0.999_999_061_744_500_6);
     }
