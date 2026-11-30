@@ -111,16 +111,36 @@ pub(crate) fn reg_gamma_q_front(a: f64, x: f64, front: f64) -> f64 {
     if x < a + 1.0 { 1.0 - gamma_series(a, x, front) } else { gamma_cf(a, x, front) }
 }
 
+/// P(a, x) given the prefactor `e^-x x^a / Γ(a)`, as for [`reg_gamma_q_front`].
+pub(crate) fn reg_gamma_p_front(a: f64, x: f64, front: f64) -> f64 {
+    if a.is_nan() || a <= 0.0 || x.is_nan() || x < 0.0 || !a.is_finite() {
+        return f64::NAN;
+    }
+    if x == 0.0 {
+        return 0.0;
+    }
+    if x.is_infinite() {
+        return 1.0;
+    }
+    if x < a + 1.0 { gamma_series(a, x, front) } else { 1.0 - gamma_cf(a, x, front) }
+}
+
 /// `e^-x x^a / Γ(a)`.
 fn front_of(a: f64, x: f64) -> f64 {
     (-x + a * x.ln() - ln_gamma(a)).exp()
+}
+
+/// Iteration cap for the incomplete-gamma series and continued fraction: both need a few multiples of
+/// `√a` terms when `x` is near a large shape `a`.
+fn gamma_terms(a: f64) -> usize {
+    (40.0 * a.sqrt()).clamp(10_000.0, 5_000_000.0) as usize
 }
 
 fn gamma_series(a: f64, x: f64, front: f64) -> f64 {
     let mut ap = a;
     let mut sum = 1.0 / a;
     let mut del = sum;
-    for _ in 0..10_000 {
+    for _ in 0..gamma_terms(a) {
         ap += 1.0;
         del *= x / ap;
         sum += del;
@@ -137,7 +157,7 @@ fn gamma_cf(a: f64, x: f64, front: f64) -> f64 {
     let mut c = 1.0 / tiny;
     let mut d = 1.0 / b;
     let mut h = d;
-    for i in 1..10_000 {
+    for i in 1..gamma_terms(a) {
         let an = -(i as f64) * (i as f64 - a);
         b += 2.0;
         d = an * d + b;
@@ -299,6 +319,11 @@ pub(crate) fn norm_inv(p: f64) -> f64 {
     if !(p > 0.0 && p < 1.0) {
         return f64::NAN;
     }
+    if p > 0.5 {
+        // Invert the upper tail, which holds the small probability: `1 - p` is exact here, while
+        // `Φ(x) - p` near one would round away every digit of the tail.
+        return -norm_inv(1.0 - p);
+    }
     // Acklam's rational approximation, then one Halley refinement step.
     const A: [f64; 6] = [
         -3.969_683_028_665_376e1,
@@ -323,14 +348,11 @@ pub(crate) fn norm_inv(p: f64) -> f64 {
     let x = if p < plow {
         let q = (-2.0 * p.ln()).sqrt();
         (((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5]) / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
-    } else if p <= 1.0 - plow {
+    } else {
         let q = p - 0.5;
         let r = q * q;
         (((((A[0] * r + A[1]) * r + A[2]) * r + A[3]) * r + A[4]) * r + A[5]) * q
             / (((((B[0] * r + B[1]) * r + B[2]) * r + B[3]) * r + B[4]) * r + 1.0)
-    } else {
-        let q = (-2.0 * (1.0 - p).ln()).sqrt();
-        -(((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5]) / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
     };
     let mut x = x;
     for _ in 0..2 {
@@ -388,6 +410,56 @@ pub(crate) fn invert(f: impl Fn(f64) -> f64, target: f64, lo: f64, hi: f64, hi_m
         }
     }
     0.5 * (lo + hi)
+}
+
+/// Root of a monotone residual by Newton's method kept inside a shrinking bracket. `eval(x)` returns
+/// the residual and its derivative in `x`; `increasing` gives the residual's direction. The search runs
+/// over `x > 0`, in `ln x` when `log` is set (for tails that behave like a power of `x`), and stops when
+/// a step changes `x` by less than about 1e-15 relatively. A residual that is infinite (a tail that
+/// underflowed) still tells the side of the root; a NaN residual gives NaN.
+pub(crate) fn solve_monotone(eval: impl Fn(f64) -> (f64, f64), x0: f64, increasing: bool, log: bool) -> f64 {
+    let to_x = |y: f64| if log { y.exp() } else { y };
+    let mut y = if log { x0.ln() } else { x0 };
+    let (mut lo, mut hi) = (if log { f64::NEG_INFINITY } else { 0.0 }, f64::INFINITY);
+    if !y.is_finite() || y <= lo {
+        y = if log { 0.0 } else { 1.0 };
+    }
+    for _ in 0..400 {
+        let x = to_x(y);
+        let (r, slope) = eval(x);
+        if r.is_nan() {
+            return f64::NAN;
+        }
+        if r == 0.0 {
+            return x;
+        }
+        if (r < 0.0) == increasing {
+            lo = y;
+        } else {
+            hi = y;
+        }
+        let slope_y = if log { slope * x } else { slope };
+        let mut next = y - r / slope_y;
+        if !(next.is_finite() && next > lo && next < hi) {
+            next = if lo.is_finite() && hi.is_finite() {
+                0.5 * (lo + hi)
+            } else if hi.is_finite() {
+                // Only the log search has an open lower end.
+                hi - hi.abs().max(1.0)
+            } else if log {
+                lo + lo.abs().max(1.0)
+            } else {
+                2.0 * lo.max(f64::MIN_POSITIVE)
+            };
+        }
+        let tol = if log { 4e-16 } else { 1e-15 * next.abs() };
+        let done = (next - y).abs() <= tol || (lo.is_finite() && hi.is_finite() && hi - lo <= tol);
+        y = next;
+        if done || !y.is_finite() {
+            break;
+        }
+    }
+    to_x(y)
 }
 
 #[cfg(test)]

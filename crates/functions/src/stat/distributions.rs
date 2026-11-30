@@ -1,8 +1,9 @@
 use super::descriptive::{arg_nums, arg_pairs, mean, var_s};
 use super::{
     Arg, C, CellError, R, Value, arg, as_array, boolean, erf, gamma, has, invert, ln_beta, ln_gamma, norm_cdf, norm_inv, norm_pdf, num, num_val,
-    reg_gamma_p, reg_gamma_q, reg_gamma_q_front, reg_inc_beta, reg_inc_beta_front, reg_inc_beta_split,
+    reg_gamma_p, reg_gamma_p_front, reg_gamma_q, reg_gamma_q_front, reg_inc_beta, reg_inc_beta_front, reg_inc_beta_split, solve_monotone,
 };
+use std::f64::consts::PI;
 
 // ---------------------------------------------------------------------------------------------
 // Distributions
@@ -12,9 +13,45 @@ fn ln_comb(n: f64, k: f64) -> f64 {
     ln_gamma(n + 1.0) - ln_gamma(k + 1.0) - ln_gamma(n - k + 1.0)
 }
 
+/// `ln(Γ(z + 1/2) / Γ(z))`, by its asymptotic series for a large `z` (where the two log-gammas, each
+/// near `z ln z`, would cancel away the digits a huge degrees of freedom needs).
+fn ln_gamma_half_ratio(z: f64) -> f64 {
+    if z >= 16.0 {
+        // Σ (2^(1-n) - 2) B_n / (n (n-1) z^(n-1)) over even n (Bernoulli numbers B_n); the first
+        // omitted term is below 3e-18 at z = 16.
+        let inv_z = 1.0 / z;
+        let w = inv_z * inv_z;
+        0.5 * z.ln()
+            - inv_z * (1.0 / 8.0 - w * (1.0 / 192.0 - w * (1.0 / 640.0 - w * (17.0 / 14_336.0 - w * (31.0 / 18_432.0 - w * (691.0 / 180_224.0))))))
+    } else {
+        ln_gamma(z + 0.5) - ln_gamma(z)
+    }
+}
+
+/// P(T > t) for t ≥ 0. The beta argument `v/(v+t²)` and its complement `t²/(v+t²)` are each formed
+/// from `t²/v` (neither as one minus the other), and `ln B(v/2, 1/2)` through
+/// [`ln_gamma_half_ratio`], so a huge `v` keeps its digits. One degree of freedom (Cauchy) is the
+/// closed form `atan(1/t)/π`.
 fn t_upper(t: f64, v: f64) -> f64 {
-    // P(T > t) for t ≥ 0.
-    0.5 * reg_inc_beta(v / (v + t * t), v / 2.0, 0.5)
+    if t.is_nan() || v.is_nan() {
+        return f64::NAN;
+    }
+    if t <= 0.0 {
+        return 0.5;
+    }
+    if v == 1.0 {
+        return (1.0 / t).atan() / PI;
+    }
+    let r = t / v * t;
+    if !r.is_finite() {
+        return 0.0;
+    }
+    let (a, b) = (v / 2.0, 0.5);
+    let x = 1.0 / (1.0 + r);
+    let y = if r > 1.0 { 1.0 / (1.0 + 1.0 / r) } else { r / (1.0 + r) };
+    let l1 = r.ln_1p();
+    let ln_bt = -a * l1 + b * (r.ln() - l1) - (0.5 * PI.ln() - ln_gamma_half_ratio(a));
+    0.5 * reg_inc_beta_split(x, y, a, b, ln_bt.exp())
 }
 
 fn t_cdf(t: f64, v: f64) -> f64 {
@@ -22,36 +59,110 @@ fn t_cdf(t: f64, v: f64) -> f64 {
 }
 
 fn t_pdf(t: f64, v: f64) -> f64 {
-    let z = v / 2.0;
-    let log_gamma_ratio = if z >= 16.0 {
-        let inv_z = 1.0 / z;
-        0.5 * z.ln() - inv_z / 8.0 + inv_z.powi(3) / 192.0 - inv_z.powi(5) / 640.0 + 17.0 * inv_z.powi(7) / 14_336.0
-    } else {
-        ln_gamma(z + 0.5) - ln_gamma(z)
-    };
-    (log_gamma_ratio - 0.5 * (v.ln() + std::f64::consts::PI.ln()) - (v + 1.0) / 2.0 * (t * t / v).ln_1p()).exp()
+    (ln_gamma_half_ratio(v / 2.0) - 0.5 * (v.ln() + PI.ln()) - (v + 1.0) / 2.0 * (t * t / v).ln_1p()).exp()
 }
 
-/// t ≥ 0 with P(T > t) = q, q in (0, 0.5].
+/// t ≥ 0 with P(T > t) = q, q in (0, 0.5]. One degree of freedom is the closed form `cot(π q)`; otherwise
+/// Newton on `ln P(T > t)` in `ln t`, from the smaller of a Cornish–Fisher start and the tail asymptote
+/// `P(T > t) ≈ K v^((v-1)/2) t^-v` with `K = Γ((v+1)/2) / (√(vπ) Γ(v/2))` (which bounds the root above).
 fn t_inv_upper(q: f64, v: f64) -> f64 {
     if q >= 0.5 {
         return 0.0;
     }
-    invert(|t| t_upper(t, v), q, 0.0, 1.0, 1e60)
+    if q.is_nan() || q <= 0.0 {
+        return f64::NAN;
+    }
+    if v == 1.0 {
+        return if q > 0.25 { (PI * (0.5 - q)).tan() } else { 1.0 / (PI * q).tan() };
+    }
+    let z = -norm_inv(q);
+    let near = z + (z * z * z + z) / (4.0 * v);
+    let ln_k = ln_gamma_half_ratio(v / 2.0) - 0.5 * (v * PI).ln();
+    let tail = ((ln_k + 0.5 * (v - 1.0) * v.ln() - q.ln()) / v).exp();
+    let start = if near > 0.0 { near.min(tail) } else { tail };
+    let lq = q.ln();
+    solve_monotone(
+        |t| {
+            let u = t_upper(t, v);
+            (u.ln() - lq, -t_pdf(t, v) / u)
+        },
+        start,
+        false,
+        true,
+    )
+}
+
+/// `e^-x x^a / Γ(a)`, the incomplete-gamma prefactor. From a shape of one up it goes through Stirling's
+/// error and the deviance [`bd0`], so a large `a` keeps the digits the plain `a ln x - x - ln Γ(a)`
+/// cancels away.
+fn gamma_front(a: f64, x: f64) -> f64 {
+    if x.is_nan() || x <= 0.0 || x.is_infinite() {
+        return 0.0;
+    }
+    if a >= 1.0 { (a / (2.0 * PI)).sqrt() * (-stirlerr(a) - bd0(a, x)).exp() } else { (-x + a * x.ln() - ln_gamma(a)).exp() }
+}
+
+/// The `x` with `P(a, x) = p` and `Q(a, x) = q` for the standard gamma of shape `a`; `q = 1 - p` comes
+/// separately so the smaller tail, the one inverted, keeps all its digits. Newton on the log of that
+/// tail (in `ln x` for the lower tail, which behaves like `x^a / Γ(a+1)`), from the Wilson–Hilferty
+/// start or, far in the lower tail, from that power law.
+fn gamma_quantile(a: f64, p: f64, q: f64) -> f64 {
+    if p.is_nan() || q.is_nan() || a.is_nan() || a <= 0.0 {
+        return f64::NAN;
+    }
+    if p <= 0.0 {
+        return 0.0;
+    }
+    if q <= 0.0 {
+        return f64::INFINITY;
+    }
+    let lower = p <= q;
+    let z = if lower { norm_inv(p) } else { -norm_inv(q) };
+    let c = 1.0 / (9.0 * a);
+    let wh = a * (1.0 - c + z * c.sqrt()).powi(3);
+    if lower {
+        // P(a, x) ≤ x^a / Γ(a + 1), so this start is at or below the root.
+        let small = ((p.ln() + ln_gamma(a + 1.0)) / a).exp();
+        let start = if wh > small { wh } else { small };
+        let lp = p.ln();
+        solve_monotone(
+            |x| {
+                let f = gamma_front(a, x);
+                let pv = reg_gamma_p_front(a, x, f);
+                (pv.ln() - lp, f / (x * pv))
+            },
+            start,
+            true,
+            true,
+        )
+    } else {
+        let start = if wh > 0.0 { wh } else { a.max(1.0) };
+        let lq = q.ln();
+        solve_monotone(
+            |x| {
+                let f = gamma_front(a, x);
+                let qv = reg_gamma_q_front(a, x, f);
+                (qv.ln() - lq, -f / (x * qv))
+            },
+            start,
+            false,
+            false,
+        )
+    }
 }
 
 fn chi_inv(p: f64, v: f64) -> f64 {
     if p <= 0.0 {
         return 0.0;
     }
-    invert(|x| reg_gamma_p(v / 2.0, x / 2.0), p, 0.0, v.max(1.0), 1e60)
+    2.0 * gamma_quantile(v / 2.0, p, 1.0 - p)
 }
 
 fn chi_inv_rt(q: f64, v: f64) -> f64 {
     if q >= 1.0 {
         return 0.0;
     }
-    invert(|x| reg_gamma_q(v / 2.0, x / 2.0), q, 0.0, v.max(1.0), 1e60)
+    2.0 * gamma_quantile(v / 2.0, 1.0 - q, q)
 }
 
 /// The beta argument of the F distribution at `x` and its complement, `r/(1+r)` and `1/(1+r)` with
@@ -423,7 +534,7 @@ pub(super) fn t_dist_2t(a: &[Arg], _: C) -> R<Value> {
 pub(super) fn t_dist_rt(a: &[Arg], _: C) -> R<Value> {
     let x = num(a, 0)?;
     let v = df_arg(a, 1)?;
-    num_val(1.0 - t_cdf(x, v))
+    num_val(if x >= 0.0 { t_upper(x, v) } else { 1.0 - t_upper(-x, v) })
 }
 
 pub(super) fn tdist_legacy(a: &[Arg], _: C) -> R<Value> {
@@ -828,7 +939,7 @@ pub(super) fn gamma_inv(a: &[Arg], _: C) -> R<Value> {
     if p == 0.0 {
         return num_val(0.0);
     }
-    num_val(invert(|x| reg_gamma_p(al, x / be), p, 0.0, (al * be).max(1e-3), 1e60))
+    num_val(be * gamma_quantile(al, p, 1.0 - p))
 }
 
 pub(super) fn gammaln(a: &[Arg], _: C) -> R<Value> {
