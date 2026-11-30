@@ -367,18 +367,24 @@ fn accessibility(s: &mut Session, _: &Json) -> Result<Json> {
     let red_only: std::collections::HashSet<gridcraft_model::StyleId> =
         d.wb.styles.iter().filter(|(_, st)| negatives_only_in_red(st.num_fmt.as_str())).map(|(id, _)| id).collect();
     for sh in &d.wb.sheets {
-        for im in &sh.images {
-            if im.alt.is_empty() {
-                issues.push(json!({"sheet": sh.name, "issue": "Missing alternative text", "object": format!("Picture {}", im.id)}));
+        // Alt text that is empty, or that names a picture file instead of describing it.
+        let mut alt_issue = |alt: &str, object: String| {
+            if alt.is_empty() {
+                issues.push(json!({"sheet": sh.name, "issue": "Missing alternative text", "object": object}));
+            } else if names_picture_file(alt) {
+                issues.push(json!({"sheet": sh.name, "issue": "Missing alternative text", "object": object, "reason": "fileName"}));
             }
+        };
+        for im in &sh.images {
+            alt_issue(&im.alt, format!("Picture {}", im.id));
         }
         // Equations carry their source, not a description; hidden objects are not read out.
-        for shape in sh.shapes.iter().filter(|x| x.alt.is_empty() && !x.hidden && x.kind != ShapeKind::Equation) {
+        for shape in sh.shapes.iter().filter(|x| !x.hidden && x.kind != ShapeKind::Equation) {
             let object = shape.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Shape {}", shape.id));
-            issues.push(json!({"sheet": sh.name, "issue": "Missing alternative text", "object": object}));
+            alt_issue(&shape.alt, object);
         }
-        for chart in sh.charts.iter().filter(|x| x.alt.is_empty() && !x.hidden) {
-            issues.push(json!({"sheet": sh.name, "issue": "Missing alternative text", "object": format!("Chart {}", chart.id)}));
+        for chart in sh.charts.iter().filter(|x| !x.hidden) {
+            alt_issue(&chart.alt, format!("Chart {}", chart.id));
         }
         if !sh.merges.is_empty() {
             issues.push(json!({"sheet": sh.name, "issue": "Merged cells", "count": sh.merges.len()}));
@@ -396,8 +402,44 @@ fn accessibility(s: &mut Session, _: &Json) -> Result<Json> {
                 issues.push(json!({"sheet": sh.name, "issue": "Negative numbers shown only in red", "count": count}));
             }
         }
+        if sheet_is_blank(sh) {
+            issues.push(json!({"sheet": sh.name, "issue": "Blank sheet"}));
+        }
     }
     Ok(Json::Array(issues))
+}
+
+/// Extensions of picture files, for alt text that names the file instead of describing it.
+const PICTURE_EXTENSIONS: [&str; 17] =
+    ["png", "jpg", "jpeg", "jpe", "gif", "bmp", "dib", "tif", "tiff", "svg", "emf", "wmf", "emz", "wmz", "webp", "ico", "heic"];
+
+/// Whether alt text contains a picture file name: a word (trailing punctuation aside) that ends in
+/// `.` and a picture extension after a stem with a letter or digit (`photo.png`, `C:\a\b.jpg`).
+fn names_picture_file(alt: &str) -> bool {
+    alt.split_whitespace().any(|word| {
+        let word = word.trim_end_matches([',', ';', ':', ')', '"', '\'']);
+        let Some((stem, ext)) = word.rsplit_once('.') else { return false };
+        let file = stem.rsplit(['\\', '/']).next().unwrap_or(stem);
+        PICTURE_EXTENSIONS.iter().any(|e| ext.eq_ignore_ascii_case(e)) && file.chars().any(char::is_alphanumeric)
+    })
+}
+
+/// Whether a worksheet has nothing to read: no cell value or formula (formatting alone doesn't
+/// count) and no picture, object, table or comment.
+fn sheet_is_blank(sh: &gridcraft_model::Sheet) -> bool {
+    let has_cell = sh.cells.iter().any(|(_, c)| !matches!(c.value, gridcraft_core::Value::Empty) || c.formula.is_some() || c.py.is_some());
+    !has_cell
+        && sh.cell_pictures.is_empty()
+        && sh.images.is_empty()
+        && sh.shapes.is_empty()
+        && sh.charts.is_empty()
+        && sh.tables.is_empty()
+        && sh.comments.is_empty()
+        && sh.pivots.is_empty()
+        && sh.slicers.is_empty()
+        && sh.controls.is_empty()
+        && sh.embedded_objects.is_empty()
+        && sh.diagram_frames.is_empty()
 }
 
 /// Splits a number format code into its `;`-separated sections, ignoring separators inside quoted
