@@ -12,10 +12,12 @@ impl SheetApp {
 
     /// Follows the desktop/system theme preference and records the effective theme.
     pub(super) fn sync_theme_preference(&mut self, ctx: &egui::Context) {
+        crate::theme::set_high_contrast(ctx, self.ui.high_contrast);
         let preference = match (
             self.ui.system_theme,
             ctx.system_theme().or_else(|| self.desktop_dark.map(|d| if d { egui::Theme::Dark } else { egui::Theme::Light })),
         ) {
+            _ if self.ui.high_contrast => egui::ThemePreference::Dark,
             (true, Some(egui::Theme::Dark)) => egui::ThemePreference::Dark,
             (true, Some(egui::Theme::Light)) => egui::ThemePreference::Light,
             _ => self.ui.theme_preference(),

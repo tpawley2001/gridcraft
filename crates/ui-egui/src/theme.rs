@@ -223,9 +223,72 @@ impl Tokens {
         Tokens::palette(true)
     }
 
-    /// The High contrast display theme's palette (stub: G0815 fills it in).
+    /// The High contrast display theme's palette, modelled on the operating system's dark contrast
+    /// themes: black chrome, white text (dim text is not dimmed), a cyan accent with black text on
+    /// its fill. Chrome text holds 7:1 (WCAG AAA) and borders 3:1. The sheet keeps its white
+    /// paper, so the selection border and gridlines are deep enough to show on it.
     pub fn high_contrast() -> Tokens {
-        Tokens::dark()
+        let accent = rgb(0x00E5FF);
+        Tokens {
+            dark: true,
+            window: rgb(0x000000),
+            ribbon: rgb(0x000000),
+            ribbon_border: rgb(0xC0C0C0),
+            text: Color32::WHITE,
+            text_dim: Color32::WHITE,
+            text_disabled: rgb(0xA0A0A0),
+            accent,
+            accent_dark: accent,
+            accent_soft: rgb(0x003A40),
+            hover: rgb(0x1A1A1A),
+            pressed: rgb(0x333333),
+            separator: rgb(0x8A8A8A),
+            desk: rgb(0x000000),
+            gridline: rgb(0x8A8A8A),
+            header_bg: rgb(0x000000),
+            header_text: Color32::WHITE,
+            header_line: rgb(0x8A8A8A),
+            header_sel_bg: accent,
+            header_sel_text: Color32::BLACK,
+            header_all_bg: rgb(0x333333),
+            sel_border: rgb(0x0000C0),
+            input_bg: rgb(0x000000),
+            input_border: rgb(0xC0C0C0),
+            tab_bar: rgb(0x000000),
+            tab_active: rgb(0x1A1A1A),
+            status_bar: rgb(0x0A0A0A),
+            menu_bg: rgb(0x0A0A0A),
+            danger: rgb(0xFF8A80),
+            warning_fill: rgb(0xFFFF00),
+            warning_ink: Color32::BLACK,
+            notice_warn_bg: rgb(0x262600),
+            notice_warn_border: rgb(0xFFFF00),
+            notice_info_bg: rgb(0x00262A),
+            notice_info_border: accent,
+            on_accent: Color32::BLACK,
+            paper: rgb(0x333333),
+            warning: rgb(0xFFFF00),
+            on_warning: Color32::BLACK,
+            band: rgb(0x000000),
+            band_text: Color32::WHITE,
+            band_text_dim: Color32::WHITE,
+            band_hover: rgb(0x1A1A1A),
+            band_pressed: rgb(0x333333),
+            band_accent: accent,
+            // Deeper shades of the sheet's reference colours and PY tag, for 7:1 on the white sheet.
+            sheet_ref_colors: [
+                rgb(0x1A4A9A),
+                rgb(0xA02020),
+                rgb(0x5A2EA0),
+                rgb(0x14602A),
+                rgb(0x8A3A0A),
+                rgb(0x0C5A68),
+                rgb(0x8A2A6A),
+                rgb(0x55490F),
+            ],
+            sheet_py_tag: rgb(0x14503A),
+            ..Tokens::dark()
+        }
     }
 
     /// One palette for both modes: each colour is written once, with its light and dark values.
@@ -355,7 +418,13 @@ impl Tokens {
     }
 
     pub fn get(ctx: &egui::Context) -> Tokens {
-        if ctx.global_style().visuals.dark_mode { Tokens::dark() } else { Tokens::light() }
+        if !ctx.global_style().visuals.dark_mode {
+            Tokens::light()
+        } else if high_contrast_installed(ctx) {
+            Tokens::high_contrast()
+        } else {
+            Tokens::dark()
+        }
     }
 
     /// The ring around a focused control on a popup or menu surface. The sheet's own focus colour
@@ -392,35 +461,41 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
-/// Installs light and dark token visuals in both theme slots, keeps the 2-3 px widget and 8-10 px window/menu corner radii from 0.36, and sets spacing, text styles and the active theme.
+/// Where the High contrast flag lives in the egui context, so [`Tokens::get`] can read it.
+fn high_contrast_id() -> egui::Id {
+    egui::Id::unique("gridcraft_high_contrast")
+}
+
+/// Whether the High contrast palette is installed in the Dark theme slot.
+pub fn high_contrast_installed(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(high_contrast_id())).unwrap_or(false)
+}
+
+/// Turns the High contrast display theme on or off: the Dark slot gets the high-contrast (or the
+/// dark) visuals, and [`Tokens::get`] follows. Does nothing when the flag is already so.
+pub fn set_high_contrast(ctx: &egui::Context, on: bool) {
+    if high_contrast_installed(ctx) == on {
+        return;
+    }
+    ctx.data_mut(|d| d.insert_temp(high_contrast_id(), on));
+    let t = if on { Tokens::high_contrast() } else { Tokens::dark() };
+    ctx.set_visuals_of(egui::Theme::Dark, visuals(&t));
+    ctx.request_repaint();
+}
+
+/// Installs light and dark token visuals in both theme slots (the High contrast palette in the
+/// Dark slot while it is on), keeps the 2-3 px widget and 8-10 px window/menu corner radii from
+/// 0.36, and sets spacing, text styles and the active theme.
 pub fn apply(ctx: &egui::Context, dark: bool) {
+    let high_contrast = high_contrast_installed(ctx);
     // Install both palettes before System can switch between the style slots.
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
-        let dark = theme == egui::Theme::Dark;
-        let t = if dark { Tokens::dark() } else { Tokens::light() };
-        let mut v = if dark { Visuals::dark() } else { Visuals::light() };
-        v.panel_fill = t.window;
-        v.window_fill = t.menu_bg;
-        v.extreme_bg_color = t.input_bg;
-        v.selection.bg_fill = t.accent_soft;
-        v.selection.stroke = Stroke::new(1.0, t.accent_dark);
-        v.hyperlink_color = t.accent_dark;
-        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, t.text);
-        v.widgets.inactive.fg_stroke = Stroke::new(1.0, t.text);
-        v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-        v.widgets.hovered.weak_bg_fill = t.hover;
-        v.widgets.active.weak_bg_fill = t.pressed;
-        v.widgets.inactive.bg_stroke = Stroke::new(1.0, t.input_border);
-        // 0.37 raises the default widget corner radii; GridCraft keeps its 0.36 shape (#8617).
-        v.widgets.noninteractive.corner_radius = egui::CornerRadius::same(2);
-        v.widgets.inactive.corner_radius = egui::CornerRadius::same(2);
-        v.widgets.hovered.corner_radius = egui::CornerRadius::same(3);
-        v.widgets.active.corner_radius = egui::CornerRadius::same(2);
-        v.widgets.open.corner_radius = egui::CornerRadius::same(2);
-        v.window_corner_radius = egui::CornerRadius::same(10);
-        v.menu_corner_radius = egui::CornerRadius::same(8);
-        v.popup_shadow = egui::epaint::Shadow { offset: [0, 4], blur: 16, spread: 0, color: t.shadow };
-        ctx.set_visuals_of(theme, v);
+        let t = match theme {
+            egui::Theme::Light => Tokens::light(),
+            egui::Theme::Dark if high_contrast => Tokens::high_contrast(),
+            egui::Theme::Dark => Tokens::dark(),
+        };
+        ctx.set_visuals_of(theme, visuals(&t));
     }
     ctx.options_mut(|o| o.fallback_theme = egui::Theme::Light);
     ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
@@ -436,6 +511,33 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
     });
 }
 
+/// egui visuals for one palette.
+fn visuals(t: &Tokens) -> Visuals {
+    let mut v = if t.dark { Visuals::dark() } else { Visuals::light() };
+    v.panel_fill = t.window;
+    v.window_fill = t.menu_bg;
+    v.extreme_bg_color = t.input_bg;
+    v.selection.bg_fill = t.accent_soft;
+    v.selection.stroke = Stroke::new(1.0, t.accent_dark);
+    v.hyperlink_color = t.accent_dark;
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, t.text);
+    v.widgets.inactive.fg_stroke = Stroke::new(1.0, t.text);
+    v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    v.widgets.hovered.weak_bg_fill = t.hover;
+    v.widgets.active.weak_bg_fill = t.pressed;
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, t.input_border);
+    // 0.37 raises the default widget corner radii; GridCraft keeps its 0.36 shape (#8617).
+    v.widgets.noninteractive.corner_radius = egui::CornerRadius::same(2);
+    v.widgets.inactive.corner_radius = egui::CornerRadius::same(2);
+    v.widgets.hovered.corner_radius = egui::CornerRadius::same(3);
+    v.widgets.active.corner_radius = egui::CornerRadius::same(2);
+    v.widgets.open.corner_radius = egui::CornerRadius::same(2);
+    v.window_corner_radius = egui::CornerRadius::same(10);
+    v.menu_corner_radius = egui::CornerRadius::same(8);
+    v.popup_shadow = egui::epaint::Shadow { offset: [0, 4], blur: 16, spread: 0, color: t.shadow };
+    v
+}
+
 /// Model colour → egui colour.
 pub fn color32(rgb: [u8; 3]) -> Color32 {
     Color32::from_rgb(rgb[0], rgb[1], rgb[2])
@@ -445,8 +547,10 @@ pub fn color32(rgb: [u8; 3]) -> Color32 {
 mod contrast_tests {
     use super::*;
 
-    /// Body text needs 4.5:1 (WCAG AA); glyphs, icons and other graphics need 3:1.
+    /// Body text needs 4.5:1 (WCAG AA), 7:1 in High contrast (AAA); glyphs, icons and other
+    /// graphics need 3:1.
     const TEXT: f32 = 4.5;
+    const AAA_TEXT: f32 = 7.0;
     const GLYPH: f32 = 3.0;
 
     /// Every foreground/background pair the chrome draws: ribbon, popups, dialogs, panes, formula
@@ -542,13 +646,16 @@ mod contrast_tests {
     }
 
     #[test]
-    fn token_pairs_meet_wcag_contrast_in_both_themes() {
+    fn token_pairs_meet_wcag_contrast_in_every_theme() {
         let mut failures = Vec::new();
-        for t in [Tokens::light(), Tokens::dark()] {
+        for (theme, t, text) in
+            [("light", Tokens::light(), TEXT), ("dark", Tokens::dark(), TEXT), ("high contrast", Tokens::high_contrast(), AAA_TEXT)]
+        {
             for (name, fg, bg, min) in pairs(&t) {
+                let min = if min == TEXT { text } else { min };
                 let ratio = contrast(fg, bg);
                 if ratio < min {
-                    failures.push(format!("{} theme: {name} is {ratio:.2}:1, needs {min}:1", if t.dark { "dark" } else { "light" }));
+                    failures.push(format!("{theme} theme: {name} is {ratio:.2}:1, needs {min}:1"));
                 }
             }
         }

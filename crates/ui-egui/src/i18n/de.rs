@@ -497,6 +497,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "System" => "System",
         "Light" => "Hell",
         "Dark" => "Dunkel",
+        "High contrast" => "Hoher Kontrast",
         "Sheet Options|View" => "Anzeige",
         "Print" => "Drucken",
         "Print What" => "Was drucken",

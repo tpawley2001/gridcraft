@@ -251,6 +251,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "System" => "Hệ thống",
         "Light" => "Sáng",
         "Dark" => "Tối",
+        "High contrast" => "Độ tương phản cao",
         "Interface language" => "Ngôn ngữ giao diện",
         "Interface size" => "Kích cỡ giao diện",
         "Auto" => "Tự động",

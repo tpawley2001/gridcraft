@@ -437,6 +437,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "System" => "Σύστημα",
         "Light" => "Φωτεινό",
         "Dark" => "Σκοτεινό",
+        "High contrast" => "Υψηλή αντίθεση",
         "Sheet Options|View" => "Προβολή",
         "Print" => "Εκτύπωση",
         "Print What" => "Τι θα εκτυπωθεί",

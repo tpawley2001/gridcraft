@@ -316,16 +316,25 @@ impl SheetApp {
                 let current = if self.ui.system_theme { self.effective_dark } else { self.ui.dark };
                 self.ui.dark = p.get("on").and_then(Json::as_bool).unwrap_or(!current);
                 self.ui.system_theme = false;
+                self.ui.high_contrast = false;
                 Ok(json!({"on": self.ui.dark}))
             }
             "view.theme" => {
                 match p.get("mode").and_then(Json::as_str) {
-                    Some("system") => self.ui.system_theme = true,
+                    Some("system") => {
+                        self.ui.system_theme = true;
+                        self.ui.high_contrast = false;
+                    }
                     Some(mode @ ("light" | "dark")) => {
                         self.ui.dark = mode == "dark";
                         self.ui.system_theme = false;
+                        self.ui.high_contrast = false;
                     }
-                    _ => return Some(Err("theme mode must be system, light, or dark".into())),
+                    Some("highContrast") => {
+                        self.ui.high_contrast = true;
+                        self.ui.system_theme = false;
+                    }
+                    _ => return Some(Err("theme mode must be system, light, dark, or highContrast".into())),
                 }
                 Ok(json!({"mode": self.ui.theme_mode()}))
             }

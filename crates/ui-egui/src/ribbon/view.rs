@@ -106,13 +106,14 @@ pub(super) fn view(app: &mut SheetApp, ui: &mut Ui) {
         let label = match mode {
             "system" => "System",
             "dark" => "Dark",
+            "highContrast" => "High contrast",
             _ => "Light",
         };
         egui::ComboBox::from_id_salt("display_theme")
             .selected_text(lang.tr(label))
             .width(88.0)
             .show_ui(ui, |ui| {
-                for (value, label) in [("system", "System"), ("light", "Light"), ("dark", "Dark")] {
+                for (value, label) in [("system", "System"), ("light", "Light"), ("dark", "Dark"), ("highContrast", "High contrast")] {
                     if ui.selectable_label(mode == value, lang.tr(label)).clicked() {
                         act(app, "view.theme", json!({"mode": value}));
                     }

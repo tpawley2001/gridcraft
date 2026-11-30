@@ -185,7 +185,8 @@ pub struct UiState {
     /// The manual preference, retained when following the system appearance.
     pub dark: bool,
     pub system_theme: bool,
-    /// The High contrast display theme is chosen (stub: G0815 wires it up).
+    /// The High contrast display theme is chosen (View ▸ Display theme). It wins over the
+    /// system and light/dark choices, which are kept for when it is turned off.
     pub high_contrast: bool,
     pub ribbon_tab: String,
     pub ribbon_collapsed: bool,
@@ -290,7 +291,9 @@ impl UiState {
     }
 
     pub fn theme_preference(&self) -> egui::ThemePreference {
-        if self.system_theme {
+        if self.high_contrast {
+            egui::ThemePreference::Dark
+        } else if self.system_theme {
             egui::ThemePreference::System
         } else if self.dark {
             egui::ThemePreference::Dark
@@ -305,7 +308,9 @@ impl UiState {
     }
 
     pub fn theme_mode(&self) -> &'static str {
-        if self.system_theme {
+        if self.high_contrast {
+            "highContrast"
+        } else if self.system_theme {
             "system"
         } else if self.dark {
             "dark"

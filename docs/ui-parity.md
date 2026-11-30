@@ -314,11 +314,13 @@ Filter) still take typed references.
 ## Accessibility
 
 AccessKit is enabled, but the grid, ribbon and dialogs are not exposed as an accessible tree with
-cell addresses and values, so screen readers can't navigate a sheet; there is no high-contrast
-theme. Review › Check Accessibility opens a partial Accessibility checker dialog (listed under
+cell addresses and values, so screen readers can't navigate a sheet. There is a High contrast
+display theme (View › Display theme, Options) with 7:1 text; it does not yet follow the operating
+system's contrast setting. Review › Check Accessibility opens a partial Accessibility checker dialog (listed under
 dialogs above) that lists pictures, shapes and charts without alternative text, merged cells and
 default sheet names. Excel is strong here. 12–18 h. The light and dark themes' colour
-pairs (text 4.5:1, glyphs 3:1) are checked by `theme::contrast_tests`.
+pairs (text 4.5:1, glyphs 3:1) and the High contrast theme's (text 7:1) are checked by
+`theme::contrast_tests`.
 
 ## Feel
 
@@ -354,6 +356,7 @@ scrollbar bugs 2–4 · pixel/feel pass against observed Excel 7–12.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-30 | minor | High contrast display theme (`view.theme {mode: "highContrast"}`, View › Display theme, Options): black chrome, white text at 7:1, a cyan accent; it does not follow the operating system's contrast setting yet |
 | 2026-11-25 | minor | A protected sheet refuses what its Protect Sheet allowances do not tick, as Excel: conditional formatting (new rule, Manage Rules delete/move, Clear Rules) needs Format cells, adding or editing a note or comment needs Edit objects, and a new hyperlink needs Insert hyperlinks, even on an unlocked cell. `review.protectSheet` takes `editObjects`, `editScenarios`, `insertHyperlinks` and `usePivotTables` (default off); the dialog does not show these four yet (from storytold/gridcraft#4119, #4118, #4117 by jayzed80) |
 | 2026-11-25 | minor | Drag-select auto-scroll keeps going while the pointer rests below the grid, and slows and rests at the last data row, as Excel (from storytold/gridcraft#4548) |
 | 2026-11-25 | minor | Calculate Sheet (Shift+F9) recalculates the active sheet only; formulas on other sheets keep their values until F9, as Excel (from storytold/gridcraft#4579) |

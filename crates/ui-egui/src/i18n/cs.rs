@@ -400,6 +400,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "System" => "Podle systému",
         "Light" => "Světlý",
         "Dark" => "Tmavý",
+        "High contrast" => "Vysoký kontrast",
         "Interface language" => "Jazyk rozhraní",
         "Command\nPalette" => "Paleta\npříkazů",
         "Agent\nControl" => "Řízení\nagenty",

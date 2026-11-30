@@ -120,10 +120,11 @@ closes with its last window, asking about unsaved changes unless `force`); `file
 the active window, or with `{document: true}` the workbook and all its windows.
 
 Use `engine.execute` with `{command: "view.theme", params: {mode: "system"}}`
-to choose the display theme; `mode` accepts `"system"`, `"light"`, or `"dark"`.
+to choose the display theme; `mode` accepts `"system"`, `"light"`, `"dark"`, or `"highContrast"`
+(black chrome with 7:1 text; it does not follow the operating system's contrast setting).
 System follows live OS appearance changes and falls back to Light when the platform supplies no preference.
 The saved choice remains System; new users still start in Light. The legacy
-`view.darkMode` command and `ui.set {dark}` select a fixed Light or Dark theme.
+`view.darkMode` command and `ui.set {dark}` select a fixed Light or Dark theme (leaving High contrast).
 
 `{command: "view.animations", params: {on: false}}` turns motion in the UI off (the selection
 outline then jumps to a new selection instead of gliding there); without `on` it toggles. It is
