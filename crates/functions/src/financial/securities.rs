@@ -569,7 +569,9 @@ fn odd_first(sys: DateSystem, settle: f64, mat: f64, issue: f64, first: f64, fre
             return Err(CellError::Num);
         }
         let from = start.max(issue);
-        dc += span(sys, from, end, basis)? / nl;
+        // On actual/360 and actual/365 a whole quasi-period after the issue counts as one full period.
+        let days = if start > issue && matches!(basis, 2 | 3) { nl } else { span(sys, from, end, basis)? };
+        dc += days / nl;
         acc += span(sys, from, settle.min(end), basis)? / nl;
         if start <= settle && settle < end {
             nq = Some(k as f64);
@@ -669,7 +671,8 @@ fn odd_last(sys: DateSystem, settle: f64, mat: f64, last: f64, freq: f64, basis:
             return Err(CellError::Num);
         }
         let end = shift_months(sys, anchor, k * step, eom)?;
-        let nl = normal_length(sys, start, end, freq, basis)?;
+        // On actual/360 and actual/365 each quasi-period's normal length is its actual length.
+        let nl = if matches!(basis, 2 | 3) { end - start } else { normal_length(sys, start, end, freq, basis)? };
         if nl <= 0.0 {
             return Err(CellError::Num);
         }

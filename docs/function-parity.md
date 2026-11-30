@@ -197,6 +197,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-30 | minor | G0807: ODDLPRICE/ODDLYIELD on actual/360 and actual/365 take each quasi-coupon period's actual length as its normal length (basis 2 now equals basis 1); ODDFPRICE/ODDFYIELD on those bases count each whole quasi-coupon period after the issue date as one full period (`odd_period_actual_bases_measured.rs`, measured in Excel; rule from storytold/gridcraft#4113) |
 | 2026-11-29 | minor | G0796: TEXTJOIN with its ignore_empty argument left empty (`TEXTJOIN("\|",,...)`) skips empty texts, as Excel does; an explicit FALSE/0 or a blank cell reference there still keeps them (`textjoin_omitted_ignore_empty_measured.rs`, measured in Excel) |
 | 2026-11-29 | minor | G0795: FORECAST.ETS, .CONFINT, .SEASONALITY and .STAT with a single data point return `#DIV/0!` (was `#NUM!`), checked before the other arguments' ranges; 9 measured rows. No score change. |
 | 2026-11-29 | minor | AMORDEGRC: coefficient 1.5 for a life up to 4 years, 2 up to 6, 2.5 beyond, `#NUM!` only for a life of 2 years or less (rate 0.21 and 0.4 now compute); the last two periods of the life share the remaining book value and later periods charge 0; once a charge takes the book value below salvage, later periods charge 0 (`amordegrc_schedule_measured.rs`, 97 measured rows) |
