@@ -41,6 +41,14 @@ fn rows() -> Vec<(&'static str, Value)> {
         (r#"=IMEXP("1E-308i")"#, Value::Text("1".into())),
         (r#"=IMSQRT("400i")"#, Value::Text("14.142135623731+14.1421356237309i".into())),
         (r#"=IMSQRT("-400i")"#, Value::Text("14.142135623731-14.1421356237309i".into())),
+        // Already matching before this change; measured, must stay (driver review 11-29).
+        (r#"=IMLOG10("1E-300")"#, Value::Text("-300".into())),
+        (r#"=IMLOG10("3+4i")"#, Value::Text("0.698970004336019+0.402719196273373i".into())),
+        (r#"=IMTAN("1.5707963267949")"#, Value::Text("-286413440886091".into())),
+        (r#"=IMTAN("1+i")"#, Value::Text("0.271752585319512+1.08392332733869i".into())),
+        (r#"=IMTAN("-4")"#, Value::Text("-1.15782128234958".into())),
+        (r#"=IMTAN("i")"#, Value::Text("0.761594155955765i".into())),
+        (r#"=IMTAN("1E+10")"#, Value::Error(CellError::Num)),
     ]
 }
 
