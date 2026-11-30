@@ -79,6 +79,7 @@ mod indexed_colors_roundtrip;
 mod indexed_system_colors;
 mod ink_roundtrip;
 mod kept_macro_dialog_sheets;
+mod lambda_optional_param_file_tests;
 mod legacy_active_sheet_tests;
 mod legacy_outline_apply_styles;
 mod legacy_outline_settings;
