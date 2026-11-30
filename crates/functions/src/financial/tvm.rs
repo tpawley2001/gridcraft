@@ -32,11 +32,31 @@ fn pmt_calc(rate: f64, nper: f64, pv: f64, fv: f64, typ: f64) -> f64 {
     }
 }
 
+/// (1+rate)^nper as Excel forms it for PV and FV: a whole nper (|nper| <= 2^31) multiplies
+/// squares of 1+rate over the bits of |nper|, lowest bit first, and a negative nper takes the
+/// reciprocal; `powf` rounds differently in the last bits, which a tiny rate magnifies through p-1.
+fn growth_factor(rate: f64, nper: f64) -> f64 {
+    let base = 1.0 + rate;
+    if nper.fract() != 0.0 || nper.abs() > 2_147_483_648.0 {
+        return base.powf(nper);
+    }
+    let mut n = nper.abs() as u64;
+    let (mut res, mut b) = (1.0_f64, base);
+    while n > 0 {
+        if n & 1 == 1 {
+            res *= b;
+        }
+        b *= b;
+        n >>= 1;
+    }
+    if nper < 0.0 { 1.0 / res } else { res }
+}
+
 fn fv_calc(rate: f64, nper: f64, pmt: f64, pv: f64, typ: f64) -> f64 {
     if rate == 0.0 {
         return -(pv + pmt * nper);
     }
-    let p = (1.0 + rate).powf(nper);
+    let p = growth_factor(rate, nper);
     -(pv * p + pmt * (1.0 + rate * typ) * (p - 1.0) / rate)
 }
 
@@ -44,7 +64,7 @@ fn pv_calc(rate: f64, nper: f64, pmt: f64, fv: f64, typ: f64) -> f64 {
     if rate == 0.0 {
         return -(fv + pmt * nper);
     }
-    let p = (1.0 + rate).powf(nper);
+    let p = growth_factor(rate, nper);
     -(fv + pmt * (1.0 + rate * typ) * (p - 1.0) / rate) / p
 }
 

@@ -197,6 +197,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-29 | minor | G0805: PV and FV form (1+rate)^nper for a whole nper by square-and-multiply (reciprocal for a negative nper), matching Excel bit for bit, including the 9th digit of `PV(1E-10,360,-1000)`; fractional nper unchanged (`pv_growth_factor_measured.rs`, measured in Excel) |
 | 2026-11-29 | minor | G0796: TEXTJOIN with its ignore_empty argument left empty (`TEXTJOIN("\|",,...)`) skips empty texts, as Excel does; an explicit FALSE/0 or a blank cell reference there still keeps them (`textjoin_omitted_ignore_empty_measured.rs`, measured in Excel) |
 | 2026-11-29 | minor | G0795: FORECAST.ETS, .CONFINT, .SEASONALITY and .STAT with a single data point return `#DIV/0!` (was `#NUM!`), checked before the other arguments' ranges; 9 measured rows. No score change. |
 | 2026-11-29 | minor | AMORDEGRC: coefficient 1.5 for a life up to 4 years, 2 up to 6, 2.5 beyond, `#NUM!` only for a life of 2 years or less (rate 0.21 and 0.4 now compute); the last two periods of the life share the remaining book value and later periods charge 0; once a charge takes the book value below salvage, later periods charge 0 (`amordegrc_schedule_measured.rs`, 97 measured rows) |
