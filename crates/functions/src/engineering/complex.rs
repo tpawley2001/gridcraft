@@ -32,6 +32,19 @@ impl Cx {
     pub(super) fn abs(self) -> f64 {
         self.re.hypot(self.im)
     }
+    /// |z| the way Excel's logarithm and square root form it: #NUM! when re^2 + im^2 overflows,
+    /// |re| for a real number, otherwise sqrt(re^2 + im^2) in plain double precision (0 when the
+    /// sum underflows).
+    pub(super) fn plain_abs(self) -> R<f64> {
+        let sum = self.re * self.re + self.im * self.im;
+        if !sum.is_finite() {
+            Err(CellError::Num)
+        } else if self.im == 0.0 {
+            Ok(self.re.abs())
+        } else {
+            Ok(sum.sqrt())
+        }
+    }
     fn arg(self) -> f64 {
         self.im.atan2(self.re)
     }
@@ -41,10 +54,11 @@ impl Cx {
         Ok(Cx::new(e * cos, e * sin))
     }
     pub(super) fn ln(self) -> R<Cx> {
-        if self.re == 0.0 && self.im == 0.0 {
+        let r = self.plain_abs()?;
+        if r == 0.0 {
             return Err(CellError::Num);
         }
-        Ok(Cx::new(self.abs().ln(), self.arg()))
+        Ok(Cx::new(r.ln(), self.arg()))
     }
     pub(super) fn sin(self) -> R<Cx> {
         let (sin, cos) = trig(self.re)?;
@@ -101,6 +115,22 @@ impl Cx {
             return Err(CellError::Num);
         }
         Ok(Cx::new(4.0 * t * t * sin * cos / d, -sign * m * (1.0 + t * t) / d))
+    }
+    /// sin z / cos z. When cosh 2y overflows (large imaginary part) it switches to
+    /// tan z = (sin 2x + i sinh 2y) / (cos 2x + cosh 2y) divided through by cosh 2y, which tends to
+    /// i sgn(y); the plain quotient keeps full precision near the poles.
+    pub(super) fn tan(self) -> R<Cx> {
+        if (2.0 * self.im).cosh().is_finite() {
+            return self.sin()?.div(self.cos()?);
+        }
+        trig(self.re)?;
+        let (sin2, cos2) = power_sin_cos(2.0 * self.re, 0.0);
+        let c = 1.0 / (2.0 * self.im).cosh();
+        let d = 1.0 + cos2 * c;
+        if d == 0.0 {
+            return Err(CellError::Num);
+        }
+        Ok(Cx::new(sin2 * c / d, (2.0 * self.im).tanh() / d))
     }
     /// sech z = sec(iz), so the hyperbolic part decays and the trig limit applies to y.
     pub(super) fn sech(self) -> R<Cx> {
@@ -202,7 +232,9 @@ fn truncate_digits(s: &str) -> String {
 }
 
 /// Parses "a+bi" forms. Returns the number and its suffix ('i', 'j' or none).
+/// Spaces around the number are ignored; spaces inside it are an error.
 pub(super) fn parse_complex(s: &str) -> R<(Cx, Option<char>)> {
+    let s = s.trim_matches(' ');
     if s.is_empty() {
         return Err(CellError::Num);
     }
