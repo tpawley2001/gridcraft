@@ -542,22 +542,38 @@ pub(super) fn xirr(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 
 /// Excel's IRR solver, approximated from observation (Excel's documentation says 20 tries and
-/// 0.00001 percent): Newton's method on the discount factor 1/(1+rate), where the cash flows
-/// are a polynomial, from 1/(1+guess) until a step moves less than 1e-8, for at most 100 steps.
-/// Excel's answers agree with it to about 1e-12 on ordinary flows (the last digits differ) and
-/// on which flows have no answer, apart from a few far from any guess.
+/// 0.00001 percent): Newton's method on the discount factor x = 1/(1+rate), where the cash flows
+/// are a polynomial, from 1/(1+guess) until a step moves less than 1e-8 and the residual is small
+/// against the size of the terms. Excel's answers agree with it to about 1e-11 on ordinary flows.
+///
+/// A long run of zero flows makes the first step overshoot far past the root; Newton then shrinks
+/// x by only about 1/n per step. Three rules follow Excel there:
+/// - when the polynomial or its slope overflows (x too large for the number of flows), the answer
+///   is #DIV/0!, not #NUM!: IRR({-100, 0 x100, 1}) and IRR({-100, 0 x39, 1}, 1);
+/// - when the guess is so far off that the next rate rounds to -100% (x beyond 2^53), the search
+///   starts again once from the default guess 10%: IRR({-100, 0 x39, 1}, 10) gives the same answer
+///   as the default;
+/// - at most 280 steps: IRR({-100, 0 x50, 1}) needs 275 and converges in Excel, while
+///   IRR({-100, 0 x19, 1E-5}) needs 282 and is #NUM!.
+///
+/// Rows this rule does not reproduce (measured in Excel): IRR({-100, 0 x10, 1}) is #NUM! there
+/// (here the root -34%), and IRR({-100, 0 x60, 1}), IRR({-100, 0 x80, 1}) and
+/// IRR({-100, 0 x39, 1}, 0.5) converge there after more than 282 of these steps (here #NUM!).
 fn irr_solve(v: &[f64], guess: f64) -> R<f64> {
+    const STEPS: usize = 280;
     let mut x = 1.0 / (1.0 + guess);
-    // Step cap. A long run of zero flows makes the first step overshoot far past the root, and
-    // Newton then shrinks x by only about 1/n per step: IRR({-100, 0 x39, 1}) needs 186 steps and
-    // converges in Excel, while IRR({-100, 0 x19, 1E-5}) needs 282 and is #NUM! in Excel, so the
-    // search is undamped and the cap lies between the two.
-    for _ in 0..250 {
+    let mut restarted = false;
+    let mut steps = 0;
+    while steps < STEPS {
+        steps += 1;
         let (mut s, mut ds, mut scale) = (0.0, 0.0, 0.0);
         for c in v.iter().rev() {
             ds = ds * x + s;
             s = s * x + c;
             scale = scale * x.abs() + c.abs();
+        }
+        if !s.is_finite() || !ds.is_finite() {
+            return Err(CellError::Div0);
         }
         if ds == 0.0 {
             // An exact root with a zero slope (a repeated root such as {1,-2,1} at guess 0) is
@@ -567,6 +583,12 @@ fn irr_solve(v: &[f64], guess: f64) -> R<f64> {
         let next = x - s / ds;
         if !next.is_finite() {
             return Err(CellError::Num);
+        }
+        if 1.0 / next - 1.0 == -1.0 && !restarted {
+            restarted = true;
+            steps = 0;
+            x = 1.0 / 1.1;
+            continue;
         }
         if (next - x).abs() < 1e-8 && scale.is_finite() && s.abs() <= 1e-12 * scale {
             return if next > 0.0 { Ok(1.0 / next - 1.0) } else { Err(CellError::Num) };
