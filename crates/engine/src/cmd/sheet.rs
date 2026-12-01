@@ -663,6 +663,11 @@ fn delete_lines(s: &mut Session, p: &Json, axis: Axis) -> Result<Json> {
     let out = edit(s, |cx| {
         let name = cx.wb.sheet(sheet).map(|s| s.name.clone()).unwrap_or_default();
         cx.protection_checked = true;
+        // Tables that have data rows now; one whose data rows all go keeps a blank one.
+        let with_data: Vec<String> = match (axis, cx.wb.sheet(sheet)) {
+            (Axis::Rows, Some(sh)) => sh.tables.iter().filter(|t| t.data_range().is_some()).map(|t| t.name.clone()).collect(),
+            _ => Vec::new(),
+        };
         {
             let sh = cx.sheet_mut(sheet)?;
             // Cells move once, past every deleted area above or left of them.
@@ -678,11 +683,42 @@ fn delete_lines(s: &mut Session, p: &Json, axis: Axis) -> Result<Json> {
         }
         let edits: Vec<Edit> = areas.iter().map(|&(at, count)| Edit::Delete { axis, at, count }).collect();
         rewrite_many(cx, &name, &edits)?;
+        for table in with_data {
+            keep_one_data_row(cx, sheet, &name, &table)?;
+        }
         cx.structural = true;
         Ok(Json::Null)
     })?;
     cancel_copy_mode(s);
     Ok(out)
+}
+
+/// Like Excel, a table keeps at least one data row: when deleting rows took every data row of
+/// `table` but left its header row, one row of blank cells is inserted across the table's columns
+/// at its first data position, moving its totals row and the cells below it down again.
+fn keep_one_data_row(cx: &mut Ctx, sheet: usize, name: &str, table: &str) -> Result<()> {
+    let Some(t) = cx.wb.sheet(sheet).and_then(|sh| sh.tables.iter().find(|t| t.name == table)) else { return Ok(()) };
+    if !t.header_row || t.data_range().is_some() {
+        return Ok(());
+    }
+    let (row, c0, c1) = (t.range.start.row + 1, t.range.start.col, t.range.end.col);
+    if row >= MAX_ROWS {
+        return Ok(());
+    }
+    let r = RangeRef::new(CellRef::new(row, c0), CellRef::new(row, c1));
+    let e = Edit::InsertCells { axis: Axis::Rows, range: r };
+    {
+        let sh = cx.sheet_mut(sheet)?;
+        let overrides = default_overrides(sh, RangeRef::new(r.start, CellRef::new(MAX_ROWS - 1, c1)));
+        sh.cells.shift_rows_in_cols(c0, c1, row, 1);
+        shift_cell_features(sh, &e);
+        restore_default_overrides(sh, overrides, |c| c.offset(1, 0));
+        // A header-only table ends above the inserted row, so the shift does not widen it.
+        if let Some(t) = sh.tables.iter_mut().find(|t| t.name == table) {
+            t.range.end.row = row + u32::from(t.totals_row);
+        }
+    }
+    rewrite(cx, name, &e)
 }
 
 /// Reorders a contiguous block of whole columns without replacing the destination columns.
