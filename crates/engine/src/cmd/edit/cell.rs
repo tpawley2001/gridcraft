@@ -313,7 +313,9 @@ pub(crate) fn check_formula_grammar(expr: &gridcraft_formula::Expr) -> Result<()
 /// sheet, where no table is meant, and one whose table name is no table in the workbook (a defined
 /// name doesn't count: the name must be a table's). Column names aren't checked.
 pub(crate) fn check_struct_refs(expr: &gridcraft_formula::Expr, wb: &gridcraft_model::Workbook, sheet: usize, at: CellRef) -> Result<()> {
-    let in_table = wb.sheet(sheet).is_some_and(|sh| sh.table_at(at).is_some());
+    // The cell a table grows into when entered (the row below, the column right) counts: the
+    // table takes it in first, as Excel's calculated-column entry does.
+    let in_table = wb.sheet(sheet).is_some_and(|sh| sh.table_at(at).is_some() || crate::tables::growth_table_at(sh, at).is_some());
     let mut why = None;
     expr.walk(&mut |e| {
         if why.is_none()
@@ -451,7 +453,14 @@ pub(super) fn cell_set(s: &mut Session, p: &Json) -> Result<Json> {
         let cell = typed_input_to_cell(&input, sheet, at, &mut cx.wb)?;
         // A formula typed in a table column fills it as a calculated column, decided before the
         // entry replaces what the cell held.
-        let fill = if fill_tables && cell.as_ref().is_some_and(|c| c.formula.is_some()) { crate::calc_column::plan(&cx.wb, sheet, at) } else { None };
+        let is_formula = cell.as_ref().is_some_and(|c| c.formula.is_some());
+        let fill = if fill_tables && is_formula { crate::calc_column::plan(&cx.wb, sheet, at) } else { None };
+        // A formula typed in the cell a table grows into is a table formula: the table takes the
+        // cell in first, then the formula fills the new column as one typed inside it would.
+        let grows_first = fill_tables
+            && is_formula
+            && fill.is_none()
+            && cx.wb.sheet(sheet).is_some_and(|sh| sh.table_at(at).is_none() && crate::tables::growth_table_at(sh, at).is_some());
         let sh = cx.sheet_mut(sheet)?;
         match cell {
             Some(c) => sh.set_cell(at, c),
@@ -477,6 +486,12 @@ pub(super) fn cell_set(s: &mut Session, p: &Json) -> Result<Json> {
             }
         }
         cx.touch(sheet, at);
+        let fill = if grows_first {
+            crate::tables::auto_expand_tables(cx);
+            crate::calc_column::plan(&cx.wb, sheet, at)
+        } else {
+            fill
+        };
         if let Some(fill) = fill {
             crate::calc_column::apply(cx, sheet, at, &fill)?;
         }
