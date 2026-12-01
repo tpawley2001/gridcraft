@@ -73,6 +73,9 @@ pub struct Area {
 #[derive(Clone, Debug)]
 pub struct Lambda {
     pub params: Vec<String>,
+    /// How many leading argument positions a call must give: the parameters up to the last one
+    /// that isn't optional (`[y]`). A call may stop after these; the rest bind as omitted.
+    pub required: usize,
     pub body: Expr,
     pub env: Vec<(String, Ev)>,
 }
