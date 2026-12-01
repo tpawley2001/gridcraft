@@ -48,6 +48,7 @@ mod data_table_dirty;
 mod data_table_recalc;
 mod data_table_shift;
 mod delete_cells_entire_lines;
+mod deleted_table_refs;
 mod disc_family_basis;
 mod disc_family_basis1_excel;
 mod drawing_alt_text;

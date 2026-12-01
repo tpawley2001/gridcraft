@@ -63,6 +63,7 @@ pub(super) fn delete_sheet(s: &mut Session, p: &Json) -> Result<Json> {
         // sheet after it takes over, else the nearest before it.
         let active = cx.wb.active_sheet();
         let keep = if active == i { cx.wb.next_visible_sheet(i, 1).or_else(|| cx.wb.next_visible_sheet(i, -1)) } else { Some(active) };
+        let tables = super::table_refs::table_names(cx.wb.sheet(i));
         cx.wb.sheets.remove(i);
         let new_order: Vec<String> = cx.wb.sheets.iter().map(|s| s.name.clone()).collect();
         // Formulas whose references or 3-D spans change lose their value and are calculated
@@ -111,6 +112,8 @@ pub(super) fn delete_sheet(s: &mut Session, p: &Json) -> Result<Json> {
             }
         }
         mark_changed_name_spans(cx, &order, &new_order);
+        // Structured references to the deleted sheet's tables become #REF! too.
+        super::table_refs::break_removed_table_refs(cx, &super::table_refs::Removed { tables, columns: Vec::new() });
         let last = cx.wb.sheets.len().saturating_sub(1);
         let to = match keep {
             Some(k) if k > i => k - 1,

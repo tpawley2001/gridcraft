@@ -14,6 +14,7 @@ use super::{
 };
 
 mod insert_format;
+pub(crate) mod table_refs;
 mod tabs;
 
 use insert_format::{copy_inserted_formats, default_overrides, format_inserted, inherit_line_format, insert_result, restore_default_overrides};
@@ -678,6 +679,12 @@ fn delete_lines(s: &mut Session, p: &Json, axis: Axis) -> Result<Json> {
             (Axis::Rows, Some(sh)) => sh.tables.iter().filter(|t| t.data_range().is_some()).map(|t| t.name.clone()).collect(),
             _ => Vec::new(),
         };
+        // Tables and table columns the delete removes, whose references become #REF!.
+        let tables_before = table_refs::table_names(cx.wb.sheet(sheet));
+        let columns: Vec<(usize, String, String)> = match axis {
+            Axis::Cols => areas.iter().flat_map(|&(at, count)| table_refs::deleted_columns(cx.wb.sheet(sheet), sheet, at, count)).collect(),
+            Axis::Rows => Vec::new(),
+        };
         {
             let sh = cx.sheet_mut(sheet)?;
             // Cells move once, past every deleted area above or left of them.
@@ -696,6 +703,8 @@ fn delete_lines(s: &mut Session, p: &Json, axis: Axis) -> Result<Json> {
         for table in with_data {
             keep_one_data_row(cx, sheet, &name, &table)?;
         }
+        let tables = table_refs::gone_tables(tables_before, cx.wb.sheet(sheet));
+        table_refs::break_removed_table_refs(cx, &table_refs::Removed { tables, columns });
         cx.structural = true;
         Ok(Json::Null)
     })?;
@@ -946,6 +955,7 @@ fn delete_cells(s: &mut Session, p: &Json) -> Result<Json> {
     let left = shift == "left";
     let out = edit(s, |cx| {
         let name = cx.wb.sheet(sheet).map(|s| s.name.clone()).unwrap_or_default();
+        let tables_before = table_refs::table_names(cx.wb.sheet(sheet));
         {
             let sh = cx.sheet_mut(sheet)?;
             sh.merges.retain(|m| !split.contains(m));
@@ -959,6 +969,9 @@ fn delete_cells(s: &mut Session, p: &Json) -> Result<Json> {
         }
         // References into the deleted cells become #REF!; the rest move.
         rewrite(cx, &name, &e)?;
+        // So do references to a table whose cells were all deleted.
+        let tables = table_refs::gone_tables(tables_before, cx.wb.sheet(sheet));
+        table_refs::break_removed_table_refs(cx, &table_refs::Removed { tables, columns: Vec::new() });
         cx.structural = true;
         Ok(Json::Null)
     })?;
