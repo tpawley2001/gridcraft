@@ -162,6 +162,7 @@ mod table_convert_refs;
 mod table_cut_move;
 mod table_delete_all_data_rows;
 mod table_formula_copy_out;
+mod table_header_rename_names;
 mod table_header_row_delete;
 mod table_header_row_toggle;
 mod table_resize_overlap;
