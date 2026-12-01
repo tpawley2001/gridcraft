@@ -174,6 +174,7 @@ mod table_total_row_below;
 mod table_total_row_last_row;
 mod tableless_structured_refs;
 mod text_elapsed_tokens_excel;
+mod text_entry_limits;
 mod text_excel_edges;
 mod text_positions_utf16_excel;
 mod trace_error;
