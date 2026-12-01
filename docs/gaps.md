@@ -107,6 +107,7 @@ No alpha blockers: every core workflow passes the [alpha gate](roadmap.md#alpha-
 - **Estimate:** 12–20 h. [localization-parity.md](localization-parity.md)
 
 ### 6. Calculation correctness bugs (F)
+- **Progress (2026-12-01):** legacy formulas keep only the first element of an array constant given as IFERROR's/IFNA's value in a value list (`SUM(IFNA({1,#N/A,3},10))` is 1) or returned by an IF with a one-value condition as an arithmetic operand there (`SUM(IF(TRUE,{1,2,3},0)*1)` is 1); the reader puts `@` there and the writer saves such formulas with dynamic-array metadata. A range or an operation on ranges and constants in IFERROR/IFNA there keeps its whole array (G0863, 34 measured rows). No frozen-score change.
 - **Progress (2026-11-28):** DSUM returns the first selected field error and rejects header-only criteria with `#VALUE!` (G0758). Other database functions are unchanged.
 - **Progress (2026-11-28):** `.xlsx` export saves `SUM(TRANSPOSE(E1:E3))`, an array computed in IFERROR's/IFNA's value under SUM/TEXTJOIN/CONCAT (`IFERROR(ADDRESS({1;2},{1,2}),"E")`), and `CELL("width",…)` outside array evaluation with dynamic-array metadata, where legacy Excel showed #VALUE! or one value; the reader intersects them the same way in legacy formulas (G0778, 4 measured rows). No frozen-score change.
 - **Progress (2026-11-28):** `.xlsx` export saves a formula with dynamic-array metadata when INDEX's row/column/area number, OFFSET's rows/cols/height/width or INDIRECT's text gets several values (`SUM(INDEX(H1:H3,{1,3}))` is 4, not legacy Excel's 1); the reader intersects them in legacy formulas (G0772, 9 measured rows). No frozen-score change.
@@ -339,6 +340,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-01 | minor | G0863: §6: legacy IFERROR/IFNA over an array constant in a value list, and IF's array-constant result under an operator there, are read and saved intersected like Excel. No score change. |
 | 2026-12-01 | minor | G0850: typed formulas are also refused when a structured reference leaves out the table name outside every table (`[@Amount]`) or names no table in the workbook (a defined name is not a table); TRUE and FALSE are refused as defined and table names. Files read are not checked. |
 | 2026-11-30 | minor | G0826: ODDFPRICE/ODDFYIELD long first periods match Excel with settlement in any quasi-coupon period on every basis (probe 1130r); the ODDFYIELD stopping point of Excel's iteration is still not reproduced (two yield rows differ by about 1E-10). |
 | 2026-11-30 | minor | G0828: data validation date and time limits typed as dates or times (`2026-01-01`, `12:00`) are stored and saved as serial numbers, as Excel stores them; the writer never saves a limit that is not a formula. |
