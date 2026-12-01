@@ -768,6 +768,9 @@ fn format_cells(s: &mut Session, p: &Json) -> Result<Json> {
     if chars::has_chars(p) {
         return chars::run(s, p, "home.formatCells");
     }
+    if let Some(code) = patch.get("num_fmt").and_then(Json::as_str) {
+        check_code_len("home.formatCells", code)?;
+    }
     // Validate by merging into the active style once.
     let base = serde_json::to_value(active_style(s)?).map_err(|e| EngineError::Other(e.to_string()))?;
     let merged = merge_json(base, &patch);
@@ -974,7 +977,20 @@ fn number_format(s: &mut Session, p: &Json) -> Result<Json> {
 /// How many stored cells [`widen_for_numbers`] looks at in one command.
 const MAX_WIDEN_CELLS: usize = 1_000_000;
 
+/// Characters a number format code must stay under: Excel cannot use a `formatCode` of 255 or more
+/// characters ([MS-OI29500] note on 18.8.30 numFmt).
+const MAX_FORMAT_CODE_CHARS: usize = 255;
+
+/// Refuses a number format code Excel cannot use because it is too long.
+fn check_code_len(cmd: &str, code: &str) -> Result<()> {
+    if code.chars().count() >= MAX_FORMAT_CODE_CHARS {
+        return Err(bad(cmd, format!("number format code must be shorter than {MAX_FORMAT_CODE_CHARS} characters")));
+    }
+    Ok(())
+}
+
 fn set_fmt(s: &mut Session, p: &Json, code: &str) -> Result<Json> {
+    check_code_len("home.numberFormat", code)?;
     let nf = NumFmt::new(code);
     apply_style(s, p, |st| st.num_fmt = nf.clone())?;
     widen_for_numbers(s, p)
