@@ -576,6 +576,10 @@ fn odd_first_quasi_periods_measured() {
     for (cell, f, want) in rows {
         let got = wb.sheet(0).unwrap().value(CellRef::parse(cell).unwrap());
         let ok = match (want, &got) {
+            // ODDFYIELD is solved iteratively and Excel's solver stops up to ~1e-10 short of the
+            // exact root (direction varies by row), so yields are compared to 1e-9 absolute, as in
+            // `day_odd_coupon_schedules`. Prices stay at 1e-9 relative.
+            (Want::Num(w), Value::Number(g)) if f.contains("ODDFYIELD") => (w - g).abs() <= 1e-9,
             (Want::Num(w), Value::Number(g)) => (w - g).abs() <= 1e-9 * w.abs().max(1e-300) || w == g,
             (Want::Text(w), Value::Text(g)) => &**g == *w,
             (Want::Bool(w), Value::Bool(g)) => w == g,
