@@ -282,7 +282,20 @@ pub(super) fn replace(s: &mut Session, p: &Json) -> Result<Json> {
                     n += 1;
                     continue;
                 }
-                let cell = input_to_cell(&new, si, c, &mut cx.wb).unwrap_or_else(|_| Some(Cell::value(Value::text(new.as_str()))));
+                // A formula the replacement breaks is refused, never kept as text: the whole
+                // replace fails and, being one edit, changes nothing.
+                let had_formula = cx.wb.sheet(si).and_then(|sh| sh.cell(c)).is_some_and(|x| x.formula.is_some());
+                let cell = match input_to_cell(&new, si, c, &mut cx.wb) {
+                    Ok(cell) => cell,
+                    Err(e) if had_formula || new.starts_with('=') => {
+                        let why = match e {
+                            EngineError::Other(m) => m,
+                            e => e.to_string(),
+                        };
+                        return Err(EngineError::Other(format!("There's a problem with this formula in {}. {why}", c.a1())));
+                    }
+                    Err(_) => Some(Cell::value(Value::text(new.as_str()))),
+                };
                 let sh = cx.sheet_mut(si)?;
                 match cell {
                     Some(cell) => sh.set_cell(c, cell),
