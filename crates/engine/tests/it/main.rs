@@ -99,6 +99,7 @@ mod long_operator_chains;
 mod makearray_size_excel;
 mod match_binary_search_excel;
 mod merged_selection_keys;
+mod name_table_namespace;
 mod new_workbook_font;
 mod no_theme_scheme_font;
 mod number_text_sigma_excel;

@@ -3794,7 +3794,14 @@ fn table_rename_keeps_a_defined_name_with_the_same_name() {
     s.execute("range.setValues", json!({"range": "A1", "values": [["Qty"], [7]]})).unwrap();
     s.execute("cell.set", json!({"cell": "D1", "input": "100"})).unwrap();
     s.execute("insert.table", json!({"range": "A1:A2", "header": true, "name": "Data"})).unwrap();
-    s.execute("formulas.defineName", json!({"name": "Data", "refersTo": "=Sheet1!$D$1"})).unwrap();
+    // A file can hold a defined name a table also has (the commands refuse one).
+    std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().wb).names.push(gridcraft_model::DefinedName {
+        name: "Data".into(),
+        scope: None,
+        formula: "Sheet1!$D$1".into(),
+        comment: String::new(),
+        hidden: false,
+    });
     s.execute("cell.set", json!({"cell": "E1", "input": "=Data"})).unwrap();
     s.execute("cell.set", json!({"cell": "F1", "input": "=SUM(Data[Qty])"})).unwrap();
     s.execute("table.rename", json!({"table": "Data", "name": "Later"})).unwrap();
@@ -3810,7 +3817,14 @@ fn table_rename_keeps_a_workbook_name_reading_a_same_named_name() {
     s.execute("range.setValues", json!({"range": "A1", "values": [["Qty"], [7]]})).unwrap();
     s.execute("cell.set", json!({"cell": "D1", "input": "100"})).unwrap();
     s.execute("insert.table", json!({"range": "A1:A2", "header": true, "name": "Data"})).unwrap();
-    s.execute("formulas.defineName", json!({"name": "Data", "refersTo": "=Sheet1!$D$1"})).unwrap();
+    // A file can hold a defined name a table also has (the commands refuse one).
+    std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().wb).names.push(gridcraft_model::DefinedName {
+        name: "Data".into(),
+        scope: None,
+        formula: "Sheet1!$D$1".into(),
+        comment: String::new(),
+        hidden: false,
+    });
     s.execute("formulas.defineName", json!({"name": "Twice", "refersTo": "=Data*2"})).unwrap();
     s.execute("table.rename", json!({"table": "Data", "name": "Later"})).unwrap();
     let twice = s.doc().unwrap().wb.names.iter().find(|n| n.name == "Twice").map(|n| n.formula.clone());

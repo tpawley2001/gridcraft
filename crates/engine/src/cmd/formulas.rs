@@ -385,6 +385,11 @@ fn define_name(s: &mut Session, p: &Json) -> Result<Json> {
         refuse_stash_name(&s.doc()?.wb, p, n)?;
     }
     let d = s.doc()?;
+    // Table names and defined names share one workbook-wide namespace (ECMA-376 Part 1,
+    // 18.5.1.2 `displayName`), whatever the name's scope.
+    if d.wb.table(&name).is_some() {
+        return Err(EngineError::Other("The name entered already exists. Enter a unique name.".into()));
+    }
     let scope = match str_param(p, "scope") {
         None | Some("Workbook") => None,
         Some(sh) => Some(d.wb.sheet_index(sh).ok_or_else(|| bad("formulas.defineName", "no such sheet"))?),
@@ -683,12 +688,14 @@ fn create_from_selection(s: &mut Session, p: &Json) -> Result<Json> {
     }
     // Excel asks before replacing an existing name; here it's kept unless `replace` is set, and
     // reported.
+    // A label that names a table is never created, even with `replace`: table names and defined
+    // names share one namespace.
     let exists = |n: &str| d.wb.names.iter().any(|x| x.name.eq_ignore_ascii_case(n) && x.scope.is_none());
     // A label that names one of GridCraft's own hidden data names would replace part of an item
     // (see `refuse_stash_name`).
     let force = bool_param(p, "force").unwrap_or(false);
     let ours = |n: &str| !force && holds_gridcraft_data(&d.wb, n);
-    let (made, skipped): (Vec<_>, Vec<_>) = made.into_iter().partition(|(n, _)| !ours(n) && (replace || !exists(n)));
+    let (made, skipped): (Vec<_>, Vec<_>) = made.into_iter().partition(|(n, _)| !ours(n) && d.wb.table(n).is_none() && (replace || !exists(n)));
     let skipped: Vec<String> = skipped.into_iter().map(|(n, _)| n).collect();
     let n = made.len();
     edit(s, |cx| {
