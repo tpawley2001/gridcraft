@@ -197,6 +197,15 @@ pub(super) fn validation(s: &mut Session, p: &Json) -> Result<Json> {
     if s.doc()?.wb.sheet(sheet).is_some_and(|sh| sh.is_protected()) {
         return Err(crate::EngineError::Other("You can't change data validation on a protected sheet. Unprotect it first.".into()));
     }
+    // ECMA-376 Part 1 §18.3.1.32 sets no lengths, but Excel's dialog stops a title at 32 characters,
+    // an input message at 255 and an error message at 224 (UTF-16 units); a longer one is refused.
+    for (key, what, max) in
+        [("inputTitle", "title", 32), ("errorTitle", "title", 32), ("inputMessage", "input message", 255), ("errorMessage", "error message", 224)]
+    {
+        if str_param(p, key).is_some_and(|t| t.encode_utf16().count() > max) {
+            return Err(bad("data.validation", format!("The {what} (`{key}`) is longer than {max} characters.")));
+        }
+    }
     let kind = match kind {
         "whole" => ValidationKind::Whole,
         "decimal" => ValidationKind::Decimal,

@@ -18,7 +18,7 @@ use crate::write::{
     CT_CHART, CT_COMMENTS, CT_DRAWING, CT_QUERY_TABLE, CT_TABLE, CT_THREADED_COMMENTS, NS_MAIN, NS_REL, NS_THREADED, Out, REL_THREADED_COMMENT, Rels,
     XML_DECL, x14_cf_rule_guid,
 };
-use crate::xml::{encode_xstring, esc, esc_attr, num, push_a1, push_u64};
+use crate::xml::{cap_utf16, encode_xstring, esc, esc_attr, num, push_a1, push_u64};
 
 /// The worksheet extension holding Excel 2010 conditional formats.
 const EXT_X14_CF: &str = "{78C0D931-6437-407d-A8EE-F0AAD7539E65}";
@@ -964,6 +964,12 @@ fn write_sheet_rules(s: &mut String, sheet: &Sheet, sys: gridcraft_core::DateSys
 }
 
 /// The sheet's `<hyperlinks>` (ECMA-376 Part 1 §18.3.1.48), adding a relationship per external link.
+// ECMA-376 Part 1 §18.3.1.47 `hyperlink` sets no lengths; Excel's limit is 255 characters for the
+// tooltip and 2084 for the location and display text, and it repairs away a longer one, so each is
+// cut to fit and the link kept.
+const TOOLTIP_MAX: usize = 255;
+const LINK_TEXT_MAX: usize = 2084;
+
 fn write_hyperlinks(s: &mut String, sheet: &Sheet, rels: &mut Rels) {
     s.push_str("<hyperlinks>");
     for (c, h) in &sheet.hyperlinks {
@@ -987,21 +993,21 @@ fn write_hyperlinks(s: &mut String, sheet: &Sheet, rels: &mut Rels) {
             let id = rels.add_external("hyperlink", url);
             let _ = write!(s, " r:id=\"{id}\"");
             if let Some(l) = loc {
-                let _ = write!(s, " location=\"{}\"", esc_attr(l));
+                let _ = write!(s, " location=\"{}\"", esc_attr(cap_utf16(l, LINK_TEXT_MAX)));
             }
         } else {
-            let _ = write!(s, " location=\"{}\"", esc_attr(t.trim_start_matches('#')));
+            let _ = write!(s, " location=\"{}\"", esc_attr(cap_utf16(t.trim_start_matches('#'), LINK_TEXT_MAX)));
         }
         if let Some(tt) = &h.tooltip {
-            let _ = write!(s, " tooltip=\"{}\"", esc_attr(tt));
+            let _ = write!(s, " tooltip=\"{}\"", esc_attr(cap_utf16(tt, TOOLTIP_MAX)));
         }
         // The display string the file came with; a link inside the workbook made here shows its location.
         match h.display.as_deref() {
             Some(d) => {
-                let _ = write!(s, " display=\"{}\"", esc_attr(d));
+                let _ = write!(s, " display=\"{}\"", esc_attr(cap_utf16(d, LINK_TEXT_MAX)));
             }
             None if !external => {
-                let _ = write!(s, " display=\"{}\"", esc_attr(t.trim_start_matches('#')));
+                let _ = write!(s, " display=\"{}\"", esc_attr(cap_utf16(t.trim_start_matches('#'), LINK_TEXT_MAX)));
             }
             None => {}
         }

@@ -56,6 +56,7 @@ mod embedded_object_preview;
 mod encrypt_with_password_cmd;
 mod encrypted_save;
 mod error_precedence;
+mod excel_entry_length_limits;
 mod extreme_selection_moves;
 mod fill_multi_area;
 mod filter_database_name;

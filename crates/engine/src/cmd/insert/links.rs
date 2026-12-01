@@ -26,6 +26,11 @@ pub(super) fn insert_link(s: &mut Session, p: &Json) -> Result<Json> {
     crate::cmd::refuse_unless_allowed(s, sheet, "Inserting hyperlinks", |p| p.insert_hyperlinks)?;
     let text = str_param(p, "text").map(str::to_string);
     let tooltip = str_param(p, "tooltip").map(str::to_string);
+    // ECMA-376 Part 1 §18.3.1.47 sets no length, but Excel's limit for a tooltip is 255 characters
+    // (UTF-16 units); a longer one is refused rather than cut.
+    if tooltip.as_ref().is_some_and(|t| t.encode_utf16().count() > 255) {
+        return Err(EngineError::Other("The tooltip is longer than 255 characters.".into()));
+    }
     let external = links_outside(&s.doc()?.wb, sheet, &target);
     edit(s, |cx| {
         let link_style = cx.wb.styles.derive(cx.wb.sheet(sheet).map(|sh| sh.style_id(at)).unwrap_or_default(), |st| {
