@@ -69,3 +69,25 @@ fn typed_formula_with_65_nested_functions_is_refused() {
 fn formulas_from_files_still_load_past_64_levels() {
     assert!(gridcraft_formula::parse(&nested(70)).is_ok());
 }
+
+/// Excel counts the limit in UTF-16 code units, like its other text limits: a character outside the
+/// Basic Multilingual Plane (an emoji) counts twice.
+fn emoji_code(units: usize) -> String {
+    // 0.00" …" : 7 units of frame, then emoji (2 units each) and one 'u' when the count is odd.
+    let body = units - 7;
+    format!("0.00\" {}{}\"", "\u{1F600}".repeat(body / 2), "u".repeat(body % 2))
+}
+
+#[test]
+fn number_format_code_limit_counts_utf16_units() {
+    let mut s = book();
+    let ok = emoji_code(254);
+    assert_eq!(ok.encode_utf16().count(), 254);
+    s.execute("home.numberFormat", json!({"range": "A1", "code": ok})).unwrap();
+    assert_eq!(fmt_code(&s, "A1"), ok);
+    let long = emoji_code(255);
+    assert_eq!(long.encode_utf16().count(), 255);
+    assert!(long.chars().count() < 255);
+    assert!(s.execute("home.numberFormat", json!({"range": "A2", "code": long})).is_err());
+    assert_eq!(fmt_code(&s, "A2"), "General");
+}
