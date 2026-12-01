@@ -405,18 +405,28 @@ fn parse_time(t: &str) -> Option<(f64, bool, bool)> {
     if parts.len() > 3 || parts.iter().any(|p| p.starts_with('+')) {
         return None;
     }
-    let mut h = plain_number(parts.first()?, false)?;
-    // Only h: permits an empty field. Minute and second integer fields have at most four digits.
-    let m = match parts.get(1) {
-        Some(&"") if parts.len() == 2 => 0.0,
-        Some(p) if p.len() <= 4 => plain_number(p, false)?,
-        None => 0.0,
-        _ => return None,
-    };
-    let s = match parts.get(2) {
-        Some(p) if p.split('.').next()?.len() <= 4 => plain_number(p, true)?,
-        None => 0.0,
-        _ => return None,
+    // Two fields with a seconds fraction ("59:59.5") are minutes:seconds, not hours:minutes.
+    let min_sec = parts.len() == 2 && ampm.is_none() && parts.get(1).is_some_and(|p| p.contains('.'));
+    let (mut h, m, s) = if min_sec {
+        let m = match parts.first() {
+            Some(p) if p.len() <= 4 => plain_number(p, false)?,
+            _ => return None,
+        };
+        (0.0, m, seconds_field(parts.get(1)?)?)
+    } else {
+        let h = plain_number(parts.first()?, false)?;
+        // Only h: permits an empty field. Minute and second integer fields have at most four digits.
+        let m = match parts.get(1) {
+            Some(&"") if parts.len() == 2 => 0.0,
+            Some(p) if p.len() <= 4 => plain_number(p, false)?,
+            None => 0.0,
+            _ => return None,
+        };
+        let s = match parts.get(2) {
+            Some(p) => seconds_field(p)?,
+            None => 0.0,
+        };
+        (h, m, s)
     };
     // Below hour 24, minutes and seconds carry ("0:120" is 2:00, "0:0:3600" is 1:00); from hour 24
     // on both must stay under 60 ("25:61" and "25:59:60" are no time). With AM/PM minutes never carry.
@@ -436,7 +446,25 @@ fn parse_time(t: &str) -> Option<(f64, bool, bool)> {
     } else if h >= 10000.0 {
         return None;
     }
-    Some((time_fraction(h, m, s), parts.len() == 3, ampm.is_some()))
+    Some((time_fraction(h, m, s), parts.len() == 3 || min_sec, ampm.is_some()))
+}
+
+/// A seconds field of time text: up to four integer digits and an optional fraction, which is
+/// rounded half up to whole milliseconds as Excel does (`0.4995` is `0.5`, `0.00049` is `0`). The
+/// rounding is decimal, on the digits as written, so it doesn't depend on binary representation.
+fn seconds_field(p: &str) -> Option<f64> {
+    let (int, dec) = p.split_once('.').map_or((p, None), |(i, d)| (i, Some(d)));
+    if int.len() > 4 {
+        return None;
+    }
+    let whole = plain_number(int, false)?;
+    let Some(dec) = dec else { return Some(whole) };
+    if dec.is_empty() || !dec.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let digit = |i: usize| dec.as_bytes().get(i).map_or(0, |b| u32::from(b - b'0'));
+    let ms = digit(0) * 100 + digit(1) * 10 + digit(2) + u32::from(digit(3) >= 5);
+    Some((whole * 1000.0 + f64::from(ms)) / 1000.0)
 }
 
 fn parse_date(t: &str, sys: DateSystem, mode: ParseMode) -> Option<(f64, &'static str)> {
@@ -665,6 +693,20 @@ fn parse_datetime(t: &str, sys: DateSystem, mode: ParseMode) -> Option<(f64, Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A seconds fraction rounds half up to whole milliseconds on its written digits; two fields
+    /// read as minutes:seconds only with a fraction.
+    #[test]
+    fn time_text_seconds_fraction_rounds_to_milliseconds() {
+        let secs = |t: &str| parse_number_text(t).map(|v| v * 86400.0);
+        let near = |a: Option<f64>, b: f64| a.is_some_and(|a| (a - b).abs() < 1e-6);
+        assert!(near(secs("0:0:0.4995"), 0.5));
+        assert!(near(secs("0:0:0.4994"), 0.499));
+        assert!(near(secs("0:0:0.00049"), 0.0));
+        assert!(near(secs("59:59.5"), 3599.5));
+        assert!(near(secs("1:30"), 5400.0));
+        assert!(secs("0:0:.5").is_none());
+    }
 
     fn p(s: &str) -> Parsed {
         parse_input(s, DateSystem::D1900)
