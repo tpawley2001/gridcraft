@@ -10,8 +10,10 @@
 //! references, or the literal values the substream caches), the chart and axis titles (Text +
 //! ObjectLink + SeriesText), the legend's side, value axis bounds (ValueRange), major gridlines,
 //! series colours that aren't automatic (LineFormat, AreaFormat) and value data labels
-//! (AttachedLabel `fShowValue` in a whole-series DataFormat). A chart whose group type
-//! has no model kind (surface) is skipped with a warning.
+//! (AttachedLabel `fShowValue` in a whole-series DataFormat), the 3-D view (Chart3d) with the
+//! 3-D bar shape (Chart3DBarShape), and surface charts (Surf: a surface seen from straight above,
+//! or without a 3-D view, is a contour chart). A chart whose group type has no model kind is
+//! skipped with a warning.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -21,7 +23,7 @@ use gridcraft_core::CellRef;
 use gridcraft_core::color::INDEXED;
 use gridcraft_formula::{Expr, RefKind, Reference, SheetSel};
 use gridcraft_model::{
-    Anchor, AnchorMode, AxisScale, Chart, ChartKind, ChartScale, ChartSheetPrint, Color, ControlKind, EmbeddedObject, EmbeddedObjectKind,
+    Anchor, AnchorMode, AxisScale, Chart, Chart3d, ChartKind, ChartScale, ChartSheetPrint, Color, ControlKind, EmbeddedObject, EmbeddedObjectKind,
     FormControl, GeometryPath, Image, LegendPos, ListSelection, ObjectPreview, Orientation, PathCommand, PreservedPart, PreservedRel, PreservedSheet,
     PrintSettings, Series, Shape, ShapeFormat, ShapeGeometry, ShapeKind, Sheet, Visibility, Workbook,
 };
@@ -80,6 +82,8 @@ const BEGIN: u16 = 0x1033;
 const END: u16 = 0x1034;
 const RADAR: u16 = 0x103E;
 const SURF: u16 = 0x103F;
+const CHART_3D: u16 = 0x103A;
+const BAR_SHAPE_3D: u16 = 0x105F;
 const RADAR_AREA: u16 = 0x1040;
 const AXIS_PARENT: u16 = 0x1041;
 const SER_TO_CRT: u16 = 0x1045;
@@ -1598,19 +1602,60 @@ enum Block {
 /// A chart group type record. `Radar { filled: true }` is RadarArea (0x1040), Excel's filled radar.
 #[derive(Clone, Copy)]
 enum GroupType {
-    Bar { transpose: bool, stacked: bool, percent: bool },
-    Line { stacked: bool, percent: bool },
-    Pie { angle: u16, donut: u16 },
-    Area { stacked: bool, percent: bool },
-    Scatter { bubbles: bool },
-    Radar { filled: bool },
+    Bar {
+        transpose: bool,
+        stacked: bool,
+        percent: bool,
+    },
+    Line {
+        stacked: bool,
+        percent: bool,
+    },
+    Pie {
+        angle: u16,
+        donut: u16,
+    },
+    Area {
+        stacked: bool,
+        percent: bool,
+    },
+    Scatter {
+        bubbles: bool,
+    },
+    Radar {
+        filled: bool,
+    },
+    /// Surf: `fill` is fFillSurface (0 draws a wireframe).
+    Surface {
+        fill: bool,
+    },
     Unsupported(&'static str),
+}
+
+/// A Chart3d record ([MS-XLS] 2.4.46) as stored.
+#[derive(Clone, Copy)]
+struct View3d {
+    rot: i16,
+    elev: i16,
+    dist: i16,
+    height: i16,
+    depth: i16,
+    gap: u16,
+    flags: u16,
+}
+
+impl View3d {
+    /// Seen from straight above (elevation 90, rotation 0).
+    fn from_above(&self) -> bool {
+        self.elev == 90 && self.rot == 0
+    }
 }
 
 struct Group {
     icrt: u16,
     ty: Option<GroupType>,
     secondary: bool,
+    view: Option<View3d>,
 }
 
 #[derive(Default)]
@@ -1671,6 +1716,8 @@ struct Parser {
     unreadable: bool,
     /// A chart without any Series record opens empty (BIFF5), as Excel shows its frame.
     empty_ok: bool,
+    /// The first Chart3DBarShape (riser, taper).
+    bar_shape: Option<(u8, u8)>,
 }
 
 impl Parser {
@@ -1795,7 +1842,7 @@ impl Parser {
                 c.skip(18)?;
                 let icrt = c.u16()?;
                 let secondary = self.axis_parent() == 1;
-                self.groups.push(Group { icrt, ty: None, secondary });
+                self.groups.push(Group { icrt, ty: None, secondary, view: None });
                 Some(Block::Group(self.groups.len() - 1))
             }
             BAR | LINE | PIE | AREA | SCATTER | RADAR | RADAR_AREA | BOP_POP | SURF => {
@@ -1806,6 +1853,24 @@ impl Parser {
                     {
                         gr.ty = Some(ty);
                     }
+                }
+                None
+            }
+            CHART_3D => {
+                if let Some(Block::Group(g)) = self.top()
+                    && let Some(gr) = self.groups.get_mut(g)
+                    && gr.view.is_none()
+                {
+                    let mut i16_at = || c.u16().map(|v| i16::from_le_bytes(v.to_le_bytes()));
+                    let (rot, elev, dist, height, depth) = (i16_at()?, i16_at()?, i16_at()?, i16_at()?, i16_at()?);
+                    let (gap, flags) = (c.u16()?, c.u16()?);
+                    gr.view = Some(View3d { rot, elev, dist, height, depth, gap, flags });
+                }
+                None
+            }
+            BAR_SHAPE_3D => {
+                if self.bar_shape.is_none() {
+                    self.bar_shape = Some((c.u8()?, c.u8()?));
                 }
                 None
             }
@@ -2064,6 +2129,7 @@ impl Parser {
         };
         let (first_slice_angle, hole_size) =
             pie.map_or((0, 75), |(angle, donut)| (angle % 360, if donut == 0 { 75 } else { donut.clamp(10, 90) as u8 }));
+        let view_3d = if combo { None } else { self.groups.get(used.first().copied().unwrap_or(0)).and_then(|g| view_3d(g, self.bar_shape)) };
         let (width, height) = self.frame.filter(|(w, h)| *w > 0.0 && *h > 0.0).unwrap_or((480.0, 288.0));
         if !matches!(kind, ChartKind::Scatter | ChartKind::ScatterLines | ChartKind::Bubble) {
             self.scale.x = AxisScale::default();
@@ -2104,7 +2170,7 @@ impl Parser {
             by_rows: false,
             pivot: None,
             scale: self.scale,
-            view_3d: None,
+            view_3d,
             data_table: None,
         })
     }
@@ -2155,10 +2221,49 @@ fn group_type(id: u16, c: &mut Cursor<'_, '_>) -> Result<GroupType, Skip> {
         }
         // Pie of pie and bar of pie: drawn as a pie.
         BOP_POP => GroupType::Pie { angle: 0, donut: 0 },
-        SURF => GroupType::Unsupported("surface"),
+        SURF => GroupType::Surface { fill: c.u16()? & 0x0001 != 0 },
         // Radar and RadarArea: flags (axis labels, shadow) then an unused u16; neither changes the kind.
         RADAR | RADAR_AREA => GroupType::Radar { filled: id == RADAR_AREA },
         _ => GroupType::Unsupported("unknown"),
+    })
+}
+
+/// The model's 3-D view of a chart group with a Chart3d record, each value kept only inside its
+/// DrawingML range. A contour (a surface seen from above) has none.
+fn view_3d(g: &Group, bar_shape: Option<(u8, u8)>) -> Option<Chart3d> {
+    let v = g.view?;
+    let ty = g.ty?;
+    let pie = matches!(ty, GroupType::Pie { .. });
+    let (perspective, cluster, auto_height) = (v.flags & 0x0001 != 0, v.flags & 0x0002 != 0, v.flags & 0x0004 != 0);
+    let series_in_depth = match ty {
+        GroupType::Line { .. } => true,
+        GroupType::Bar { stacked, percent, .. } => !cluster && !stacked && !percent,
+        GroupType::Area { stacked, percent } => !stacked && !percent,
+        GroupType::Surface { .. } if v.from_above() => return None,
+        _ => false,
+    };
+    let shape = match (ty, bar_shape) {
+        (GroupType::Bar { .. }, Some((riser, taper))) => match (riser, taper) {
+            (0, 0) => Some("box"),
+            (1, 0) => Some("cylinder"),
+            (1, 1) => Some("cone"),
+            (1, 2) => Some("coneToMax"),
+            (0, 1) => Some("pyramid"),
+            (0, 2) => Some("pyramidToMax"),
+            _ => None,
+        },
+        _ => None,
+    };
+    Some(Chart3d {
+        rot_x: Some(v.elev).filter(|e| (-90..=90).contains(e)),
+        h_percent: u16::try_from(v.height).ok().filter(|h| !auto_height && (5..=500).contains(h)),
+        rot_y: u16::try_from(v.rot).ok().filter(|r| *r <= 360).map(|r| r % 360),
+        depth_percent: u16::try_from(v.depth).ok().filter(|d| (20..=2000).contains(d)),
+        right_angle_axes: (!pie).then_some(!perspective),
+        perspective: u8::try_from(v.dist).ok().filter(|d| *d <= 240),
+        gap_depth: Some(v.gap).filter(|g| *g <= 500),
+        shape: shape.map(str::to_string),
+        series_in_depth,
     })
 }
 
@@ -2201,6 +2306,12 @@ fn kind_of(g: &Group, members: &[&Ser]) -> ChartKind {
         Some(GroupType::Scatter { .. }) => ChartKind::Scatter,
         Some(GroupType::Radar { filled: true }) => ChartKind::RadarFilled,
         Some(GroupType::Radar { filled: false }) => ChartKind::Radar,
+        Some(GroupType::Surface { fill }) => match (g.view.is_none_or(|v| v.from_above()), fill) {
+            (true, true) => ChartKind::Contour,
+            (true, false) => ChartKind::ContourWireframe,
+            (false, true) => ChartKind::Surface,
+            (false, false) => ChartKind::SurfaceWireframe,
+        },
         Some(GroupType::Unsupported(_)) | None => ChartKind::ColumnClustered,
     }
 }

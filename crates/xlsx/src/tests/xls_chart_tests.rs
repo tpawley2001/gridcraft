@@ -273,11 +273,12 @@ fn xls_chart_series_colour_that_is_not_automatic() {
 }
 
 #[test]
-fn xls_unsupported_chart_type_is_skipped_with_a_warning() {
+fn xls_surface_chart_without_a_3d_view_opens_as_a_wireframe_contour() {
+    // Surf with fFillSurface 0 and no Chart3d record: once skipped with a warning (G0837).
     let surface = rec(0x103F, &u16s(&[0]));
     let (wb, warnings) = read(&embedded(&chart(&series(1, &[]), &surface, &[])));
-    assert!(wb.sheets[0].charts.is_empty());
-    assert!(warnings.iter().any(|w| w.contains("surface")), "{warnings:?}");
+    assert_eq!(wb.sheets[0].charts.first().map(|c| c.kind), Some(ChartKind::ContourWireframe), "{warnings:?}");
+    assert!(!warnings.iter().any(|w| w.contains("surface")), "{warnings:?}");
 }
 
 #[test]
