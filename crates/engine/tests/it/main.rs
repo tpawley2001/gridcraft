@@ -155,6 +155,7 @@ mod subtotal_filter_roundtrip;
 mod subtotal_table_refused;
 mod tab_unlocked_cells;
 mod table_cut_move;
+mod table_delete_all_data_rows;
 mod table_header_row_delete;
 mod table_resize_overlap;
 mod table_style_looks;
