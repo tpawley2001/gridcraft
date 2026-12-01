@@ -314,6 +314,12 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
                             } else {
                                 e
                             };
+                            // As for a copy (below): a structured reference with no table name
+                            // keeps reading its table by naming it, unless the cell stays inside
+                            // that table (cut within it, or the whole table moves with the cut).
+                            let e = name_own_table(e, src_sheet, sc, |t| {
+                                src.contains_range(&t.range) || (dest_sheet == clip.sheet && t.range.contains(dest))
+                            });
                             let mut moved = f.rewritten(e);
                             // The array range moves with its formula.
                             let (dr, dc) = (dest.row as i64 - sc.row as i64, dest.col as i64 - sc.col as i64);
@@ -325,16 +331,7 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
                         // A structured reference with no table name reads the table holding the
                         // source cell. Pasted anywhere but inside that same table it names the
                         // table, as Excel writes it (#3748).
-                        let e = match src_sheet.tables.iter().find(|t| t.range.contains(sc)) {
-                            Some(table) if !(same_doc && dest_sheet == clip.sheet && table.range.contains(dest)) => e.map(&mut |x| match x {
-                                gridcraft_formula::Expr::Struct(mut r) if r.table.is_empty() => {
-                                    r.table = table.name.clone();
-                                    gridcraft_formula::Expr::Struct(r)
-                                }
-                                other => other,
-                            }),
-                            _ => e,
-                        };
+                        let e = name_own_table(e, src_sheet, sc, |t| same_doc && dest_sheet == clip.sheet && t.range.contains(dest));
                         let moved = if transpose {
                             // A transposed paste turns the references instead of shifting them (#2450).
                             gridcraft_formula::adjust::transpose_relative(e, sc, dest)
@@ -629,6 +626,27 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
         s.clipboard = None;
     }
     Ok(json!({"pasted": s.doc()?.selection.a1()}))
+}
+
+/// `e`, a formula of cell `sc` on `sheet`, with every structured reference that names no table
+/// given the name of the table holding `sc` (#3748), unless `stays_inside` says the pasted cell
+/// is still inside that table, where the unnamed form keeps reading it.
+fn name_own_table(
+    e: gridcraft_formula::Expr,
+    sheet: &gridcraft_model::Sheet,
+    sc: CellRef,
+    stays_inside: impl FnOnce(&gridcraft_model::Table) -> bool,
+) -> gridcraft_formula::Expr {
+    match sheet.tables.iter().find(|t| t.range.contains(sc)) {
+        Some(table) if !stays_inside(table) => e.map(&mut |x| match x {
+            gridcraft_formula::Expr::Struct(mut r) if r.table.is_empty() => {
+                r.table = table.name.clone();
+                gridcraft_formula::Expr::Struct(r)
+            }
+            other => other,
+        }),
+        _ => e,
+    }
 }
 
 /// `r` moved by (`dr`, `dc`), when it stays on the sheet.
