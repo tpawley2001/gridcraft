@@ -362,8 +362,20 @@ fn set_table_filter_button(cx: &mut crate::cmd::Ctx, si: usize, ti: usize, want:
     if want == current {
         return Ok(());
     }
-    if let Some(t) = cx.wb.sheet_mut(si).and_then(|sh| sh.tables.get_mut(ti)) {
+    let Some(sh) = cx.wb.sheet_mut(si) else { return Ok(()) };
+    let af = sh.autofilter.clone();
+    if let Some(t) = sh.tables.get_mut(ti) {
         t.filter_button = want;
+        // With the arrows hidden the sheet AutoFilter over the table is no longer saved as the
+        // table's filter, so its criteria are kept on the table itself (column by column), where
+        // they are written with every button hidden.
+        if !want && let Some(af) = af.filter(|a| Some(a.range) == t.filter_range()) {
+            for (off, c) in af.criteria {
+                t.filter.retain(|(o, _)| *o != off);
+                t.filter.push((off, c));
+            }
+            t.filter.sort_by_key(|(o, _)| *o);
+        }
     }
     cx.structural = true;
     Ok(())
