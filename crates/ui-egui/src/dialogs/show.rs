@@ -129,6 +129,16 @@ pub(crate) fn build_params(d: &Dialog) -> Json {
                 }
             }
         }
+        "fromClipboard" => {
+            let delimiter = match d.values.get("separator").and_then(Json::as_str) {
+                Some("semicolon") => ";",
+                Some("tab") => "\t",
+                Some("space") => " ",
+                Some("other") => d.values.get("other").and_then(Json::as_str).unwrap_or_default(),
+                _ => ",",
+            };
+            v = json!({ "text": d.values.get("text"), "delimiter": delimiter, "at": d.values.get("at") });
+        }
         "textToColumns" => {
             let mut delims = Vec::new();
             for (k, c) in [("tab", "\t"), ("semicolon", ";"), ("comma", ","), ("space", " ")] {
@@ -444,6 +454,24 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
                             [("Don't Save", crate::SaveAnswer::DontSave), ("Cancel", crate::SaveAnswer::Cancel), ("Save", crate::SaveAnswer::Save)]
                         {
                             if ui.button(label).clicked() && app.answer_save_changes(answer, quitting, ui.ctx()) {
+                                open = false;
+                            }
+                        }
+                    });
+                }
+                "saveLoss" => {
+                    let lang = app.ui.language;
+                    let pending = d.pending_save();
+                    for loss in pending.iter().flat_map(|p| p.losses.messages()) {
+                        ui.add(egui::Label::new(loss).wrap());
+                    }
+                    ui.horizontal(|ui| {
+                        for (label, answer) in [
+                            ("Cancel", crate::SaveLossAnswer::Cancel),
+                            ("Save Anyway", crate::SaveLossAnswer::Anyway),
+                            ("Save as GridCraft Workbook…", crate::SaveLossAnswer::Json),
+                        ] {
+                            if ui.button(lang.tr(label)).clicked() && pending.clone().is_none_or(|p| app.answer_save_loss(answer, p, ui.ctx())) {
                                 open = false;
                             }
                         }
@@ -812,7 +840,7 @@ pub(super) fn form_fields(app: &SheetApp, ui: &mut egui::Ui, d: &mut Dialog) -> 
                             take_first_focus(d, &r);
                         }
                         if r.changed() {
-                            d.values.insert(key.into(), json!(s));
+                            d.set_value(key, json!(s));
                         }
                         if let Some(pick) = d.pick.as_mut().filter(|pick| pick.key == key) {
                             track_pick(pick, &r, r.changed());

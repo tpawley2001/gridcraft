@@ -353,6 +353,7 @@ fn sample() -> Workbook {
         hf_align_with_margins: true,
         page_order: PageOrder::OverThenDown,
         output: Default::default(),
+        excluded: false,
         first_page_number: Some(7),
     };
     s.sparklines.push(Sparkline {

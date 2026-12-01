@@ -1182,6 +1182,22 @@ fn other_tabs(wb: &Workbook, n: usize) -> Vec<(usize, Tab)> {
 pub fn layouts(wb: &Workbook, opts: &PrintOptions) -> Vec<SheetLayout> {
     let mut out = Vec::new();
     let mut pages = 0usize;
+    let sheets: Vec<usize> = if opts.all_sheets {
+        let visible: Vec<usize> = (0..wb.sheets.len()).filter(|i| wb.sheet(*i).is_some_and(|s| s.visibility == Visibility::Visible)).collect();
+        // Sheets left out of workbook printing are skipped, unless that would leave none. A range
+        // given for the active sheet is asked for explicitly, so that sheet prints regardless.
+        if visible.iter().all(|i| wb.sheet(*i).is_some_and(|s| s.print.excluded)) {
+            visible
+        } else {
+            let keep = |i: usize| (i == wb.active_sheet() && !opts.ranges.is_empty()) || wb.sheet(i).is_some_and(|s| !s.print.excluded);
+            visible.into_iter().filter(|i| keep(*i)).collect()
+        }
+    } else {
+        vec![wb.active_sheet()]
+    };
+    // When every sheet is empty, one blank page: the active sheet's if it would print, else the
+    // first sheet that would (never one left out of workbook printing).
+    let fallback = if sheets.contains(&wb.active_sheet()) { wb.active_sheet() } else { sheets.first().copied().unwrap_or(wb.active_sheet()) };
     let mut tabs: Vec<Tab> = Vec::new();
     if opts.all_sheets {
         let n = wb.sheets.len();
@@ -1189,12 +1205,12 @@ pub fn layouts(wb: &Workbook, opts: &PrintOptions) -> Vec<SheetLayout> {
         for i in 0..=n {
             // A kept sheet sits before the worksheet `before` counts up to.
             tabs.extend(others.iter().filter(|(before, _)| *before == i).map(|(_, tab)| *tab));
-            if wb.sheet(i).is_some_and(|s| s.visibility == Visibility::Visible) {
+            if sheets.contains(&i) {
                 tabs.push(Tab::Sheet(i));
             }
         }
     } else {
-        tabs.push(Tab::Sheet(wb.active_sheet()));
+        tabs.extend(sheets.into_iter().map(Tab::Sheet));
     }
     for tab in tabs {
         if pages >= MAX_PAGES {
@@ -1244,7 +1260,7 @@ pub fn layouts(wb: &Workbook, opts: &PrintOptions) -> Vec<SheetLayout> {
         }
     }
     if out.is_empty() && opts.all_sheets {
-        out.extend(layout_sheet(wb, wb.active_sheet(), opts, None));
+        out.extend(layout_sheet(wb, fallback, opts, None));
     }
     out
 }

@@ -86,6 +86,10 @@ pub struct PrintSettings {
     /// sheet is more than one page wide and tall.
     #[serde(default)]
     pub page_order: PageOrder,
+    /// Left out when the whole workbook prints or exports to PDF, unless every visible sheet is
+    /// (an OpenDocument sheet's `table:print="false"`; Excel has no such flag).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub excluded: bool,
     /// Page Setup › Page › First page number: the number the sheet's first printed page takes,
     /// or `None` for Automatic (XLSX `pageSetup firstPageNumber` with `useFirstPageNumber`). Left
     /// out of a JSON workbook when Automatic, so files without it are written as before.
@@ -340,6 +344,7 @@ impl Default for PrintSettings {
             hf_align_with_margins: true,
             page_order: PageOrder::DownThenOver,
             output: PrintOutput::default(),
+            excluded: false,
             first_page_number: None,
         }
     }
@@ -549,6 +554,16 @@ mod tests {
             assert_eq!(PrintComments::parse(c.id()), Some(c));
         }
         assert_eq!(PrintErrors::parse("na"), None);
+    }
+
+    #[test]
+    fn excluded_is_saved_only_when_set_and_old_settings_load_included() {
+        let saved = serde_json::to_value(PrintSettings::default()).unwrap();
+        assert!(saved.get("excluded").is_none());
+        let p = PrintSettings { excluded: true, ..Default::default() };
+        let saved = serde_json::to_value(&p).unwrap();
+        assert_eq!(saved["excluded"], true);
+        assert_eq!(serde_json::from_value::<PrintSettings>(saved).unwrap(), p);
     }
 
     #[test]
