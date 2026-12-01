@@ -154,6 +154,7 @@ mod structural_edit_rewrite;
 mod subtotal_filter_roundtrip;
 mod subtotal_table_refused;
 mod tab_unlocked_cells;
+mod table_auto_expand;
 mod table_convert_refs;
 mod table_cut_move;
 mod table_delete_all_data_rows;

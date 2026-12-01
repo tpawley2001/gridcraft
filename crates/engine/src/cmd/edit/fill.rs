@@ -52,6 +52,7 @@ pub(super) fn fill_dir(s: &mut Session, p: &Json, dr: i64, dc: i64) -> Result<Js
         return Ok(Json::Null);
     }
     edit(s, |cx| {
+        cx.entry = true;
         for (src, r, skip) in &jobs {
             crate::fill::fill_except(cx, sheet, *src, *r, crate::fill::FillMode::Copy, skip, &[])?;
         }
@@ -88,6 +89,7 @@ pub(super) fn auto_fill(s: &mut Session, p: &Json) -> Result<Json> {
     }
     let app_lists = s.prefs.custom_lists.clone();
     edit(s, |cx| {
+        cx.entry = !matches!(mode, crate::fill::FillMode::Formats);
         crate::fill::fill_with_lists(cx, sheet, src, target, mode, &app_lists)?;
         *cx.sel = crate::Selection { active: src.start, anchor: src.start, ranges: vec![target.union(&src)] };
         Ok(Json::Null)
@@ -103,6 +105,7 @@ pub(super) fn fill_series(s: &mut Session, p: &Json) -> Result<Json> {
     let stop = f64_param(p, "stop");
     let unit = str_param(p, "dateUnit").unwrap_or("day").to_string();
     edit(s, |cx| {
+        cx.entry = true;
         crate::fill::series(cx, sheet, crate::fill::SeriesOptions { range: r, rows, kind: &kind, step, stop, unit: &unit })?;
         Ok(Json::Null)
     })
@@ -111,7 +114,10 @@ pub(super) fn fill_series(s: &mut Session, p: &Json) -> Result<Json> {
 pub(super) fn flash_fill(s: &mut Session, p: &Json) -> Result<Json> {
     let sheet = target_sheet(s, p)?;
     let r = target_range(s, p)?;
-    let n = edit(s, |cx| crate::fill::flash_fill(cx, sheet, r.start))?;
+    let n = edit(s, |cx| {
+        cx.entry = true;
+        crate::fill::flash_fill(cx, sheet, r.start)
+    })?;
     if n == 0 {
         return Err(EngineError::Other(
             "We looked at all the data next to your selection and didn't see a pattern for filling in values for you.".into(),
