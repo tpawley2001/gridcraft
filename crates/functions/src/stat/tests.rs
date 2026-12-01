@@ -666,9 +666,9 @@ fn frequency_prob() {
     close(ev("PROB", vec![x.clone(), p.clone(), n(2.0)]), 0.1);
     close(ev("PROB", vec![x.clone(), p, n(1.0), n(3.0)]), 0.8);
     is_err(ev("PROB", vec![x.clone(), c(&[0.5, 0.5, 0.5, 0.5]), n(1.0)]), CellError::Num);
-    // Excel: any probability <= 0 is #NUM!, even when it sums to one and lies outside the limits.
-    is_err(ev("PROB", vec![x.clone(), c(&[0.5, 0.0, 0.25, 0.25]), n(0.0), n(3.0)]), CellError::Num);
-    is_err(ev("PROB", vec![x, c(&[0.5, 0.0, 0.25, 0.25]), n(2.0), n(3.0)]), CellError::Num);
+    // Excel (measured): a zero weight is accepted when the weights total one.
+    close(ev("PROB", vec![x.clone(), c(&[0.5, 0.0, 0.25, 0.25]), n(0.0), n(3.0)]), 1.0);
+    close(ev("PROB", vec![x, c(&[0.5, 0.0, 0.25, 0.25]), n(2.0), n(3.0)]), 0.5);
 }
 
 #[test]

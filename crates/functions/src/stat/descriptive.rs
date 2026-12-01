@@ -591,9 +591,8 @@ pub(super) fn prob(a: &[Arg], _: C) -> R<Value> {
     let (xs, ps) = arg_pairs(a, 0, 1)?;
     let lo = num(a, 2)?;
     let hi = if has(a, 3) { num(a, 3)? } else { lo };
-    if ps.iter().any(|&p| p <= 0.0 || p > 1.0) {
-        return Err(CellError::Num);
-    }
+    // Excel does not range-check each weight (negative, zero and above-1 weights are accepted); it only
+    // requires the weights to total 1, compared as it compares numbers, to 15 significant digits.
     // Excel compares the total with 1 as it compares numbers, to 15 significant digits.
     let total: f64 = ps.iter().sum();
     if gridcraft_core::compare_numbers(total, 1.0) != std::cmp::Ordering::Equal {

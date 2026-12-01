@@ -360,6 +360,8 @@ fn bessel_args(a: &[Arg]) -> R<(f64, u32)> {
 }
 
 pub(super) fn besselj(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
+    // A logical x is #VALUE!, given directly or through a reference.
+    crate::util::num_no_bool(a, 0)?;
     let (x, n) = bessel_args(a)?;
     num_val(excel_bessel_j(n, x).ok_or(CellError::Num)?)
 }

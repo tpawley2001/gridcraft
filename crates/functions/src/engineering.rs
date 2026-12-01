@@ -241,7 +241,7 @@ fn gestep(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     Ok(Value::Number(if x >= y { 1.0 } else { 0.0 }))
 }
 fn erf_fn(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let lo = num(a, 0)?;
+    let lo = crate::util::num_no_bool(a, 0)?;
     if has(a, 1) {
         let hi = num(a, 1)?;
         return num_val(erf(hi) - erf(lo));
