@@ -331,10 +331,15 @@ fn valid_name(n: &str) -> bool {
     if !(first.is_alphabetic() || first == '_' || first == '\\') {
         return false;
     }
-    if n.chars().count() > 255 || CellRef::parse(n).is_some() || is_r1c1(n) || r1c1_prefix_with_non_ascii(n) {
+    if n.chars().count() > 255 || CellRef::parse(n).is_some() || is_r1c1(n) || r1c1_prefix_with_non_ascii(n) || is_bool_word(n) {
         return false;
     }
     n.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '\\' | '?'))
+}
+
+/// `TRUE` or `FALSE` in any case: [MS-XLSX] 2.2.2 forbids them as defined or table names.
+pub(crate) fn is_bool_word(n: &str) -> bool {
+    n.eq_ignore_ascii_case("TRUE") || n.eq_ignore_ascii_case("FALSE")
 }
 
 /// Starts with an R1C1-style reference that holds a digit (`R2`, `C3`, `R1C1`, `RC3`, any case)

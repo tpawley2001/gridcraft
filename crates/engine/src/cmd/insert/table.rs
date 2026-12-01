@@ -357,6 +357,7 @@ fn valid_table_name(name: &str) -> bool {
         && name.starts_with(|c: char| c.is_alphabetic() || c == '_' || c == '\\')
         && CellRef::parse(name).is_none()
         && !crate::cmd::formulas::is_r1c1(name)
+        && !crate::cmd::formulas::is_bool_word(name)
         && name.chars().enumerate().all(|(i, c)| c.is_alphanumeric() || c == '_' || c == '.' || (i == 0 && c == '\\'))
 }
 
