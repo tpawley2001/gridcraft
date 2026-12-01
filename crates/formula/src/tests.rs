@@ -842,10 +842,11 @@ fn parse_tokens_accepts_only_what_prints_back() -> Result<(), ParseError> {
         vec![Tok::Number(1.0), Tok::Colon, Tok::Number(3.0)],
         vec![a1.clone(), Tok::Colon, range.clone()],
         vec![a1.clone(), Tok::Colon, at(SheetSel::Named("S".into()))],
-        vec![rows, Tok::Space, Tok::Word("A1".into())],
     ] {
         assert!(read(toks.clone()).is_err(), "{toks:?}");
     }
+    // A relative whole-row range left of the intersection reads back from text (`1:3 A1`).
+    assert_eq!(read(vec![rows, Tok::Space, Tok::Word("A1".into())])?, parse("1:3 A1")?);
     // In parentheses they keep their shape.
     let e = read(vec![a1.clone(), Tok::Colon, Tok::LParen, range, Tok::RParen])?;
     assert_eq!(e, parse("A1:(B2:C3)")?);
