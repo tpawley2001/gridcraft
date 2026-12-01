@@ -570,6 +570,19 @@ pub(super) fn table_convert(s: &mut Session, p: &Json) -> Result<Json> {
                 gridcraft_formula::MAX_FORMULA_LEN
             )));
         }
+        // Defined names too, through the same resolution, so no name names a table that is gone.
+        let names = plain_name_refs(&cx.wb, si, &t);
+        if names.iter().any(|(_, f)| f.chars().count() > gridcraft_formula::MAX_FORMULA_LEN) {
+            return Err(EngineError::Other(format!(
+                "Converting to a range would make a defined name longer than {} characters.",
+                gridcraft_formula::MAX_FORMULA_LEN
+            )));
+        }
+        for (k, f) in names {
+            if let Some(n) = cx.wb.names.get_mut(k) {
+                n.formula = f;
+            }
+        }
         for (i, c, f) in rewrites {
             if let Some(cell) = cx.wb.sheet_mut(i).and_then(|sh| sh.cells.get_mut(c)) {
                 // Keep a legacy array's entered range, a dynamic-array mark and a legacy mark.
@@ -597,45 +610,84 @@ pub(super) fn table_convert(s: &mut Session, p: &Json) -> Result<Json> {
 /// Every formula that refers to table `t` on sheet `si`, rewritten with ordinary references to the
 /// cells it reads: absolute, except that a this-row reference keeps a relative row.
 fn plain_table_refs(wb: &gridcraft_model::Workbook, si: usize, t: &Table) -> Vec<(usize, CellRef, gridcraft_formula::Expr)> {
+    let mut out = Vec::new();
+    for (i, sh) in wb.sheets.iter().enumerate() {
+        for (c, x) in sh.cells.iter() {
+            let Some(e) = x.formula.as_ref().and_then(|f| f.expr()) else { continue };
+            if let Some(ne) = plain_expr(wb, si, t, PlainHost::Cell(i, c), e) {
+                out.push((i, c, ne));
+            }
+        }
+    }
+    out
+}
+
+/// Every defined name whose formula refers to table `t` on sheet `si`, by index into `wb.names`,
+/// with its new text: absolute references qualified with the table's sheet, so the name reads
+/// the same cells wherever it is used.
+fn plain_name_refs(wb: &gridcraft_model::Workbook, si: usize, t: &Table) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    for (k, n) in wb.names.iter().enumerate() {
+        let body = n.formula.trim_start_matches('=');
+        let Ok(e) = gridcraft_formula::parse_name(body) else { continue };
+        if let Some(ne) = plain_expr(wb, si, t, PlainHost::Name(n.scope), e) {
+            let text = gridcraft_formula::print(&ne);
+            out.push((k, if n.formula.starts_with('=') { format!("={text}") } else { text }));
+        }
+    }
+    out
+}
+
+/// Where a formula being rewritten by [`plain_expr`] is held.
+#[derive(Clone, Copy)]
+enum PlainHost {
+    /// A cell formula on a sheet.
+    Cell(usize, CellRef),
+    /// A defined name, with its scope (`None` = workbook).
+    Name(Option<usize>),
+}
+
+/// `e` with every reference to table `t` on sheet `si` replaced by an ordinary reference to the
+/// cells it resolves to, or `None` when `e` doesn't refer to the table. In a cell, references are
+/// sheet-qualified only off the table's sheet; in a defined name, always. A this-row reference
+/// keeps a relative row.
+fn plain_expr(wb: &gridcraft_model::Workbook, si: usize, t: &Table, host: PlainHost, e: gridcraft_formula::Expr) -> Option<gridcraft_formula::Expr> {
     use gridcraft_formula::{Expr, RefKind, Reference, SheetSel, StructItem};
-    let plain = |from: usize, a: gridcraft_calc::Area, relative_row: bool| {
+    // A defined name holds no position; `at` only matters to a this-row reference.
+    let (from, at, in_name) = match host {
+        PlainHost::Cell(i, c) => (i, c, false),
+        PlainHost::Name(scope) => (scope.unwrap_or(si), CellRef { row: 0, col: 0 }, true),
+    };
+    let plain = |a: gridcraft_calc::Area, relative_row: bool| {
         let sheet = match wb.sheet(a.sheet) {
-            Some(sh) if a.sheet != from => SheetSel::Named(sh.name.clone()),
+            Some(sh) if in_name || a.sheet != from => SheetSel::Named(sh.name.clone()),
             _ => SheetSel::Current,
         };
         let end = |c: CellRef| gridcraft_formula::Anchor { row: c.row, col: c.col, row_abs: !relative_row, col_abs: true };
         let kind = if a.range.is_single() { RefKind::Cell(end(a.range.start)) } else { RefKind::Range(end(a.range.start), end(a.range.end)) };
         Expr::Ref(Reference { sheet, kind })
     };
-    let mut out = Vec::new();
-    for (i, sh) in wb.sheets.iter().enumerate() {
-        for (c, x) in sh.cells.iter() {
-            let Some(e) = x.formula.as_ref().and_then(|f| f.expr()) else { continue };
-            let mut hit = false;
-            let ne = map_scoped(e, &mut Vec::new(), &mut |x, bound| match x {
-                Expr::Struct(st) if st.table.eq_ignore_ascii_case(&t.name) || (st.table.is_empty() && i == si && t.range.contains(c)) => {
-                    hit = true;
-                    match gridcraft_calc::eval::resolve_struct(wb, i, c, &st) {
-                        Ok(a) => plain(i, a, st.specifiers.contains(&StructItem::ThisRow)),
-                        Err(e) => Expr::Error(e),
-                    }
-                }
-                // A name an enclosing LET or LAMBDA binds is that local variable, not the table.
-                Expr::Name(n) if !bound.iter().any(|b| gridcraft_formula::same_name(b, &n)) && names_table(wb, i, &n, &t.name) => {
-                    hit = true;
-                    match t.data_range() {
-                        Some(range) => plain(i, gridcraft_calc::Area { zero_blanks: false, sheet: si, range }, false),
-                        None => Expr::Error(gridcraft_core::CellError::Ref),
-                    }
-                }
-                o => o,
-            });
-            if hit {
-                out.push((i, c, ne));
+    let mut hit = false;
+    let ne = map_scoped(e, &mut Vec::new(), &mut |x, bound| match x {
+        // A name can't hold an unqualified reference: it has no table around it.
+        Expr::Struct(st) if st.table.eq_ignore_ascii_case(&t.name) || (!in_name && st.table.is_empty() && from == si && t.range.contains(at)) => {
+            hit = true;
+            match gridcraft_calc::eval::resolve_struct(wb, from, at, &st) {
+                Ok(a) => plain(a, st.specifiers.contains(&StructItem::ThisRow)),
+                Err(e) => Expr::Error(e),
             }
         }
-    }
-    out
+        // A name an enclosing LET or LAMBDA binds is that local variable, not the table.
+        Expr::Name(n) if !bound.iter().any(|b| gridcraft_formula::same_name(b, &n)) && names_table(wb, from, &n, &t.name) => {
+            hit = true;
+            match t.data_range() {
+                Some(range) => plain(gridcraft_calc::Area { zero_blanks: false, sheet: si, range }, false),
+                None => Expr::Error(gridcraft_core::CellError::Ref),
+            }
+        }
+        o => o,
+    });
+    hit.then_some(ne)
 }
 
 /// Rewrites every node of `e` with `f`, bottom-up, and tells `f` which names an enclosing `LET` or
