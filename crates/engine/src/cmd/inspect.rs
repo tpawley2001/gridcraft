@@ -123,12 +123,15 @@ fn cell_get(s: &mut Session, p: &Json) -> Result<Json> {
     let c = cell_param_on(s, p, "cell", sheet)?.unwrap_or(d.selection.active);
     let cell = sh.cell(c);
     let style = d.wb.styles.get(sh.style_id(c));
+    let text = crate::display::cell_text(&d.wb, sh, c);
     Ok(json!({
         "cell": c.a1(),
         "value": value_json(&sh.value(c)),
         "type": if sh.cell_pictures.contains_key(&c) { "picture" } else { match sh.value(c) { Value::Empty => "empty", Value::Number(_) => "number", Value::Text(_) => "text", Value::Bool(_) => "boolean", Value::Error(_) => "error", Value::Array(_) => "array" } },
         "formula": cell.and_then(|x| x.formula.as_ref()).map(|f| format!("={}", f.text)),
-        "text": crate::display::cell_text(&d.wb, sh, c),
+        "text": text,
+        // The display text again under the name the command's description gives it.
+        "display": text,
         "input": sh.input_text(c),
         "picture": sh.cell_pictures.get(&c).map(|picture| json!({"mime": picture.mime, "alt": picture.alt, "bytes": picture.data.len()})),
         "spilledFrom": sh.spill_anchor(c).map(|a| a.a1()),

@@ -27,7 +27,7 @@ pub use filter::{
     DATE_PERIODS, FilterChoice, FilterColumn, FilterKind, date_period, filter_by_cell_params, filter_choices, filter_choices_params,
     filter_choices_selection, filter_column, filter_selection, filter_values,
 };
-pub(crate) use filter::{apply_filter, grow_autofilter, migrate_loaded_autofilters, slicer_identity_token, slicer_tile_text};
+pub(crate) use filter::{apply_filter, grow_autofilter, migrate_loaded_autofilters, remove_table_filter, slicer_identity_token, slicer_tile_text};
 use filter::{clear_filter, filter_by, reapply, toggle_filter};
 use grouping::{auto_outline, clear_outline, detail, group, outline_settings, show_levels, subtotal};
 pub use sort::sort_context;

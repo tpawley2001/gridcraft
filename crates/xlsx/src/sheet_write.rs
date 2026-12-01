@@ -107,7 +107,8 @@ pub fn write_sheet(wb: &Workbook, si: usize, selected: bool, out: &mut Out) -> (
     // its columns is saved as the table's own: each criterion moves to the table column under it
     // (`colId` is relative to the first column of the filter's range), replacing the table's
     // criterion on that column, and one on a column outside the table is dropped. Any other
-    // overlap keeps being suppressed below.
+    // overlap keeps being suppressed below. A table whose Filter Button is off keeps its criteria
+    // in `Table::filter` (written with every arrow hidden); the sheet filter is not folded then.
     let folded: Vec<Table> = match &sheet.autofilter {
         Some(af) if !af.criteria.is_empty() => sheet
             .tables

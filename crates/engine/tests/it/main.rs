@@ -159,6 +159,7 @@ mod table_convert_refs;
 mod table_cut_move;
 mod table_delete_all_data_rows;
 mod table_header_row_delete;
+mod table_header_row_toggle;
 mod table_resize_overlap;
 mod table_style_looks;
 mod table_total_row_below;

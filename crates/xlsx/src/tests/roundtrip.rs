@@ -2599,6 +2599,91 @@ fn legacy_reservation_password_is_written_with_a_user_name() {
     assert_eq!(back.write_reservation.and_then(|r| r.password), Some(PasswordHash::Legacy(0x83AF)));
 }
 
+/// The `filter_button` guard fell out of the fold condition when this branch merged main: without
+/// it a partial sheet AutoFilter inside a table whose Filter Button is off is copied into
+/// `Table::filter`, and reopening applies the criteria over the table's whole range instead of the
+/// sheet range they were set on.
+#[test]
+fn a_partial_sheet_filter_is_not_folded_into_a_table_with_filter_button_off() {
+    let mut wb = Workbook::new();
+    let s = wb.sheet_mut(0).unwrap();
+    for (a, v) in [
+        ("A3", "Id"),
+        ("B3", "Region"),
+        ("C3", "Q"),
+        ("D3", "Kind"),
+        ("E3", "Note"),
+        ("A4", "1"),
+        ("B4", "East"),
+        ("C4", "7"),
+        ("D4", "x"),
+        ("E4", "k"),
+    ] {
+        s.set_value(at(a), Value::text(v));
+    }
+    let column = |name: &str| TableColumn {
+        query_field_id: None,
+        name: name.into(),
+        totals: TotalsFn::None,
+        totals_label: None,
+        formula: None,
+        unique_name: None,
+        xml: None,
+        header_row_dxf: None,
+        data_dxf: None,
+        totals_row_dxf: None,
+        header_row_cell_style: None,
+        data_cell_style: None,
+        totals_row_cell_style: None,
+    };
+    s.tables.push(Table {
+        alt_text: None,
+        alt_text_summary: None,
+        query_table: None,
+        id: 1,
+        name: "Sales".into(),
+        range: rr("A3:E4"),
+        header_row: true,
+        totals_row: false,
+        columns: vec![column("Id"), column("Region"), column("Q"), column("Kind"), column("Note")],
+        style: "TableStyleMedium2".into(),
+        banded_rows: true,
+        banded_cols: false,
+        first_col: false,
+        last_col: false,
+        filter_button: false,
+        filter: vec![],
+        table_type: None,
+        connection_id: None,
+        header_row_dxf: None,
+        data_dxf: None,
+        totals_row_dxf: None,
+        header_row_cell_style: None,
+        data_cell_style: None,
+        totals_row_cell_style: None,
+        header_row_border_dxf: None,
+        table_border_dxf: None,
+        totals_row_border_dxf: None,
+        sort: None,
+        comment: None,
+        insert_row: None,
+        insert_row_shift: None,
+        published: None,
+    });
+    // A partial sheet filter strictly inside the table, sharing its first column.
+    s.autofilter = Some(AutoFilter {
+        range: rr("A3:E3"),
+        criteria: vec![(1, FilterCriterion::Values { values: vec!["East".into()], blanks: false, identities: vec![] })],
+        hidden_buttons: vec![],
+    });
+
+    let (back, rep) = read_xlsx(&write_xlsx(&wb).unwrap()).unwrap();
+    assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
+    let b = back.sheet(0).unwrap();
+    let t = b.tables.first().expect("the table survived");
+    assert!(t.filter.is_empty(), "a partial sheet AutoFilter must not become the table's filter: {:?}", t.filter);
+}
+
 #[test]
 fn workbook_view_settings_survive_a_round_trip() {
     // #3057: a workbook Excel saved with the sheet tabs and both scroll bars hidden

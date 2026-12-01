@@ -330,10 +330,15 @@ pub(super) fn table_xml(t: &Table, cols: &[String], name: &str, id: u32, cell_st
     }
     s.push('>');
     let mut sort = crate::table_sort::current_sort(t).map(|st| (st.in_autofilter, crate::table_sort::sort_state_xml(st, out)));
-    if t.header_row && t.filter_button {
-        let end_row = if t.totals_row { t.range.end.row.saturating_sub(1).max(t.range.start.row) } else { t.range.end.row };
-        let r = RangeRef::new(t.range.start, CellRef::new(end_row, t.range.end.col));
-        let af = autofilter_xml(r, &t.filter, &[], out);
+    if t.header_row
+        && let Some(r) = t.filter_range()
+        && (t.filter_button || !t.filter.is_empty())
+    {
+        // Filter Button off keeps the criteria (and Excel's rows stay hidden), so the filter is
+        // still written; `hiddenButton="1"` on every column is the standard way to say the arrows
+        // are hidden (there is no table-level attribute for it).
+        let hidden: Vec<u32> = if t.filter_button { Vec::new() } else { (0..r.width()).collect() };
+        let af = autofilter_xml(r, &t.filter, &hidden, out);
         match sort.take_if(|(nested, _)| *nested) {
             Some((_, x)) => s.push_str(&crate::table_sort::nest_in_autofilter(&af, &x)),
             None => s.push_str(&af),
