@@ -63,9 +63,22 @@ impl Cx {
         let e = self.re.exp();
         Ok(Cx::new(e * cos, e * sin))
     }
+    /// ln z. Overflow of re^2 + im^2 is #NUM! as in [`Cx::plain_abs`], but a sum that underflows
+    /// takes the modulus without squaring (|1e-300i| = 1e-300); a modulus below the smallest
+    /// normal double (0 or subnormal) is #NUM!.
     pub(super) fn ln(self) -> R<Cx> {
-        let r = self.plain_abs()?;
-        if r == 0.0 {
+        let sum = self.re * self.re + self.im * self.im;
+        if !sum.is_finite() {
+            return Err(CellError::Num);
+        }
+        let r = if self.im == 0.0 {
+            self.re.abs()
+        } else if sum >= f64::MIN_POSITIVE {
+            sum.sqrt()
+        } else {
+            self.abs()
+        };
+        if r < f64::MIN_POSITIVE {
             return Err(CellError::Num);
         }
         Ok(Cx::new(r.ln(), self.arg()))
@@ -377,8 +390,9 @@ fn clean(x: f64) -> f64 {
 }
 
 pub(super) fn complex(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let re = num(a, 0)?;
-    let im = num(a, 1)?;
+    // A logical coefficient is refused; numeric text still converts.
+    let re = super::num_no_logical(a, 0)?;
+    let im = super::num_no_logical(a, 1)?;
     let sfx = if has(a, 2) { text(a, 2)? } else { "i".into() };
     let sfx = match sfx.as_str() {
         "i" | "" => 'i',

@@ -454,7 +454,7 @@ fn hstack(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 
 /// Flattened (element, marked blank) pairs for TOROW/TOCOL with the ignore filter applied; a
-/// kept empty cell of a reference stays a blank element.
+/// kept empty cell of a reference stays a blank element (marked unless ignore is 2).
 fn flat_filtered(args: &[Arg]) -> R<Vec<MarkedCell>> {
     let a = arg(args, 0)?;
     if let Value::Error(e) = a.value {
@@ -476,6 +476,9 @@ fn flat_filtered(args: &[Arg]) -> R<Vec<MarkedCell>> {
             Value::Error(_) => ignore & 2 == 0,
             _ => true,
         })
+        // Skipping only errors keeps a blank as an empty element (TEXTJOIN leaves it out),
+        // not a marked blank that joins as 0.
+        .map(|(v, m)| if ignore == 2 { (v, false) } else { (v, m) })
         .collect();
     Ok(kept)
 }
