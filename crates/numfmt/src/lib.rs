@@ -196,6 +196,12 @@ impl NumberFormat {
         self.inner.sections.get(..self.inner.num_sections).unwrap_or(&[])
     }
 
+    /// Whether a date/time section shows more than three decimal places of seconds (`ss.0000`), which
+    /// Excel's `TEXT()` rejects with `#VALUE!` (whole milliseconds are the finest it shows).
+    fn has_long_subseconds(&self) -> bool {
+        self.num_sections().iter().any(|s| s.toks.iter().any(|t| matches!(t, Tok::Date(DatePart::SubSec(n)) if *n > 3)))
+    }
+
     /// True when the code contains date or time tokens.
     pub fn is_date(&self) -> bool {
         self.num_sections().iter().any(|s| s.kind == SecKind::Date)
@@ -563,7 +569,7 @@ pub fn text_function(v: &Value, code: &str, sys: DateSystem) -> Result<String, C
         return Err(CellError::Value);
     }
     let fmt = NumberFormat::parse_cached(code);
-    if fmt.inner.invalid {
+    if fmt.inner.invalid || fmt.has_long_subseconds() {
         return Err(CellError::Value);
     }
     let n = match v.scalar() {
