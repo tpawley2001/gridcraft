@@ -435,7 +435,7 @@ impl<'h> Evaluator<'h> {
                 }
                 if let Value::Error(error) = candidate {
                     out = Some(Value::Error(*error));
-                } else if switch_matches(&value, candidate) {
+                } else if switch_matches(value, candidate) {
                     out = Some(pick(result, i));
                 }
             }
