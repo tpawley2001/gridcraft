@@ -153,6 +153,7 @@ mod stored_list_shape;
 mod structural_edit_rewrite;
 mod subtotal_filter_roundtrip;
 mod tab_unlocked_cells;
+mod table_cut_move;
 mod table_header_row_delete;
 mod table_resize_overlap;
 mod table_style_looks;
