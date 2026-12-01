@@ -1169,7 +1169,11 @@ fn ignore_blank_lets_a_custom_rule_pass_when_its_table_cell_is_blank() {
     s.new_workbook();
     s.execute("range.setValues", json!({"range": "A1:B3", "values": [["Qty", "Limit"], [null, 10], [null, null]]})).unwrap();
     s.execute("insert.table", json!({"range": "A1:B3", "header": true})).unwrap();
-    s.execute("data.validation", json!({"range": "A2:A3", "type": "custom", "formula1": "=A2<=[@Limit]"})).unwrap();
+    // Entry refuses a structured reference ([MS-XLSX] 2.2.2.3); a rule already in the sheet, as a
+    // file may hold it, still evaluates.
+    assert!(s.execute("data.validation", json!({"range": "A2:A3", "type": "custom", "formula1": "=A2<=[@Limit]"})).is_err());
+    s.execute("data.validation", json!({"range": "A2:A3", "type": "custom", "formula1": "=A2<=B2"})).unwrap();
+    std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().wb).sheet_mut(0).unwrap().validations[0].f1 = "A2<=[@Limit]".into();
     let ok =
         |s: &mut Session, cell: &str, input: &str| s.execute("data.validate", json!({"cell": cell, "input": input})).unwrap()["ok"] == json!(true);
     assert!(!ok(&mut s, "A2", "99"));
@@ -1195,7 +1199,11 @@ fn ignore_blank_skips_bracketed_range_ends_and_let_names() {
     s.execute("data.validation", json!({"range": "B1", "type": "custom", "formula1": "=LET(Limit,10,B1<=Limit)"})).unwrap();
     assert!(!ok(&mut s, "B1", "99"));
     assert!(ok(&mut s, "B1", "5"));
-    s.execute("data.validation", json!({"range": "B2", "type": "custom", "formula1": "=LAMBDA(limit,B2<=limit)(10)"})).unwrap();
+    // Entry refuses LAMBDA ([MS-XLSX] 2.2.2.3); a rule already in the sheet still evaluates.
+    assert!(s.execute("data.validation", json!({"range": "B2", "type": "custom", "formula1": "=LAMBDA(limit,B2<=limit)(10)"})).is_err());
+    s.execute("data.validation", json!({"range": "B2", "type": "custom", "formula1": "=B2<=10"})).unwrap();
+    let dv = std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().wb).sheet_mut(0).unwrap().validations.iter_mut().find(|v| v.f1 == "B2<=10").unwrap();
+    dv.f1 = "LAMBDA(limit,B2<=limit)(10)".into();
     assert!(!ok(&mut s, "B2", "99"));
     // The workbook name itself still counts as a blank limit.
     s.execute("data.validation", json!({"range": "B3", "type": "custom", "formula1": "=B3<=Limit"})).unwrap();

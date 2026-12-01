@@ -270,6 +270,15 @@ pub(super) fn validation(s: &mut Session, p: &Json) -> Result<Json> {
         // A new source: Excel's quoted-item form of an earlier one no longer applies.
         list_quoted: None,
     };
+    // [MS-XLSX] 2.2.2.3: Excel's dialog refuses these shapes and won't open a file holding them.
+    // A literal list is a quoted string by now, so only formulas are checked.
+    for f in std::iter::once(&dv.f1).chain(dv.f2.as_ref()) {
+        if let Ok(e) = gridcraft_formula::parse(f)
+            && let Some(why) = gridcraft_formula::dv_formula_violation(&e)
+        {
+            return Err(bad("data.validation", format!("the formula `={f}` can't be used for data validation: {why}")));
+        }
+    }
     edit(s, |cx| {
         let sh = cx.sheet_mut(sheet)?;
         remove_validation_cells(&mut sh.validations, &ranges);

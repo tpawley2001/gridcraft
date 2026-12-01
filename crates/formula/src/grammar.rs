@@ -37,6 +37,41 @@ pub fn grammar_violation(expr: &Expr) -> Option<String> {
     bad
 }
 
+/// Why `expr` can't be a conditional formatting formula ([MS-XLSX] 2.2.2.2), or `None` when it
+/// can: besides [`grammar_violation`], no structured reference, array constant, union or
+/// intersection operator, or LAMBDA. The range operator stays allowed (`$D$1:INDEX($D:$D,ROW(D1))`
+/// is a common rule idiom).
+pub fn cf_formula_violation(expr: &Expr) -> Option<String> {
+    grammar_violation(expr).or_else(|| restricted_violation(expr, false))
+}
+
+/// Why `expr` can't be a data validation formula ([MS-XLSX] 2.2.2.3), or `None` when it can: the
+/// conditional formatting restrictions plus no 3-D reference (`Sheet1:Sheet2!B2`).
+pub fn dv_formula_violation(expr: &Expr) -> Option<String> {
+    grammar_violation(expr).or_else(|| restricted_violation(expr, true))
+}
+
+fn restricted_violation(expr: &Expr, no_3d: bool) -> Option<String> {
+    use crate::SheetSel;
+    let mut bad: Option<&'static str> = None;
+    expr.walk(&mut |e| {
+        if bad.is_some() {
+            return;
+        }
+        bad = match e {
+            Expr::Struct(_) => Some("structured references (table references)"),
+            Expr::Array(_) => Some("array constants"),
+            Expr::Binary(BinOp::Union, ..) => Some("the union operator"),
+            Expr::Binary(BinOp::Intersect, ..) => Some("the intersection operator"),
+            Expr::Call(name, _) if name == "LAMBDA" => Some("LAMBDA functions"),
+            Expr::Ref(r) if no_3d && matches!(r.sheet, SheetSel::Span(..)) => Some("references to a range of sheets"),
+            Expr::SheetRefError(SheetSel::Span(..)) | Expr::LinkedRefError(SheetSel::Span(..)) if no_3d => Some("references to a range of sheets"),
+            _ => None,
+        };
+    });
+    bad.map(|what| format!("{what} can't be used here"))
+}
+
 /// The error constants the formula grammar lets a formula spell out.
 fn error_literal_allowed(err: CellError) -> bool {
     use CellError as E;
@@ -102,5 +137,36 @@ fn name_slot_violation(name: &str, args: &[Expr]) -> Option<usize> {
         // An optional parameter written `[x]` is left as the parser reads it.
         "LAMBDA" => (0..last).find(|&i| !matches!(args.get(i), Some(Expr::Name(_) | Expr::Struct(_) | Expr::Missing))),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cf(f: &str) -> Option<String> {
+        cf_formula_violation(&crate::parse(f).unwrap())
+    }
+    fn dv(f: &str) -> Option<String> {
+        dv_formula_violation(&crate::parse(f).unwrap())
+    }
+
+    #[test]
+    fn rule_formulas_refuse_what_their_grammar_forbids() {
+        for f in ["T[A]>0", "A1>MAX({1,2})", "SUM((A1,B1))>0", "SUM(A1:B3 B1:B3)>0", "LAMBDA(x,x)(A1)>0"] {
+            assert!(cf(f).is_some(), "CF {f}");
+            assert!(dv(f).is_some(), "DV {f}");
+        }
+        // Only data validation refuses a 3-D reference.
+        assert!(dv("SUM(Sheet1:Sheet2!B2)>0").is_some());
+        assert!(cf("SUM(Sheet1:Sheet2!B2)>0").is_none());
+    }
+
+    #[test]
+    fn rule_formulas_keep_argument_commas_ranges_and_names() {
+        for f in ["SUM(A2:A3,B2:B3)>0", "COUNTIF($D$1:INDEX($D:$D,ROW(D1)),D1)=1", "ItemList", "INDIRECT(\"T[A]\")", "Sheet2!A1>0"] {
+            assert!(cf(f).is_none(), "CF {f}");
+            assert!(dv(f).is_none(), "DV {f}");
+        }
     }
 }
