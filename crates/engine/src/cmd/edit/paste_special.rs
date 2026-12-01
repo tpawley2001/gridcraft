@@ -152,6 +152,30 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
             }
         }
     }
+    // Whole tables inside the cut block move with it (Excel: cutting a whole table moves it). One
+    // that would land on a different table on the destination sheet is refused before anything
+    // changes, and the cut stays pending.
+    let (move_dr, move_dc) = (i64::from(at.row) - i64::from(src.start.row), i64::from(at.col) - i64::from(src.start.col));
+    if cut_move {
+        let d = s.doc()?;
+        let moving: Vec<&gridcraft_model::Table> =
+            d.wb.sheet(clip.sheet).map(|sh| sh.tables.iter().filter(|t| src.contains_range(&t.range)).collect()).unwrap_or_default();
+        if !moving.is_empty()
+            && let Some(dest) = d.wb.sheet(dest_sheet)
+        {
+            for t in &moving {
+                let Some(r) = offset_range(t.range, move_dr, move_dc) else {
+                    return Err(EngineError::Other(
+                        "The copied cells don't fit here: paste them where the whole copied area fits on the sheet.".into(),
+                    ));
+                };
+                let other = dest.tables.iter().any(|o| !(dest_sheet == clip.sheet && src.contains_range(&o.range)) && o.range.intersects(&r));
+                if other {
+                    return Err(EngineError::Other("A table can't overlap another table.".into()));
+                }
+            }
+        }
+    }
     let src_wb = clip.wb.clone();
     let Some(src_sheet) = src_wb.sheet(clip.sheet) else { return Err(EngineError::Other("The copied sheet no longer exists.".into())) };
     // The source sheet's name now: a cut whose sheet was renamed after it moves its cells,
@@ -179,9 +203,15 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
         // A cut moves the rules its cells hold now, not the clipboard's: rules cleared or added
         // since the cut would otherwise come back or be lost.
         let live_source = if cut_move { cx.wb.sheet(clip.sheet).cloned() } else { None };
+        let mut moved_tables = Vec::new();
         if cut_move {
             // Remove the source first (contents and formats), and fix references to it.
             let source = cx.sheet_mut(clip.sheet)?;
+            // Whole tables leave with their cells, before the cells are emptied, so nothing renames
+            // their columns from blank headers; they are put back at the destination below.
+            let (inside, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut source.tables).into_iter().partition(|t| src.contains_range(&t.range));
+            source.tables = rest;
+            moved_tables = inside;
             moved_pictures = source.cell_pictures.iter().filter(|(c, _)| src.contains(**c)).map(|(c, p)| (*c, p.clone())).collect();
             // Rich text runs move with their cell, like pictures.
             moved_runs = source.cell_runs.iter().filter(|(c, _)| src.contains(**c)).map(|(c, r)| (*c, r.clone())).collect();
@@ -535,6 +565,22 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
                 sh.merges.extend(new_merges);
             }
         }
+        if !moved_tables.is_empty() {
+            let dest = cx.sheet_mut(dest_sheet)?;
+            for mut t in moved_tables {
+                // Checked before the edit: every moved range fits on the sheet.
+                let Some(r) = offset_range(t.range, move_dr, move_dc) else { continue };
+                t.range = r;
+                if let Some(sort) = &mut t.sort {
+                    sort.range = offset_range(sort.range, move_dr, move_dc).unwrap_or(sort.range);
+                    sort.table_range = offset_range(sort.table_range, move_dr, move_dc).unwrap_or(sort.table_range);
+                    for c in &mut sort.conditions {
+                        c.range = offset_range(c.range, move_dr, move_dc).unwrap_or(c.range);
+                    }
+                }
+                dest.tables.push(t);
+            }
+        }
         if let Some(live) = &live_source {
             move_cut_rules(cx, live, (clip.sheet, dest_sheet), src, at)?;
             // References elsewhere to the moved block now point to its new place.
@@ -567,6 +613,11 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
         s.clipboard = None;
     }
     Ok(json!({"pasted": s.doc()?.selection.a1()}))
+}
+
+/// `r` moved by (`dr`, `dc`), when it stays on the sheet.
+fn offset_range(r: RangeRef, dr: i64, dc: i64) -> Option<RangeRef> {
+    Some(RangeRef::new(r.start.offset(dr, dc)?, r.end.offset(dr, dc)?))
 }
 
 /// Whether a structural edit made a formula read other cells than it did, not the same cells
