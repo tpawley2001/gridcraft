@@ -212,6 +212,7 @@ mod metafile_clip;
 mod metafile_clip_path;
 mod metafile_raster;
 mod metafile_raster_clip;
+mod name_rename_qualified;
 mod object_placement;
 mod paste_special_operations_join;
 mod print_dialog_sheets;
