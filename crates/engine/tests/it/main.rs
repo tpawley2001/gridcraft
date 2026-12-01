@@ -136,6 +136,7 @@ mod regex_pcre_core;
 mod regex_pcre_followup;
 mod regression_one_cell_y_excel;
 mod regression_plots;
+mod replace_keeps_formulas;
 mod row_autofit;
 mod row_autofit_rotated;
 mod shape_flip_rotation_print;
