@@ -668,6 +668,10 @@ pub(super) fn fvschedule(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 
 pub(super) fn effect(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
+    // TRUE or FALSE given directly is #VALUE!, not 1 or 0.
+    if a.iter().take(2).any(|x| !x.from_ref && matches!(x.value, Value::Bool(_))) {
+        return Err(CellError::Value);
+    }
     let (nom, n) = (num(a, 0)?, num(a, 1)?.trunc());
     if nom <= 0.0 || n < 1.0 {
         return Err(CellError::Num);

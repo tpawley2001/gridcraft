@@ -826,6 +826,10 @@ fn seriessum(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
         if x == 0.0 && p < 0.0 {
             return Err(CellError::Num);
         }
+        // A term with no real value (a negative x to a fractional power) adds nothing.
+        if x < 0.0 && p.fract() != 0.0 {
+            continue;
+        }
         total += c * power_of(x, p)?;
     }
     num_val(total)

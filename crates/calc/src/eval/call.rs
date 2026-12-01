@@ -388,15 +388,22 @@ impl<'h> Evaluator<'h> {
         if args.len() < 3 {
             return err(CellError::Value);
         }
-        let value = self.arg_val(args, 0).unwrap_or_default().scalar();
+        let value = match self.arg_val(args, 0).unwrap_or_default() {
+            Value::Array(array) if array.data.len() > 1 => return self.switch_elementwise(&array, &args[1..]),
+            value => value.scalar(),
+        };
         if let Value::Error(error) = value {
             return err(error);
         }
         let choices = &args[1..];
         for pair in choices.as_chunks::<2>().0 {
             let (candidate, result) = (&pair[0], &pair[1]);
+            // A case value that is an error is the result once SWITCH reaches it.
             let candidate = self.value(candidate).scalar();
-            if !candidate.is_error() && compare(&value, &candidate) == std::cmp::Ordering::Equal && same_kind(&value, &candidate) {
+            if let Value::Error(error) = candidate {
+                return err(error);
+            }
+            if switch_matches(&value, &candidate) {
                 return self.chosen_result(result);
             }
         }
@@ -405,6 +412,50 @@ impl<'h> Evaluator<'h> {
         } else {
             err(CellError::NA)
         }
+    }
+
+    /// The array path of [`Self::switch_call`]: each element of the expression is switched on its
+    /// own, giving an array of the expression's shape.
+    fn switch_elementwise(&mut self, array: &Array, choices: &[Expr]) -> Ev {
+        let pairs: Vec<(Value, Value)> = choices
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|[candidate, result]| {
+                let candidate = self.value(candidate).scalar();
+                (candidate, self.chosen_value(result))
+            })
+            .collect();
+        let default = match choices.len() % 2 {
+            1 => choices.last().map(|d| self.chosen_value(d)),
+            _ => None,
+        };
+        if !self.spend((array.data.len() as u64).saturating_mul(pairs.len() as u64 + 1)) {
+            return err(CellError::Calc);
+        }
+        let pick = |result: &Value, i: usize| match result {
+            Value::Array(a) => a.get_broadcast(i / array.cols.max(1), i % array.cols.max(1)),
+            v => v.clone(),
+        };
+        let mut data = Vec::with_capacity(array.data.len());
+        for (i, value) in array.data.iter().enumerate() {
+            let mut out = None;
+            if let Value::Error(error) = value {
+                out = Some(Value::Error(*error));
+            }
+            for (candidate, result) in &pairs {
+                if out.is_some() {
+                    break;
+                }
+                if let Value::Error(error) = candidate {
+                    out = Some(Value::Error(*error));
+                } else if switch_matches(value, candidate) {
+                    out = Some(pick(result, i));
+                }
+            }
+            data.push(out.unwrap_or_else(|| default.as_ref().map_or(Value::Error(CellError::NA), |d| pick(d, i))));
+        }
+        Array::new(array.rows, array.cols, data).map_or_else(|| err(CellError::Value), |a| Ev::V(a.into()))
     }
 
     /// `T(value)`: text as it is, anything else empty text. A reference to more than one cell is
@@ -1093,4 +1144,9 @@ fn unary_plus_operand(a: &Expr) -> Option<&Expr> {
             _ => return plus.then_some(inner),
         }
     }
+}
+
+/// Whether SWITCH's expression equals a case value: same kind and equal, text without case.
+fn switch_matches(value: &Value, candidate: &Value) -> bool {
+    compare(value, candidate) == std::cmp::Ordering::Equal && same_kind(value, candidate)
 }
