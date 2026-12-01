@@ -339,6 +339,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-01 | minor | G0850: typed formulas are also refused when a structured reference leaves out the table name outside every table (`[@Amount]`) or names no table in the workbook (a defined name is not a table); TRUE and FALSE are refused as defined and table names. Files read are not checked. |
 | 2026-11-30 | minor | G0826: ODDFPRICE/ODDFYIELD long first periods match Excel with settlement in any quasi-coupon period on every basis (probe 1130r); the ODDFYIELD stopping point of Excel's iteration is still not reproduced (two yield rows differ by about 1E-10). |
 | 2026-11-30 | minor | G0828: data validation date and time limits typed as dates or times (`2026-01-01`, `12:00`) are stored and saved as serial numbers, as Excel stores them; the writer never saves a limit that is not a formula. |
 | 2026-11-30 | minor | G0823: chi-square P/Q at df near 1E10 use a uniform asymptotic expansion for shapes from 1e5 (exact to ~1e-16); CHIINV/CHISQ.INV.RT accept df 1E10; T.DIST/T.DIST.2T/T.DIST.RT/TDIST are #NUM! above df 1E10 or when x² overflows; NORM.DIST density is #NUM! when z² overflows; LOGNORM.DIST density is #DIV/0! for a subnormal variance. 27 measured rows; no score change. |

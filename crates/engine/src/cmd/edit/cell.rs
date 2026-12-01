@@ -47,6 +47,7 @@ pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gri
         let expr = wb.name_call_case(parse_typed_formula(body)?);
         check_arg_counts(&expr)?;
         check_formula_grammar(&expr)?;
+        check_struct_refs(&expr, wb, sheet, at)?;
         let expr = link_typed_books(wb, expr)?;
         let mut cell = Cell::formula(Formula::from_expr(expr));
         cell.style = style;
@@ -302,6 +303,32 @@ pub(crate) fn check_arg_counts(expr: &gridcraft_formula::Expr) -> Result<()> {
 /// never refused for what a call might return.
 pub(crate) fn check_formula_grammar(expr: &gridcraft_formula::Expr) -> Result<()> {
     match gridcraft_formula::grammar_violation(expr) {
+        Some(why) => Err(EngineError::Other(format!("There's a problem with this formula. {why}."))),
+        None => Ok(()),
+    }
+}
+
+/// Refuses a typed formula whose structured reference the file-format grammar ([MS-XLSX] 2.2.2)
+/// doesn't allow: one without a table name (`[@Amount]`) in a cell outside every table on its
+/// sheet, where no table is meant, and one whose table name is no table in the workbook (a defined
+/// name doesn't count: the name must be a table's). Column names aren't checked.
+pub(crate) fn check_struct_refs(expr: &gridcraft_formula::Expr, wb: &gridcraft_model::Workbook, sheet: usize, at: CellRef) -> Result<()> {
+    let in_table = wb.sheet(sheet).is_some_and(|sh| sh.table_at(at).is_some());
+    let mut why = None;
+    expr.walk(&mut |e| {
+        if why.is_none()
+            && let gridcraft_formula::Expr::Struct(st) = e
+        {
+            if st.table.is_empty() {
+                if !in_table {
+                    why = Some("A reference without a table name can only be used inside a table".to_string());
+                }
+            } else if wb.table(&st.table).is_none() {
+                why = Some(format!("There's no table named {}", st.table));
+            }
+        }
+    });
+    match why {
         Some(why) => Err(EngineError::Other(format!("There's a problem with this formula. {why}."))),
         None => Ok(()),
     }

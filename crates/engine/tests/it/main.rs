@@ -163,6 +163,7 @@ mod table_resize_overlap;
 mod table_style_looks;
 mod table_total_row_below;
 mod table_total_row_last_row;
+mod tableless_structured_refs;
 mod text_elapsed_tokens_excel;
 mod text_excel_edges;
 mod text_positions_utf16_excel;
