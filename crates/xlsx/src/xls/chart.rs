@@ -27,7 +27,7 @@ use gridcraft_model::{
 };
 
 use super::drawing::{self, BStore, Blip, ShapeProps};
-use super::formula::{Biff5, Extern, ExternKind, Links, Mode, decode_version};
+use super::formula::{Biff5, Extern, ExternKind, Links, Mode, Site, decode_cell, decode_version, external_sheet_text};
 use super::png;
 use super::records::{Cursor, Record, Records};
 use super::textbox::{self, Text};
@@ -1872,11 +1872,17 @@ impl Parser {
         }
         let rgce = c.rest();
         let rgce = rgce.get(..cce).unwrap_or(&rgce);
-        let Ok(e) = decode_version(rgce, &[], CellRef::new(0, 0), Mode::Cell, links, biff5) else {
+        // BIFF8 references into another workbook that was read decode as a cell formula's do
+        // (`[1]Data!$B$2:$B$5`); BIFF5 charts keep their own rules.
+        let decoded = match biff5 {
+            Some(_) => decode_version(rgce, &[], CellRef::new(0, 0), Mode::Cell, links, biff5),
+            None => decode_cell(rgce, &[], CellRef::new(0, 0), Mode::Cell, links, None, Site::default()),
+        };
+        let Ok(e) = decoded else {
             self.unreadable = true;
             return Ok(());
         };
-        let text = gridcraft_formula::print(&e);
+        let text = external_sheet_text(&gridcraft_formula::print(&e)).0;
         if let Some(s) = self.top_series() {
             match id {
                 0 => s.name = Some(text),
