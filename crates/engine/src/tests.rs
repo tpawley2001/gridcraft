@@ -10088,11 +10088,16 @@ fn table_rename_renames_every_reference() {
     let table = s.doc().unwrap().wb.sheets[0].tables[0].name.clone();
     s.execute("cell.set", json!({"cell": "D1", "input": "=A2:A3", "array": true})).unwrap();
     s.execute("formulas.defineName", json!({"name": "Tot", "refersTo": format!("=SUM({table}[v])")})).unwrap();
-    s.execute(
-        "home.conditionalFormat",
-        json!({"range": "F1:F3", "rule": {"type": "expression", "formula": format!("=COUNT({table}[v])>0")}, "style": {"fill": "#FFC7CE"}}),
-    )
-    .unwrap();
+    // Entry refuses a structured reference in a rule ([MS-XLSX] 2.2.2.2); one a file brought in is
+    // installed directly and still renamed.
+    let cf = |f: String| json!({"range": "F1:F3", "rule": {"type": "expression", "formula": f}, "style": {"fill": "#FFC7CE"}});
+    assert!(s.execute("home.conditionalFormat", cf(format!("=COUNT({table}[v])>0"))).is_err());
+    s.execute("home.conditionalFormat", cf("=COUNT(B2:B3)>0".into())).unwrap();
+    if let gridcraft_model::CfRule::Expression { formula, .. } =
+        &mut std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().wb).sheet_mut(0).unwrap().cond_formats[0].rule
+    {
+        *formula = format!("COUNT({table}[v])>0");
+    }
     s.execute("insert.pivotTable", json!({"source": table, "destination": "Sheet1!H3", "rows": ["k"], "values": ["v"]})).unwrap();
     let array = s.doc().unwrap().wb.sheets[0].cell(CellRef::new(0, 3)).and_then(|c| c.formula.clone()).unwrap();
     s.execute("table.rename", json!({"table": table, "name": "Data"})).unwrap();

@@ -108,8 +108,13 @@ fn check_cf_formula(cmd: &str, what: &str, formula: &str) -> Result<()> {
     if parsed.trim().is_empty() {
         return Err(bad(cmd, format!("the {what} formula is empty")));
     }
-    if gridcraft_formula::parse(parsed).is_err() {
-        return Err(bad(cmd, format!("invalid {what} formula `{formula}` — it does not parse; Excel would reject the saved file")));
+    let expr = match gridcraft_formula::parse(parsed) {
+        Ok(e) => e,
+        Err(_) => return Err(bad(cmd, format!("invalid {what} formula `{formula}` — it does not parse; Excel would reject the saved file"))),
+    };
+    // [MS-XLSX] 2.2.2.2: Excel's dialog refuses these shapes and won't open a file holding them.
+    if let Some(why) = gridcraft_formula::cf_formula_violation(&expr) {
+        return Err(bad(cmd, format!("the {what} formula `{formula}` can't be used for conditional formatting: {why}")));
     }
     Ok(())
 }

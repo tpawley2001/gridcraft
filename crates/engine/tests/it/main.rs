@@ -17,6 +17,7 @@ mod big_clipboard_copy;
 mod border_style_names;
 mod cascading_filter_values;
 mod cell_style_link;
+mod cf_dv_formula_grammar;
 mod cf_formula_validate;
 mod chart_area_stacked100;
 mod chart_axis_options_render;
