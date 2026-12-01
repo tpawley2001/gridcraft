@@ -978,12 +978,12 @@ fn number_format(s: &mut Session, p: &Json) -> Result<Json> {
 const MAX_WIDEN_CELLS: usize = 1_000_000;
 
 /// Characters a number format code must stay under: Excel cannot use a `formatCode` of 255 or more
-/// characters ([MS-OI29500] note on 18.8.30 numFmt).
+/// characters, counted in UTF-16 code units like Excel's other text limits ([MS-OI29500] note on 18.8.30 numFmt).
 const MAX_FORMAT_CODE_CHARS: usize = 255;
 
 /// Refuses a number format code Excel cannot use because it is too long.
 fn check_code_len(cmd: &str, code: &str) -> Result<()> {
-    if code.chars().count() >= MAX_FORMAT_CODE_CHARS {
+    if code.encode_utf16().count() >= MAX_FORMAT_CODE_CHARS {
         return Err(bad(cmd, format!("number format code must be shorter than {MAX_FORMAT_CODE_CHARS} characters")));
     }
     Ok(())
