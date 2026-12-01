@@ -315,7 +315,11 @@ impl<'h> Evaluator<'h> {
         if args.len() != 2 {
             return err(CellError::Value);
         }
-        let value = self.arg_ev(args, 0).unwrap_or(Ev::V(Value::Empty));
+        let value = match self.arg_ev(args, 0).unwrap_or(Ev::V(Value::Empty)) {
+            // The blank elements a shaping function laid out (`HSTACK(A1,1)`) become 0, as Excel.
+            Ev::V(Value::Array(a)) if a.blanks.is_some() => Ev::V(blank_elements_as_zero(&a)),
+            v => v,
+        };
         let na_only = name == "IFNA";
         let catches = |error: CellError| !na_only || error == CellError::NA;
         match &value {
@@ -1111,6 +1115,18 @@ fn criteria_ranges(name: &str) -> Option<fn(usize) -> bool> {
         "COUNTIFS" => |i| i % 2 == 0,
         _ => return None,
     })
+}
+
+/// `array` with its marked blank elements (see [`Array::blanks`]) as 0, unmarked.
+fn blank_elements_as_zero(array: &Array) -> Value {
+    let marks = array.blanks.as_deref().unwrap_or(&[]);
+    let data = array
+        .data
+        .iter()
+        .enumerate()
+        .map(|(i, v)| if marks.get(i).copied().unwrap_or(false) { v.clone().empty_to_zero() } else { v.clone() })
+        .collect();
+    Array::new(array.rows, array.cols, data).map(Value::from).unwrap_or(Value::Error(CellError::Value))
 }
 
 /// IFERROR/IFNA over an array value: each caught error becomes the matching element of the

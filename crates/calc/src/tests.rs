@@ -4253,10 +4253,11 @@ fn shaping_reference_blanks_in_sibling_functions() {
     t.set("J1", "1");
     t.set("L1", "t");
     for (formula, expected) in [
-        ("=TEXTJOIN(\"|\",FALSE,TOROW(J1:M1))", "1|0|t|0"),
+        // Laid-out blanks join as empty pieces (measured: TEXTJOIN(",",FALSE,TOCOL(E1:E10))).
+        ("=TEXTJOIN(\"|\",FALSE,TOROW(J1:M1))", "1||t|"),
         ("=TEXTJOIN(\"|\",FALSE,TOROW(J1:M1,3))", "1|t"),
         ("=TEXTJOIN(\"|\",FALSE,IFERROR(WRAPCOLS(J1:M1,3),\"E\"))", "1|0|0|E|t|E"),
-        ("=TEXTJOIN(\"|\",FALSE,VSTACK(K1,1))", "0|1"),
+        ("=TEXTJOIN(\"|\",FALSE,VSTACK(K1,1))", "|1"),
         ("=TEXTJOIN(\"|\",FALSE,TRIMRANGE(J1:M1,0,0))", "1||t|"),
         ("=LET(a,TRIMRANGE(J1:M1),TEXTJOIN(\"|\",FALSE,a))", "1||t"),
     ] {

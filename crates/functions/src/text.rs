@@ -120,12 +120,8 @@ fn textjoin(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     }
     let mut out = String::new();
     let mut joined = 0usize;
-    for (v, marked) in items.iter().flat_map(|x| {
-        let marks = x.blanks.as_deref().unwrap_or(&[]);
-        x.data.iter().enumerate().map(move |(i, v)| (v, marks.get(i).copied().unwrap_or(false)))
-    }) {
-        // A marked blank left empty (TOCOL(A1:A9,2)) is an empty value that joins as 0.
-        let s = if marked && v.is_empty() && !ignore { std::borrow::Cow::Borrowed("0") } else { piece(v)? };
+    for v in items.iter().flat_map(|x| x.iter()) {
+        let s = piece(v)?;
         if ignore && s.is_empty() {
             continue;
         }
