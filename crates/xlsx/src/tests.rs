@@ -256,6 +256,7 @@ mod xls_row_height_oor;
 mod xls_row_ht_save_boundaries;
 mod xls_row_ht_save_tests;
 mod xls_row_refit_tests;
+mod xls_same_sheet_name_bang_tests;
 mod xls_same_sheet_supbook_tests;
 mod xls_selection_refu_tests;
 mod xls_selection_tests;
