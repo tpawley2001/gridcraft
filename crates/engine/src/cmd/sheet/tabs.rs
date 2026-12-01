@@ -176,9 +176,11 @@ pub(super) fn rename_sheet(s: &mut Session, p: &Json) -> Result<Json> {
 /// `e` with references to each copied table (`(old, new)` in `renames`) naming its copy. A LET or
 /// LAMBDA local named like a table is left alone.
 fn retable(renames: &[(String, String)], e: gridcraft_formula::Expr) -> gridcraft_formula::Expr {
-    renames
-        .iter()
-        .fold(e, |e, (old, new)| crate::cmd::formulas::rename_free_name(e, old, new, true, &mut Vec::new(), &std::cell::Cell::new(false), 0))
+    let captured = std::cell::Cell::new(false);
+    renames.iter().fold(e, |e, (old, new)| {
+        let r = crate::cmd::formulas::NameRename { old, new, sheet: None, tables: true, captured: &captured };
+        crate::cmd::formulas::rename_free_name(e, &r, true, &mut Vec::new(), 0)
+    })
 }
 
 /// Formula text (with or without its `=`) with [`retable`] applied; text that doesn't parse or
