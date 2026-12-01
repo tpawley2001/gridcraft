@@ -81,3 +81,27 @@ fn true_and_false_are_not_defined_names() {
     }
     s.execute("formulas.defineName", json!({"name": "FALSE1", "refersTo": "=Sheet1!$A$1"})).unwrap();
 }
+
+#[test]
+fn references_to_a_table_that_does_not_exist_are_refused() {
+    let mut s = session();
+    s.execute("formulas.defineName", json!({"name": "Nope", "refersTo": "=Sheet1!$A$1:$C$3"})).unwrap();
+    // "Nope" is a defined name, not a table: still refused (the table name must be a table's displayName).
+    for f in ["=SUM(Nope[Amount])", "=Nope[@Amount]*2", "=ROWS(Nope[#All])", "=SUM(Missing[[#Data],[Amount]])", "=SUM(T[Amount])+X1[Amount]"] {
+        assert!(refused(&mut s, "F5", f), "{f}: no table of that name");
+        assert!(refused(&mut s, "B2", f), "{f}: refused inside a table too");
+    }
+}
+
+#[test]
+fn table_names_match_case_insensitively_and_across_sheets() {
+    let mut s = session();
+    for f in ["=SUM(t[Amount])", "=SUM(T[amount])"] {
+        assert!(!refused(&mut s, "F5", f), "{f} names table T");
+    }
+    assert_eq!(value(&s, "F5"), Value::Number(30.0));
+    s.execute("sheet.add", json!({"name": "Other"})).unwrap();
+    // Table names are workbook-wide: a sheet without the table may still name it.
+    s.execute("cell.set", json!({"cell": "Z50", "input": "=SUM(T[Amount])"})).unwrap();
+    assert_eq!(value(&s, "Z50"), Value::Number(30.0));
+}
