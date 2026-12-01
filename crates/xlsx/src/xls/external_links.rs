@@ -64,15 +64,16 @@ pub(super) struct Reader {
 
 impl Reader {
     /// A SupBook that is neither this workbook nor add-in functions, after `ctab` and `cch`;
-    /// `book` is its index in [`Links::books`].
-    pub(super) fn supbook(&mut self, c: &mut Cursor<'_, '_>, book: usize, ctab: u16, cch: u16, report: &mut ReadReport) {
+    /// `book` is its index in [`Links::books`]. Returns whether it is a same-sheet supporting
+    /// link (virtPath a single U+0000): not a link to another workbook, and with no sheet names.
+    pub(super) fn supbook(&mut self, c: &mut Cursor<'_, '_>, book: usize, ctab: u16, cch: u16, report: &mut ReadReport) -> bool {
         self.table = None;
         self.latest = false;
         self.unused = false;
         let read = |c: &mut Cursor<'_, '_>| -> Result<(String, Vec<String>), IoError> {
             let high = c.u8()? & 1 != 0;
             let path = c.chars(usize::from(cch), high)?;
-            if path == " " || path.starts_with('\u{2}') || (ctab == 0 && path.contains('\u{3}')) {
+            if path == "\0" || path == " " || path.starts_with('\u{2}') || (ctab == 0 && path.contains('\u{3}')) {
                 return Ok((path, vec![]));
             }
             let mut sheets = Vec::with_capacity(usize::from(ctab).min(c.remaining() / 3));
@@ -82,18 +83,20 @@ impl Reader {
             Ok((path, sheets))
         };
         let (target, sheets) = match read(c) {
+            // Same-sheet referencing: no rgst follows and nothing is linked.
+            Ok((path, _)) if path == "\0" => return true,
             // An unused supporting link: no reference may use it.
             Ok((path, _)) if path == " " => {
                 self.unused = true;
-                return;
+                return false;
             }
             // This workbook named by a path: not a link.
-            Ok((path, _)) if path.starts_with('\u{2}') => return,
+            Ok((path, _)) if path.starts_with('\u{2}') => return false,
             Ok((path, _)) if ctab == 0 && path.contains('\u{3}') => {
                 if !std::mem::replace(&mut self.dde_warned, true) {
                     report.warn("links to other programs (DDE or OLE) were not read; formulas using them keep their saved values");
                 }
-                return;
+                return false;
             }
             Ok((path, sheets)) => {
                 let target = virtual_path(&path);
@@ -107,6 +110,7 @@ impl Reader {
         };
         self.books.push(Book { book, target, sheets, names: Vec::new(), defs: Vec::new(), cache: BTreeMap::new(), cells: 0 });
         self.latest = true;
+        false
     }
 
     /// EXTERNNAME after the latest SupBook: returns `false` when that SupBook isn't a linked

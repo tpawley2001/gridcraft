@@ -104,6 +104,9 @@ impl Mode {
 pub(crate) struct SupBook {
     pub internal: bool,
     pub addin: bool,
+    /// A same-sheet supporting link ([MS-XLS] 2.4.271, virtPath U+0000): 3-D references through
+    /// it name the formula's own sheet.
+    pub same_sheet: bool,
     pub names: Vec<String>,
     /// XLSB BrtSupBookSrc: the relationship id of the external link part.
     pub rel: Option<String>,
@@ -388,6 +391,9 @@ impl Links {
     fn sheet_sel(&self, ixti: u16, external: bool) -> Result<Option<SheetSel>, Unsupported> {
         let x = self.xti.get(usize::from(ixti)).ok_or(Unsupported("reference to a missing sheet link"))?;
         let book = usize::try_from(x.book).ok().and_then(|b| self.books.get(b)).ok_or(Unsupported("reference to a missing workbook link"))?;
+        if book.same_sheet {
+            return Ok(Some(SheetSel::Current));
+        }
         if !book.internal {
             let ext = book.external.as_ref().filter(|_| external).ok_or(Unsupported("references to other workbooks (external links)"))?;
             let name = |i: i32| usize::try_from(i).ok().and_then(|i| ext.sheets.get(i)).cloned();
@@ -479,6 +485,7 @@ fn ref_err3d(t: &mut Bytes<'_>, biff5: bool, links: &Links) -> Result<Expr, Unsu
     }
     let ixti = t.u16()?;
     Ok(match links.sheet_sel(ixti, false) {
+        Ok(Some(SheetSel::Current)) => Expr::Error(CellError::Ref),
         Ok(Some(sheet)) => Expr::SheetRefError(sheet),
         _ => Expr::Error(CellError::Ref),
     })
