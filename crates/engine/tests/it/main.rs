@@ -157,6 +157,7 @@ mod tab_unlocked_cells;
 mod table_convert_refs;
 mod table_cut_move;
 mod table_delete_all_data_rows;
+mod table_formula_copy_out;
 mod table_header_row_delete;
 mod table_resize_overlap;
 mod table_style_looks;
