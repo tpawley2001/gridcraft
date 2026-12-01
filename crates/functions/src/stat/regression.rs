@@ -287,6 +287,43 @@ fn apply_reflector(at: usize, v: &[f64], x: &mut [f64]) {
     tail.iter_mut().zip(v).for_each(|(t, a)| *t -= 2.0 * dot * a);
 }
 
+/// Residual sum of squares Excel reports when a constant x column is dropped next to the intercept.
+///
+/// Excel factors `[1, x1, .., xk]` by Householder QR: the intercept column first, then the kept
+/// columns in their given order. A constant column is collinear with the intercept, so it gets
+/// coefficient 0, but it still takes up one row of `Q'y`. The residual is the sum of squares of
+/// `Q'y` below row `1 + kept + constant`, so each constant column moves one more component of the
+/// residual into ssreg. That component lies along a direction the intercept and kept reflectors
+/// leave behind. It does not depend on the constant's value, and it is not 0 for a constant column
+/// alone. The kept columns' coefficients are the ordinary fit's. A non-constant column dropped as
+/// collinear takes up no row, just as it does not count in df. `cols` and `y` are centred. The
+/// intercept's reflector gives the same rows after the first on centred data as on raw data.
+fn constant_column_ssresid(cols: &[Vec<f64>], mut y: Vec<f64>, dropped: &[bool], constant: &[bool]) -> f64 {
+    let n = y.len();
+    let mut basis: Vec<Vec<f64>> = vec![vec![1.0; n]];
+    basis.extend(cols.iter().zip(dropped).filter(|(_, d)| !**d).map(|(c, _)| c.clone()));
+    let extra = constant.iter().zip(dropped).filter(|(c, d)| **c && **d).count();
+    let mut at = 0;
+    while at < basis.len() {
+        let (head, rest) = basis.split_at_mut(at + 1);
+        let tail = head.last().and_then(|c| c.get(at..)).unwrap_or(&[]);
+        let alpha = norm2(tail);
+        let sign = if tail.first().is_some_and(|t| *t < 0.0) { -1.0 } else { 1.0 };
+        let mut v: Vec<f64> = tail.to_vec();
+        if let Some(h) = v.first_mut() {
+            *h += sign * alpha;
+        }
+        let vn = norm2(&v);
+        if vn > 0.0 && vn.is_finite() {
+            v.iter_mut().for_each(|x| *x /= vn);
+            rest.iter_mut().for_each(|c| apply_reflector(at, &v, c));
+            apply_reflector(at, &v, &mut y);
+        }
+        at += 1;
+    }
+    y.get(at + extra..).unwrap_or(&[]).iter().map(|v| v * v).sum()
+}
+
 fn regress(y: &[f64], x: &[Vec<f64>], k: usize, constant: bool) -> R<Fit> {
     let n = y.len();
     if n == 0 || x.len() != n {
@@ -314,7 +351,11 @@ fn regress(y: &[f64], x: &[Vec<f64>], k: usize, constant: bool) -> R<Fit> {
             constant && first.is_some_and(|f| col.all(|v| v == f))
         })
         .collect();
-    let QrFit { mut coef, mut dropped, ssresid, diag, quad } = qr_solve(cols, yc, &xm, &constant_cols);
+    let keep_for_ss = (n > 1 && constant_cols.contains(&true)).then(|| (cols.clone(), yc.clone()));
+    let QrFit { mut coef, mut dropped, mut ssresid, diag, quad } = qr_solve(cols, yc, &xm, &constant_cols);
+    if let Some((cols, yc)) = keep_for_ss {
+        ssresid = constant_column_ssresid(&cols, yc, &dropped, &constant_cols);
+    }
     if n == 1 && !constant {
         // One observation without a constant: the whole fit goes to the x variable with the largest absolute value
         // (the first one on a tie), as Excel does; every other slope is 0. (With a constant the centred data are all
