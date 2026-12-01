@@ -748,7 +748,10 @@ fn globals(stream: &[u8], decrypted: bool, budget: &mut Budget, report: &mut Rea
                 if internal || addin {
                     g.external.other_supbook();
                 } else {
-                    g.external.supbook(&mut c, g.links.books.len().saturating_sub(1), ctab, cch, report);
+                    let same_sheet = g.external.supbook(&mut c, g.links.books.len().saturating_sub(1), ctab, cch, report);
+                    if let Some(b) = g.links.books.last_mut() {
+                        b.same_sheet = same_sheet;
+                    }
                 }
             }
             0x0059 if g.biff5.is_none() => g.external.xct(&mut c, report),
