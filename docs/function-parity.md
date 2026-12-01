@@ -207,6 +207,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-01 | minor | COMPLEX refuses a logical coefficient with `#VALUE!`. IMLN takes the modulus without squaring when re^2 + im^2 underflows (`IMLN("1e-300i")` is -690.78+pi/2 i); a subnormal modulus is still `#NUM!`. TOROW/TOCOL with ignore 2 keep a blank cell as an empty element: TEXTJOIN ignoring empties skips it, otherwise it joins as 0 (spilled it still shows 0). Covered by `complex_imln_torow_blank_measured.rs`; no score change. |
 | 2026-12-01 | minor | LAMBDA optional parameters (`[y]`, `_xlop.y` in files) evaluate: an argument not passed or left empty is omitted (ISOMITTED TRUE) and reads as a blank cell; typed and read from a file (was #VALUE!) |
 | 2026-12-01 | minor | Typed formulas nest at most 64 levels of function calls, as Excel's specifications and limits list; deeper typed entry is refused, formulas read from files still load. Number format codes of 255 or more characters are refused ([MS-OI29500] note on numFmt) |
 | 2026-11-30 | minor | G0818: FORECAST.ETS seasonal initial indices from Excel's measured rule (impulse series, `ets_init_states_measured.rs`), hold-out capped at max(10, m + 2) points, seasonal search on Excel's parameter lattice starting from α 0.751, β 0.001, γ 0.001; `ets_fit_measured.rs` 5 of 9 groups (exact and non-seasonal series), the rest wait on Excel's seasonal search. No score change. |
