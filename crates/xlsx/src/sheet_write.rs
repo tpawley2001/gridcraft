@@ -107,14 +107,20 @@ pub fn write_sheet(wb: &Workbook, si: usize, selected: bool, out: &mut Out) -> (
     // its columns is saved as the table's own: each criterion moves to the table column under it
     // (`colId` is relative to the first column of the filter's range), replacing the table's
     // criterion on that column, and one on a column outside the table is dropped. Any other
-    // overlap keeps being suppressed below.
+    // overlap keeps being suppressed below. With its Filter Button off a table keeps its criteria
+    // (they are written with every arrow hidden), but only a filter over exactly its
+    // `filter_range()` is its own then.
     let folded: Vec<Table> = match &sheet.autofilter {
         Some(af) if !af.criteria.is_empty() => sheet
             .tables
             .iter()
             .cloned()
             .map(|mut t| {
-                if t.header_row && t.filter_button && t.range.start.row == af.range.start.row && af.range.intersects(&t.range) {
+                if t.header_row
+                    && (t.filter_button || t.filter_range() == Some(af.range))
+                    && t.range.start.row == af.range.start.row
+                    && af.range.intersects(&t.range)
+                {
                     for (off, c) in &af.criteria {
                         let Some(col) = af.range.start.col.checked_add(*off).filter(|c| *c >= t.range.start.col && *c <= t.range.end.col) else {
                             continue;

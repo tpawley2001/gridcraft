@@ -47,30 +47,14 @@ pub(super) fn toggle_filter(s: &mut Session, p: &Json) -> Result<Json> {
         }
         return edit(s, |cx| {
             let sh = cx.sheet_mut(sheet)?;
-            let Some(t) = sh.tables.iter_mut().find(|t| t.name == name) else { return Ok(Json::Null) };
-            if !t.filter_button {
-                t.filter_button = true;
+            let Some(ti) = sh.tables.iter().position(|t| t.name == name) else { return Ok(Json::Null) };
+            if sh.tables.get(ti).is_some_and(|t| !t.filter_button) {
+                if let Some(t) = sh.tables.get_mut(ti) {
+                    t.filter_button = true;
+                }
                 return Ok(Json::Null);
             }
-            t.filter_button = false;
-            let (tr, own) = (t.range, std::mem::take(&mut t.filter));
-            let span = t.data_range();
-            // The sheet AutoFilter over this table is the table's live filter: it goes too.
-            let live = sh.autofilter.take_if(|af| af.range.intersects(&tr));
-            let filtered = !own.is_empty() || live.is_some_and(|af| !af.criteria.is_empty());
-            // Reveal the rows this filter hid, except those another filter on the sheet still hides.
-            let reveal: Vec<u32> = match span {
-                Some(d) if filtered => sh.rows.range(d.start.row..=d.end.row).filter(|(_, info)| info.hidden).map(|(r, _)| *r).collect(),
-                _ => Vec::new(),
-            };
-            let still = hidden_by_other_filters(&cx.wb, sheet, tr);
-            if let Some(sh) = cx.wb.sheet_mut(sheet) {
-                for r in reveal.into_iter().filter(|r| !still.contains(r)) {
-                    if let Some(info) = sh.rows.get_mut(&r) {
-                        info.hidden = false;
-                    }
-                }
-            }
+            remove_table_filter(&mut cx.wb, sheet, ti);
             cx.structural = true;
             Ok(Json::Null)
         });
@@ -91,6 +75,48 @@ pub(super) fn toggle_filter(s: &mut Session, p: &Json) -> Result<Json> {
         });
     }
     install_filter(s, p)
+}
+
+/// Removes a table's filter: hides its buttons, drops its own criteria and the sheet AutoFilter
+/// over it, and reveals the rows that filter hid, except those another filter on the sheet still
+/// hides. Data › Filter on a table and turning its Header Row off both do this.
+pub(crate) fn remove_table_filter(wb: &mut Workbook, sheet: usize, ti: usize) {
+    let Some(sh) = wb.sheet(sheet) else { return };
+    let Some(t) = sh.tables.get(ti) else { return };
+    let tr = t.range;
+    // The filters that go: the table's own criteria and the sheet AutoFilter over it (its live
+    // filter). Only the rows their criteria hide come back; a row hidden by hand stays hidden.
+    let mut filters = Vec::new();
+    if !t.filter.is_empty() {
+        filters.push((table_filter_range(t), t.filter.clone()));
+    }
+    let live = sh.autofilter.as_ref().filter(|af| af.range.intersects(&tr));
+    if let Some(af) = live.filter(|af| !af.criteria.is_empty()) {
+        filters.push((af.range, af.criteria.clone()));
+    }
+    let mut reveal = HashSet::new();
+    for (range, criteria) in &filters {
+        let prepared = PreparedFilter::new(wb, sheet, sh, *range, criteria);
+        reveal.extend(
+            (prepared.range.start.row.saturating_add(1)..=prepared.range.end.row)
+                .filter(|row| sh.is_row_hidden(*row) && !prepared.row_passes(wb, sh, *row, false)),
+        );
+    }
+    // A row another filter on the sheet still hides stays hidden.
+    let still = hidden_by_other_filters(wb, sheet, tr);
+    let Some(sh) = wb.sheet_mut(sheet) else { return };
+    if sh.autofilter.as_ref().is_some_and(|af| af.range.intersects(&tr)) {
+        sh.autofilter = None;
+    }
+    if let Some(t) = sh.tables.get_mut(ti) {
+        t.filter_button = false;
+        t.filter.clear();
+    }
+    for r in reveal.into_iter().filter(|r| !still.contains(r)) {
+        if let Some(info) = sh.rows.get_mut(&r) {
+            info.hidden = false;
+        }
+    }
 }
 
 /// The range a table's own filter covers: its header row and data rows.
@@ -947,7 +973,11 @@ pub(crate) fn grow_autofilter(sh: &mut Sheet, at: CellRef) {
     // The AutoFilter checks come first: they are cheap, and most sheets have none.
     let Some(af) = sh.autofilter.as_ref() else { return };
     let r = af.range;
-    if r.end.row.checked_add(1) != Some(at.row) || at.col < r.start.col || at.col > r.end.col || sh.tables.iter().any(|t| t.range == r) {
+    if r.end.row.checked_add(1) != Some(at.row)
+        || at.col < r.start.col
+        || at.col > r.end.col
+        || sh.tables.iter().any(|t| t.range == r || t.filter_range() == Some(r))
+    {
         return;
     }
     if !sh.cells.get(at).is_some_and(|c| !filter_blank(&c.value) || c.formula.is_some()) {
