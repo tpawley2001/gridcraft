@@ -33,7 +33,7 @@ fn define_name_refuses_a_table_name_in_any_case_and_scope() {
     for name in ["Sales_", "SalesX", "My.Sales"] {
         s.execute("formulas.defineName", json!({"name": name, "refersTo": "=Sheet1!$D$1"})).unwrap();
     }
-    assert_eq!(names(&s), vec!["My.Sales", "Sales_", "SalesX"]);
+    assert_eq!(names(&s), vec!["My.Sales", "SalesX", "Sales_"]);
 }
 
 #[test]
