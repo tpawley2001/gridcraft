@@ -186,7 +186,47 @@ fn len(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     num_val(text(a, 0)?.encode_utf16().count() as f64)
 }
 
+/// Characters Excel's case table leaves alone in LOWER, UPPER and PROPER, though Unicode maps them
+/// (measured): everything outside the Basic Multilingual Plane, Roman numerals, Cherokee, Georgian
+/// Nuskhuri, Mkhedruli and Mtavruli, and a few later additions to Latin, Greek and Cyrillic.
+fn excel_no_case(ch: char) -> bool {
+    ch as u32 > 0xFFFF
+        || matches!(
+            ch,
+            '\u{B5}'
+                | '\u{10D0}'..='\u{10FF}'
+                | '\u{13A0}'..='\u{13FD}'
+                | '\u{1C80}'..='\u{1C88}'
+                | '\u{1C90}'..='\u{1CBF}'
+                | '\u{1E9E}'
+                | '\u{1FBC}'
+                | '\u{1FCC}'
+                | '\u{1FFC}'
+                | '\u{2160}'..='\u{217F}'
+                | '\u{2C6D}'..='\u{2C70}'
+                | '\u{2C7E}'..='\u{2C7F}'
+                | '\u{2D00}'..='\u{2D2D}'
+                | '\u{AB70}'..='\u{ABBF}'
+        )
+}
+
+/// Georgian Asomtavruli capitals, which Excel lower-cases to Mkhedruli (not to Nuskhuri).
+fn is_asomtavruli(ch: char) -> bool {
+    matches!(ch, '\u{10A0}'..='\u{10C5}')
+}
+
+/// Circled Latin letters: LOWER and UPPER map between them, PROPER only lower-cases them.
+fn is_circled_letter(ch: char) -> bool {
+    matches!(ch, '\u{24B6}'..='\u{24E9}')
+}
+
 fn lower_char(ch: char) -> char {
+    if excel_no_case(ch) {
+        return ch;
+    }
+    if is_asomtavruli(ch) {
+        return char::from_u32(ch as u32 + 0x30).unwrap_or(ch);
+    }
     match ch.to_lowercase().next() {
         Some(lower) => lower,
         None => ch,
@@ -194,6 +234,13 @@ fn lower_char(ch: char) -> char {
 }
 
 fn upper_char(ch: char) -> char {
+    match ch {
+        // Excel's table has single-character capitals for these; Unicode has none.
+        '\u{390}' => return '\u{3AA}',
+        '\u{3B0}' => return '\u{3AB}',
+        _ if excel_no_case(ch) => return ch,
+        _ => {}
+    }
     let mut uppercase = ch.to_uppercase();
     match uppercase.next() {
         Some(upper) if uppercase.next().is_none() => upper,
@@ -201,8 +248,16 @@ fn upper_char(ch: char) -> char {
     }
 }
 
+/// Case PROPER gives the first letter of a word. Excel lower-cases before it upper-cases, so a
+/// letter whose capital is itself in Excel's table (Asomtavruli) comes out lower case.
 fn proper_upper_char(ch: char) -> char {
-    if ch == '\u{130}' { 'I' } else { upper_char(ch) }
+    if ch == '\u{130}' {
+        'I'
+    } else if is_circled_letter(ch) || is_asomtavruli(ch) {
+        lower_char(ch)
+    } else {
+        upper_char(ch)
+    }
 }
 
 /// Lowercase of capital sigma: final `ς` unless the next character is a letter or digit (Excel looks
@@ -220,7 +275,7 @@ fn lower(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
         match ch {
             '\u{3A3}' => out.push(lower_sigma(chars.peek().copied())),
             '\u{130}' => out.push('i'),
-            _ => out.extend(ch.to_lowercase()),
+            _ => out.push(lower_char(ch)),
         }
     }
     text_val(out)
