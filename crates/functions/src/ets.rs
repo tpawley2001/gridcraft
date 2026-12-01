@@ -13,25 +13,15 @@
 //! ```
 //!
 //! What was matched against Excel's measured values (forecasts, FORECAST.ETS.STAT):
-//! - the initial trend is the least-squares slope of the whole (seasonally adjusted) series and
-//!   the initial level fits the first point exactly;
-//! - α, β, γ come from a grid (0.001, then 0.1 to 0.9) within β ≤ α and α + γ < 1, scored by the
-//!   squared errors of forecasts from the first 60% of the points over the rest (in-sample
-//!   one-step errors on short series); see [`optimise`];
-//! - the error statistics are the one-step errors over that hold-out, MASE scaled by the naive
-//!   error over the training points;
-//! - a target inside the timeline continues the final level, trend and season backwards.
-//!
-//! Not yet matched: Excel's seasonal initial indices (here: a classical decomposition) and its
-//! parameter search for seasonal models (it reports values off this grid, such as 0.751 or 2/3),
-//! so seasonal fits can differ from Excel's on noisy data; exact data (straight lines, exactly
-//! repeating seasons) forecast exactly either way. Solving the measured seasonal rows for the
-//! states shows: Excel filters with its reported parameters rounded to six decimals (2/3 is used
-//! as 0.666667); the first point is fitted exactly; with 24 points and season 3 the initial trend
-//! is the least-squares slope of the whole deseasonalised series, but the seasonal differences
-//! (s1 − s0 = 14/9, s2 − s0 = −89/18 on the measured noisy trend) match no centred-moving-average,
-//! regression or cycle-mean decomposition tried; with 6 points and season 2 the trend (103/112)
-//! is not that slope. Perfectly fitted seasonal series report α 0.751, β 0.001, γ 0.001.
+//! - the filter runs from the first point; the initial trend is the least-squares slope of the
+//!   whole (seasonally adjusted) series and the initial level fits the first point exactly;
+//! - the seasonal indices follow [`initial_season`] (identified from impulse series);
+//! - the error statistics are the one-step errors over a hold-out of the last points (see
+//!   [`holdout`]), MASE scaled by the naive (previous-value) error over the points before it;
+//! - a target inside the timeline continues the final level, trend and season backwards;
+//! - α, β, γ: see [`optimise`]. Excel's seasonal parameter search is not identified, so noisy
+//!   seasonal fits can differ from Excel's; exact data (straight lines, exactly repeating
+//!   seasons) and non-seasonal series match.
 //!
 //! Seasonality detection: see [`detect_season`].
 //!
@@ -553,42 +543,56 @@ struct Init {
     season: Vec<f64>,
 }
 
-/// Seasonal indices from a classical decomposition (Hyndman et al. 2008, §2.6.1): the centred
-/// moving average of the first seasons as the trend, or, under two seasons, a straight line.
+/// Mean of the points of `y[from..to]` at season position `pos` (`None` when there are none).
+fn position_mean(y: &[f64], m: usize, pos: usize, from: usize, to: usize) -> Option<f64> {
+    let (mut sum, mut count) = (0.0, 0usize);
+    for (t, v) in y.iter().enumerate().take(to).skip(from) {
+        if t % m == pos {
+            sum += v;
+            count += 1;
+        }
+    }
+    (count > 0).then(|| sum / count as f64)
+}
+
+/// Initial seasonal indices (zero mean), as Excel's in-sample errors and forecasts show on
+/// impulse series (one point bumped at every position) and noisy series of 2 to 8 seasons:
+///
+/// - each position's index starts from its mean over the first `c` whole seasons, starting at
+///   point `a = m/2 − 1` (0 for m ≤ 3), where `c` is the number of whole seasons less two,
+///   between 1 and 3;
+/// - the trend inside a season is removed with one slope per position: the change of that
+///   position's mean from the first `w` seasons (`w` = 2, or 1 with only two seasons) to the `w`
+///   seasons `c` later, divided by `c·m`. Walking the positions from `a`, each index is lowered
+///   by the slopes of the positions passed so far.
+///
+/// Measured on 2, 3, 4 and 6 point seasons with 4 to 12 seasons of data. With fewer than four
+/// seasons Excel's indices differ (unidentified); exact patterns are still recovered exactly.
+/// Under two seasons, the mean of each position's residual from the least-squares line.
 fn initial_season(y: &[f64], m: usize) -> Vec<f64> {
     let n = y.len();
-    let mut season = vec![0.0; m];
     if m < 2 {
         return Vec::new();
     }
-    if n >= 2 * m {
-        let len = n.min(4 * m).max(2 * m);
-        let w = y.get(..len).unwrap_or(y);
-        let mut prefix = Vec::with_capacity(w.len() + 1);
-        prefix.push(0.0);
+    let seasons = n / m;
+    let mut season = vec![0.0; m];
+    if seasons >= 2 {
+        let a = (m / 2).saturating_sub(1);
+        let c = seasons.saturating_sub(2).clamp(1, 3);
+        let w = (seasons - c).min(2);
+        let (span, block) = (c * m, w * m);
         let mut acc = 0.0;
-        for v in w {
-            acc += v;
-            prefix.push(acc);
-        }
-        let sum = |a: usize, b: usize| prefix.get(b).copied().unwrap_or(0.0) - prefix.get(a).copied().unwrap_or(0.0);
-        let h = m / 2;
-        let mut totals = vec![0.0; m];
-        let mut counts = vec![0usize; m];
-        for t in h..w.len().saturating_sub(h) {
-            let ma = if m % 2 == 1 {
-                sum(t - h, t + h + 1) / m as f64
-            } else {
-                let ends = w.get(t - h).copied().unwrap_or(0.0) + w.get(t + h).copied().unwrap_or(0.0);
-                (sum(t - h + 1, t + h) + ends / 2.0) / m as f64
-            };
-            if let (Some(tot), Some(c), Some(v)) = (totals.get_mut(t % m), counts.get_mut(t % m), w.get(t)) {
-                *tot += v - ma;
-                *c += 1;
+        for k in 0..m {
+            let i = (a + k) % m;
+            let base = position_mean(y, m, i, a, a + span).unwrap_or(0.0);
+            if let Some(s) = season.get_mut(i) {
+                *s = base - acc;
             }
-        }
-        for ((s, tot), c) in season.iter_mut().zip(&totals).zip(&counts) {
-            *s = if *c > 0 { tot / *c as f64 } else { 0.0 };
+            // The slope taken after position i is that of position i − a.
+            let j = (i + m - a % m) % m;
+            let early = position_mean(y, m, j, 0, block).unwrap_or(0.0);
+            let late = position_mean(y, m, j, span, span + block).unwrap_or(early);
+            acc += (late - early) / span as f64;
         }
     } else {
         let r = detrend(y);
@@ -672,19 +676,20 @@ fn filter(y: &[f64], init: &Init, p: Params, mut errors: Option<&mut Vec<f64>>) 
     State { level: l, trend: b, season, sse }
 }
 
-/// Points used to fit the model when the rest are held out to score it (`None`: no hold-out).
+/// Points before the hold-out the error statistics are measured on (`None`: no hold-out, the
+/// statistics cover every point).
 ///
-/// Excel's error statistics on 24 points cover the last 9 one-step errors and scale MASE by the
-/// naive errors of the first 15; on 6 points they cover every point. The 60% split and the
-/// three-point minimum hold-out are inferred from those two sizes.
-fn holdout(n: usize) -> Option<usize> {
-    let train = (3 * n).div_ceil(5);
-    (n.saturating_sub(train) >= 3).then_some(train)
+/// Inferred from the MASE scale and error statistics Excel reports for 8 to 36 points: the last
+/// 40% of the points (rounded down) are held out, at most `max(10, m + 2)` of them, and nothing
+/// is held out when that leaves fewer than four.
+fn holdout(n: usize, m: usize) -> Option<usize> {
+    let held = (2 * n / 5).min(10.max(m + 2));
+    (held >= 4).then(|| n - held)
 }
 
-/// The cost of a parameter set: with a hold-out, the squared errors of the forecasts made from
-/// the end of the training points; otherwise the in-sample squared one-step errors.
-fn objective(y: &[f64], init: &Init, p: Params, split: Option<usize>) -> f64 {
+/// Multi-step forecast error of a parameter set: the model filters the first `k` points and its
+/// forecasts are scored against the rest; without a hold-out, the in-sample one-step errors.
+fn holdout_cost(y: &[f64], init: &Init, p: Params, split: Option<usize>) -> f64 {
     let cost = match split.and_then(|k| Some((k, y.get(..k)?, y.get(k..)?))) {
         Some((k, train, test)) => {
             let state = filter(train, init, p, None);
@@ -695,31 +700,100 @@ fn objective(y: &[f64], init: &Init, p: Params, split: Option<usize>) -> f64 {
     if cost.is_finite() { cost } else { f64::INFINITY }
 }
 
-/// Candidate smoothing values.
+/// In-sample squared one-step errors of a parameter set.
+fn in_sample_cost(y: &[f64], init: &Init, p: Params) -> f64 {
+    let cost = filter(y, init, p, None).sse;
+    if cost.is_finite() { cost } else { f64::INFINITY }
+}
+
+/// Candidate smoothing values without seasonality.
 const GRID: [f64; 10] = [0.001, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
 
-/// Chooses α, β and, with seasonality, γ on a grid within the usual region of the
-/// error-correction form (β ≤ α, α + γ < 1), minimising [`objective`]. Ties keep the first
-/// candidate: α from the largest down, β and γ from the smallest up. On the non-seasonal series
-/// measured, this reproduces Excel's choice (α 0.9 on exact data and on a noisy trend, 0.1 on a
-/// smooth wave; β 0.001); Excel's search for seasonal models is not reproduced.
-fn optimise(y: &[f64], init: &Init) -> Params {
-    let seasonal = !init.season.is_empty();
-    let split = holdout(y.len());
-    let mut best: Option<(Params, f64)> = None;
-    for &a in GRID.iter().skip(1).rev() {
-        for &b in GRID.iter().filter(|&&b| b <= a) {
-            let gammas: &[f64] = if seasonal { &GRID } else { &[0.0] };
-            for &g in gammas.iter().filter(|&&g| !seasonal || a + g < 1.0 - 1e-9) {
-                let p = [a, b, g];
-                let v = objective(y, init, p, split);
-                if best.is_none_or(|(_, bv)| v < bv) {
+/// Steps of the seasonal search: the share of the smoothing budget given to α − β, β and γ.
+const SEASON_STEPS: [f64; 5] = [0.0, 0.125, 0.25, 0.5, 0.75];
+
+/// A seasonal candidate from shares of the budget: every parameter is at least 0.001, β < α
+/// (α is β plus its own share) and α + γ ≤ 0.999 (an excess is taken from α and γ equally).
+fn seasonal_params(da: f64, b: f64, g: f64) -> Params {
+    let (mut da, b, mut g) = (da.max(0.001), b.max(0.001), g.max(0.001));
+    let excess = da + b + g - 0.999;
+    if excess > 1e-12 {
+        da -= excess / 2.0;
+        g -= excess / 2.0;
+    }
+    [round6(da + b), round6(b), round6(g)]
+}
+
+fn round6(v: f64) -> f64 {
+    (v * 1e6).round() / 1e6
+}
+
+/// Chooses α, β and, with seasonality, γ.
+///
+/// Without seasonality: a grid (0.001, then 0.1 to 0.9, β ≤ α) scored by the hold-out forecast
+/// error ([`holdout_cost`]); ties keep α from the largest down and β from the smallest up. This
+/// reproduces Excel's choice on the series measured (α 0.9 on exact data and a noisy trend, 0.1
+/// on a smooth wave; β 0.001).
+///
+/// With seasonality Excel reports values on a coarse lattice (α 0.751, 0.501, 0.251, 0.126 or
+/// 0.002; γ 0.001, 0.125 … 0.75; points on α + γ = 0.999), and α 0.751, β 0.001, γ 0.001 when
+/// nothing improves on it (exactly fitted data). Its search path is not identified: this scans
+/// that lattice by greedy descent of the in-sample squared error from that point, which agrees
+/// with Excel on a minority (about a fifth) of the noisy seasonal series measured.
+fn optimise(y: &[f64], init: &Init, m: usize) -> Params {
+    // Costs within rounding noise of the best (exactly fitted data) are ties.
+    let noise = 1e-18 * y.iter().map(|v| v * v).sum::<f64>();
+    let better = |v: f64, best: f64| v < best - noise.max(best * 1e-12);
+    if init.season.is_empty() {
+        let split = holdout(y.len(), m);
+        let mut best: Option<(Params, f64)> = None;
+        for &a in GRID.iter().skip(1).rev() {
+            for &b in GRID.iter().filter(|&&b| b <= a) {
+                let p = [a, b, 0.0];
+                let v = holdout_cost(y, init, p, split);
+                if best.is_none_or(|(_, bv)| better(v, bv)) {
                     best = Some((p, v));
                 }
             }
         }
+        return best.map_or([0.9, 0.001, 0.0], |(p, _)| p);
     }
-    best.map_or([0.5, 0.001, 0.0], |(p, _)| p)
+    // Shares as indices into SEASON_STEPS, starting from α − β = 0.75, β = γ = 0.
+    let at = |idx: [usize; 3]| -> Option<Params> {
+        let [da, b, g] = idx.map(|i| SEASON_STEPS.get(i).copied());
+        let (da, b, g) = (da?, b?, g?);
+        (da + b + g <= 1.0 + 1e-12).then(|| seasonal_params(da, b, g))
+    };
+    let mut idx = [4usize, 0, 0];
+    let mut best = at(idx).map_or((seasonal_params(0.75, 0.0, 0.0), f64::INFINITY), |p| (p, in_sample_cost(y, init, p)));
+    // Greedy descent: move one share to a neighbouring step while that lowers the cost most.
+    for _ in 0..SEASON_STEPS.len() * 3 * 2 {
+        let mut step: Option<([usize; 3], Params, f64)> = None;
+        for d in 0..3 {
+            for up in [false, true] {
+                let mut next = idx;
+                let Some(slot) = next.get_mut(d) else { continue };
+                *slot = match (up, slot.checked_sub(1)) {
+                    (true, _) => *slot + 1,
+                    (false, Some(v)) => v,
+                    (false, None) => continue,
+                };
+                let Some(p) = at(next) else { continue };
+                let v = in_sample_cost(y, init, p);
+                if step.as_ref().is_none_or(|(_, _, sv)| v < *sv) {
+                    step = Some((next, p, v));
+                }
+            }
+        }
+        match step {
+            Some((next, p, v)) if better(v, best.1) => {
+                idx = next;
+                best = (p, v);
+            }
+            _ => break,
+        }
+    }
+    best.0
 }
 
 /// A fitted model.
@@ -740,12 +814,12 @@ pub(crate) struct Fit {
 pub(crate) fn fit(y: &[f64], m: usize) -> Fit {
     let m = if m >= 2 { m } else { 0 };
     let init = initial_states(y, m);
-    let p = optimise(y, &init);
+    let p = optimise(y, &init, m);
     let mut errors = Vec::with_capacity(y.len());
     let state = filter(y, &init, p, Some(&mut errors));
     let [alpha, beta, gamma] = p;
     let gamma = if m == 0 { f64::EPSILON } else { gamma };
-    Fit { alpha, beta, gamma, m, n: y.len(), state, errors, train: holdout(y.len()).unwrap_or(0) }
+    Fit { alpha, beta, gamma, m, n: y.len(), state, errors, train: holdout(y.len(), m).unwrap_or(0) }
 }
 
 impl Fit {
@@ -1127,6 +1201,59 @@ mod tests {
         close_tol(ev("FORECAST.ETS", vec![n(6.0), range(&dup_y), range(&dup_t), n(0.0)]), 12.0, 1e-9);
         close_tol(ev("FORECAST.ETS.STAT", vec![range(&dup_y), range(&dup_t), n(8.0)]), 1.0, 1e-12);
         assert_ne!(ev("FORECAST.ETS", vec![n(6.0), range(&dup_y), range(&dup_t), n(0.0), n(1.0), n(7.0)]), Value::Number(12.0));
+    }
+
+    /// With the parameters Excel reported for these series pinned, the initial states give
+    /// Excel's next-point forecast and hold-out MAE (values measured in Excel, probe 1130s).
+    /// Seasons of 3, 4, 2 and 6 points cover each start offset of the seasonal rule.
+    #[test]
+    fn initial_states_reproduce_excel_with_its_parameters() {
+        let cases: [(&[f64], usize, Params, f64, f64); 4] = [
+            (
+                &[108.0, 109.0, 99.0, 114.0, 105.0, 105.0, 120.0, 111.0, 111.0, 126.0, 117.0, 117.0],
+                3,
+                [0.002, 0.001, 0.125],
+                128.6970443452718,
+                2.093194914395017,
+            ),
+            (
+                &[112.0, 115.0, 98.0, 97.0, 120.0, 113.0, 106.0, 105.0, 128.0, 121.0, 114.0, 113.0, 136.0, 129.0, 122.0, 121.0],
+                4,
+                [0.002, 0.001, 0.125],
+                141.96258095746387,
+                1.900218687971659,
+            ),
+            (
+                &[
+                    107.241, 93.939, 110.4, 95.354, 112.133, 101.417, 115.82, 103.46, 116.053, 106.493, 123.605, 107.882, 122.382, 114.648, 129.317,
+                    120.402, 132.405, 119.214, 133.312, 123.504, 134.0, 127.131, 140.73, 132.336,
+                ],
+                2,
+                [0.002, 0.001, 0.25],
+                143.43567403346978,
+                1.6820043248210763,
+            ),
+            (
+                &[
+                    107.054, 104.363, 105.838, 99.983, 102.867, 99.343, 117.359, 113.677, 114.82, 109.474, 107.569, 109.788, 124.128, 128.414,
+                    125.234, 120.475, 115.024, 119.802, 134.598, 132.749, 133.73, 131.68, 128.915, 127.347,
+                ],
+                6,
+                [0.126, 0.001, 0.001],
+                144.08924101620207,
+                1.5607321722459315,
+            ),
+        ];
+        for (y, m, p, next, mae) in cases {
+            let init = initial_states(y, m);
+            let mut errors = Vec::new();
+            let state = filter(y, &init, p, Some(&mut errors));
+            let got = state.at(y.len() - 1, 1.0);
+            assert!((got - next).abs() <= next.abs() * 1e-9, "m = {m}: forecast {got}, Excel {next}");
+            let held = &errors[holdout(y.len(), m).unwrap_or(0)..];
+            let got = held.iter().map(|e| e.abs()).sum::<f64>() / held.len() as f64;
+            assert!((got - mae).abs() <= mae * 1e-9, "m = {m}: MAE {got}, Excel {mae}");
+        }
     }
 
     #[test]

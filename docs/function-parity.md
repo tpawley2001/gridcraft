@@ -79,9 +79,14 @@ n/(n-k), among season lengths m with 2m + min(m, 3) <= n, so 24 monthly points w
 yearly wave report no season (0), as Excel does.
 
 The FORECAST.ETS fit follows Excel's measured values: trend gain β applied to the one-step
-error directly, initial trend from the least-squares slope, α/β from a grid scored on a 60%/40%
-hold-out, error statistics over the hold-out. Non-seasonal fits match Excel digit for digit;
-Excel's seasonal initial indices and seasonal parameter search are not yet reproduced.
+error directly, initial trend from the least-squares slope, α/β from a grid scored on a hold-out
+(the last 40% of the points, at most max(10, m + 2)), error statistics over the hold-out.
+Non-seasonal fits match Excel digit for digit. Seasonal initial indices follow Excel's measured
+rule (per-position means of the first seasons, detrended by per-position slopes) on series of
+four or more seasons: with Excel's reported α/β/γ the forecasts and error statistics match on
+45 of 54 measured series. Excel's seasonal parameter search is not identified (its values sit on
+a coarse lattice); ours agrees with it on about a fifth of noisy seasonal series, and on every
+exactly fitted one.
 FORECAST.ETS and FORECAST.ETS.CONFINT accept any target from the first point of the timeline
 on (a historical target continues the final level, trend and season backwards, as Excel does);
 targets before the first point stay `#NUM!`.
@@ -202,6 +207,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-30 | minor | G0818: FORECAST.ETS seasonal initial indices from Excel's measured rule (impulse series, `ets_init_states_measured.rs`), hold-out capped at max(10, m + 2) points, seasonal search on Excel's parameter lattice starting from α 0.751, β 0.001, γ 0.001; `ets_fit_measured.rs` 5 of 9 groups (exact and non-seasonal series), the rest wait on Excel's seasonal search. No score change. |
 | 2026-11-30 | minor | G0818: FORECAST.ETS family: β applied to the one-step error, initial trend from the least-squares slope, α/β/γ from a grid scored on a hold-out, STAT 4-7 over the hold-out, γ = machine epsilon without season, historical targets back-extrapolated (was `#NUM!`), season detection by n/(n-k)-scaled autocorrelation (`ets_fit_measured.rs`: non-seasonal series match Excel; seasonal parameters still differ). No score change. |
 | 2026-11-30 | minor | 30/360 counts (DISC, INTRATE, PRICEDISC, YIELDDISC, ACCRINTM, PRICEMAT, YIELDMAT, YEARFRAC on bases 0 and 4) read serial 0 as day 0 of January 1900, not 1 January, and the US method ends February 1900 on the 28th only (serial 60, the fictitious 29th, counts as day 29) (`nper_days360_serial_edges_measured.rs`, from storytold/gridcraft#4241) |
 | 2026-11-30 | minor | NPER with a nonzero rate so small that 1 + rate rounds to 1 (below about 1.1E-16) is #DIV/0!, as Excel, not #NUM! (`nper_days360_serial_edges_measured.rs`, from storytold/gridcraft#3969) |
