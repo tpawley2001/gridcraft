@@ -270,6 +270,12 @@ pub(super) fn subtotal(s: &mut Session, p: &Json) -> Result<Json> {
     // Group boundaries (header in the first row).
     let d = s.doc()?;
     let sh = d.wb.sheet(sheet).ok_or(EngineError::NoDocument)?;
+    // Like Excel, subtotals aren't supported in a table: refuse before anything changes.
+    if sh.tables.iter().any(|t| t.range.intersects(&r)) {
+        return Err(EngineError::Other(
+            "Subtotals aren't available in a table. Convert the table to a range first (Table Design > Convert to Range).".into(),
+        ));
+    }
     let mut groups: Vec<(u32, u32, String)> = Vec::new();
     let first = r.start.row + u32::from(header);
     // A header with nothing under it has no data to subtotal: Excel refuses and changes nothing.
