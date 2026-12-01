@@ -305,12 +305,13 @@ fn tokenize(pattern: &str, escape_any: bool) -> Vec<Tok> {
     let mut it = pattern.chars().peekable();
     while let Some(c) = it.next() {
         match c {
-            '~' if escape_any || matches!(it.peek(), Some('*' | '?')) => match it.next() {
-                Some(n) => out.push(Tok::Char(lower_char(n))),
+            '~' if escape_any || matches!(it.peek(), Some('*' | '?')) => {
                 // A tilde that ends a pattern escapes nothing and is dropped (measured:
                 // MATCH("a*~", …) matches like "a*", SEARCH("~", …) finds the empty pattern).
-                None => {}
-            },
+                if let Some(n) = it.next() {
+                    out.push(Tok::Char(lower_char(n)));
+                }
+            }
             '*' => out.push(Tok::Star),
             '?' => out.push(Tok::Any),
             c => out.extend(std::iter::once(lower_char(c)).map(Tok::Char)),
