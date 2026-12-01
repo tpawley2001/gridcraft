@@ -2156,7 +2156,14 @@ fn a_table_rename_moves_a_pivot_source_a_defined_name_shadows() {
     s.execute("selection.set", json!({"range": "B2"})).unwrap();
     s.execute("table.summarizePivot", json!({"rows": ["Product"], "values": ["Units"]})).unwrap();
     assert_eq!(pt(&s).source, "Table1");
-    s.execute("formulas.defineName", json!({"name": "Table1", "refersTo": "=Sheet1!$A$1:$B$3"})).unwrap();
+    // A file can hold a defined name a table also has (the commands refuse one).
+    std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().wb).names.push(gridcraft_model::DefinedName {
+        name: "Table1".into(),
+        scope: None,
+        formula: "Sheet1!$A$1:$B$3".into(),
+        comment: String::new(),
+        hidden: false,
+    });
     s.execute("table.rename", json!({"table": "Table1", "name": "Data"})).unwrap();
     assert_eq!(pt(&s).source, "Data");
     s.execute("pivot.refresh", json!({})).unwrap();
@@ -2171,7 +2178,14 @@ fn a_table_rename_moves_a_pivot_source_a_defined_name_shadows() {
 fn renaming_a_defined_name_leaves_a_table_source_on_its_table() {
     let mut s = sales();
     s.execute("insert.table", json!({"range": "A1:E13", "name": "Data"})).unwrap();
-    s.execute("formulas.defineName", json!({"name": "Data", "refersTo": "=Sheet1!$A$1:$E$3"})).unwrap();
+    // A file can hold a defined name a table also has (the commands refuse one).
+    std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().wb).names.push(gridcraft_model::DefinedName {
+        name: "Data".into(),
+        scope: None,
+        formula: "Sheet1!$A$1:$E$3".into(),
+        comment: String::new(),
+        hidden: false,
+    });
     s.execute("selection.set", json!({"range": "B2"})).unwrap();
     s.execute("table.summarizePivot", json!({"rows": ["Product"], "values": ["Units"]})).unwrap();
     assert_eq!(pt(&s).source, "Data");

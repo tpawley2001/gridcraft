@@ -274,7 +274,14 @@ fn chart_series_names_follow_names_but_not_labels() {
     };
     // A name another sheet holds isn't one this chart sees.
     s.execute("home.insertSheet", json!({"name": "Two"})).unwrap();
-    s.execute("formulas.defineName", json!({"name": "Sales", "refersTo": "=Two!$A$1", "scope": "Two"})).unwrap();
+    // A file can hold a defined name a table also has (the commands refuse one).
+    std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().wb).names.push(gridcraft_model::DefinedName {
+        name: "Sales".into(),
+        scope: Some(1),
+        formula: "Two!$A$1".into(),
+        comment: String::new(),
+        hidden: false,
+    });
     set(&mut s, "Sales", "Title");
     s.execute("table.rename", json!({"table": "Sales", "name": "Revenue"})).unwrap();
     assert_eq!(names(&s), ["Sales", "Title"], "a label isn't the table");
