@@ -133,3 +133,28 @@ fn undo_restores_the_sheet_and_its_table_references() {
     assert_eq!(formula(&mut s, "Sheet2", "A1"), "=SUM(Sales[Amt])");
     assert_eq!(num(&cell(&mut s, "Sheet2", "A1", false)), 30.0);
 }
+
+/// Deleting rows, columns or cells that hold a whole table removes the table; every structured
+/// reference to it becomes #REF!, exactly as when its sheet is deleted.
+#[test]
+fn deleting_the_cells_of_a_whole_table_turns_its_references_into_ref_errors() {
+    for (cmd, p) in [
+        ("home.deleteRows", json!({"sheet": "Sheet1", "range": "A1:A3"})),
+        ("home.deleteColumns", json!({"sheet": "Sheet1", "range": "A1:B1"})),
+        ("home.deleteCells", json!({"sheet": "Sheet1", "range": "A1:B3", "shift": "up"})),
+        ("home.deleteCells", json!({"sheet": "Sheet1", "range": "A1:B3", "shift": "left"})),
+    ] {
+        let mut s = sales();
+        run(&mut s, cmd, p.clone());
+        assert!(s.doc().unwrap().wb.table("Sales").is_none(), "{cmd} {p}: the table is gone");
+        assert_eq!(formula(&mut s, "Sheet2", "A1"), "=SUM(#REF!)", "{cmd} {p}");
+        assert!(is_ref_error(&cell(&mut s, "Sheet2", "A1", false)), "{cmd} {p}");
+        reopen(&mut s);
+        assert_eq!(formula(&mut s, "Sheet2", "A1"), "=SUM(#REF!)", "{cmd} {p}: no reference to the deleted table is saved");
+        let mut s = sales();
+        run(&mut s, cmd, p.clone());
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(formula(&mut s, "Sheet2", "A1"), "=SUM(Sales[Amt])", "{cmd} {p}: undo");
+        assert_eq!(num(&cell(&mut s, "Sheet2", "A1", false)), 30.0, "{cmd} {p}: undo");
+    }
+}
