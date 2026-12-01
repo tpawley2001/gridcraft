@@ -526,7 +526,7 @@ struct OddFirst {
     n: f64,
     /// Whole quasi-coupon periods between settlement and the first coupon.
     nq: f64,
-    /// Discount days to the first coupon, divided by the settlement period length.
+    /// Days from settlement to the next quasi-coupon date, divided by that period's length.
     frac: f64,
     /// Σ DCi / NLi over the odd period.
     dc: f64,
@@ -548,23 +548,25 @@ fn odd_first(sys: DateSystem, settle: f64, mat: f64, issue: f64, first: f64, fre
     if months % step != 0 {
         return Err(CellError::Num);
     }
-    // Quasi-period accrual retains the first coupon's original day, including February.
-    let eom = matches!(basis, 2 | 3) && anchor.2 == days_in_month(anchor.0, anchor.1);
-    let quasi = |k: i64| shift_months(sys, anchor, -k * step, eom);
-    let previous = quasi(1)?;
+    // Quasi-coupon dates step back from the first coupon one period at a time, each from the
+    // date before it, keeping that date's day of month (clamped to shorter months, no month-end
+    // roll): a 31 January first coupon gives 31 October, 31 July, 30 April, 30 January.
+    let previous = shift_months(sys, anchor, -step, false)?;
     if issue == previous {
         return Err(CellError::Num);
     }
     let (mut dc, mut acc) = (0.0, 0.0);
     let (mut nq, mut frac) = (None, 0.0);
-    // Walk back from the first coupon: period k runs from quasi(k + 1) to quasi(k).
+    // Walk back from the first coupon: period k runs from `start` to `end`, k periods before it.
     let mut k = 0;
+    let mut end = first;
     loop {
         if k >= MAX_QUASI {
             return Err(CellError::Num);
         }
-        let (end, start) = (quasi(k)?, quasi(k + 1)?);
-        let nl = normal_length(sys, start, end, freq, basis)?;
+        let start = shift_months(sys, ymd(sys, end)?, -step, false)?;
+        // A 30/360 quasi-period is always 360 / frequency days long.
+        let nl = if matches!(basis, 0 | 4) { 360.0 / freq } else { normal_length(sys, start, end, freq, basis)? };
         if nl <= 0.0 {
             return Err(CellError::Num);
         }
@@ -580,15 +582,22 @@ fn odd_first(sys: DateSystem, settle: f64, mat: f64, issue: f64, first: f64, fre
         if start <= issue {
             break;
         }
+        end = start;
         k += 1;
     }
-    let nq = nq.ok_or(CellError::Num)?;
-    if issue < previous && matches!(basis, 0 | 1 | 4) {
-        // In a long first period the discount days run to the first real coupon,
-        // while the denominator is the regular period containing settlement.
+    let mut nq = nq.ok_or(CellError::Num)?;
+    if issue < previous {
+        // Long first period: settlement is discounted to the next quasi-coupon date and then over
+        // the whole quasi periods left before the first coupon (lead = Nq + DSC / E). Those dates
+        // follow the regular coupon schedule ending at the first coupon (COUPNCD rules, so a
+        // month-end first coupon keeps month ends). DSC is E minus the accrued days on 30/360.
+        // A month-end first coupon in a month shorter than 31 days counts one more whole period,
+        // as if it fell on day 31 of its month (Excel, probe 1130r: 29 February and 30 April).
         let regular = coupons(sys, settle, first, freq)?;
         let e = if basis == 1 { regular.ncd - regular.pcd } else { coup_days(&regular, freq, basis) };
-        frac = if basis == 0 { regular.num - coup_daybs(sys, &regular, settle, basis)? / e } else { span(sys, settle, first, basis)? / e };
+        let short_month_end = anchor.2 == days_in_month(anchor.0, anchor.1) && anchor.2 < 31;
+        nq = regular.num - 1.0 + if short_month_end { 1.0 } else { 0.0 };
+        frac = if matches!(basis, 0 | 4) { 1.0 - coup_daybs(sys, &regular, settle, basis)? / e } else { span(sys, settle, regular.ncd, basis)? / e };
     }
     let n = coupons(sys, first, mat, freq)?.num;
     Ok(OddFirst { n, nq, frac, dc, acc, freq })
