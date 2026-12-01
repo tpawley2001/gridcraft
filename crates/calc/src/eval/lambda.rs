@@ -18,8 +18,9 @@ impl<'h> Evaluator<'h> {
         // Too many or too few argument positions is #VALUE!. An explicitly empty position, as in
         // `(1,)`, is `Expr::Missing` and still counts as a position (it binds as omitted). `f()`
         // parses to no arguments, which for a one-parameter lambda can also be read as one empty
-        // position, so that call still binds the parameter as omitted.
-        let positions_ok = args.len() == l.params.len() || (args.is_empty() && l.params.len() == 1);
+        // position, so that call still binds the parameter as omitted. Optional parameters (`[y]`)
+        // after the required ones may be left off; they bind as omitted too.
+        let positions_ok = (l.required.min(l.params.len())..=l.params.len()).contains(&args.len()) || (args.is_empty() && l.params.len() == 1);
         if !positions_ok {
             return Err(err(CellError::Value));
         }
@@ -161,7 +162,7 @@ impl<'h> Evaluator<'h> {
         if let Some(f) = e.and_then(|x| self.function_by_name(x)) {
             let params: Vec<String> = (0..arity).map(|i| format!("_xleta.{i}")).collect();
             let body = Expr::Call(f, params.iter().map(|p| Expr::Name(p.clone())).collect());
-            return Some(Arc::new(Lambda { params, body, env: Vec::new() }));
+            return Some(Arc::new(Lambda { params, required: arity, body, env: Vec::new() }));
         }
         match e.map(|x| self.eval(x)) {
             Some(Ev::L(l)) => Some(l),

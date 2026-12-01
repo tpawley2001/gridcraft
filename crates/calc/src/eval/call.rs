@@ -4,6 +4,7 @@ use super::reference_fns::RefArg;
 use super::special::{ev_shape, linked_parts, resized_sum_range, resizes_sum_range, takes_reference};
 use super::{Area, Arg, Array, CellError, Ev, Evaluator, Expr, FnCtx, Lambda, MAX_CELLS, Pipe, Value, compare, err};
 use gridcraft_core::{CellRef, RangeRef};
+use gridcraft_formula::StructRef;
 use std::sync::Arc;
 
 impl<'h> Evaluator<'h> {
@@ -144,14 +145,27 @@ impl<'h> Evaluator<'h> {
                     return err(CellError::Value);
                 }
                 let mut params = Vec::new();
+                let mut required = 0;
                 for p in &args[..args.len() - 1] {
                     match p {
-                        Expr::Name(n) => params.push(n.trim_start_matches('[').trim_end_matches(']').to_string()),
+                        Expr::Name(n) if n.starts_with('[') && n.ends_with(']') => {
+                            params.push(n.trim_start_matches('[').trim_end_matches(']').to_string())
+                        }
+                        Expr::Name(n) => {
+                            params.push(n.clone());
+                            required = params.len();
+                        }
+                        // An optional parameter `[y]` parses as a structured reference with no table.
+                        Expr::Struct(StructRef { table, specifiers, col_start: Some(n), col_end: None })
+                            if table.is_empty() && specifiers.is_empty() =>
+                        {
+                            params.push(n.clone())
+                        }
                         _ => return err(CellError::Value),
                     }
                 }
                 let Some(body) = args.last() else { return err(CellError::Value) };
-                Ev::L(Arc::new(Lambda { params, body: body.clone(), env: self.env.clone() }))
+                Ev::L(Arc::new(Lambda { params, required, body: body.clone(), env: self.env.clone() }))
             }
             "ISOMITTED" => {
                 let r = matches!(args.first(), Some(Expr::Name(n)) if self.env.iter().rev().find(|(k, _)| gridcraft_formula::same_name(k, n)).is_some_and(|(_, v)| matches!(v, Ev::V(Value::Empty))));
