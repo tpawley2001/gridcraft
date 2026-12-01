@@ -11,7 +11,7 @@ use super::Ctx;
 
 /// What an edit removed: whole tables, and columns of tables that remain.
 #[derive(Default)]
-pub(super) struct Removed {
+pub(crate) struct Removed {
     /// Removed tables' names.
     pub tables: Vec<String>,
     /// `(sheet, table, column)` for each removed column of a table that is kept.
@@ -33,6 +33,16 @@ pub(super) fn table_names(sh: Option<&Sheet>) -> Vec<String> {
 pub(super) fn gone_tables(before: Vec<String>, after: Option<&Sheet>) -> Vec<String> {
     let after = table_names(after);
     before.into_iter().filter(|t| !after.iter().any(|a| a.eq_ignore_ascii_case(t))).collect()
+}
+
+/// The columns of table `name` on sheet `si` that resizing it from `old` to `new` drops: those
+/// whose position falls outside the new range.
+pub(crate) fn dropped_columns(si: usize, name: &str, old: &Table, new: gridcraft_core::RangeRef) -> Vec<(usize, String, String)> {
+    (old.range.start.col..)
+        .zip(&old.columns)
+        .filter(|(c, _)| *c < new.start.col || *c > new.end.col)
+        .map(|(_, col)| (si, name.to_string(), col.name.clone()))
+        .collect()
 }
 
 /// The columns of tables on sheet `si` that deleting the columns `at..at + count` removes, from
@@ -60,7 +70,7 @@ pub(super) fn deleted_columns(sh: Option<&Sheet>, si: usize, at: u32, count: u32
 /// sheet, defined names, conditional formats, validations, charts and calculated-column formulas.
 /// `host` is the sheet the reference is on, and `own` the table of a calculated column (both read
 /// an unqualified `[@Col]` as their table's).
-pub(super) fn break_removed_table_refs(cx: &mut Ctx, removed: &Removed) {
+pub(crate) fn break_removed_table_refs(cx: &mut Ctx, removed: &Removed) {
     if removed.is_empty() {
         return;
     }
@@ -72,8 +82,10 @@ pub(super) fn break_removed_table_refs(cx: &mut Ctx, removed: &Removed) {
         }
         let ends: Vec<&String> = [&st.col_start, &st.col_end].into_iter().flatten().collect();
         removed.columns.iter().any(|(si, table, col)| {
+            // An unqualified `[@Col]` is its own table's: one in a cell or a calculated column of
+            // that table. Anywhere else it names no table and is left as written.
             let this = if st.table.is_empty() {
-                host == Some(*si) && own.is_none_or(|o| o.eq_ignore_ascii_case(table))
+                host == Some(*si) && own.is_some_and(|o| o.eq_ignore_ascii_case(table))
             } else {
                 st.table.eq_ignore_ascii_case(table)
             };
@@ -88,7 +100,8 @@ pub(super) fn break_removed_table_refs(cx: &mut Ctx, removed: &Removed) {
             o => o,
         })
     };
-    // Cells whose formulas change lose their value and are calculated again.
+    // Cells whose formulas change are rewritten here, each read in the table it sits in, and lose
+    // their value to be calculated again.
     for si in 0..cx.wb.sheets.len() {
         let hits: Vec<_> = cx
             .wb
@@ -96,13 +109,19 @@ pub(super) fn break_removed_table_refs(cx: &mut Ctx, removed: &Removed) {
             .map(|sh| {
                 sh.cells
                     .iter()
-                    .filter_map(|(c, x)| x.formula.as_ref()?.with_expr(|e| fix(Some(si), None, e.clone()) != *e).filter(|h| *h).map(|_| c))
+                    .filter_map(|(c, x)| {
+                        let old = x.formula.as_ref()?;
+                        let own = sh.table_at(c).map(|t| t.name.as_str());
+                        let new = old.with_expr(|e| Some(fix(Some(si), own, e.clone())).filter(|n| n != e))??;
+                        Some((c, gridcraft_model::Formula { array: old.array, ..old.rewritten(new) }))
+                    })
                     .collect()
             })
             .unwrap_or_default();
         let Some(sh) = cx.wb.sheet_mut(si) else { continue };
-        for c in hits {
+        for (c, f) in hits {
             if let Some(cell) = sh.cells.get_mut(c) {
+                cell.formula = Some(std::sync::Arc::new(f));
                 crate::cmd::edit::forget_value(cell);
                 cx.changed.push((si, c));
             }

@@ -53,6 +53,8 @@ pub(super) fn table_resize(s: &mut Session, p: &Json) -> Result<Json> {
             })
             .collect();
         let names = resized_column_names(&texts);
+        // Columns the new range leaves out; references to them become #REF!.
+        let dropped = crate::cmd::sheet::table_refs::dropped_columns(si, &t.name, t, r);
         let old = t.range;
         let old_cols = t.columns.clone();
         let header_row = t.header_row;
@@ -106,6 +108,7 @@ pub(super) fn table_resize(s: &mut Session, p: &Json) -> Result<Json> {
         t.range = r;
         // A table never holds merged cells: unmerge what the new range covers.
         sheet.merges.retain(|m| !m.intersects(&r));
+        crate::cmd::sheet::table_refs::break_removed_table_refs(cx, &crate::cmd::sheet::table_refs::Removed { tables: Vec::new(), columns: dropped });
         cx.structural = true;
         Ok(Json::Null)
     })

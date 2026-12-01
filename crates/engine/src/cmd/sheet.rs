@@ -14,7 +14,7 @@ use super::{
 };
 
 mod insert_format;
-mod table_refs;
+pub(crate) mod table_refs;
 mod tabs;
 
 use insert_format::{copy_inserted_formats, default_overrides, format_inserted, inherit_line_format, insert_result, restore_default_overrides};
