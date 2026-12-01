@@ -462,7 +462,7 @@ fn rename_name_in_formulas(wb: &mut gridcraft_model::Workbook, old: &str, old_sc
     let captured = std::cell::Cell::new(false);
     let rename = |e: gridcraft_formula::Expr| {
         let mut bound = Vec::new();
-        rename_free_name(e, old, new, &mut bound, &captured, 0)
+        rename_free_name(e, old, new, false, &mut bound, &captured, 0)
     };
     // Every reference held where the renamed name is the one meant: on its sheet (or, for a
     // workbook name, every sheet without one of its own), and in workbook names.
@@ -483,11 +483,13 @@ fn rename_name_in_formulas(wb: &mut gridcraft_model::Workbook, old: &str, old_sc
 /// `e` with every free occurrence of the name `old` renamed to `new`. A LET or LAMBDA local is not
 /// the defined name, so its own occurrences (of `old`) are left alone, and a free occurrence
 /// inside the scope of a local named `new` would be captured by it: that sets `captured`. `bound`
-/// holds the locals in scope. Nesting deeper than any formula the parser accepts is left as it is.
-fn rename_free_name(
+/// holds the locals in scope. With `tables`, `old` is a table: its structured references
+/// (`old[Col]`, never a local) are renamed too. Nesting deeper than any formula the parser accepts is left as it is.
+pub(crate) fn rename_free_name(
     e: gridcraft_formula::Expr,
     old: &str,
     new: &str,
+    tables: bool,
     bound: &mut Vec<String>,
     captured: &std::cell::Cell<bool>,
     depth: usize,
@@ -498,8 +500,12 @@ fn rename_free_name(
         return e;
     }
     let is_bound = |bound: &[String], n: &str| bound.iter().any(|b| b.eq_ignore_ascii_case(n));
-    let walk = |e: Expr, bound: &mut Vec<String>| rename_free_name(e, old, new, bound, captured, depth + 1);
+    let walk = |e: Expr, bound: &mut Vec<String>| rename_free_name(e, old, new, tables, bound, captured, depth + 1);
     match e {
+        Expr::Struct(mut st) if tables && st.table.eq_ignore_ascii_case(old) => {
+            st.table = new.to_string();
+            Expr::Struct(st)
+        }
         Expr::Name(n) if n.eq_ignore_ascii_case(old) && !is_bound(bound, &n) => {
             if is_bound(bound, new) {
                 captured.set(true);

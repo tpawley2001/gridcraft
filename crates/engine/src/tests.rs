@@ -4112,6 +4112,22 @@ fn copies_of_a_long_named_sheet_get_unique_names() {
     assert_eq!(names, ["Long name of a sheet 31 chars!", "Long name of a sheet 31 cha (2)", "Long name of a sheet 31 cha (3)"]);
 }
 
+/// On a copied sheet, a LET local that happens to share a copied table's name is the local, not
+/// the table: only real references to the table follow the copy's new table name (#3736).
+#[test]
+fn a_copied_sheet_leaves_let_locals_named_like_its_table() {
+    let mut s = s();
+    s.execute("range.setValues", json!({"range": "A1", "values": [["Key", "Amount"], ["a", 10], ["b", 20]]})).unwrap();
+    s.execute("insert.table", json!({"range": "A1:B3", "header": true, "name": "Orders"})).unwrap();
+    s.execute("cell.set", json!({"cell": "E2", "input": "=LET(Orders,5,Orders+SUM(Orders[Amount]))"})).unwrap();
+    s.execute("sheet.move", json!({"sheet": 0, "to": 1, "copy": true})).unwrap();
+    let d = s.doc().unwrap();
+    let new = d.wb.sheets[1].tables[0].name.clone();
+    assert!(!new.eq_ignore_ascii_case("Orders"));
+    let f = d.wb.sheets[1].cell(CellRef::parse("E2").unwrap()).and_then(|c| c.formula.clone()).unwrap();
+    assert_eq!(f.text.trim_start_matches('='), format!("LET(Orders,5,Orders+SUM({new}[Amount]))"));
+}
+
 /// Excel counts a sheet name in UTF-16 units: 16 emoji (32 units) are refused, and a copy of a
 /// 14-emoji sheet is shortened so ` (2)` still fits in 31 units (#4454).
 #[test]
