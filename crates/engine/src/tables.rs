@@ -609,41 +609,55 @@ fn expand_pass(cx: &mut crate::cmd::Ctx, changed: &[(usize, CellRef)], rows: boo
             continue;
         }
 
-        // Excel doesn't grow tables on a protected sheet: the new row's cells may be locked.
-        let num_tables = match cx.wb.sheet(si) {
-            Some(sh) if !sh.is_protected() => sh.tables.len(),
-            _ => 0,
-        };
-
+        let num_tables = cx.wb.sheet(si).map_or(0, |sh| sh.tables.len());
         for ti in 0..num_tables {
             // Read fresh table metadata directly from the sheet without cloning the tables collection
-            let Some((t_range, t_totals, t_header, num_columns)) =
-                cx.wb.sheet(si).and_then(|sh| sh.tables.get(ti)).map(|t| (t.range, t.totals_row, t.header_row, t.columns.len()))
-            else {
+            let Some((t_range, t_header, num_columns, other_ranges)) = cx.wb.sheet(si).and_then(|sh| {
+                let t = sh.tables.get(ti)?;
+                grows_into(sh, ti, c, rows)?;
+                Some((t.range, t.header_row, t.columns.len(), other_table_ranges(sh, ti)))
+            }) else {
                 continue;
             };
-
-            // Downward expansion: row immediately below the table, within table columns
-            let is_row_below =
-                rows && c.row == t_range.end.row.saturating_add(1) && c.col >= t_range.start.col && c.col <= t_range.end.col && !t_totals;
-            // Rightward expansion: column immediately to the right of the table, within table rows
-            let is_col_right = !rows && c.col == t_range.end.col.saturating_add(1) && c.row >= t_range.start.row && c.row <= t_range.end.row;
-            if !is_row_below && !is_col_right {
-                continue;
-            }
-            // Only now, for a cell next to this table: the ranges it must not grow over.
-            let other_ranges: Vec<RangeRef> = match cx.wb.sheet(si) {
-                Some(sh) => sh.tables.iter().enumerate().filter(|(oi, _)| *oi != ti).map(|(_, ot)| ot.range).collect(),
-                None => continue,
-            };
-
-            if is_row_below {
+            if rows {
                 grow_down(cx, si, c, ti, (t_range, t_header, num_columns), &other_ranges, arrays);
-            } else if is_col_right {
+            } else {
                 grow_right(cx, si, c, ti, t_range, &other_ranges, arrays);
             }
         }
     }
+}
+
+/// The ranges of the tables of `sh` other than `ti`: a growing table must not reach over them.
+fn other_table_ranges(sh: &Sheet, ti: usize) -> Vec<RangeRef> {
+    sh.tables.iter().enumerate().filter(|(oi, _)| *oi != ti).map(|(_, ot)| ot.range).collect()
+}
+
+/// The range table `ti` of `sh` would grow to for an entry at `c`: down (`rows`) when `c` is in
+/// the row just below it, within its columns, and it has no totals row; right when `c` is in the
+/// column just right of it, within its rows. None on a protected sheet (Excel doesn't grow tables
+/// there: the new cells may be locked) or when the grown table would overlap another table.
+fn grows_into(sh: &Sheet, ti: usize, c: CellRef, rows: bool) -> Option<RangeRef> {
+    if sh.is_protected() {
+        return None;
+    }
+    let t = sh.tables.get(ti)?;
+    let r = t.range;
+    let new_range = if rows {
+        let below = c.row == r.end.row.saturating_add(1) && c.col >= r.start.col && c.col <= r.end.col && !t.totals_row;
+        below.then(|| RangeRef::new(r.start, CellRef::new(c.row, r.end.col)))?
+    } else {
+        let right = c.col == r.end.col.saturating_add(1) && c.row >= r.start.row && c.row <= r.end.row;
+        right.then(|| RangeRef::new(r.start, CellRef::new(r.end.row, c.col)))?
+    };
+    let overlaps = sh.tables.iter().enumerate().any(|(oi, ot)| oi != ti && ot.range.intersects(&new_range));
+    (!overlaps).then_some(new_range)
+}
+
+/// The table of `sh` an entry at `at` would grow (the row just below it or the column just right
+/// of it, as [`auto_expand_tables`] grows them), if any: such a cell is a table cell once entered.
+pub(crate) fn growth_table_at(sh: &Sheet, at: CellRef) -> Option<usize> {
+    (0..sh.tables.len()).find(|&ti| grows_into(sh, ti, at, true).is_some() || grows_into(sh, ti, at, false).is_some())
 }
 
 /// Grows table `ti` of sheet `si` down to the row of `c`, an entry just below it: validation,
