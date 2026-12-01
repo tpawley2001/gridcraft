@@ -158,6 +158,7 @@ mod table_auto_expand;
 mod table_convert_refs;
 mod table_cut_move;
 mod table_delete_all_data_rows;
+mod table_growth_struct_refs;
 mod table_header_row_delete;
 mod table_header_row_toggle;
 mod table_resize_overlap;
