@@ -411,6 +411,18 @@ pub struct Ctx<'a> {
     pub moved_names: Vec<String>,
     /// Names whose references changed during any structural rewrite.
     pub changed_names: Vec<String>,
+    /// A table grew, so its structured references cover more cells: the dependency graph is built
+    /// again before the usual recalculation of what the changed cells feed (only the edited
+    /// formulas in manual mode). The edit isn't structural, so legacy arrays are still checked.
+    pub rebuild_deps: bool,
+    /// Cells a growing table took in without editing them: formulas reading the table (ROWS,
+    /// COUNTBLANK, SUM…) recalculate through them in automatic mode, but a formula already in one
+    /// is not an edit, so manual mode leaves it for F9.
+    pub grown: Vec<gridcraft_calc::Key>,
+    /// The command enters data (typing, setValues, fill, paste): the cells it filled next to a
+    /// table grow it. Other commands that rewrite or move cells (sort, Format Painter, checkboxes)
+    /// leave tables as they are.
+    pub entry: bool,
     /// The structural edits the command made, in order (the sheet's name, the edit), as
     /// references were rewritten for them.
     pub edits: Vec<(String, gridcraft_formula::adjust::Edit)>,
@@ -424,6 +436,7 @@ pub(crate) fn edit<R>(s: &mut Session, f: impl FnOnce(&mut Ctx) -> Result<R>) ->
     let d = s.doc_mut()?;
     commit(d, |cx| {
         let r = f(cx)?;
+        crate::tables::auto_expand_tables(cx);
         crate::tables::sync_headers(cx);
         Ok(r)
     })
@@ -507,6 +520,9 @@ pub(crate) fn commit<R>(d: &mut DocState, f: impl FnOnce(&mut Ctx) -> Result<R>)
         changed_names: Vec::new(),
         edits: Vec::new(),
         written: Vec::new(),
+        rebuild_deps: false,
+        grown: Vec::new(),
+        entry: false,
     };
     let r = f(&mut ctx)?;
     let Ctx {
@@ -521,6 +537,8 @@ pub(crate) fn commit<R>(d: &mut DocState, f: impl FnOnce(&mut Ctx) -> Result<R>)
         changed_names: rewrite_changed_names,
         edits,
         written,
+        rebuild_deps,
+        grown,
         ..
     } = ctx;
     // Equations whose source changed (or that arrived without a layout, as from a paste) are
@@ -555,7 +573,7 @@ pub(crate) fn commit<R>(d: &mut DocState, f: impl FnOnce(&mut Ctx) -> Result<R>)
     if let Some(t0) = t0 {
         eprintln!("commit: edit {:?}, {} changed", since(t0), changed.len());
     }
-    let recalculated = structural || recalc_all || !changed.is_empty();
+    let recalculated = structural || recalc_all || rebuild_deps || !changed.is_empty();
     // What the edit touched, for the data tables: `None` (everything) after a structural edit.
     let touched = if structural || recalc_all {
         let mut names = changed_names(&d.wb, &wb, &moved_names);
@@ -564,6 +582,18 @@ pub(crate) fn commit<R>(d: &mut DocState, f: impl FnOnce(&mut Ctx) -> Result<R>)
         names.dedup();
         d.calc.recalc_all_after_edit(&mut wb, &changed, &names);
         None
+    } else if rebuild_deps {
+        // A table grew, so its structured references cover more cells: the graph is built again,
+        // then what the changed cells (and, in automatic mode, the cells the table took in) feed
+        // recalculates.
+        d.calc.rebuild(&wb);
+        let mut seeds = changed.clone();
+        if wb.calc.mode != gridcraft_model::CalcMode::Manual {
+            seeds.extend(grown);
+        }
+        let mut dirty = d.calc.cells_changed_dirty(&mut wb, &seeds);
+        dirty.extend_from_slice(&seeds);
+        Some(dirty)
     } else if !changed.is_empty() {
         let mut dirty = d.calc.cells_changed_dirty(&mut wb, &changed);
         dirty.extend_from_slice(&changed);

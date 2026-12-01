@@ -162,6 +162,9 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
     };
     let shared = if same_doc { vec![] } else { shared_links(&src_wb, &s.doc()?.wb) };
     edit(s, |cx| {
+        // Notes and column widths write no cell, formats and validation none unless linked (a linked
+        // paste writes a formula into every cell): only the rest is an entry that grows a table.
+        cx.entry = !(matches!(what, What::Comments | What::ColumnWidths) || (!link && matches!(what, What::Formats | What::Validation)));
         // A copy's styles come from the clipboard's snapshot of the catalog, re-interned here even
         // in the same workbook: undo can hand a numeric style id to another format. A cut moves
         // live cells, whose ids are the current catalog's.

@@ -19,11 +19,21 @@ fn total_row_refuses_to_overwrite_occupied_row() {
     assert!(!sh.tables[0].totals_row);
     assert_eq!(sh.tables[0].range.end.row, 2);
     assert_eq!(sh.value(CellRef::new(3, 1)).display(), "keep");
-    // A formula below is protected too.
+    // A formula below is protected too. It is entered before the table exists: typed just below
+    // the table, it would grow the table instead.
+    {
+        let mut f = Session::new();
+        f.new_workbook();
+        f.execute("range.setValues", json!({"range": "A1", "values": [["H1", "H2", "H3"], ["1", "2", "3"], ["4", "5", "6"]]})).unwrap();
+        f.execute("cell.set", json!({"cell": "C4", "input": "=A2"})).unwrap();
+        f.execute("insert.table", json!({"range": "A1:C3", "header": true})).unwrap();
+        f.execute("selection.set", json!({"range": "A2"})).unwrap();
+        assert!(f.execute("table.totalRow", json!({"on": true})).is_err());
+        let sh = f.doc().unwrap().wb.active().unwrap();
+        assert!(!sh.tables[0].totals_row);
+        assert!(sh.cell(CellRef::new(3, 2)).is_some_and(|c| c.formula.is_some()));
+    }
     s.execute("cell.set", json!({"cell": "B4", "input": ""})).unwrap();
-    s.execute("cell.set", json!({"cell": "C4", "input": "=A2"})).unwrap();
-    assert!(s.execute("table.totalRow", json!({"on": true})).is_err());
-    assert!(s.doc().unwrap().wb.active().unwrap().cell(CellRef::new(3, 2)).is_some_and(|c| c.formula.is_some()));
     // A cell outside the table's columns does not block it.
     s.execute("cell.set", json!({"cell": "C4", "input": ""})).unwrap();
     s.execute("cell.set", json!({"cell": "D4", "input": "outside"})).unwrap();
