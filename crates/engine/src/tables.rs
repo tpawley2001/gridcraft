@@ -548,6 +548,33 @@ pub(crate) fn sync_headers(cx: &mut crate::cmd::Ctx) {
             }
         }
     }
+    // Defined names follow too. A name has no position, so only a reference that names the table
+    // is renamed; names that don't change keep their text as it was.
+    for n in cx.wb.names.iter_mut() {
+        let body = n.formula.trim_start_matches('=');
+        let Ok(e) = gridcraft_formula::parse_name(body) else { continue };
+        let mut hit = false;
+        let ne = e.map(&mut |x| match x {
+            gridcraft_formula::Expr::Struct(mut st) => {
+                for (_, table, _, old, name) in &renames {
+                    if !st.table.is_empty() && st.table.eq_ignore_ascii_case(table) {
+                        for end in [&mut st.col_start, &mut st.col_end].into_iter().flatten() {
+                            if end.eq_ignore_ascii_case(old) {
+                                *end = name.clone();
+                                hit = true;
+                            }
+                        }
+                    }
+                }
+                gridcraft_formula::Expr::Struct(st)
+            }
+            o => o,
+        });
+        if hit {
+            let text = gridcraft_formula::print(&ne);
+            n.formula = if n.formula.starts_with('=') { format!("={text}") } else { text };
+        }
+    }
     // Calculated-column formulas follow too; an unqualified reference there is to its own table.
     crate::calc_column::rewrite_masters(&mut cx.wb, |i, own, e| {
         Some(e.map(&mut |x| match x {
