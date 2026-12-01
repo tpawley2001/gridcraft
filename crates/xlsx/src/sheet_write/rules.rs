@@ -301,9 +301,14 @@ pub(super) fn validation_xml(v: &Validation, sys: gridcraft_core::DateSystem) ->
     if v.show_error {
         s.push_str(" showErrorMessage=\"1\"");
     }
-    for (a, t) in [("errorTitle", &v.error_title), ("error", &v.error_message), ("promptTitle", &v.input_title), ("prompt", &v.input_message)] {
+    // ECMA-376 Part 1 §18.3.1.32 sets no lengths, but Excel's limit is 32 characters for either
+    // title, 255 for the input message and 224 for the error message; it repairs away a longer one,
+    // so the text is cut to fit and the rule kept.
+    for (a, t, max) in
+        [("errorTitle", &v.error_title, 32), ("error", &v.error_message, 224), ("promptTitle", &v.input_title, 32), ("prompt", &v.input_message, 255)]
+    {
         if !t.is_empty() {
-            let _ = write!(s, " {a}=\"{}\"", esc_attr(t));
+            let _ = write!(s, " {a}=\"{}\"", esc_attr(cap_utf16(t, max)));
         }
     }
     let _ = write!(s, " sqref=\"{}\">", sqref(&v.ranges));

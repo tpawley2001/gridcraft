@@ -455,6 +455,20 @@ fn read_events(
 use craft_xml::is_xml_char;
 pub use craft_xml::{esc, esc_attr, push_esc};
 
+/// The longest prefix of `s` that is at most `max` UTF-16 code units, the unit Excel counts string
+/// lengths in. A character outside the Basic Multilingual Plane is two units and is never split: if
+/// only one unit is left for it, it is dropped.
+pub fn cap_utf16(s: &str, max: usize) -> &str {
+    let mut units = 0usize;
+    for (i, c) in s.char_indices() {
+        units += c.len_utf16();
+        if units > max {
+            return s.get(..i).unwrap_or(s);
+        }
+    }
+    s
+}
+
 /// Appends `n` in decimal.
 pub fn push_u64(o: &mut String, mut n: u64) {
     let mut buf = [0u8; 20];
@@ -725,6 +739,15 @@ mod tests {
         assert_eq!(encode_xstring("a\u{1}b"), "a_x0001_b");
         assert_eq!(decode_xstring(&encode_xstring("_x0041_")), "_x0041_");
         assert_eq!(decode_xstring("_x00"), "_x00");
+    }
+
+    #[test]
+    fn cap_utf16_keeps_whole_surrogate_pairs() {
+        assert_eq!(cap_utf16("abc", 2), "ab");
+        assert_eq!(cap_utf16("abc", 5), "abc");
+        // U+1F600 is two UTF-16 units: with room for one it is dropped, never halved.
+        assert_eq!(cap_utf16("a\u{1F600}", 2), "a");
+        assert_eq!(cap_utf16("a\u{1F600}", 3), "a\u{1F600}");
     }
 
     #[test]
