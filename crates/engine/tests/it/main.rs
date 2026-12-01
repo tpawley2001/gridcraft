@@ -33,6 +33,7 @@ mod chart_workbook_names;
 mod circular_keeps_value;
 mod clear_outline;
 mod command_sequence_fuzz;
+mod copy_sheet_tables;
 mod coup_eom_excel;
 mod cross_sheet_cut;
 mod csv_export_budget;

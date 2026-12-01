@@ -170,6 +170,86 @@ pub(super) fn rename_sheet(s: &mut Session, p: &Json) -> Result<Json> {
     })
 }
 
+/// `e` with references to each copied table (`(old, new)` in `renames`) naming its copy. A LET or
+/// LAMBDA local named like a table is left alone.
+fn retable(renames: &[(String, String)], e: gridcraft_formula::Expr) -> gridcraft_formula::Expr {
+    renames
+        .iter()
+        .fold(e, |e, (old, new)| crate::cmd::formulas::rename_free_name(e, old, new, true, &mut Vec::new(), &std::cell::Cell::new(false), 0))
+}
+
+/// Formula text (with or without its `=`) with [`retable`] applied; text that doesn't parse or
+/// names no copied table is kept as written.
+fn retable_text(renames: &[(String, String)], t: &mut String) {
+    let Ok(e) = gridcraft_formula::parse(t.trim_start_matches('=')) else { return };
+    let before = gridcraft_formula::print(&e);
+    let after = gridcraft_formula::print(&retable(renames, e));
+    if after != before {
+        *t = if t.starts_with('=') { format!("={after}") } else { after };
+    }
+}
+
+/// Gives the tables of `sh`, a copy of a sheet of `wb`, new workbook-unique names, and points the
+/// copy's formulas (cells, calculated columns, custom totals) at them. Returns `(old, new)` names.
+fn copy_tables(wb: &gridcraft_model::Workbook, sh: &mut gridcraft_model::Sheet) -> Vec<(String, String)> {
+    let renames = copied_table_names(wb, &sh.tables);
+    if renames.is_empty() {
+        return renames;
+    }
+    for (t, (_, new)) in sh.tables.iter_mut().zip(&renames) {
+        t.name = new.clone();
+    }
+    let keys: Vec<(CellRef, Arc<gridcraft_model::Formula>)> = sh.cells.iter().filter_map(|(c, x)| x.formula.clone().map(|f| (c, f))).collect();
+    for (c, f) in keys {
+        let changed = f.with_expr(|e| Some(retable(&renames, e.clone())).filter(|ne| ne != e));
+        if let Some(Some(ne)) = changed
+            && let Some(cell) = sh.cells.get_mut(c)
+        {
+            cell.formula = Some(Arc::new(f.rewritten(ne)));
+        }
+    }
+    for col in sh.tables.iter_mut().flat_map(|t| t.columns.iter_mut()) {
+        if let Some(t) = col.formula.as_mut() {
+            retable_text(&renames, t);
+        }
+        if col.totals == gridcraft_model::TotalsFn::Custom
+            && let Some(t) = col.totals_label.as_mut()
+        {
+            retable_text(&renames, t);
+        }
+    }
+    renames
+}
+
+/// `(old, new)` names for the copies of `tables`: each old name followed by the smallest integer
+/// from 2 that makes a name no table or defined name of `wb` (nor an earlier copy) has, ignoring
+/// case, shortening the old name when the suffix would pass the 255-character limit.
+fn copied_table_names(wb: &gridcraft_model::Workbook, tables: &[gridcraft_model::Table]) -> Vec<(String, String)> {
+    const MAX_LEN: usize = 255;
+    let mut taken: std::collections::HashSet<String> = wb
+        .sheets
+        .iter()
+        .flat_map(|sh| sh.tables.iter().map(|t| t.name.to_lowercase()))
+        .chain(wb.names.iter().map(|n| n.name.to_lowercase()))
+        .collect();
+    tables
+        .iter()
+        .map(|t| {
+            let new = (2u64..)
+                .map(|k| {
+                    let suffix = k.to_string();
+                    let keep = MAX_LEN.saturating_sub(suffix.len());
+                    let stem: String = t.name.chars().take(keep).collect();
+                    format!("{stem}{suffix}")
+                })
+                .find(|n| !taken.contains(&n.to_lowercase()))
+                .unwrap_or_else(|| t.name.clone());
+            taken.insert(new.to_lowercase());
+            (t.name.clone(), new)
+        })
+        .collect()
+}
+
 pub(super) fn move_sheet(s: &mut Session, p: &Json) -> Result<Json> {
     // To another open workbook or a new one (the dialog's To book).
     if let Some(target) = p.get("targetWorkbook").filter(|v| !v.is_null())
@@ -235,13 +315,15 @@ pub(super) fn move_sheet(s: &mut Session, p: &Json) -> Result<Json> {
                     fix(t);
                 }
             }
-            sh.tables.clear(); // table names must be unique
+            // The copy keeps its tables under new workbook-unique names, and its own formulas
+            // read them, as in Excel; formulas elsewhere keep reading the original tables.
+            let renames = copy_tables(&cx.wb, &mut sh);
             sh.code_name = None; // Excel gives the copy a new VBA code name
             sh.preserved = None; // kept file content (form controls, OLE objects…) stays with the original
             // Object ids are unique across the workbook (selection and the `{kind, id}` commands
             // rely on it), so the copied objects get fresh ones (free ones, even when a file used
             // the largest id).
-            let count = sh.charts.len() + sh.images.len() + sh.shapes.len() + sh.slicers.len() + sh.controls.len();
+            let count = sh.charts.len() + sh.images.len() + sh.shapes.len() + sh.slicers.len() + sh.controls.len() + sh.tables.len();
             let ids = cx.wb.free_object_ids(count);
             if ids.len() < count {
                 return Err(bad("sheet.move", "no free object ids are left for the copied objects"));
@@ -253,6 +335,7 @@ pub(super) fn move_sheet(s: &mut Session, p: &Json) -> Result<Json> {
             sh.shapes.iter_mut().for_each(|o| o.id = fresh());
             sh.slicers.iter_mut().for_each(|o| o.id = fresh());
             sh.controls.iter_mut().for_each(|o| o.id = fresh());
+            sh.tables.iter_mut().for_each(|o| o.id = fresh());
             let at = to.min(n);
             // The copy gets its own copies of the sheet's names, referring to the copy.
             let copies: Vec<gridcraft_model::DefinedName> = cx
@@ -262,7 +345,7 @@ pub(super) fn move_sheet(s: &mut Session, p: &Json) -> Result<Json> {
                 .filter(|nm| nm.scope == Some(i))
                 .map(|nm| {
                     let formula = gridcraft_formula::parse_name(&nm.formula)
-                        .map(|e| gridcraft_formula::print(&gridcraft_formula::adjust::rename_sheet(e, &base, &sh.name)))
+                        .map(|e| gridcraft_formula::print(&retable(&renames, gridcraft_formula::adjust::rename_sheet(e, &base, &sh.name))))
                         .unwrap_or_else(|_| nm.formula.clone());
                     gridcraft_model::DefinedName { scope: Some(at), formula, ..nm.clone() }
                 })
