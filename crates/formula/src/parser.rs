@@ -22,6 +22,11 @@ pub(crate) const MAX_DEPTH: usize = 256;
 /// walk recursively; without it a formula of a few hundred kilobytes in a file overflows the stack.
 pub const MAX_FORMULA_LEN: usize = 8_192;
 
+/// Most levels of function calls a typed formula may nest, counting the outermost call as level 1:
+/// Excel's "nested levels of functions" limit. Formulas read from a file are bounded only by
+/// [`MAX_DEPTH`], so a workbook another program wrote still loads.
+pub const MAX_TYPED_CALL_LEVELS: usize = 64;
+
 /// Parses formula text. A leading `=` (or `+`/`-` as Lotus users type) is accepted and skipped
 /// for `=`.
 pub fn parse(src: &str) -> Result<Expr, ParseError> {
@@ -73,7 +78,8 @@ fn parse_top(src: &str, locale: crate::FormulaLocale, allow_union: bool, typed: 
     }
     let toks = tokenize_with(body, locale, typed).map_err(|e| ParseError { msg: e.msg, pos: e.pos })?;
     let toks = significant_spaces(toks);
-    let mut p = Parser { toks, i: 0, depth: 0, input: locale == crate::FormulaLocale::Es };
+    let max_calls = if typed { MAX_TYPED_CALL_LEVELS } else { usize::MAX };
+    let mut p = Parser { toks, i: 0, depth: 0, input: locale == crate::FormulaLocale::Es, calls: 0, max_calls };
     let e = p.expr(0, allow_union)?;
     match p.peek() {
         Tok::Eof if wrapper_height(&e) > MAX_DEPTH => Err(ParseError { msg: "formula is nested too deeply".into(), pos: 0 }),
@@ -169,6 +175,10 @@ struct Parser {
     i: usize,
     depth: usize,
     input: bool,
+    /// Function calls whose arguments are being parsed.
+    calls: usize,
+    /// Most nested function calls allowed: [`MAX_TYPED_CALL_LEVELS`] for typed formulas.
+    max_calls: usize,
 }
 
 fn word_is_cols(w: &str) -> Option<(u32, bool)> {
@@ -319,7 +329,18 @@ impl Parser {
         Ok(lhs)
     }
 
+    /// Parses a call's argument list, counting it as one level of function nesting.
     fn args(&mut self) -> Result<Vec<Expr>, ParseError> {
+        if self.calls >= self.max_calls {
+            return Err(self.err(format!("formula has more than {} levels of nested functions", self.max_calls)));
+        }
+        self.calls += 1;
+        let r = self.call_args();
+        self.calls -= 1;
+        r
+    }
+
+    fn call_args(&mut self) -> Result<Vec<Expr>, ParseError> {
         let mut args = Vec::new();
         if *self.peek() == Tok::RParen {
             self.next();
