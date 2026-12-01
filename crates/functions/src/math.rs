@@ -247,7 +247,7 @@ fn int_fn(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 /// 60.49999999999999 to it. The product is left raw because Excel returns `12*0.1` =
 /// 1.2000000000000002 for `MROUND(1.15,0.1)`.
 fn mround(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let (x, m) = (num(a, 0)?, num(a, 1)?);
+    let (x, m) = (crate::util::num_no_bool(a, 0)?, num(a, 1)?);
     if m == 0.0 || x == 0.0 {
         return Ok(Value::Number(0.0));
     }
@@ -397,7 +397,11 @@ fn sqrt(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     unary(a, |x| if x < 0.0 { Err(CellError::Num) } else { Ok(x.sqrt()) })
 }
 fn sqrtpi(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    unary(a, |x| if x < 0.0 { Err(CellError::Num) } else { Ok((x * PI).sqrt()) })
+    let x = crate::util::num_no_bool(a, 0)?;
+    if x < 0.0 {
+        return Err(CellError::Num);
+    }
+    num_val((x * PI).sqrt())
 }
 
 /// `x` raised to `y`, as Excel's `^` operator and POWER compute it.
@@ -692,6 +696,9 @@ fn multinomial(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
                     _ => {}
                 }
             }
+        } else if matches!(x.value, Value::Bool(_)) {
+            // A logical argument, given directly or through a single-cell reference, is #VALUE! too.
+            return Err(CellError::Value);
         }
     }
     let v = numbers(a)?;

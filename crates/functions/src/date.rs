@@ -164,6 +164,9 @@ fn isoweek(sys: DateSystem, s: i64) -> R<i64> {
 }
 
 fn weeknum(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
+    if matches!(scalar(arg(a, 0)?), Value::Bool(_)) {
+        return Err(CellError::Value);
+    }
     let sys = c.date_system();
     let s = day_arg(a, 0, sys)?;
     let t = if has(a, 1) {
@@ -206,6 +209,9 @@ fn edate(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     }
     let sys = c.date_system();
     let d = dt(sys, day_arg(a, 0, sys)? as f64)?;
+    if matches!(scalar(arg(a, 1)?), Value::Bool(_)) {
+        return Err(CellError::Value);
+    }
     let m = months_arg(a, 1)?;
     let total = d.year as i64 * 12 + d.month as i64 - 1 + m;
     let (y, mo) = (total.div_euclid(12), total.rem_euclid(12) + 1);
