@@ -159,9 +159,11 @@ impl Criterion {
                     Value::Text(t) => Some(t.to_string()),
                     _ => None,
                 };
-                // A tilde escapes only `*` and `?`; elsewhere it is an ordinary character, so
-                // "a~b" matches the text "a~b" and "a~~b" only "a~~b" (measured).
-                let m = cell_text.is_some_and(|t| wildcard_match_with_escapes(pat, &t, false));
+                // Text with a `*` or `?` anywhere is a pattern with the lookup rules (`~` makes the
+                // next character literal, a trailing `~` is dropped); text with neither compares
+                // literally, tildes included: "a~~b" matches only "a~~b" (measured).
+                let wild = pat.contains(['*', '?']);
+                let m = cell_text.is_some_and(|t| wildcard_match_with_escapes(pat, &t, wild));
                 if self.op == Op::Eq { m } else { !m }
             }
             _ => match v {
@@ -304,8 +306,10 @@ fn tokenize(pattern: &str, escape_any: bool) -> Vec<Tok> {
     while let Some(c) = it.next() {
         match c {
             '~' if escape_any || matches!(it.peek(), Some('*' | '?')) => match it.next() {
-                Some(n) => out.extend(std::iter::once(lower_char(n)).map(Tok::Char)),
-                None => out.push(Tok::Char('~')),
+                Some(n) => out.push(Tok::Char(lower_char(n))),
+                // A tilde that ends a pattern escapes nothing and is dropped (measured:
+                // MATCH("a*~", …) matches like "a*", SEARCH("~", …) finds the empty pattern).
+                None => {}
             },
             '*' => out.push(Tok::Star),
             '?' => out.push(Tok::Any),
@@ -400,6 +404,15 @@ pub(crate) fn wildcard_find(pattern: &str, text: &str, start: usize) -> Option<u
     if p.is_empty() {
         return if start <= t.len() { Some(start) } else { None };
     }
+    // The match itself still begins at the leading star, so a hit anywhere reports `start`
+    // (measured: SEARCH("*~~*", "za~~b") is 1).
+    if skip > 0 {
+        return find_from(p, &t, start).map(|_| start);
+    }
+    find_from(p, &t, start)
+}
+
+fn find_from(p: &[Tok], t: &[char], start: usize) -> Option<usize> {
     // The first token that consumes a character anchors the scan: a literal skips straight
     // to its occurrences, and after leading `?`s each attempt only pays for the `?` run and
     // one suffix try. Every attempt shares one budget, so the total work stays flat.
@@ -566,6 +579,11 @@ mod tests {
         assert_eq!(wildcard_find("b?d", "abxxd bcd", 0), Some(6));
         assert_eq!(wildcard_find("c*", "abcd", 0), Some(2));
         assert_eq!(wildcard_find("z", "abcd", 0), None);
+        // A leading star starts the match where the search starts; a trailing `~` is dropped.
+        assert_eq!(wildcard_find("*c", "abcd", 1), Some(1));
+        assert_eq!(wildcard_find("*z", "abcd", 0), None);
+        assert_eq!(wildcard_find("a~~", "za~b", 0), Some(1));
+        assert!(wildcard_match("a*~", "apple"));
         assert_eq!(wildcard_find("b", "a\u{130}bc", 0), Some(2));
         assert!(wildcard_match("i*", "\u{130}stanbul"));
         assert!(has_wildcards("a*"));
