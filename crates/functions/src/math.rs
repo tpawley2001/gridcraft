@@ -506,6 +506,10 @@ fn fact(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 fn factdouble(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     // The domain check comes before truncation: FACTDOUBLE(-1.5) is #NUM!, FACTDOUBLE(-1) is 1.
+    // A logical, typed or from a cell, is #VALUE! (numeric text still converts).
+    if matches!(a.first().map(|x| &x.value), Some(Value::Bool(_))) {
+        return Err(CellError::Value);
+    }
     let x = num(a, 0)?;
     if x < -1.0 {
         return Err(CellError::Num);

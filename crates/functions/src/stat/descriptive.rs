@@ -382,6 +382,10 @@ pub(super) fn counta_impl(a: &[Arg]) -> f64 {
 
 pub(super) fn countblank(a: &[Arg], _: C) -> R<Value> {
     let range = arg(a, 0)?;
+    // A reference of several areas (a union) is #VALUE!.
+    if range.multi_area {
+        return Err(CellError::Value);
+    }
     let blank = |x: &Value| matches!(x, Value::Empty) || matches!(x, Value::Text(t) if t.is_empty());
     let c = match &range.value {
         Value::Array(arr) => arr.iter().filter(|x| blank(x)).count(),

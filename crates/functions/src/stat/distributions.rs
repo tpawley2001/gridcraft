@@ -698,7 +698,9 @@ pub(super) fn chisq_inv_rt(a: &[Arg], _: C) -> R<Value> {
 pub(super) fn chisq_test(a: &[Arg], _: C) -> R<Value> {
     let act = as_array(&arg(a, 0)?.value).into_owned();
     let exp = as_array(&arg(a, 1)?.value).into_owned();
-    if act.rows != exp.rows || act.cols != exp.cols {
+    // Ranges of the same element count pair up in row-major order even when their shapes differ
+    // (a 2x2 against a 1x4); the degrees of freedom follow the actual range's shape.
+    if act.data.len() != exp.data.len() {
         return Err(CellError::NA);
     }
     let mut x2 = 0.0;
