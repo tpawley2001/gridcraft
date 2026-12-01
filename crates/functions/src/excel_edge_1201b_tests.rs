@@ -33,7 +33,7 @@ fn numbervalue_uses_the_first_character_of_a_long_separator() {
 
 #[test]
 fn degrees_does_not_overflow_in_an_intermediate_step() {
-    close(ev("DEGREES", vec![n(-1e306)]), -5.729_577_951_308_232_3e307);
+    close(ev("DEGREES", vec![n(-1e306)]), -5.729_577_951_308_232e307);
     is_err(ev("DEGREES", vec![n(1e307)]), CellError::Num);
 }
 
