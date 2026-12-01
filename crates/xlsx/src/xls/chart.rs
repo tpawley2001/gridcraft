@@ -1599,36 +1599,17 @@ enum Block {
     Other,
 }
 
-/// A chart group type record. `Radar { filled: true }` is RadarArea (0x1040), Excel's filled radar.
+/// A chart group type record. `Radar { filled: true }` is RadarArea (0x1040), Excel's filled radar;
+/// `Surface { fill }` is Surf with fFillSurface (`false` draws a wireframe).
 #[derive(Clone, Copy)]
 enum GroupType {
-    Bar {
-        transpose: bool,
-        stacked: bool,
-        percent: bool,
-    },
-    Line {
-        stacked: bool,
-        percent: bool,
-    },
-    Pie {
-        angle: u16,
-        donut: u16,
-    },
-    Area {
-        stacked: bool,
-        percent: bool,
-    },
-    Scatter {
-        bubbles: bool,
-    },
-    Radar {
-        filled: bool,
-    },
-    /// Surf: `fill` is fFillSurface (0 draws a wireframe).
-    Surface {
-        fill: bool,
-    },
+    Bar { transpose: bool, stacked: bool, percent: bool },
+    Line { stacked: bool, percent: bool },
+    Pie { angle: u16, donut: u16 },
+    Area { stacked: bool, percent: bool },
+    Scatter { bubbles: bool },
+    Radar { filled: bool },
+    Surface { fill: bool },
     Unsupported(&'static str),
 }
 
@@ -1646,7 +1627,7 @@ struct View3d {
 
 impl View3d {
     /// Seen from straight above (elevation 90, rotation 0).
-    fn from_above(&self) -> bool {
+    fn top_down(&self) -> bool {
         self.elev == 90 && self.rot == 0
     }
 }
@@ -2239,7 +2220,7 @@ fn view_3d(g: &Group, bar_shape: Option<(u8, u8)>) -> Option<Chart3d> {
         GroupType::Line { .. } => true,
         GroupType::Bar { stacked, percent, .. } => !cluster && !stacked && !percent,
         GroupType::Area { stacked, percent } => !stacked && !percent,
-        GroupType::Surface { .. } if v.from_above() => return None,
+        GroupType::Surface { .. } if v.top_down() => return None,
         _ => false,
     };
     let shape = match (ty, bar_shape) {
@@ -2306,7 +2287,7 @@ fn kind_of(g: &Group, members: &[&Ser]) -> ChartKind {
         Some(GroupType::Scatter { .. }) => ChartKind::Scatter,
         Some(GroupType::Radar { filled: true }) => ChartKind::RadarFilled,
         Some(GroupType::Radar { filled: false }) => ChartKind::Radar,
-        Some(GroupType::Surface { fill }) => match (g.view.is_none_or(|v| v.from_above()), fill) {
+        Some(GroupType::Surface { fill }) => match (g.view.is_none_or(|v| v.top_down()), fill) {
             (true, true) => ChartKind::Contour,
             (true, false) => ChartKind::ContourWireframe,
             (false, true) => ChartKind::Surface,
