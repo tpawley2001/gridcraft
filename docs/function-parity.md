@@ -74,12 +74,22 @@ linear work in the completed timeline length (#1042). Interpolation values, near
 endpoint handling, zero-fill mode and the existing 30% missing-point limit are unchanged.
 This improves series preparation; it does not change the model-fitting or seasonality algorithms.
 
-Automatic season detection only considers lengths that repeat at least three times in the
-series, so 24 monthly points with one smooth yearly wave report no season (0), as Excel does.
+Automatic season detection takes the highest peak of the detrended autocorrelation scaled by
+n/(n-k), among season lengths m with 2m + min(m, 3) <= n, so 24 monthly points with one smooth
+yearly wave report no season (0), as Excel does.
 
-FORECAST.ETS and FORECAST.ETS.CONFINT accept a target on the first point of the timeline, as
-observed in Excel; other targets before the last point, and targets before the first, stay `#NUM!`.
-The historical value itself is not yet matched digit for digit.
+The FORECAST.ETS fit follows Excel's measured values: trend gain β applied to the one-step
+error directly, initial trend from the least-squares slope, α/β from a grid scored on a hold-out
+(the last 40% of the points, at most max(10, m + 2)), error statistics over the hold-out.
+Non-seasonal fits match Excel digit for digit. Seasonal initial indices follow Excel's measured
+rule (per-position means of the first seasons, detrended by per-position slopes) on series of
+four or more seasons: with Excel's reported α/β/γ the forecasts and error statistics match on
+45 of 54 measured series. Excel's seasonal parameter search is not identified (its values sit on
+a coarse lattice); ours agrees with it on about a fifth of noisy seasonal series, and on every
+exactly fitted one.
+FORECAST.ETS and FORECAST.ETS.CONFINT accept any target from the first point of the timeline
+on (a historical target continues the final level, trend and season backwards, as Excel does);
+targets before the first point stay `#NUM!`.
 With a single data point all four FORECAST.ETS functions return `#DIV/0!`, as Excel does,
 before any other argument is range-checked.
 EDATE rejects a logical start date with `#VALUE!`. Numeric serials and month offsets still
@@ -197,6 +207,8 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-30 | minor | G0818: FORECAST.ETS seasonal initial indices from Excel's measured rule (impulse series, `ets_init_states_measured.rs`), hold-out capped at max(10, m + 2) points, seasonal search on Excel's parameter lattice starting from α 0.751, β 0.001, γ 0.001; `ets_fit_measured.rs` 5 of 9 groups (exact and non-seasonal series), the rest wait on Excel's seasonal search. No score change. |
+| 2026-11-30 | minor | G0818: FORECAST.ETS family: β applied to the one-step error, initial trend from the least-squares slope, α/β/γ from a grid scored on a hold-out, STAT 4-7 over the hold-out, γ = machine epsilon without season, historical targets back-extrapolated (was `#NUM!`), season detection by n/(n-k)-scaled autocorrelation (`ets_fit_measured.rs`: non-seasonal series match Excel; seasonal parameters still differ). No score change. |
 | 2026-11-30 | minor | Measured in Excel: CHISQ.TEST/CHITEST pair an actual and an expected range of the same element count in row-major order whatever their shapes (`CHISQ.TEST({1,2;3,4},{1,2,3,4})` = 1; different counts stay `#N/A`, df from the actual range); COUNTBLANK of a reference union (`(K1,K2)`) is `#VALUE!`; FACTDOUBLE of a logical is `#VALUE!` (`chisq_test_countblank_edges_measured.rs`, `factdouble_edges_measured.rs`) |
 | 2026-11-30 | minor | Measured in Excel: LINEST/LOGEST with a constant x column next to the intercept keep coefficient and standard error 0 for it, but the column still takes up one row of the QR factorisation, so ssresid shrinks and ssreg, r2, se_y, F and the standard errors change (also for a constant column alone); coefficients and TREND/GROWTH unchanged |
 | 2026-11-30 | minor | Measured in Excel: in wildcard lookups (MATCH, XMATCH/XLOOKUP mode 2, VLOOKUP/HLOOKUP FALSE) and SEARCH, `~` makes any next character literal and a trailing `~` is dropped (`MATCH("a*~",…)` matches like `a*`); SEARCH with a leading `*` reports the start position; criteria text with a `*` or `?` uses the same rules, text with neither compares literally, tildes included (`tilde_patterns_measured.rs`) |
