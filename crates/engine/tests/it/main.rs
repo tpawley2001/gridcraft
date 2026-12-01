@@ -162,6 +162,7 @@ mod trace_error;
 mod typed_apostrophe_quote_prefix;
 mod unavailable_functions_na;
 mod user_name;
+mod validation_date_time_limits;
 mod view_zoom_per_view;
 mod web_functions;
 mod whole_line_borders;
