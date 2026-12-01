@@ -322,6 +322,19 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
                             moved.legacy = f.legacy;
                             return Some(std::sync::Arc::new(moved));
                         }
+                        // A structured reference with no table name reads the table holding the
+                        // source cell. Pasted anywhere but inside that same table it names the
+                        // table, as Excel writes it (#3748).
+                        let e = match src_sheet.tables.iter().find(|t| t.range.contains(sc)) {
+                            Some(table) if !(same_doc && dest_sheet == clip.sheet && table.range.contains(dest)) => e.map(&mut |x| match x {
+                                gridcraft_formula::Expr::Struct(mut r) if r.table.is_empty() => {
+                                    r.table = table.name.clone();
+                                    gridcraft_formula::Expr::Struct(r)
+                                }
+                                other => other,
+                            }),
+                            _ => e,
+                        };
                         let moved = if transpose {
                             // A transposed paste turns the references instead of shifting them (#2450).
                             gridcraft_formula::adjust::transpose_relative(e, sc, dest)
