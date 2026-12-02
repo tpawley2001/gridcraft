@@ -352,5 +352,6 @@ fn a_search_lists_the_function_it_names_first() {
     assert!(sum.top() < h.get_by_label(&row("SUMIF", "Math & Trig")).rect().top(), "the exact name, then names starting with it");
     assert!(sum.top() < h.get_by_label(&row("DEVSQ", "Statistical")).rect().top(), "names before descriptions");
     click(&mut h, "   OK   ");
-    assert_eq!(editor_text(&h).as_deref(), Some("=SUM("));
+    // OK goes on to Function Arguments (#4538), which edits the call as `=SUM()`.
+    assert_eq!(editor_text(&h).as_deref(), Some("=SUM()"));
 }
