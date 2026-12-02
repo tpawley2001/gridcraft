@@ -1,4 +1,4 @@
-use super::{EngineError, Json, Result, SCRIPTS_NAME, Session, Workbook, bad, bool_param, edit, json, stash_get, stash_map, stash_set, str_param};
+use super::{EngineError, Json, Result, SCRIPTS_KEY, Session, Workbook, bad, bool_param, edit, json, stash_get, stash_map, str_param};
 
 pub(super) fn record(s: &mut Session, p: &Json) -> Result<Json> {
     if bool_param(p, "stop").unwrap_or(false) || s.recording.is_some() {
@@ -25,9 +25,9 @@ pub(super) fn new_script(s: &mut Session, p: &Json) -> Result<Json> {
         return Err(bad("automate.newScript", "`commands` must be an array"));
     }
     edit(s, |cx| {
-        let mut all = stash_map(&cx.wb, SCRIPTS_NAME);
+        let mut all = stash_map(&cx.wb, SCRIPTS_KEY);
         all[name.as_str()] = cmds.clone();
-        stash_set(&mut cx.wb, SCRIPTS_NAME, &all);
+        crate::cmd::stash::set_json(&mut cx.wb, SCRIPTS_KEY, &all)?;
         Ok(json!({"name": name}))
     })
 }
@@ -35,7 +35,7 @@ pub(super) fn new_script(s: &mut Session, p: &Json) -> Result<Json> {
 pub(super) fn all_scripts(s: &mut Session, _: &Json) -> Result<Json> {
     let d = s.doc()?;
     let (wb, trusted) = (&d.wb, d.scripts_trusted);
-    let all = stash_get(wb, SCRIPTS_NAME);
+    let all = stash_get(wb, SCRIPTS_KEY);
     let mut list: Vec<Json> = all
         .as_object()
         .map(|o| o.iter().map(|(k, v)| json!({"name": k, "steps": v.as_array().map_or(0, Vec::len), "trusted": trusted})).collect())
@@ -50,7 +50,7 @@ pub(super) fn all_scripts(s: &mut Session, _: &Json) -> Result<Json> {
 
 /// Whether `wb` carries GridCraft scripts (a workbook opened with them starts untrusted).
 pub(crate) fn has_scripts(wb: &Workbook) -> bool {
-    stash_map(wb, SCRIPTS_NAME).as_object().is_some_and(|o| !o.is_empty())
+    stash_map(wb, SCRIPTS_KEY).as_object().is_some_and(|o| !o.is_empty())
 }
 
 /// Why a script step is refused, whatever the workbook's trust: scripts stay inside the
@@ -92,7 +92,7 @@ pub(super) fn trust_scripts(s: &mut Session, p: &Json) -> Result<Json> {
 pub(super) fn run_script(s: &mut Session, p: &Json) -> Result<Json> {
     let name = str_param(p, "name").ok_or_else(|| bad("automate.runScript", "missing `name`"))?;
     let d = s.doc()?;
-    let all = stash_get(&d.wb, SCRIPTS_NAME);
+    let all = stash_get(&d.wb, SCRIPTS_KEY);
     let steps = all.get(name).and_then(Json::as_array).cloned().ok_or_else(|| bad("automate.runScript", "no such script"))?;
     if !d.scripts_trusted && !bool_param(p, "trusted").unwrap_or(false) {
         return Err(bad(
@@ -171,11 +171,11 @@ pub(super) fn stop_action(s: &mut Session, _: &Json) -> Result<Json> {
 pub(super) fn delete_script(s: &mut Session, p: &Json) -> Result<Json> {
     let name = str_param(p, "name").ok_or_else(|| bad("automate.deleteScript", "missing `name`"))?.to_string();
     edit(s, |cx| {
-        let mut all = stash_map(&cx.wb, SCRIPTS_NAME);
+        let mut all = stash_map(&cx.wb, SCRIPTS_KEY);
         if let Some(o) = all.as_object_mut() {
             o.remove(&name);
         }
-        stash_set(&mut cx.wb, SCRIPTS_NAME, &all);
+        crate::cmd::stash::set_json(&mut cx.wb, SCRIPTS_KEY, &all)?;
         Ok(Json::Null)
     })
 }

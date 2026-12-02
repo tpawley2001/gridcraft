@@ -34,6 +34,7 @@ use std::sync::Arc;
 
 use gridcraft_core::{CellError, CellRef, MAX_COLS, MAX_ROWS, RangeRef, Value, col_to_letters};
 use gridcraft_engine::calc::Calc;
+use gridcraft_engine::cmd::stash;
 use gridcraft_engine::model::{CalcMode, Formula, Sheet, SheetViewMode, Workbook};
 use gridcraft_engine::{EngineError, HistoryEntry, Session, command_specs, find_command, io};
 use serde_json::{Value as Json, json};
@@ -44,8 +45,8 @@ const SAMPLES: [&str; 3] = ["sales", "budget", "grades"];
 const EPISODE_UNDO_DEPTH: usize = 90;
 /// Save and reload every this many steps (and at the end of every episode).
 const ROUNDTRIP_EVERY: usize = 10;
-/// The hidden defined name `formulas.watchWindow` keeps its list in.
-const WATCH_NAME: &str = "_sc_watch";
+/// The workbook data item `formulas.watchWindow` keeps its list in.
+const WATCH_KEY: &str = "watch";
 
 /// Commands the fuzzer never runs, and why.
 const EXCLUDED: &[(&str, &str)] = &[
@@ -528,8 +529,8 @@ fn roundtrip_diff(wb: &Workbook) -> Result<(), String> {
 }
 
 /// The Watch Window list, which is workbook state but not an edit (undo keeps it).
-fn watch_list(wb: &Workbook) -> Option<&str> {
-    wb.names.iter().find(|n| n.name == WATCH_NAME).map(|n| n.formula.as_str())
+fn watch_list(wb: &Workbook) -> Option<String> {
+    stash::get(wb, WATCH_KEY)
 }
 
 /// The workbook with view state (active sheet, scroll, active cell, zoom, Normal / Page Layout /
@@ -538,7 +539,7 @@ fn watch_list(wb: &Workbook) -> Option<&str> {
 fn canonical(wb: &Workbook) -> Workbook {
     let mut wb = wb.clone();
     wb.set_active_sheet(0);
-    wb.names.retain(|n| n.name != WATCH_NAME);
+    stash::remove(&mut wb, WATCH_KEY);
     for sh in wb.sheets.iter_mut() {
         let sh = Arc::make_mut(sh);
         sh.view_active = CellRef::default();

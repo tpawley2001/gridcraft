@@ -1,6 +1,6 @@
 use super::{
-    CellRef, EngineError, Json, Result, Session, SheetViewMode, VIEWS_NAME, WATCH_NAME, Workbook, bad, bool_param, edit, json, ok, split_sheet,
-    stash_get, stash_map, stash_set, str_param, target_sheet, u32_param,
+    CellRef, EngineError, Json, Result, Session, SheetViewMode, VIEWS_KEY, WATCH_KEY, Workbook, bad, bool_param, edit, json, ok, split_sheet,
+    stash_get, stash_map, str_param, target_sheet, u32_param,
 };
 
 /// Switches a sheet's view, each view at its own zoom (see `Sheet::switch_view`). Like zoom, the view is saved with the file but is not an edit: it
@@ -30,14 +30,19 @@ pub(super) fn ruler(s: &mut Session, p: &Json) -> Result<Json> {
 /// The Watch Window list isn't an edit (Excel doesn't undo it): undo and redo keep the current
 /// list when they swap in another snapshot of the workbook.
 pub(crate) fn keep_watch_list(from: &Workbook, to: &mut std::sync::Arc<Workbook>) {
-    let find = |wb: &Workbook| wb.names.iter().find(|n| n.name == WATCH_NAME).cloned();
-    let keep = find(from);
-    if keep == find(to) {
+    use crate::cmd::stash;
+    if stash::get(from, WATCH_KEY) == stash::get(to, WATCH_KEY) {
         return;
     }
+    // The names that hold the list: its hidden `_gc_watch_<k>` chunks or a legacy `_sc_watch`.
+    let holds_watch = |n: &gridcraft_model::DefinedName| {
+        n.scope.is_none()
+            && stash::item_key(&n.name).as_deref() == Some(WATCH_KEY)
+            && (n.hidden || n.name.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("_sc_")))
+    };
     let wb = std::sync::Arc::make_mut(to);
-    wb.names.retain(|n| n.name != WATCH_NAME);
-    wb.names.extend(keep);
+    stash::remove(wb, WATCH_KEY);
+    wb.names.extend(from.names.iter().filter(|n| holds_watch(n)).cloned());
 }
 
 /// Normal, Page Layout and Page Break Preview belong to the window, not to the edits: Excel doesn't
@@ -73,13 +78,13 @@ pub(crate) fn keep_view_modes(d: &mut crate::DocState, now: &Workbook) {
 
 pub(super) fn custom_views(s: &mut Session, p: &Json) -> Result<Json> {
     let d = s.doc()?;
-    let mut views = stash_map(&d.wb, VIEWS_NAME);
+    let mut views = stash_map(&d.wb, VIEWS_KEY);
     if let Some(name) = str_param(p, "save") {
         let sh = d.wb.active().ok_or(EngineError::NoDocument)?;
         views[name] = json!({"sheet": d.wb.active_sheet(), "selection": d.selection.a1(), "zoom": sh.zoom, "freeze": sh.freeze});
         let v = views.clone();
         edit(s, |cx| {
-            stash_set(&mut cx.wb, VIEWS_NAME, &v);
+            crate::cmd::stash::set_json(&mut cx.wb, VIEWS_KEY, &v)?;
             Ok(())
         })?;
     } else if let Some(name) = str_param(p, "show") {
@@ -117,11 +122,11 @@ pub(super) fn custom_views(s: &mut Session, p: &Json) -> Result<Json> {
         }
         let v = views.clone();
         edit(s, |cx| {
-            stash_set(&mut cx.wb, VIEWS_NAME, &v);
+            crate::cmd::stash::set_json(&mut cx.wb, VIEWS_KEY, &v)?;
             Ok(())
         })?;
     }
-    Ok(stash_get(&s.doc()?.wb, VIEWS_NAME))
+    Ok(stash_get(&s.doc()?.wb, VIEWS_KEY))
 }
 
 pub(super) fn split(s: &mut Session, _: &Json) -> Result<Json> {
@@ -243,7 +248,7 @@ pub(super) fn switch_windows(s: &mut Session, p: &Json) -> Result<Json> {
 
 pub(super) fn watch_window(s: &mut Session, p: &Json) -> Result<Json> {
     let mut list: Vec<String> =
-        stash_get(&s.doc()?.wb, WATCH_NAME).as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        stash_get(&s.doc()?.wb, WATCH_KEY).as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
     let mut changed = false;
     if let Some(a) = str_param(p, "add") {
         if !list.iter().any(|x| x == a) {
@@ -260,7 +265,7 @@ pub(super) fn watch_window(s: &mut Session, p: &Json) -> Result<Json> {
         let d = s.doc_mut()?;
         // The watch list is view state: don't add an undo step.
         let wb = std::sync::Arc::make_mut(&mut d.wb);
-        stash_set(wb, WATCH_NAME, &v);
+        crate::cmd::stash::set_json(wb, WATCH_KEY, &v)?;
     }
     let d = s.doc()?;
     let rows: Vec<Json> = list
