@@ -5,7 +5,7 @@ use super::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-const PAD_PX: f32 = 2.0;
+pub(super) const PAD_PX: f32 = 2.0;
 
 /// Most lines [`wrap_lines`] returns (it may return one more, the rest of a paragraph).
 const MAX_WRAP_LINES: usize = 2000;
@@ -398,7 +398,7 @@ pub(crate) fn folded_line_count_at(wb: &gridcraft_model::Workbook, sh: &Sheet, c
     Some(wrap_cell_lines(&text, &m, avail.max(size)).len())
 }
 
-fn font_for(style: &Style) -> Font {
+pub(super) fn font_for(style: &Style) -> Font {
     Font::styled(Font::family_for(&style.font.name), style.font.bold, style.font.italic)
 }
 
@@ -446,7 +446,7 @@ pub(super) fn text_align(align: HAlign, value: &Value, direction: TextDirection,
 }
 
 /// Is a cell free for text to overflow into?
-fn empty_for_overflow(sh: &Sheet, c: CellRef, merges: &[RangeRef]) -> bool {
+pub(super) fn empty_for_overflow(sh: &Sheet, c: CellRef, merges: &[RangeRef]) -> bool {
     sh.value_ref(c).is_none_or(|v| v.is_empty()) && !merges.iter().any(|m| m.contains(c))
 }
 

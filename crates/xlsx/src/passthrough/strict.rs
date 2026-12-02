@@ -135,8 +135,11 @@ fn has_strict_values(xml: &str) -> Result<bool, Untranslatable> {
     }
     let not_a_number = |v: &[u8]| std::str::from_utf8(v).map_or(true, |v| v.trim().parse::<i64>().is_err());
     let strict_point = |e: &BytesStart<'_>| {
-        matches!(e.local_name().as_ref(), b"off" | b"ext" | b"chOff" | b"chExt")
-            && e.attributes().with_checks(false).flatten().any(|a| matches!(a.key.as_ref(), b"x" | b"y" | b"cx" | b"cy") && not_a_number(&a.value))
+        matches!(e.local_name().as_ref(), "off" | "ext" | "chOff" | "chExt")
+            && e.attributes()
+                .with_checks(false)
+                .flatten()
+                .any(|a| matches!(a.key.as_ref(), "x" | "y" | "cx" | "cy") && not_a_number(a.value.as_bytes()))
     };
     let mut reader = Reader::from_str(xml);
     let mut in_offset = false;
@@ -144,7 +147,7 @@ fn has_strict_values(xml: &str) -> Result<bool, Untranslatable> {
         match reader.read_event().map_err(|_| Untranslatable::Damaged)? {
             Event::Eof => return Ok(false),
             Event::Start(e) => {
-                in_offset = matches!(e.local_name().as_ref(), b"colOff" | b"rowOff");
+                in_offset = matches!(e.local_name().as_ref(), "colOff" | "rowOff");
                 if strict_point(&e) {
                     return Ok(true);
                 }
@@ -156,7 +159,7 @@ fn has_strict_values(xml: &str) -> Result<bool, Untranslatable> {
                 }
             }
             Event::Text(t) if in_offset => {
-                if not_a_number(t.as_ref()) {
+                if not_a_number(t.as_bytes()) {
                     return Ok(true);
                 }
                 in_offset = false;

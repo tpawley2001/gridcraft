@@ -204,12 +204,8 @@ pub(crate) fn to_utf8(xml: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     std::borrow::Cow::Borrowed(xml)
 }
 
-fn local(name: &[u8]) -> String {
-    let n = match name.iter().rposition(|&b| b == b':') {
-        Some(i) => name.get(i + 1..).unwrap_or(name),
-        None => name,
-    };
-    String::from_utf8_lossy(n).into_owned()
+fn local(name: &str) -> String {
+    name.rsplit(':').next().unwrap_or(name).to_string()
 }
 
 fn start_el(e: &BytesStart<'_>) -> El {
@@ -217,12 +213,12 @@ fn start_el(e: &BytesStart<'_>) -> El {
     for a in e.attributes().with_checks(false).flatten() {
         let key = a.key.as_ref();
         // Namespace declarations carry no data for us.
-        if key == b"xmlns" || key.starts_with(b"xmlns:") {
+        if key == "xmlns" || key.starts_with("xmlns:") {
             continue;
         }
         let v = match a.normalized_value(XmlVersion::Explicit1_0) {
             Ok(v) => v.into_owned(),
-            Err(_) => String::from_utf8_lossy(&a.value).into_owned(),
+            Err(_) => a.value.to_string(),
         };
         el.attrs.push((local(key), v));
     }
@@ -388,12 +384,12 @@ fn read_events(
         match ev {
             // Legacy VML captions use HTML line breaks, including unclosed start tags.
             // Keep them out of the stack so later ends still close the right elements.
-            Event::Start(e) | Event::Empty(e) if vml && e.local_name().as_ref().eq_ignore_ascii_case(b"br") => {
+            Event::Start(e) | Event::Empty(e) if vml && e.local_name().as_ref().eq_ignore_ascii_case("br") => {
                 if let Some(parent) = tree.stack.last_mut() {
                     parent.text.push('\n');
                 }
             }
-            Event::End(e) if vml && e.local_name().as_ref().eq_ignore_ascii_case(b"br") => {}
+            Event::End(e) if vml && e.local_name().as_ref().eq_ignore_ascii_case("br") => {}
             Event::Start(e) => {
                 if tree.stack.len() >= MAX_DEPTH {
                     return Err(IoError::Xml("XML nested too deeply".into()));
@@ -413,13 +409,13 @@ fn read_events(
             }
             Event::Text(t) => {
                 if let Some(top) = tree.stack.last_mut() {
-                    let s = t.xml_content(XmlVersion::Explicit1_0).map_err(|e| IoError::Xml(e.to_string()))?;
+                    let s = t.xml_content(XmlVersion::Explicit1_0);
                     top.text.push_str(&s);
                 }
             }
             Event::CData(t) => {
                 if let Some(top) = tree.stack.last_mut() {
-                    top.text.push_str(&String::from_utf8_lossy(&t));
+                    top.text.push_str(&t);
                 }
             }
             Event::GeneralRef(r) => {
@@ -427,7 +423,7 @@ fn read_events(
                     match r.resolve_char_ref() {
                         Ok(Some(c)) => top.text.push(c),
                         _ => {
-                            let name = String::from_utf8_lossy(&r).into_owned();
+                            let name = r.to_string();
                             match named_entity(&name) {
                                 Some(c) => top.text.push(c),
                                 None => {

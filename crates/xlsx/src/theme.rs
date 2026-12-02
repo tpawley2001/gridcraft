@@ -105,14 +105,14 @@ pub fn keep_source_xml(t: &mut Theme, bytes: &[u8]) -> Result<(), crate::IoError
         let event = reader.read_event().map_err(|e| crate::IoError::Xml(e.to_string()))?;
         match event {
             Event::Start(ref e) | Event::Empty(ref e) => {
-                let name = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
+                let name = e.local_name().as_ref().to_string();
                 if path.len() >= crate::xml::MAX_DEPTH {
                     return Err(crate::IoError::Xml("theme XML nested too deeply".into()));
                 }
                 if path.is_empty() || (path.len() == 1 && name == "themeElements") {
                     for a in e.attributes().flatten() {
                         let key = a.key.as_ref();
-                        let prefix = if key == b"xmlns" { Some("") } else { key.strip_prefix(b"xmlns:").and_then(|p| std::str::from_utf8(p).ok()) };
+                        let prefix = if key == "xmlns" { Some("") } else { key.strip_prefix("xmlns:") };
                         if let Some(prefix) = prefix {
                             let uri = a.normalized_value(XmlVersion::Explicit1_0).map_err(|e| crate::IoError::Xml(e.to_string()))?;
                             let decl = (prefix.to_string(), uri.into_owned());

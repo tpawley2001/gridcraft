@@ -226,19 +226,19 @@ pub(super) fn remap_query_fields(query: &str, t: &Table) -> String {
             continue;
         }
         let out = match ev {
-            Event::Start(e) if e.local_name().as_ref() == b"queryTableField" => match query_field_el(&e, &new_id) {
+            Event::Start(e) if e.local_name().as_ref() == "queryTableField" => match query_field_el(&e, &new_id) {
                 Some(f) => Event::Start(f),
                 None => {
                     dropped = 1;
                     continue;
                 }
             },
-            Event::Empty(e) if e.local_name().as_ref() == b"queryTableField" => match query_field_el(&e, &new_id) {
+            Event::Empty(e) if e.local_name().as_ref() == "queryTableField" => match query_field_el(&e, &new_id) {
                 Some(f) => Event::Empty(f),
                 None => continue,
             },
-            Event::Start(e) if e.local_name().as_ref() == b"queryTableFields" => Event::Start(set_attr(&e, b"count", &kept.to_string())),
-            Event::Empty(e) if e.local_name().as_ref() == b"queryTableFields" => Event::Empty(set_attr(&e, b"count", &kept.to_string())),
+            Event::Start(e) if e.local_name().as_ref() == "queryTableFields" => Event::Start(set_attr(&e, "count", &kept.to_string())),
+            Event::Empty(e) if e.local_name().as_ref() == "queryTableFields" => Event::Empty(set_attr(&e, "count", &kept.to_string())),
             other => other,
         };
         if writer.write_event(out).is_err() {
@@ -250,26 +250,29 @@ pub(super) fn remap_query_fields(query: &str, t: &Table) -> String {
 
 /// A `queryTableField` with its `tableColumnId` set to its column's new id; None when the column is gone.
 fn query_field_el(e: &BytesStart, new_id: &HashMap<u32, u32>) -> Option<BytesStart<'static>> {
-    let id = e.attributes().flatten().find(|a| a.key.as_ref() == b"id")?;
-    let new = new_id.get(&std::str::from_utf8(&id.value).ok()?.trim().parse::<u32>().ok()?)?;
-    Some(set_attr(e, b"tableColumnId", &new.to_string()))
+    let id = e.attributes().flatten().find(|a| a.key.as_ref() == "id")?;
+    let new = new_id.get(&id.value.trim().parse::<u32>().ok()?)?;
+    Some(set_attr(e, "tableColumnId", &new.to_string()))
 }
 
 /// The element with attribute `key` set to `value`, every other attribute kept in order.
-fn set_attr(e: &BytesStart, key: &[u8], value: &str) -> BytesStart<'static> {
+fn set_attr(e: &BytesStart, key: &str, value: &str) -> BytesStart<'static> {
     let mut out = e.to_owned();
     out.clear_attributes();
     let mut set = false;
     for a in e.attributes().flatten() {
         if a.key.as_ref() == key {
-            out.push_attribute((key, value.as_bytes()));
+            out.push_attribute(quick_xml::events::attributes::Attribute {
+                key: quick_xml::name::QName(key),
+                value: std::borrow::Cow::Borrowed(value),
+            });
             set = true;
         } else {
             out.push_attribute(a);
         }
     }
     if !set {
-        out.push_attribute((key, value.as_bytes()));
+        out.push_attribute(quick_xml::events::attributes::Attribute { key: quick_xml::name::QName(key), value: std::borrow::Cow::Borrowed(value) });
     }
     out
 }

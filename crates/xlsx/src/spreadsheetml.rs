@@ -16,7 +16,7 @@ use quick_xml::name::ResolveResult;
 use crate::xml::El;
 use crate::{IoError, ReadReport};
 
-const SS: &[u8] = b"urn:schemas-microsoft-com:office:spreadsheet";
+const SS: &str = "urn:schemas-microsoft-com:office:spreadsheet";
 /// How far into the file [`is_spreadsheetml`] looks for the root element.
 const SNIFF_BYTES: usize = 64 * 1024;
 /// Most column / row entries one file may set through `ss:Span`.
@@ -35,10 +35,10 @@ pub fn is_spreadsheetml(bytes: &[u8]) -> bool {
         match reader.read_event() {
             Ok(Event::Start(e) | Event::Empty(e)) => {
                 let (ns, local) = reader.resolver().resolve_element(e.name());
-                return matches!(ns, ResolveResult::Bound(n) if n.as_ref() == SS) && local.as_ref() == b"Workbook";
+                return matches!(ns, ResolveResult::Bound(n) if n.as_ref() == SS) && local.as_ref() == "Workbook";
             }
             Ok(Event::Decl(_) | Event::PI(_) | Event::Comment(_) | Event::DocType(_)) => {}
-            Ok(Event::Text(t)) if t.iter().all(u8::is_ascii_whitespace) => {}
+            Ok(Event::Text(t)) if t.as_bytes().iter().all(u8::is_ascii_whitespace) => {}
             _ => return false,
         }
     }
