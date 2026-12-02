@@ -105,7 +105,7 @@ fn collapsing_shows_one_box_and_expanding_restores_the_dialog() {
     click_button(&mut h, "Collapse dialog", 0);
     assert!(is_collapsed(&h));
     assert_eq!(h.get_all_by_label("Expand dialog").count(), 1);
-    assert_eq!(h.get_all_by_label("Collapse dialog").count(), 0, "only the picked box shows while collapsed");
+    assert_eq!(h.query_all_by_label("Collapse dialog").count(), 0, "only the picked box shows while collapsed");
     click_button(&mut h, "Expand dialog", 0);
     assert!(!is_collapsed(&h));
     assert_eq!(dialog_name(&h).as_deref(), Some("functionArguments"));
