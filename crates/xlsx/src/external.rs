@@ -65,7 +65,7 @@ pub(crate) fn link_path(target: &str) -> String {
 
 /// [`link_path`] the other way round. Separators and a drive's colon stay as they are; the rest
 /// is percent-encoded where a URI needs it (`My Files` → `My%20Files`).
-fn link_target(path: &str) -> String {
+pub(crate) fn link_target(path: &str) -> String {
     let encoded = percent_encode(path);
     if path.starts_with("\\\\") || path.as_bytes().get(1) == Some(&b':') {
         format!("file:///{encoded}")
@@ -244,9 +244,11 @@ fn dde_value(v: &El) -> Value {
 }
 
 /// The linked workbook an `externalLink` part holds (one this crate wrote for a binary file's
-/// link); opaque when it isn't a workbook link or can't be read.
+/// link); opaque when it isn't a workbook link or can't be read, with a DDE link's saved items.
 pub(crate) fn book_of_part(data: &[u8]) -> ExternalBook {
-    match xml::parse(data).ok().as_ref().and_then(|x| x.child("externalBook").map(book)) {
+    let x = xml::parse(data).ok();
+    let dde = |x: &El| x.child("ddeLink").map(|d| ExternalBook { opaque: true, items: dde_items(d), ..Default::default() });
+    match x.as_ref().and_then(|x| x.child("externalBook").map(book).or_else(|| dde(x))) {
         Some(b) => b,
         None => ExternalBook { opaque: true, ..Default::default() },
     }

@@ -153,6 +153,7 @@ No alpha blockers: every core workflow passes the [alpha gate](roadmap.md#alpha-
 - BIFF5 `.xls` sheets with BIFF8 BOFs open using BIFF5 layouts; `.xls` and `.xlsb` repair invalid or duplicate sheet names with one warning, preserving formula and defined-name targets.
 - Workbook window display settings now import from the first `.xls` Window1 / `.xlsb` BrtBookView: sheet tabs, scroll bars and tab ratio survive Save As `.xlsx` (`binary_workbook_view_tests.rs`).
 - Document properties from `.xls` OLEPS streams (including Manager) and `.xlsb` OPC parts (including Manager and Hyperlink base) survive Save As `.xlsx`.
+- `.xls` links to other programs (DDE, OLE) keep their formulas (`[n]!Item`) and saved values; Save As `.xlsx` writes `ddeLink`/`oleLink` parts, and the workbook links after them keep their numbers (`xls_dde_ole_link_tests.rs`).
 - `.xls` query tables (ODBC, OLE DB, web, text imports) and their connections survive Save As `.xlsx`; parameter queries, saved sorts, OLAP and DAO/ADO sources are dropped with a warning.
 - **Evidence:** #121: Excel 97-2003 (BIFF8) `.xls` files open with values, formulas, number
   formats, merges, sizes, names, cell formatting (fonts, fills, borders, alignment, exact theme

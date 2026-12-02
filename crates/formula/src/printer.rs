@@ -258,6 +258,15 @@ pub trait Dialect {
     }
     /// A defined name, possibly sheet-qualified (`Sheet2!Total`).
     fn name(&self, s: &mut String, n: &str) {
+        // An item of a linked program read from a file, quoted (`[1]!'R1C1'`, `[1]!'!OLE_LINK1'`):
+        // as it is, as a `!` inside the quotes is not a sheet separator.
+        let linked_item = n.strip_prefix('[').and_then(|r| r.split_once("]!")).is_some_and(|(book, item)| {
+            !book.is_empty() && book.bytes().all(|b| b.is_ascii_digit()) && item.len() > 1 && item.starts_with('\'') && item.ends_with('\'')
+        });
+        if linked_item {
+            s.push_str(n);
+            return;
+        }
         match sheet_split(n) {
             // A sheet-qualified name is stored with the bare sheet name (`My Sheet!Total`): quote
             // it so it parses back. A linked workbook's own name (`[1]!Rate`, `[Source.xlsx]!Rate`)
