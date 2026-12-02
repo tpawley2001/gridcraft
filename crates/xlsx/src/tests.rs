@@ -212,6 +212,7 @@ mod xls_connections_tests;
 mod xls_custom_views_tests;
 mod xls_data_table_tests;
 mod xls_date_filter_tests;
+mod xls_dde_ole_link_tests;
 mod xls_default_col_width_tests;
 mod xls_default_hidden_rows_tests;
 mod xls_default_password_tests;
