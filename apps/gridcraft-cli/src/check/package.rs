@@ -22,11 +22,8 @@ pub(super) const REBUILT_KINDS: [&str; 2] = [
 
 // ---------------------------------------------------------------- package validation
 
-fn local_name(name: &[u8]) -> &[u8] {
-    match name.iter().rposition(|&b| b == b':') {
-        Some(i) => name.get(i + 1..).unwrap_or(name),
-        None => name,
-    }
+fn local_name(name: &str) -> &str {
+    name.rsplit(':').next().unwrap_or(name)
 }
 
 /// `(element local name, attributes)` for every start/empty element of an XML part.
@@ -47,12 +44,12 @@ fn xml_elements(xml: &[u8]) -> Result<Vec<XmlElement>, String> {
                     .map(|a| {
                         let v = match a.normalized_value(quick_xml::XmlVersion::Explicit1_0) {
                             Ok(v) => v.into_owned(),
-                            Err(_) => String::from_utf8_lossy(&a.value).into_owned(),
+                            Err(_) => a.value.to_string(),
                         };
-                        (String::from_utf8_lossy(local_name(a.key.as_ref())).into_owned(), v)
+                        (local_name(a.key.as_ref()).to_string(), v)
                     })
                     .collect();
-                out.push((String::from_utf8_lossy(local_name(e.name().as_ref())).into_owned(), attrs));
+                out.push((local_name(e.name().as_ref()).to_string(), attrs));
             }
             Ok(Event::Eof) => break,
             Ok(_) => {}
@@ -374,7 +371,7 @@ fn sheets_use_shared_strings(zip: &mut Zip<'_>, parts: &BTreeSet<usize>, budget:
         loop {
             match reader.read_event_into(&mut buf) {
                 Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                    if local_name(e.name().as_ref()) == b"c" && e.attributes().flatten().any(|a| a.key.as_ref() == b"t" && a.value.as_ref() == b"s") {
+                    if local_name(e.name().as_ref()) == "c" && e.attributes().flatten().any(|a| a.key.as_ref() == "t" && a.value == "s") {
                         return true;
                     }
                 }
@@ -431,9 +428,9 @@ fn holds_something_uncached(zip: &mut Zip<'_>, index: usize, marker: &'static st
     let take = f.size().min(MAX_XML_PART).min(*budget);
     *budget -= take;
     let mut reader = quick_xml::Reader::from_reader(std::io::BufReader::new(f.take(take)));
-    let wanted: Option<&'static [u8]> = match marker {
-        "comment" => Some(b"comment"),
-        "shape" => Some(b"shape"),
+    let wanted: Option<&'static str> = match marker {
+        "comment" => Some("comment"),
+        "shape" => Some("shape"),
         _ => None,
     };
     let mut buf = Vec::new();
@@ -462,11 +459,11 @@ fn holds_something_uncached(zip: &mut Zip<'_>, index: usize, marker: &'static st
             }
             Ok(Event::End(_)) => depth = depth.saturating_sub(1),
             Ok(Event::Text(t)) if marker == "text" && depth > 1 => match t.xml_content(quick_xml::XmlVersion::Explicit1_0) {
-                Ok(text) if text.trim().is_empty() => {}
+                text if text.trim().is_empty() => {}
                 _ => return true,
             },
-            Ok(Event::CData(t)) if marker == "text" && depth > 1 => match t.decode() {
-                Ok(text) if text.trim().is_empty() => {}
+            Ok(Event::CData(t)) if marker == "text" && depth > 1 => match &*t {
+                text if text.trim().is_empty() => {}
                 _ => return true,
             },
             Ok(Event::GeneralRef(r)) if marker == "text" && depth > 1 => match r.resolve_char_ref() {

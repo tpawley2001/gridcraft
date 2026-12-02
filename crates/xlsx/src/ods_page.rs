@@ -14,11 +14,11 @@ use quick_xml::name::ResolveResult;
 
 use crate::ReadReport;
 
-const OFFICE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:office:1.0";
-const STYLE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:style:1.0";
-const TEXT: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:text:1.0";
-const FO: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0";
-const SVG: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0";
+const OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
+const STYLE: &str = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
+const TEXT: &str = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+const FO: &str = "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0";
+const SVG: &str = "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0";
 
 /// Largest `styles.xml` read for page setup.
 pub(crate) const MAX_STYLES_PART: u64 = 32 * 1024 * 1024;
@@ -88,7 +88,7 @@ impl El {
 fn element(reader: &mut NsReader<&[u8]>, e: &BytesStart<'_>) -> Option<El> {
     let (ns, name) = reader.resolver_mut().resolve_element(e.name());
     let ns = ns_of(ns);
-    let name = name.as_ref().to_vec();
+    let name = name.as_ref().as_bytes().to_vec();
     let mut attrs = Vec::new();
     for a in e.attributes() {
         let a = a.ok()?;
@@ -101,7 +101,7 @@ fn element(reader: &mut NsReader<&[u8]>, e: &BytesStart<'_>) -> Option<El> {
         if value.len() > MAX_SECTION {
             return None;
         }
-        attrs.push((ans, local.as_ref().to_vec(), value.into_owned()));
+        attrs.push((ans, local.as_ref().as_bytes().to_vec(), value.into_owned()));
     }
     Some(El { ns, name, attrs, children: Vec::new() })
 }
@@ -147,7 +147,7 @@ fn parse_tree(bytes: &[u8]) -> Option<El> {
             }
             Event::End(_) => close(&mut stack, &mut root)?,
             Event::Text(t) => {
-                let text = t.xml_content(XmlVersion::Explicit1_0).ok()?;
+                let text = t.xml_content(XmlVersion::Explicit1_0);
                 if stack.is_empty() {
                     if !text.trim().is_empty() {
                         return None;
@@ -156,16 +156,16 @@ fn parse_tree(bytes: &[u8]) -> Option<El> {
                     push_text(&mut stack, &text);
                 }
             }
-            Event::CData(t) => push_text(&mut stack, &t.decode().ok()?),
+            Event::CData(t) => push_text(&mut stack, &t),
             Event::GeneralRef(r) => {
                 let ch = match r.resolve_char_ref().ok()? {
                     Some(c) => c,
                     None => match &*r {
-                        b"amp" => '&',
-                        b"lt" => '<',
-                        b"gt" => '>',
-                        b"apos" => '\'',
-                        b"quot" => '"',
+                        "amp" => '&',
+                        "lt" => '<',
+                        "gt" => '>',
+                        "apos" => '\'',
+                        "quot" => '"',
                         _ => return None,
                     },
                 };
@@ -250,7 +250,7 @@ pub(crate) fn content_line_styles(content: &[u8]) -> LineStyles {
             }
             Ok(Event::End(e)) => {
                 let (ns, name) = reader.resolver_mut().resolve_element(e.name());
-                if ns_of(ns) == Ns::Style && name.as_ref() == b"style" {
+                if ns_of(ns) == Ns::Style && name.as_ref() == "style" {
                     current = None;
                 }
             }
@@ -296,7 +296,7 @@ fn table_style(el: &El, out: &mut HashMap<String, String>) {
     }
 }
 
-const TABLE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:table:1.0";
+const TABLE: &str = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
 
 /// Names of the `style:style style:family="table"` automatic styles in `content.xml` whose
 /// `style:table-properties` child says `table:display="false"` (ODF 1.2 Part 1 §19.627: the
@@ -353,7 +353,7 @@ fn display_false(reader: &mut NsReader<&[u8]>, e: &BytesStart<'_>) -> bool {
     e.attributes().flatten().any(|a| {
         let (ns, local) = reader.resolver_mut().resolve_attribute(a.key);
         matches!(ns, ResolveResult::Bound(n) if n.as_ref() == TABLE)
-            && local.as_ref() == b"display"
+            && local.as_ref() == "display"
             && a.normalized_value(XmlVersion::Explicit1_0).is_ok_and(|v| v == "false")
     })
 }

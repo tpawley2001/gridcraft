@@ -38,7 +38,7 @@ pub fn scan(bytes: &[u8]) -> Option<Vec<Vec<String>>> {
         match reader.read_event().ok()? {
             Event::Eof => break,
             Event::Start(e) => {
-                let local = e.local_name().as_ref().to_vec();
+                let local = e.local_name().as_ref().as_bytes().to_vec();
                 let in_ext_list = stack.len() >= 2
                     && stack.last().is_some_and(|(n, _)| n == b"extLst")
                     && stack.get(stack.len() - 2).is_some_and(|(n, _)| n == b"blip");
@@ -57,7 +57,7 @@ pub fn scan(bytes: &[u8]) -> Option<Vec<Vec<String>>> {
                 stack.push((local, decls(&e)));
             }
             Event::Empty(e) => {
-                let local = e.local_name().as_ref().to_vec();
+                let local = e.local_name().as_ref().as_bytes().to_vec();
                 if local == b"blip" {
                     out.push(vec![]);
                 } else if local == b"ext"
@@ -82,12 +82,11 @@ fn decls(e: &quick_xml::events::BytesStart<'_>) -> Vec<(String, String)> {
     let mut out = vec![];
     for a in e.attributes().with_checks(false).flatten() {
         let key = a.key.as_ref();
-        let prefix = if key == b"xmlns" { Some(&b""[..]) } else { key.strip_prefix(b"xmlns:") };
+        let prefix = if key == "xmlns" { Some("") } else { key.strip_prefix("xmlns:") };
         if let Some(p) = prefix
-            && let (Ok(p), Ok(v)) = (std::str::from_utf8(p), std::str::from_utf8(&a.value))
-            && !v.contains('"')
+            && !a.value.contains('"')
         {
-            out.push((p.to_string(), v.to_string()));
+            out.push((p.to_string(), a.value.to_string()));
         }
     }
     out
@@ -154,7 +153,7 @@ fn single_element(x: &str) -> bool {
                 }
                 depth -= 1;
             }
-            Ok(Event::Text(t)) if depth == 0 && !t.iter().all(u8::is_ascii_whitespace) => return false,
+            Ok(Event::Text(t)) if depth == 0 && !t.as_bytes().iter().all(u8::is_ascii_whitespace) => return false,
             Ok(Event::CData(_)) if depth == 0 => return false,
             Ok(_) => {}
             Err(_) => return false,

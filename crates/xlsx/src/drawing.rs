@@ -60,13 +60,13 @@ fn valid_theme_override(bytes: &[u8]) -> bool {
     loop {
         match reader.read_event() {
             Ok(Event::Empty(e)) if depth == 0 => {
-                if seen_root || e.local_name().as_ref() != b"themeOverride" || e.attributes().any(|a| a.is_err()) {
+                if seen_root || e.local_name().as_ref() != "themeOverride" || e.attributes().any(|a| a.is_err()) {
                     return false;
                 }
                 seen_root = true;
             }
             Ok(Event::Start(e)) if depth == 0 => {
-                if seen_root || e.local_name().as_ref() != b"themeOverride" || e.attributes().any(|a| a.is_err()) {
+                if seen_root || e.local_name().as_ref() != "themeOverride" || e.attributes().any(|a| a.is_err()) {
                     return false;
                 }
                 seen_root = true;
@@ -84,7 +84,7 @@ fn valid_theme_override(bytes: &[u8]) -> bool {
             Ok(Event::Empty(e)) if e.attributes().any(|a| a.is_err()) => return false,
             Ok(Event::CData(_) | Event::GeneralRef(_)) if depth == 0 => return false,
             Ok(Event::End(_)) => depth = depth.saturating_sub(1),
-            Ok(Event::Text(t)) if depth == 0 && !t.iter().all(u8::is_ascii_whitespace) => return false,
+            Ok(Event::Text(t)) if depth == 0 && !t.as_bytes().iter().all(u8::is_ascii_whitespace) => return false,
             Ok(Event::Eof) => return seen_root && depth == 0,
             Err(_) => return false,
             _ => {}

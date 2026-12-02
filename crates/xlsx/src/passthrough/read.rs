@@ -1107,10 +1107,8 @@ fn attr_values(data: &[u8], local: &[&[u8]], mut f: impl FnMut(&[u8], &str)) -> 
                 for a in e.attributes().with_checks(false) {
                     let a = a.ok()?;
                     let k = a.key.local_name();
-                    if let Some(name) = local.iter().find(|n| **n == k.as_ref())
-                        && let Ok(v) = std::str::from_utf8(&a.value)
-                    {
-                        f(name, v);
+                    if let Some(name) = local.iter().find(|n| **n == k.as_ref().as_bytes()) {
+                        f(name, &a.value);
                     }
                 }
             }
@@ -1172,27 +1170,26 @@ fn scan_sheet(bytes: &[u8]) -> Option<SheetScan> {
             Event::Start(e) if !in_root => {
                 in_root = true;
                 for a in e.attributes().with_checks(false).flatten() {
-                    if let Some(p) = a.key.as_ref().strip_prefix(b"xmlns:")
-                        && let (Ok(p), Ok(v)) = (std::str::from_utf8(p), std::str::from_utf8(&a.value))
-                        && !v.contains('"')
+                    if let Some(p) = a.key.as_ref().strip_prefix("xmlns:")
+                        && !a.value.contains('"')
                     {
-                        decls.push((p.to_string(), v.to_string()));
+                        decls.push((p.to_string(), a.value.to_string()));
                     }
                 }
             }
             Event::Start(e) => {
-                let local = e.local_name().as_ref().to_vec();
-                match local.as_slice() {
-                    b"pageSetup" => out.page_setup = rel_id_attr(&e),
-                    b"legacyDrawing" => out.legacy_drawing = rel_id_attr(&e),
-                    b"legacyDrawingHF" => out.legacy_drawing_hf = rel_id_attr(&e),
+                let local = e.local_name().as_ref().to_string();
+                match local.as_str() {
+                    "pageSetup" => out.page_setup = rel_id_attr(&e),
+                    "legacyDrawing" => out.legacy_drawing = rel_id_attr(&e),
+                    "legacyDrawingHF" => out.legacy_drawing_hf = rel_id_attr(&e),
                     _ => {}
                 }
                 reader.read_to_end(e.name()).ok()?;
                 let end = usize::try_from(reader.buffer_position()).ok()?;
                 let wanted = matches!(
-                    local.as_slice(),
-                    b"customProperties" | b"customSheetViews" | b"dataConsolidate" | b"picture" | b"oleObjects" | b"controls" | b"AlternateContent"
+                    local.as_str(),
+                    "customProperties" | "customSheetViews" | "dataConsolidate" | "picture" | "oleObjects" | "controls" | "AlternateContent"
                 );
                 if wanted && end.saturating_sub(start) <= MAX_FRAGMENT {
                     let frag = text.get(start..end)?;
@@ -1200,15 +1197,15 @@ fn scan_sheet(bytes: &[u8]) -> Option<SheetScan> {
                 }
             }
             Event::Empty(e) if in_root => {
-                let local = e.local_name().as_ref().to_vec();
-                if local == b"legacyDrawing" || local == b"legacyDrawingHF" || local == b"pageSetup" {
+                let local = e.local_name().as_ref().to_string();
+                if local == "legacyDrawing" || local == "legacyDrawingHF" || local == "pageSetup" {
                     let id = rel_id_attr(&e);
-                    match local.as_slice() {
-                        b"pageSetup" => out.page_setup = id,
-                        b"legacyDrawing" => out.legacy_drawing = id,
+                    match local.as_str() {
+                        "pageSetup" => out.page_setup = id,
+                        "legacyDrawing" => out.legacy_drawing = id,
                         _ => out.legacy_drawing_hf = id,
                     }
-                } else if local == b"picture"
+                } else if local == "picture"
                     && let Some(frag) = text.get(start..usize::try_from(reader.buffer_position()).ok()?)
                 {
                     push_fragment(&mut out, frag, &local, &decls);
@@ -1223,7 +1220,7 @@ fn scan_sheet(bytes: &[u8]) -> Option<SheetScan> {
 
 /// The namespace of `com14:compatSp` ([MS-ODRAWXML] 2.3.1), the DrawingML placeholder of an OLE
 /// object or control drawn by a legacy VML shape.
-const NS_COMPAT: &[u8] = b"http://schemas.microsoft.com/office/drawing/2010/compatibility";
+const NS_COMPAT: &str = "http://schemas.microsoft.com/office/drawing/2010/compatibility";
 
 /// The `spid` values of the `compatSp` elements of an anchor fragment (namespace declarations
 /// included). `None` when the XML is damaged.
@@ -1238,13 +1235,13 @@ fn compat_sp_ids(frag: &str) -> Option<Vec<String>> {
             Event::Eof => return Some(out),
             Event::Start(e) | Event::Empty(e) => {
                 let (ns, local) = reader.resolver().resolve_element(e.name());
-                if local.as_ref() == b"compatSp" && matches!(ns, quick_xml::name::ResolveResult::Bound(n) if n.as_ref() == NS_COMPAT) {
+                if local.as_ref() == "compatSp" && matches!(ns, quick_xml::name::ResolveResult::Bound(n) if n.as_ref() == NS_COMPAT) {
                     let spid = e
                         .attributes()
                         .with_checks(false)
                         .flatten()
-                        .find(|a| a.key.as_ref() == b"spid")
-                        .and_then(|a| String::from_utf8(a.value.to_vec()).ok())
+                        .find(|a| a.key.as_ref() == "spid")
+                        .map(|a| a.value.to_string())
                         .unwrap_or_default();
                     out.push(spid);
                 }
@@ -1420,13 +1417,8 @@ fn data_model_ext_rel_id(bytes: &[u8]) -> Option<String> {
     loop {
         match reader.read_event().ok()? {
             Event::Eof => return None,
-            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == b"dataModelExt" => {
-                return e
-                    .attributes()
-                    .with_checks(false)
-                    .flatten()
-                    .find(|a| a.key.as_ref() == b"relId")
-                    .and_then(|a| String::from_utf8(a.value.to_vec()).ok());
+            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == "dataModelExt" => {
+                return e.attributes().with_checks(false).flatten().find(|a| a.key.as_ref() == "relId").map(|a| a.value.to_string());
             }
             _ => {}
         }
@@ -1457,15 +1449,14 @@ fn workbook_ext_fragment(bytes: &[u8], uri: &str) -> Option<String> {
     let collect = |e: &BytesStart<'_>, decls: &mut Vec<(String, String)>| {
         for a in e.attributes().with_checks(false).flatten() {
             let key = a.key.as_ref();
-            let prefix = if key == b"xmlns" { Some(&b""[..]) } else { key.strip_prefix(b"xmlns:") };
+            let prefix = if key == "xmlns" { Some("") } else { key.strip_prefix("xmlns:") };
             if let Some(pfx) = prefix
-                && let (Ok(pfx), Ok(v)) = (std::str::from_utf8(pfx), std::str::from_utf8(&a.value))
-                && !v.contains('"')
-                && !v.contains('<')
-                && !v.contains('&')
+                && !a.value.contains('"')
+                && !a.value.contains('<')
+                && !a.value.contains('&')
             {
                 decls.retain(|(k, _)| k != pfx);
-                decls.push((pfx.to_string(), v.to_string()));
+                decls.push((pfx.to_string(), a.value.to_string()));
             }
         }
     };
@@ -1478,12 +1469,12 @@ fn workbook_ext_fragment(bytes: &[u8], uri: &str) -> Option<String> {
                 collect(&e, &mut decls);
                 depth = 1;
             }
-            Event::Start(e) if depth == 1 && e.local_name().as_ref() == b"extLst" => {
+            Event::Start(e) if depth == 1 && e.local_name().as_ref() == "extLst" => {
                 collect(&e, &mut decls);
                 depth = 2;
             }
             Event::Start(e) => {
-                let found = depth == 2 && e.local_name().as_ref() == b"ext" && ext_uri_is(&e, uri);
+                let found = depth == 2 && e.local_name().as_ref() == "ext" && ext_uri_is(&e, uri);
                 reader.read_to_end(e.name()).ok()?;
                 if found {
                     let end = usize::try_from(reader.buffer_position()).ok()?;
@@ -1505,10 +1496,7 @@ fn workbook_ext_fragment(bytes: &[u8], uri: &str) -> Option<String> {
 
 /// Whether the `uri` attribute of `e` is `uri` (case and surrounding space ignored).
 fn ext_uri_is(e: &BytesStart<'_>, uri: &str) -> bool {
-    e.attributes()
-        .with_checks(false)
-        .flatten()
-        .any(|a| a.key.as_ref() == b"uri" && std::str::from_utf8(&a.value).is_ok_and(|v| v.trim().eq_ignore_ascii_case(uri)))
+    e.attributes().with_checks(false).flatten().any(|a| a.key.as_ref() == "uri" && a.value.trim().eq_ignore_ascii_case(uri))
 }
 
 /// The children of a drawing part's root GridCraft keeps as they are (`mc:AlternateContent`
@@ -1530,17 +1518,16 @@ fn scan_drawing(bytes: &[u8]) -> Option<Vec<(usize, String, AnchorKind)>> {
                 in_root = true;
                 for a in e.attributes().with_checks(false).flatten() {
                     let key = a.key.as_ref();
-                    let prefix = if key == b"xmlns" { Some(&b""[..]) } else { key.strip_prefix(b"xmlns:") };
+                    let prefix = if key == "xmlns" { Some("") } else { key.strip_prefix("xmlns:") };
                     if let Some(p) = prefix
-                        && let (Ok(p), Ok(v)) = (std::str::from_utf8(p), std::str::from_utf8(&a.value))
-                        && !v.contains('"')
+                        && !a.value.contains('"')
                     {
-                        decls.push((p.to_string(), v.to_string()));
+                        decls.push((p.to_string(), a.value.to_string()));
                     }
                 }
             }
             Event::Start(e) => {
-                let local = e.local_name().as_ref().to_vec();
+                let local = e.local_name().as_ref().as_bytes().to_vec();
                 reader.read_to_end(e.name()).ok()?;
                 let end = usize::try_from(reader.buffer_position()).ok()?;
                 if end.saturating_sub(start) <= MAX_FRAGMENT {
@@ -1568,16 +1555,12 @@ fn scan_drawing(bytes: &[u8]) -> Option<Vec<(usize, String, AnchorKind)>> {
 
 /// The `r:id` of an element (an `id` attribute with a namespace prefix).
 fn rel_id_attr(e: &BytesStart<'_>) -> Option<String> {
-    e.attributes()
-        .with_checks(false)
-        .flatten()
-        .find(|a| a.key.local_name().as_ref() == b"id" && a.key.prefix().is_some())
-        .and_then(|a| String::from_utf8(a.value.to_vec()).ok())
+    e.attributes().with_checks(false).flatten().find(|a| a.key.local_name().as_ref() == "id" && a.key.prefix().is_some()).map(|a| a.value.to_string())
 }
 
-fn push_fragment(out: &mut SheetScan, frag: &str, local: &[u8], decls: &[(String, String)]) {
+fn push_fragment(out: &mut SheetScan, frag: &str, local: &str, decls: &[(String, String)]) {
     let frag = with_decls(frag, decls);
-    let slot = if local == b"AlternateContent" {
+    let slot = if local == "AlternateContent" {
         // The kept element is the one the first choice holds.
         let Ok(el) = xml::parse(frag.as_bytes()) else { return };
         match el.child("Choice").and_then(|c| c.children.first()) {
@@ -1585,7 +1568,7 @@ fn push_fragment(out: &mut SheetScan, frag: &str, local: &[u8], decls: &[(String
             None => return,
         }
     } else {
-        String::from_utf8_lossy(local).into_owned()
+        local.to_string()
     };
     let known = [SHEET_SLOTS, SHEET_SLOTS_EARLY, SHEET_SLOTS_MID, &[SHEET_SLOT_CONSOLIDATE]].iter().any(|slots| slots.contains(&slot.as_str()));
     if known && !out.fragments.iter().any(|(s, _)| *s == slot) {
@@ -1636,22 +1619,22 @@ fn drop_rel_ids(x: &str) -> Option<String> {
 fn retain_rel_ids(x: &str, keep: &dyn Fn(&str) -> bool) -> Option<String> {
     let mut reader = Reader::from_str(x);
     let mut writer = Writer::new(Vec::with_capacity(x.len()));
-    let mut prefixes: HashSet<Vec<u8>> = HashSet::new();
-    let strip = |e: &BytesStart<'_>, prefixes: &mut HashSet<Vec<u8>>| -> Option<BytesStart<'static>> {
+    let mut prefixes: HashSet<String> = HashSet::new();
+    let strip = |e: &BytesStart<'_>, prefixes: &mut HashSet<String>| -> Option<BytesStart<'static>> {
         for a in e.attributes().with_checks(false) {
             let a = a.ok()?;
-            if let Some(p) = a.key.as_ref().strip_prefix(b"xmlns:")
-                && (a.value.as_ref() == NS_REL.as_bytes() || a.value.as_ref() == NS_REL_STRICT.as_bytes())
+            if let Some(p) = a.key.as_ref().strip_prefix("xmlns:")
+                && (a.value == NS_REL || a.value == NS_REL_STRICT)
             {
-                prefixes.insert(p.to_vec());
+                prefixes.insert(p.to_string());
             }
         }
-        let mut out = BytesStart::new(String::from_utf8(e.name().as_ref().to_vec()).ok()?);
+        let mut out = BytesStart::new(e.name().as_ref().to_string());
         for a in e.attributes().with_checks(false) {
             let a = a.ok()?;
             let key = a.key.as_ref();
-            let is_rel = !key.starts_with(b"xmlns") && a.key.prefix().is_some_and(|p| prefixes.contains(p.as_ref()));
-            if !is_rel || std::str::from_utf8(&a.value).is_ok_and(keep) {
+            let is_rel = !key.starts_with("xmlns") && a.key.prefix().is_some_and(|p| prefixes.contains(p.as_ref()));
+            if !is_rel || keep(&a.value) {
                 out.push_attribute(Attribute { key: QName(key), value: a.value.clone() });
             }
         }
@@ -1844,11 +1827,11 @@ fn without_controls(frag: &str, drop: &HashSet<u64>) -> Option<String> {
         };
         let child = match ev {
             Event::Eof => break,
-            Event::Start(e) if e.local_name().as_ref() == b"controls" => {
+            Event::Start(e) if e.local_name().as_ref() == "controls" => {
                 inside = true;
                 continue;
             }
-            Event::End(e) if e.local_name().as_ref() == b"controls" => {
+            Event::End(e) if e.local_name().as_ref() == "controls" => {
                 inside = false;
                 continue;
             }
@@ -1900,12 +1883,11 @@ fn controls_kept(child: &str, drop: &HashSet<u64>) -> Option<(String, usize, usi
             Event::Empty(e) => (e, false),
             _ => continue,
         };
-        if e.local_name().as_ref() != b"control" {
+        if e.local_name().as_ref() != "control" {
             // A wrapper or a branch: its controls are the events that follow.
             continue;
         }
-        let number =
-            e.try_get_attribute("shapeId").ok().flatten().and_then(|a| std::str::from_utf8(&a.value).ok().and_then(crate::controls::shape_number));
+        let number = e.try_get_attribute("shapeId").ok().flatten().and_then(|a| crate::controls::shape_number(&a.value));
         if has_end {
             reader.read_to_end(e.name()).ok()?;
         }
@@ -1928,7 +1910,7 @@ fn controls_kept(child: &str, drop: &HashSet<u64>) -> Option<(String, usize, usi
 pub fn map_rel_ids(x: &str, map: &mut dyn FnMut(&str) -> Option<String>) -> Option<String> {
     let mut reader = Reader::from_str(x);
     let mut writer = Writer::new(Vec::with_capacity(x.len()));
-    let mut prefixes: HashSet<Vec<u8>> = HashSet::new();
+    let mut prefixes: HashSet<String> = HashSet::new();
     let mut depth = 0usize;
     loop {
         match reader.read_event().ok()? {
@@ -1955,25 +1937,23 @@ pub fn map_rel_ids(x: &str, map: &mut dyn FnMut(&str) -> Option<String>) -> Opti
     String::from_utf8(writer.into_inner()).ok()
 }
 
-fn map_start(e: &BytesStart<'_>, prefixes: &mut HashSet<Vec<u8>>, map: &mut dyn FnMut(&str) -> Option<String>) -> Option<BytesStart<'static>> {
+fn map_start(e: &BytesStart<'_>, prefixes: &mut HashSet<String>, map: &mut dyn FnMut(&str) -> Option<String>) -> Option<BytesStart<'static>> {
     for a in e.attributes().with_checks(false) {
         let a = a.ok()?;
-        if let Some(p) = a.key.as_ref().strip_prefix(b"xmlns:")
-            && (a.value.as_ref() == NS_REL.as_bytes() || a.value.as_ref() == NS_REL_STRICT.as_bytes())
+        if let Some(p) = a.key.as_ref().strip_prefix("xmlns:")
+            && (a.value == NS_REL || a.value == NS_REL_STRICT)
         {
-            prefixes.insert(p.to_vec());
+            prefixes.insert(p.to_string());
         }
     }
-    let name = String::from_utf8(e.name().as_ref().to_vec()).ok()?;
-    let mut out = BytesStart::new(name);
+    let mut out = BytesStart::new(e.name().as_ref().to_string());
     for a in e.attributes().with_checks(false) {
         let a = a.ok()?;
         let key = a.key.as_ref();
-        let is_rel = !key.starts_with(b"xmlns") && a.key.prefix().is_some_and(|p| prefixes.contains(p.as_ref()));
+        let is_rel = !key.starts_with("xmlns") && a.key.prefix().is_some_and(|p| prefixes.contains(p.as_ref()));
         if is_rel {
-            let old = std::str::from_utf8(&a.value).ok()?;
-            let new = map(old)?;
-            out.push_attribute(Attribute { key: QName(key), value: Cow::Owned(esc_attr(&new).into_bytes()) });
+            let new = map(&a.value)?;
+            out.push_attribute(Attribute { key: QName(key), value: Cow::Owned(esc_attr(&new)) });
         } else {
             out.push_attribute(Attribute { key: QName(key), value: a.value.clone() });
         }

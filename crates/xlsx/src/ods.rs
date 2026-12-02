@@ -20,11 +20,11 @@ use crate::package::{MAX_ENTRIES, Package};
 use crate::{IoError, ReadReport};
 
 const MIME: &[u8] = b"application/vnd.oasis.opendocument.spreadsheet";
-const OFFICE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:office:1.0";
-const TABLE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:table:1.0";
-const TEXT: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:text:1.0";
-const CALC_EXT: &[u8] = b"urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0";
-const MANIFEST: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
+const OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
+const TABLE: &str = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
+const TEXT: &str = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+const CALC_EXT: &str = "urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0";
+const MANIFEST: &str = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
 const MAX_CELLS: u64 = 1_000_000;
 const MAX_MERGES: u64 = 100_000;
 const MAX_CELL_TEXT: usize = 1024 * 1024;
@@ -79,9 +79,9 @@ fn manifest_declares_spreadsheet(bytes: &[u8]) -> bool {
         match &event {
             Event::Start(e) | Event::Empty(e) => {
                 let (ns, name) = reader.resolver_mut().resolve_element(e.name());
-                if depth == 1 && is_ns(ns, MANIFEST) && name.as_ref() == b"file-entry" {
-                    let path = attr(&mut reader, e, MANIFEST, b"full-path");
-                    let media = attr(&mut reader, e, MANIFEST, b"media-type");
+                if depth == 1 && is_ns(ns, MANIFEST) && name.as_ref() == "file-entry" {
+                    let path = attr(&mut reader, e, MANIFEST, "full-path");
+                    let media = attr(&mut reader, e, MANIFEST, "media-type");
                     if let (Ok(Some(path)), Ok(Some(media))) = (path, media)
                         && path == "/"
                     {
@@ -169,11 +169,11 @@ fn hide_sheets(hidden: &HashSet<String>, table_styles: &[Option<String>], wb: &m
     }
 }
 
-fn is_ns(ns: ResolveResult<'_>, expected: &[u8]) -> bool {
+fn is_ns(ns: ResolveResult<'_>, expected: &str) -> bool {
     matches!(ns, ResolveResult::Bound(n) if n.as_ref() == expected)
 }
 
-fn attr(reader: &mut NsReader<&[u8]>, e: &BytesStart<'_>, ns: &[u8], name: &[u8]) -> Result<Option<String>, IoError> {
+fn attr(reader: &mut NsReader<&[u8]>, e: &BytesStart<'_>, ns: &str, name: &str) -> Result<Option<String>, IoError> {
     let mut found = None;
     for a in e.attributes() {
         let a = a.map_err(|e| IoError::Xml(e.to_string()))?;
@@ -213,11 +213,11 @@ fn check_manifest(bytes: &[u8]) -> Result<(), IoError> {
         match &event {
             Event::Start(e) | Event::Empty(e) => {
                 let (ns, name) = reader.resolver_mut().resolve_element(e.name());
-                if is_ns(ns.clone(), MANIFEST) && name.as_ref() == b"encryption-data" {
+                if is_ns(ns.clone(), MANIFEST) && name.as_ref() == "encryption-data" {
                     return Err(IoError::Format("encrypted ODS files are not supported".into()));
                 }
                 if depth == 0 {
-                    if root_seen || !is_ns(ns, MANIFEST) || name.as_ref() != b"manifest" {
+                    if root_seen || !is_ns(ns, MANIFEST) || name.as_ref() != "manifest" {
                         return Err(xml_error("expected one manifest:manifest root"));
                     }
                     root_seen = true;
@@ -269,32 +269,32 @@ fn tag(reader: &mut NsReader<&[u8]>, e: &BytesStart<'_>) -> Tag {
     let local = name.as_ref();
     if is_ns(ns.clone(), OFFICE) {
         return match local {
-            b"document-content" => Tag::Document,
-            b"body" => Tag::Body,
-            b"spreadsheet" => Tag::Spreadsheet,
+            "document-content" => Tag::Document,
+            "body" => Tag::Body,
+            "spreadsheet" => Tag::Spreadsheet,
             _ => Tag::Other,
         };
     }
     if is_ns(ns.clone(), TABLE) {
         return match local {
-            b"table" => Tag::Table,
-            b"table-row-group" | b"table-header-rows" | b"table-rows" => Tag::Rows,
-            b"table-row" => Tag::Row,
-            b"table-column-group" | b"table-header-columns" | b"table-columns" => Tag::Columns,
-            b"table-column" => Tag::Column,
-            b"table-cell" => Tag::Cell,
-            b"covered-table-cell" => Tag::Covered,
-            b"named-range" | b"named-expression" => Tag::Name,
+            "table" => Tag::Table,
+            "table-row-group" | "table-header-rows" | "table-rows" => Tag::Rows,
+            "table-row" => Tag::Row,
+            "table-column-group" | "table-header-columns" | "table-columns" => Tag::Columns,
+            "table-column" => Tag::Column,
+            "table-cell" => Tag::Cell,
+            "covered-table-cell" => Tag::Covered,
+            "named-range" | "named-expression" => Tag::Name,
             _ => Tag::Other,
         };
     }
     if is_ns(ns, TEXT) {
         return match local {
-            b"p" | b"h" => Tag::Paragraph,
-            b"span" | b"a" | b"meta" | b"meta-field" | b"ruby" | b"ruby-base" => Tag::Inline,
-            b"s" => Tag::Space,
-            b"tab" => Tag::Tab,
-            b"line-break" => Tag::Break,
+            "p" | "h" => Tag::Paragraph,
+            "span" | "a" | "meta" | "meta-field" | "ruby" | "ruby-base" => Tag::Inline,
+            "s" => Tag::Space,
+            "tab" => Tag::Tab,
+            "line-break" => Tag::Break,
             _ => Tag::Other,
         };
     }
@@ -452,22 +452,22 @@ impl Import {
                 }
                 Event::End(_) => self.end()?,
                 Event::Text(t) => {
-                    let text = t.xml_content(XmlVersion::Explicit1_0).map_err(xml_error)?;
+                    let text = t.xml_content(XmlVersion::Explicit1_0);
                     if self.stack.is_empty() && !text.trim().is_empty() {
                         return Err(xml_error("text outside the document"));
                     }
                     self.append(&text)?;
                 }
-                Event::CData(t) => self.append(&t.decode().map_err(xml_error)?)?,
+                Event::CData(t) => self.append(&t)?,
                 Event::GeneralRef(r) => {
                     let ch = match r.resolve_char_ref().map_err(xml_error)? {
                         Some(c) => c,
                         None => match &*r {
-                            b"amp" => '&',
-                            b"lt" => '<',
-                            b"gt" => '>',
-                            b"apos" => '\'',
-                            b"quot" => '"',
+                            "amp" => '&',
+                            "lt" => '<',
+                            "gt" => '>',
+                            "apos" => '\'',
+                            "quot" => '"',
                             _ => return Err(xml_error("unsupported XML entity")),
                         },
                     };
@@ -499,8 +499,8 @@ impl Import {
                     return Err(IoError::TooLarge("ODS contains more than 1024 sheets".into()));
                 }
                 // The name as written; `name_sheets` makes it valid once every sheet is read.
-                let name = attr(reader, e, TABLE, b"name")?.unwrap_or_default();
-                let style = attr(reader, e, TABLE, b"style-name")?;
+                let name = attr(reader, e, TABLE, "name")?.unwrap_or_default();
+                let style = attr(reader, e, TABLE, "style-name")?;
                 self.sheet = Some(SheetDraft {
                     sheet: Sheet::new(name),
                     depth,
@@ -513,10 +513,10 @@ impl Import {
                 });
             }
             Tag::Name if self.sheet.is_none() && self.stack.starts_with(&[Tag::Document, Tag::Body, Tag::Spreadsheet]) => {
-                let name = attr(reader, e, TABLE, b"name")?.unwrap_or_default();
-                let formula = match attr(reader, e, TABLE, b"cell-range-address")? {
+                let name = attr(reader, e, TABLE, "name")?.unwrap_or_default();
+                let formula = match attr(reader, e, TABLE, "cell-range-address")? {
                     Some(range) => crate::ods_formula::to_excel(&format!("of:=[{range}]")),
-                    None => attr(reader, e, TABLE, b"expression")?.and_then(|x| crate::ods_formula::to_excel(&x)),
+                    None => attr(reader, e, TABLE, "expression")?.and_then(|x| crate::ods_formula::to_excel(&x)),
                 };
                 let valid = !name.is_empty() && name.len() <= 255 && name.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '\\'));
                 match formula.filter(|f| valid && gridcraft_formula::parse(f).is_ok()) {
@@ -531,7 +531,7 @@ impl Import {
             {
                 // Lenient: an unusable repeat counts as one column, as column styles are optional.
                 let repeat =
-                    attr(reader, e, TABLE, b"number-columns-repeated")?.and_then(|s| s.trim().parse::<u32>().ok()).filter(|n| *n > 0).unwrap_or(1);
+                    attr(reader, e, TABLE, "number-columns-repeated")?.and_then(|s| s.trim().parse::<u32>().ok()).filter(|n| *n > 0).unwrap_or(1);
                 let info = self.line_info(reader, e, false)?;
                 if let Some(sheet) = self.sheet.as_mut()
                     && sheet.col < MAX_COLS
@@ -544,26 +544,26 @@ impl Import {
                 }
             }
             Tag::Row if self.sheet.as_ref().is_some_and(|s| self.stack.get(s.depth + 1..).is_some_and(|p| p.iter().all(|t| *t == Tag::Rows))) => {
-                let repeat = positive(attr(reader, e, TABLE, b"number-rows-repeated")?, 1, u32::MAX)?;
+                let repeat = positive(attr(reader, e, TABLE, "number-rows-repeated")?, 1, u32::MAX)?;
                 let info = self.line_info(reader, e, true)?;
                 self.row = Some(RowDraft { depth, repeat, col: 0, cells: vec![], info });
             }
             Tag::Cell | Tag::Covered if self.row.as_ref().is_some_and(|r| depth == r.depth + 1) => {
-                let kind = if attr(reader, e, CALC_EXT, b"value-type")?.as_deref() == Some("error") {
+                let kind = if attr(reader, e, CALC_EXT, "value-type")?.as_deref() == Some("error") {
                     Some("error".into())
                 } else {
-                    attr(reader, e, OFFICE, b"value-type")?
+                    attr(reader, e, OFFICE, "value-type")?
                 };
-                let key: &[u8] = match kind.as_deref() {
-                    Some("boolean") => b"boolean-value",
-                    Some("date") => b"date-value",
-                    Some("time") => b"time-value",
-                    Some("string" | "error") => b"string-value",
-                    _ => b"value",
+                let key: &str = match kind.as_deref() {
+                    Some("boolean") => "boolean-value",
+                    Some("date") => "date-value",
+                    Some("time") => "time-value",
+                    Some("string" | "error") => "string-value",
+                    _ => "value",
                 };
-                let formula_text = attr(reader, e, TABLE, b"formula")?;
-                let matrix_cols = attr(reader, e, TABLE, b"number-matrix-columns-spanned")?;
-                let matrix_rows = attr(reader, e, TABLE, b"number-matrix-rows-spanned")?;
+                let formula_text = attr(reader, e, TABLE, "formula")?;
+                let matrix_cols = attr(reader, e, TABLE, "number-matrix-columns-spanned")?;
+                let matrix_rows = attr(reader, e, TABLE, "number-matrix-rows-spanned")?;
                 let matrix = if matrix_cols.is_some() || matrix_rows.is_some() {
                     Some((positive(matrix_cols, 1, MAX_COLS)?, positive(matrix_rows, 1, MAX_ROWS)?))
                 } else {
@@ -571,9 +571,9 @@ impl Import {
                 };
                 self.cell = Some(CellDraft {
                     depth,
-                    repeat: positive(attr(reader, e, TABLE, b"number-columns-repeated")?, 1, u32::MAX)?,
-                    width: positive(attr(reader, e, TABLE, b"number-columns-spanned")?, 1, MAX_COLS)?,
-                    height: positive(attr(reader, e, TABLE, b"number-rows-spanned")?, 1, MAX_ROWS)?,
+                    repeat: positive(attr(reader, e, TABLE, "number-columns-repeated")?, 1, u32::MAX)?,
+                    width: positive(attr(reader, e, TABLE, "number-columns-spanned")?, 1, MAX_COLS)?,
+                    height: positive(attr(reader, e, TABLE, "number-rows-spanned")?, 1, MAX_ROWS)?,
                     covered: t == Tag::Covered,
                     kind,
                     raw: attr(reader, e, OFFICE, key)?,
@@ -600,7 +600,7 @@ impl Import {
             }
             Tag::Space | Tag::Tab | Tag::Break if self.captures_text() => {
                 let count = if t == Tag::Space {
-                    let n = attr(reader, e, TEXT, b"c")?.map(|s| s.parse::<u32>()).transpose().map_err(xml_error)?.unwrap_or(1);
+                    let n = attr(reader, e, TEXT, "c")?.map(|s| s.parse::<u32>()).transpose().map_err(xml_error)?.unwrap_or(1);
                     if n as usize > MAX_CELL_TEXT {
                         return Err(IoError::TooLarge("ODS repeated spaces exceed 1 MiB".into()));
                     }
@@ -637,7 +637,7 @@ impl Import {
     /// (ODF 1.2 Part 1 §19.666); `None` when both are default.
     fn line_info(&self, reader: &mut NsReader<&[u8]>, e: &BytesStart<'_>, row: bool) -> Result<Option<LineInfo>, IoError> {
         let mut info = LineInfo::default();
-        if let Some(style) = attr(reader, e, TABLE, b"style-name")? {
+        if let Some(style) = attr(reader, e, TABLE, "style-name")? {
             if row {
                 if let Some((px, fixed)) = self.lines.rows.get(&style) {
                     info.size = Some(*px);
@@ -647,7 +647,7 @@ impl Import {
                 info.size = Some(*px);
             }
         }
-        info.hidden = matches!(attr(reader, e, TABLE, b"visibility")?.as_deref(), Some("collapse" | "filter"));
+        info.hidden = matches!(attr(reader, e, TABLE, "visibility")?.as_deref(), Some("collapse" | "filter"));
         Ok((info.size.is_some() || info.hidden).then_some(info))
     }
 

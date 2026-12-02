@@ -193,12 +193,7 @@ impl<'a> SheetKept<'a> {
 /// none passes or the XML is damaged.
 fn filter_custom_sheet_views(x: &str, keep: &dyn Fn(&str) -> bool) -> Option<String> {
     let guid = |e: &BytesStart<'_>| {
-        e.attributes()
-            .with_checks(false)
-            .flatten()
-            .find(|a| a.key.as_ref() == b"guid")
-            .and_then(|a| String::from_utf8(a.value.to_vec()).ok())
-            .unwrap_or_default()
+        e.attributes().with_checks(false).flatten().find(|a| a.key.as_ref() == "guid").map(|a| a.value.to_string()).unwrap_or_default()
     };
     let mut reader = Reader::from_str(x);
     let mut out = String::with_capacity(x.len());
