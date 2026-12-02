@@ -2459,7 +2459,7 @@ fn protection_passwords_stay_out_of_the_journal_and_recorded_scripts() {
     // The recorded script is stored in the workbook, so it is saved with the file.
     let bytes = crate::io::save_bytes(&s.doc().unwrap().wb, "book.xlsx").unwrap();
     let (reopened, _) = crate::io::open_bytes("book.xlsx", &bytes).unwrap();
-    let script = reopened.names.iter().find(|n| n.name == "_sc_scripts").map(|n| n.formula.clone()).unwrap();
+    let script = crate::cmd::stash::get(&reopened, "scripts").unwrap();
     assert!(script.contains("review.protectSheet"), "{script}");
     assert!(!script.contains(PW), "{script}");
 
@@ -9158,7 +9158,7 @@ fn recording_keeps_its_steps_when_the_journal_is_trimmed() {
     }
     let r = s.execute("automate.recordActions", json!({"stop": true, "name": "Steps"})).unwrap();
     assert_eq!(r["steps"], 20, "{r}");
-    let script = s.doc().unwrap().wb.names.iter().find(|n| n.name == "_sc_scripts").map(|n| n.formula.clone()).unwrap();
+    let script = crate::cmd::stash::get(&s.doc().unwrap().wb, "scripts").unwrap();
     assert!(script.contains("step0") && script.contains("step19") && !script.contains("selection.set"), "{script}");
 }
 

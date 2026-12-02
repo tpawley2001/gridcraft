@@ -3,8 +3,8 @@
 
 use gridcraft_core::{CellRef, RangeRef, Value};
 use gridcraft_model::{
-    Anchor, Chart, Color, DefinedName, HAlign, LegendPos, NumFmt, Shape, ShapeKind, Sheet, SheetViewMode, TableColumn, TotalsFn, Trendline,
-    TrendlineKind, Workbook,
+    Anchor, Chart, Color, HAlign, LegendPos, NumFmt, Shape, ShapeKind, Sheet, SheetViewMode, TableColumn, TotalsFn, Trendline, TrendlineKind,
+    Workbook,
 };
 use serde_json::{Value as Json, json};
 
@@ -371,31 +371,21 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-const VIEWS_NAME: &str = "_sc_custom_views";
-const SCRIPTS_NAME: &str = "_sc_scripts";
-const WATCH_NAME: &str = "_sc_watch";
+/// Stash keys of the workbook-level lists (see [`super::stash`]): files from before the split
+/// format hold them as `_sc_custom_views`, `_sc_scripts` and `_sc_watch`, which still read.
+const VIEWS_KEY: &str = "custom_views";
+const SCRIPTS_KEY: &str = "scripts";
+const WATCH_KEY: &str = "watch";
 
-/// Workbook-level JSON stored in a hidden defined name (round-trips through XLSX).
+/// Workbook-level JSON stored in hidden defined names (round-trips through XLSX); `{}` when missing.
 fn stash_get(wb: &Workbook, key: &str) -> Json {
-    wb.names
-        .iter()
-        .find(|n| n.name == key)
-        .and_then(|n| n.formula.strip_prefix('"').and_then(|t| t.strip_suffix('"')).map(|t| t.replace("\"\"", "\"")))
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or(json!({}))
+    super::stash::get_json(wb, key).unwrap_or(json!({}))
 }
 
 /// Like `stash_get`, for the name-keyed lists (views, scripts): a stored value that is not a JSON object is treated as empty.
 fn stash_map(wb: &Workbook, key: &str) -> Json {
     let v = stash_get(wb, key);
     if v.is_object() { v } else { json!({}) }
-}
-
-fn stash_set(wb: &mut Workbook, key: &str, v: &Json) {
-    let text = v.to_string();
-    let formula = format!("\"{}\"", text.replace('"', "\"\""));
-    wb.names.retain(|n| n.name != key);
-    wb.names.push(DefinedName { name: key.into(), scope: None, formula, comment: String::new(), hidden: true });
 }
 
 /// Number format that marks checkbox cells (TRUE/FALSE values drawn as boxes).
