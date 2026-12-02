@@ -10,6 +10,7 @@ mod ignored_errors;
 mod pivot;
 mod preset_geometry;
 mod print;
+mod scenarios;
 mod table_sort;
 
 pub use ignored_errors::{IgnoredError, IgnoredErrorRules};
@@ -23,6 +24,7 @@ pub use print::{
     ChartSheetPrint, DialogSheetPrint, EditRange, HfPage, LineInfo, MacroSheetPrint, Orientation, PageOrder, PrintComments, PrintErrors, PrintOutput,
     PrintSettings, SheetProtection, password_hash,
 };
+pub use scenarios::{ScenarioDef, ScenarioInputCell, Scenarios};
 pub use table_sort::{MAX_CUSTOM_LIST_CHARS, MAX_SORT_CONDITIONS, SortBy, SortCondition, TableSort};
 
 // ---------------------------------------------------------------- tables
