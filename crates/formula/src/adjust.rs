@@ -33,7 +33,7 @@ pub fn shift_relative_within(e: Expr, sheet: &str, dr: i64, dc: i64) -> Expr {
 /// Whether `sel` refers to `sheet`, the formula's own sheet.
 fn names_sheet(sel: &SheetSel, sheet: &str) -> bool {
     match sel {
-        SheetSel::Current => true,
+        SheetSel::Current | SheetSel::Bang => true,
         SheetSel::Named(n) => n.eq_ignore_ascii_case(sheet) || n.to_lowercase() == sheet.to_lowercase(),
         SheetSel::Span(..) => false,
     }
@@ -185,7 +185,8 @@ fn on_target(r: &Reference, host: &str, target: &str) -> bool {
     match &r.sheet {
         SheetSel::Current => host.eq_ignore_ascii_case(target),
         SheetSel::Named(n) => n.eq_ignore_ascii_case(target),
-        SheetSel::Span(..) => false,
+        // A bang reference names whichever sheet uses it, not one sheet an edit is on.
+        SheetSel::Span(..) | SheetSel::Bang => false,
     }
 }
 

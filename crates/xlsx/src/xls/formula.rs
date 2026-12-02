@@ -96,6 +96,16 @@ impl Mode {
     fn is_name(self) -> bool {
         matches!(self, Self::Name | Self::XlsName)
     }
+
+    /// The sheet of a 3-D reference [`Links::sheet_sel`] found: through a same-sheet SupBook
+    /// (`Current`) a name's reference is written in bang form (`!$B$2`, [MS-XLSX] 2.2.2.5), as a
+    /// definedName may not hold a sheetless reference; a cell's stays unqualified.
+    fn here(self, sheet: Option<SheetSel>) -> Option<SheetSel> {
+        match sheet {
+            Some(SheetSel::Current) if self.is_name() => Some(SheetSel::Bang),
+            other => other,
+        }
+    }
 }
 
 /// A supporting link ([MS-XLS] 2.4.271): only links to this workbook (and add-in function
@@ -478,13 +488,13 @@ fn pop_n(stack: &mut Stack, n: usize, kids: &mut usize) -> Result<Vec<Expr>, Uns
 
 /// Reads the sheet header of a PtgRefErr3d / PtgAreaErr3d: `Sheet1!#REF!` when it names a sheet of this
 /// workbook that is still there, else a bare `#REF!`.
-fn ref_err3d(t: &mut Bytes<'_>, biff5: bool, links: &Links) -> Result<Expr, Unsupported> {
+fn ref_err3d(t: &mut Bytes<'_>, biff5: bool, links: &Links, mode: Mode) -> Result<Expr, Unsupported> {
     if biff5 {
         t.take(BIFF5_3D_HEADER)?;
         return Ok(Expr::Error(CellError::Ref));
     }
     let ixti = t.u16()?;
-    Ok(match links.sheet_sel(ixti, false) {
+    Ok(match links.sheet_sel(ixti, false).map(|s| mode.here(s)) {
         Ok(Some(SheetSel::Current)) => Expr::Error(CellError::Ref),
         Ok(Some(sheet)) => Expr::SheetRefError(sheet),
         _ => Expr::Error(CellError::Ref),
@@ -924,7 +934,7 @@ fn decode_in(
                 push(
                     &mut stack,
                     kids,
-                    match links.sheet_sel(ixti, site.external)? {
+                    match mode.here(links.sheet_sel(ixti, site.external)?) {
                         Some(sheet) => Expr::Ref(Reference { sheet, kind: RefKind::Cell(a) }),
                         None => Expr::Error(CellError::Ref),
                     },
@@ -937,7 +947,7 @@ fn decode_in(
                 push(
                     &mut stack,
                     kids,
-                    match links.sheet_sel(ixti, site.external)? {
+                    match mode.here(links.sheet_sel(ixti, site.external)?) {
                         Some(sheet) => Expr::Ref(Reference { sheet, kind }),
                         None => Expr::Error(CellError::Ref),
                     },
@@ -947,12 +957,12 @@ fn decode_in(
             // sheet. One still in this workbook is kept (`Sheet1!#REF!`); one in another workbook, on a sheet
             // that is gone too, or in a BIFF5 file stays a bare `#REF!`.
             0x3C => {
-                let e = ref_err3d(&mut t, biff5.is_some(), links)?;
+                let e = ref_err3d(&mut t, biff5.is_some(), links, mode)?;
                 t.take(grid.loc_len())?;
                 push(&mut stack, kids, e)?;
             }
             0x3D => {
-                let e = ref_err3d(&mut t, biff5.is_some(), links)?;
+                let e = ref_err3d(&mut t, biff5.is_some(), links, mode)?;
                 t.take(grid.loc_len() * 2)?;
                 push(&mut stack, kids, e)?;
             }

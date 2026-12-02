@@ -127,7 +127,7 @@ pub fn parse_tokens(toks: Vec<Token>) -> Result<Expr, ParseError> {
         return Err(ParseError { msg: "name directly before `(`".into(), pos: w.first().map_or(0, |t| t.start) });
     }
     let toks = significant_spaces(toks);
-    let mut p = Parser { toks, i: 0, depth: 0, input: false, calls: 0, max_calls: usize::MAX };
+    let mut p = Parser { toks, i: 0, depth: 0, input: false, calls: 0, max_calls: usize::MAX, name: false };
     let e = p.expr(0, false)?;
     let e = finish(&mut p, e)?;
     prints_back(e)
@@ -160,7 +160,7 @@ fn sheet_name_ok(name: &str) -> bool {
 /// The characters of text a token carries (its strings and sheet names).
 fn token_chars(t: &Tok) -> usize {
     let sheet = |s: &SheetSel| match s {
-        SheetSel::Current => 0,
+        SheetSel::Current | SheetSel::Bang => 0,
         SheetSel::Named(n) => n.chars().count(),
         SheetSel::Span(a, b) => a.chars().count().saturating_add(b.chars().count()),
     };
@@ -204,7 +204,7 @@ fn parse_top(src: &str, locale: crate::FormulaLocale, allow_union: bool, typed: 
     let toks = tokenize_with(body, locale, typed).map_err(|e| ParseError { msg: e.msg, pos: e.pos })?;
     let toks = significant_spaces(toks);
     let max_calls = if typed { MAX_TYPED_CALL_LEVELS } else { usize::MAX };
-    let mut p = Parser { toks, i: 0, depth: 0, input: locale == crate::FormulaLocale::Es, calls: 0, max_calls };
+    let mut p = Parser { toks, i: 0, depth: 0, input: locale == crate::FormulaLocale::Es, calls: 0, max_calls, name: allow_union };
     let e = p.expr(0, allow_union)?;
     finish(&mut p, e)
 }
@@ -311,6 +311,8 @@ struct Parser {
     calls: usize,
     /// Most nested function calls allowed: [`MAX_TYPED_CALL_LEVELS`] for typed formulas.
     max_calls: usize,
+    /// A defined name's formula: a bang reference (`!$B$2`) is allowed.
+    name: bool,
 }
 
 fn word_is_cols(w: &str) -> Option<(u32, bool)> {
@@ -497,7 +499,11 @@ impl Parser {
     }
 
     fn prefix(&mut self, allow_union: bool) -> Result<Expr, ParseError> {
+        // A lone `!` (not the end of a sheet name such as `''!`).
+        let bang =
+            matches!(self.toks.get(self.i), Some(Token { tok: Tok::Sheet(a, None), start, end }) if a.is_empty() && end.saturating_sub(*start) == 1);
         match self.next() {
+            Tok::Sheet(..) if bang => self.bang_reference(),
             Tok::Number(n) => Ok(Expr::Number(n)),
             Tok::Text(s) => Ok(Expr::Text(Arc::from(s))),
             Tok::Bool(b) => Ok(Expr::Bool(b)),
@@ -592,6 +598,19 @@ impl Parser {
             }
             Tok::Struct(body) => parse_struct("", &body).map(Expr::Struct).map_err(|msg| self.err(msg)),
             t => Err(self.err(format!("unexpected {}", describe(&t)))),
+        }
+    }
+
+    /// The reference after a lone `!`: in a defined name, a bang reference ([MS-XLSX] 2.2.2.5,
+    /// `!$G$28:$G$60`, `!#REF!`) on the sheet of the cell using the name. Cell formulas refuse it.
+    fn bang_reference(&mut self) -> Result<Expr, ParseError> {
+        if !self.name {
+            return Err(ParseError { msg: "unexpected character `!`".into(), pos: self.pos().saturating_sub(1) });
+        }
+        match self.next() {
+            Tok::Word(w) => self.reference_from_word(SheetSel::Bang, &w),
+            Tok::Error(CellError::Ref) => Ok(Expr::SheetRefError(SheetSel::Bang)),
+            t => Err(self.err(format!("expected a reference after `!`, found {}", describe(&t)))),
         }
     }
 

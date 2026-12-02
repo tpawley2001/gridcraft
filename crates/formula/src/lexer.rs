@@ -482,6 +482,12 @@ pub(crate) fn tokenize_with(src: &str, locale: crate::FormulaLocale, typed: bool
                 i += len;
             }
             c if is_word_char(c) => i = word(src, &chars, locale, array_depth, i, start, &mut out),
+            // A bang reference in a defined name (`!$B$2`): a sheet prefix with no sheet. The
+            // parser accepts it only in a name's formula.
+            '!' => {
+                push(&mut out, Tok::Sheet(String::new(), None), i + 1);
+                i += 1;
+            }
             other => return Err(LexError { msg: format!("unexpected character `{other}`"), pos: start }),
         }
     }

@@ -35,6 +35,7 @@ pub fn quote_sheet(name: &str) -> String {
 fn sheet_prefix(s: &SheetSel) -> String {
     match s {
         SheetSel::Current => String::new(),
+        SheetSel::Bang => "!".into(),
         SheetSel::Named(n) => format!("{}!", quote_sheet(n)),
         SheetSel::Span(a, b) => {
             // `[1]Jan:Dec!A1`: a linked workbook's index can start the range, not its second sheet.
@@ -88,6 +89,7 @@ fn range_a1(r: &Reference, sep: &str) -> String {
 fn push_range_a1(s: &mut String, r: &Reference, sep: &str) {
     match &r.sheet {
         SheetSel::Current => {}
+        SheetSel::Bang => s.push('!'),
         SheetSel::Named(n) => {
             s.push_str(&quote_sheet(n));
             s.push('!');

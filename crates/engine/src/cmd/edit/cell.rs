@@ -153,7 +153,7 @@ fn sheets_named(e: &gridcraft_formula::Expr) -> Vec<(&str, bool)> {
         Expr::Ref(gridcraft_formula::Reference { sheet, .. }) | Expr::LinkedRefError(sheet) => match sheet {
             SheetSel::Named(a) => vec![(a.as_str(), false)],
             SheetSel::Span(a, b) => vec![(a.as_str(), false), (b.as_str(), true)],
-            SheetSel::Current => vec![],
+            SheetSel::Current | SheetSel::Bang => vec![],
         },
         Expr::Name(n) => n.rsplit_once('!').map(|(s, _)| vec![(s, false)]).unwrap_or_default(),
         _ => vec![],

@@ -28,7 +28,7 @@ fn shift_computed(e: gridcraft_formula::Expr, list_sheet: &str, dr: i64) -> grid
             let follows = match &r.sheet {
                 SheetSel::Current => row_relative,
                 SheetSel::Named(n) => n.to_lowercase() == list_sheet.to_lowercase(),
-                SheetSel::Span(..) => false,
+                SheetSel::Span(..) | SheetSel::Bang => false,
             };
             if !follows {
                 return Expr::Ref(r);

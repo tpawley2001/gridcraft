@@ -94,7 +94,7 @@ pub(super) fn linked_definition_readable(b: &ExternalBook, def: &ExternalName, e
             Expr::Ref(r) => match &r.sheet {
                 SheetSel::Named(s) => b.sheet_index(s).is_some(),
                 SheetSel::Current => scope.is_some(),
-                SheetSel::Span(..) => false,
+                SheetSel::Span(..) | SheetSel::Bang => false,
             },
             Expr::Name(n) => match n.split_once('!') {
                 Some((s, bare)) => b.name(bare, Some(s.trim_matches('\''))).is_some(),
@@ -182,7 +182,7 @@ impl<'w> Precedents<'w> {
 
     fn push(&mut self, r: &Reference, range: RangeRef, boxes: Option<usize>) {
         match &r.sheet {
-            SheetSel::Current => self.add(Area { zero_blanks: false, sheet: self.sheet, range }, boxes),
+            SheetSel::Current | SheetSel::Bang => self.add(Area { zero_blanks: false, sheet: self.sheet, range }, boxes),
             SheetSel::Named(n) => {
                 if let Some(i) = self.wb.sheet_index(n) {
                     self.add(Area { zero_blanks: false, sheet: i, range }, boxes);
@@ -316,7 +316,7 @@ impl<'w> Precedents<'w> {
             Expr::Call(n, args) if n == "GETPIVOTDATA" => match args.get(1) {
                 Some(Expr::Ref(r)) => {
                     let si = match &r.sheet {
-                        SheetSel::Current => Some(self.sheet),
+                        SheetSel::Current | SheetSel::Bang => Some(self.sheet),
                         SheetSel::Named(name) => self.wb.sheet_index(name),
                         SheetSel::Span(..) => None,
                     };

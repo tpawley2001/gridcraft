@@ -32,6 +32,8 @@ mod lookup_database_parity_tests;
 #[cfg(test)]
 mod lookup_not_found_before_index_tests;
 #[cfg(test)]
+mod name_bang_ref_tests;
+#[cfg(test)]
 mod subtotal_counta_error_tests;
 #[cfg(test)]
 mod switch_ifs_omitted_result_tests;
