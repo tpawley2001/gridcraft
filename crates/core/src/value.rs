@@ -115,10 +115,11 @@ pub struct Array {
     pub cols: usize,
     pub data: Vec<Value>,
     /// Which elements are the blank cells of a reference that an array function laid out
-    /// (`TOCOL(A1:A5)`), row-major like `data`. Such an element holds 0 and shows and computes as
-    /// 0, but it is not a number to COUNT and the number aggregates, as in Excel (TOROW/TOCOL that
-    /// skip only errors leave it `Value::Empty`, which TEXTJOIN can ignore). `None` when there
-    /// are none; an array built from this one by another operation drops the marks.
+    /// (`TOCOL(A1:A5)`), row-major like `data`. Such an element holds `Value::Empty`: it is
+    /// blank (ISBLANK, empty text to TEXTJOIN and CONCAT), computes and spills as 0, is not a
+    /// number to COUNT, and COUNTA counts it, as in Excel. TRIMRANGE's blanks
+    /// ([`Array::with_blanks_as_zero`]) hold 0 instead. `None` when there are none; an array built
+    /// from this one by another operation drops the marks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blanks: Option<Vec<bool>>,
 }

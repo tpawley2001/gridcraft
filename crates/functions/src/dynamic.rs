@@ -43,8 +43,9 @@ type MarkedCell = (Value, bool);
 
 /// An array whose elements may be blanks: the empty cells of a reference that VSTACK, HSTACK,
 /// TOROW, TOCOL and WRAPROWS lay out, or elements an inner one of them already marked. Such an
-/// element stays blank (INDEX of it is blank, SORT puts it last) but shows and joins as 0; the
-/// result carries the marks in [`Array::blanks`].
+/// element stays a blank (`Value::Empty`: ISBLANK is TRUE, COUNTA counts it, TEXTJOIN joins it as
+/// empty text, SORT puts it last) and spills and computes as 0; the result carries the marks in
+/// [`Array::blanks`].
 struct Marked {
     rows: usize,
     cols: usize,
@@ -84,14 +85,14 @@ impl Marked {
     }
 }
 
-/// Builds the result array from (element, marked blank) pairs: a marked blank holds 0 and is
-/// recorded in [`Array::blanks`].
+/// Builds the result array from (element, marked blank) pairs: a marked blank holds
+/// `Value::Empty` and is recorded in [`Array::blanks`].
 fn marked_array(rows: usize, cols: usize, cells: Vec<MarkedCell>) -> R<Value> {
     if rows.checked_mul(cols).is_none_or(|n| n > MAX_CELLS) {
         return Err(CellError::Num);
     }
     let marks: Vec<bool> = cells.iter().map(|(_, m)| *m).collect();
-    let data = cells.into_iter().map(|(v, m)| if m { Value::Number(0.0) } else { v }).collect();
+    let data = cells.into_iter().map(|(v, m)| if m { Value::Empty } else { v }).collect();
     let mut a = Array::new(rows, cols, data).ok_or(CellError::Calc)?;
     a.blanks = marks.contains(&true).then_some(marks);
     Ok(Value::from(a))
@@ -454,9 +455,8 @@ fn hstack(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 
 /// Flattened (element, marked blank) pairs for TOROW/TOCOL with the ignore filter applied; a
-/// kept empty cell of a reference stays a blank element. Also whether only errors were skipped
-/// (ignore = 2).
-fn flat_filtered(args: &[Arg]) -> R<(Vec<MarkedCell>, bool)> {
+/// kept empty cell of a reference stays a blank element.
+fn flat_filtered(args: &[Arg]) -> R<Vec<MarkedCell>> {
     let a = arg(args, 0)?;
     if let Value::Error(e) = a.value {
         return Err(e);
@@ -468,8 +468,7 @@ fn flat_filtered(args: &[Arg]) -> R<(Vec<MarkedCell>, bool)> {
     }
     let by_col = opt_bool(args, 2, false)?;
     let a = if by_col { a.transpose() } else { a };
-    let kept = a
-        .data
+    Ok(a.data
         .into_iter()
         .zip(a.marks)
         .filter(|(v, _)| match v {
@@ -477,35 +476,25 @@ fn flat_filtered(args: &[Arg]) -> R<(Vec<MarkedCell>, bool)> {
             Value::Error(_) => ignore & 2 == 0,
             _ => true,
         })
-        .collect();
-    Ok((kept, ignore == 2))
+        .collect())
 }
 
-/// The TOROW/TOCOL result; `#CALC!` when every value was filtered out. When only errors were
-/// skipped, a marked blank holds `Value::Empty` instead of 0: it still shows and computes as 0,
-/// but TEXTJOIN leaves it out when ignoring empty values, as Excel does.
-fn flat_array(rows: usize, cols: usize, (v, errors_only): (Vec<MarkedCell>, bool)) -> R<Value> {
+/// The TOROW/TOCOL result; `#CALC!` when every value was filtered out.
+fn flat_array(rows: usize, cols: usize, v: Vec<MarkedCell>) -> R<Value> {
     if v.is_empty() {
         return Err(CellError::Calc);
     }
-    if !errors_only {
-        return marked_array(rows, cols, v);
-    }
-    let marks: Vec<bool> = v.iter().map(|(_, m)| *m).collect();
-    let data = v.into_iter().map(|(x, m)| if m { Value::Empty } else { x }).collect();
-    let mut a = Array::new(rows, cols, data).ok_or(CellError::Calc)?;
-    a.blanks = marks.contains(&true).then_some(marks);
-    Ok(Value::from(a))
+    marked_array(rows, cols, v)
 }
 
 fn torow(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let v = flat_filtered(args)?;
-    flat_array(1, v.0.len(), v)
+    flat_array(1, v.len(), v)
 }
 
 fn tocol(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let v = flat_filtered(args)?;
-    flat_array(v.0.len(), 1, v)
+    flat_array(v.len(), 1, v)
 }
 
 fn wrap(args: &[Arg], rows: bool) -> R<Value> {

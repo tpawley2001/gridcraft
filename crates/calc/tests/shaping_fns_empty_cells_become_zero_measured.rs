@@ -1,4 +1,5 @@
-//! Array-shaping functions (TOCOL, HSTACK, WRAPROWS) turn empty referenced cells into 0 in the array they return, as
+//! Array-shaping functions (TOCOL, HSTACK, WRAPROWS) keep empty referenced cells as blank elements (TEXTJOIN FALSE joins
+//! them as empty text, re-measured 12-01, see `shaping_blank_elements_measured_1201.rs`); IFERROR over the array turns them into 0,
 //! measured in Microsoft 365 Excel (en-US, CalculateFull) on a synthetic probe workbook. TOCOL's "ignore blanks" drops
 //! empties before that conversion. TRIMRANGE returns a reference, so its interior empty cells stay empty (re-measured
 //! 2026-11-28, see `trimrange_blanks_measured.rs`); over an all-empty range it is #REF!. Formulas only.
@@ -28,9 +29,9 @@ fn text(formula: &str, expected: &str) {
 
 #[test]
 fn shaping_functions_return_zero_for_empty_referenced_cells() {
-    text("=TEXTJOIN(\"|\",FALSE,TOCOL(J1:L1))", "1|0|t");
-    text("=TEXTJOIN(\"|\",FALSE,TOCOL(J1:M1,2))", "1|0|t|0");
-    text("=TEXTJOIN(\"|\",FALSE,HSTACK(K1,1))", "0|1");
+    text("=TEXTJOIN(\"|\",FALSE,TOCOL(J1:L1))", "1||t");
+    text("=TEXTJOIN(\"|\",FALSE,TOCOL(J1:M1,2))", "1||t|");
+    text("=TEXTJOIN(\"|\",FALSE,HSTACK(K1,1))", "|1");
     text("=TEXTJOIN(\"|\",FALSE,IFERROR(WRAPROWS(J1:M1,3),\"E\"))", "1|0|t|0|E|E");
 }
 

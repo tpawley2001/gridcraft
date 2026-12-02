@@ -372,7 +372,11 @@ pub(super) fn counta_impl(a: &[Arg]) -> f64 {
     let mut c = 0usize;
     for x in a {
         match &x.value {
-            Value::Array(arr) => c += arr.iter().filter(|v| !v.is_empty()).count(),
+            // A blank element a shaping function laid out (`TOCOL(A1:A9)`) counts, as in Excel.
+            Value::Array(arr) => {
+                let marks = arr.blanks.as_deref().unwrap_or(&[]);
+                c += arr.iter().enumerate().filter(|(i, v)| !v.is_empty() || marks.get(*i).copied().unwrap_or(false)).count();
+            }
             Value::Empty if x.from_ref => {}
             _ => c += 1,
         }
