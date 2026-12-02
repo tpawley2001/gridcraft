@@ -112,6 +112,9 @@ pub(super) fn draw_border(s: &mut Session, p: &Json) -> Result<Json> {
 
 pub(super) fn new_cell_style(s: &mut Session, p: &Json) -> Result<Json> {
     let name = str_param(p, "name").ok_or_else(|| bad("home.newCellStyle", "missing `name`"))?.to_string();
+    if name.trim().is_empty() || name.chars().count() > 255 {
+        return Err(bad("home.newCellStyle", "a style name must be 1 to 255 characters"));
+    }
     let d = s.doc()?;
     let sh = d.wb.active().ok_or(EngineError::NoDocument)?;
     let c = cell_param(s, p, "fromCell")?.unwrap_or(d.selection.active);

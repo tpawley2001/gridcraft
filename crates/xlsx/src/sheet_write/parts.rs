@@ -634,7 +634,7 @@ pub(super) fn protected_ranges_xml(sheet: &Sheet) -> String {
     let mut s = String::new();
     for r in sheet.edit_ranges.iter().filter(|r| !r.ranges.is_empty()) {
         let sqref: Vec<String> = r.ranges.iter().map(|x| x.a1()).collect();
-        let _ = write!(s, "<protectedRange name=\"{}\" sqref=\"{}\"", esc_attr(&r.title), sqref.join(" "));
+        let _ = write!(s, "<protectedRange name=\"{}\" sqref=\"{}\"", esc_attr(&crate::sheet_read::truncate_chars(&r.title, 255)), sqref.join(" "));
         if let Some(h) = &r.password {
             s.push_str(&password_attrs(h, ""));
         }
