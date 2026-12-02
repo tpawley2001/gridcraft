@@ -404,6 +404,7 @@ pub fn read_sheet(cx: &mut Ctx<'_>, part: &str, name: &str) -> Result<(Sheet, cr
             }
             "extLst" => read_ext(cx, e, &mut sheet, &mut cf_kept_cells),
             "protectedRanges" => read_protected_ranges(e, &mut sheet),
+            "scenarios" => read_scenarios(e, &mut sheet),
             _ => {}
         }
     }
@@ -509,6 +510,33 @@ fn read_protected_ranges(e: &El, sheet: &mut Sheet) {
         let title = p.attr("name").unwrap_or("").to_string();
         sheet.edit_ranges.push(EditRange { title, ranges, password, security_descriptor: p.attr("securityDescriptor").map(str::to_string) });
     }
+}
+
+/// What-If scenarios: `<scenarios>` (ECMA-376 Part 1 §18.3.1.76) with its `<scenario>` and
+/// `<inputCell>` children, kept as read; Excel's limits apply on save.
+fn read_scenarios(e: &El, sheet: &mut Sheet) {
+    let text = |x: &El, a: &str| x.attr(a).map(str::to_string);
+    let list: Vec<gridcraft_model::ScenarioDef> = e
+        .kids("scenario")
+        .map(|sc| gridcraft_model::ScenarioDef {
+            name: sc.attr("name").unwrap_or("").to_string(),
+            locked: sc.flag("locked", false),
+            hidden: sc.flag("hidden", false),
+            user: text(sc, "user"),
+            comment: text(sc, "comment"),
+            cells: sc
+                .kids("inputCell")
+                .map(|c| gridcraft_model::ScenarioInputCell {
+                    r: c.attr("r").unwrap_or("").to_string(),
+                    deleted: c.flag("deleted", false),
+                    undone: c.flag("undone", false),
+                    val: c.attr("val").unwrap_or("").to_string(),
+                    num_fmt_id: c.attr_u32("numFmtId"),
+                })
+                .collect(),
+        })
+        .collect();
+    sheet.scenarios = Some(gridcraft_model::Scenarios { current: e.attr_u32("current"), show: e.attr_u32("show"), sqref: text(e, "sqref"), list });
 }
 
 /// `<ignoredErrors>` (ECMA-376 Part 1 §18.3.1.51): each `<ignoredError>` with a usable sqref and at

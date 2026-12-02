@@ -26,7 +26,7 @@ const EXT_X14_CF: &str = "{78C0D931-6437-407d-A8EE-F0AAD7539E65}";
 mod parts;
 mod rules;
 
-use parts::{autofilter_xml, comments_xml, protected_ranges_xml, remap_query_fields, table_xml, thread_ids, threaded_xml, vml_xml};
+use parts::{autofilter_xml, comments_xml, protected_ranges_xml, remap_query_fields, scenarios_xml, table_xml, thread_ids, threaded_xml, vml_xml};
 pub(crate) use parts::{password_attrs, table_columns, table_name};
 use rules::{cf_rule_xml, solid_bar_x14, validation_xml, x14_cf_rule_xml};
 
@@ -883,6 +883,7 @@ fn write_sheet_rules(s: &mut String, sheet: &Sheet, sys: gridcraft_core::DateSys
         s.push_str("/>");
     }
     s.push_str(&protected_ranges_xml(sheet));
+    s.push_str(&scenarios_xml(sheet));
     // autoFilter (a sheet filter overlapping a table would be invalid).
     if let Some(af) = &sheet.autofilter
         && !sheet.tables.iter().any(|t| t.range.intersects(&af.range))

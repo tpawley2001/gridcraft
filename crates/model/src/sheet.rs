@@ -307,6 +307,9 @@ pub struct Sheet {
     /// Cells whose error-checking warnings were dismissed, per rule.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ignored_errors: Vec<crate::IgnoredError>,
+    /// What-If scenarios (Scenario Manager), kept as read from the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scenarios: Option<crate::Scenarios>,
     pub print: PrintSettings,
     /// Last selection and scroll position, saved with the file.
     pub view_active: CellRef,
@@ -550,6 +553,7 @@ impl Sheet {
             inactive_protection: None,
             edit_ranges: vec![],
             ignored_errors: vec![],
+            scenarios: None,
             print: PrintSettings::default(),
             view_active: CellRef::default(),
             view_top_left: CellRef::default(),

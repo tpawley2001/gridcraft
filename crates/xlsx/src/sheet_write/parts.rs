@@ -646,6 +646,88 @@ pub(super) fn protected_ranges_xml(sheet: &Sheet) -> String {
     if s.is_empty() { s } else { format!("<protectedRanges>{s}</protectedRanges>") }
 }
 
+/// The longest scenario name, comment or input value Excel accepts, in characters.
+const SCENARIO_TEXT_MAX: usize = 255;
+/// The longest scenario author Excel accepts, in characters.
+const SCENARIO_USER_MAX: usize = 54;
+/// The most changing cells one scenario may have (Scenario Manager's limit).
+const SCENARIO_CELLS_MAX: usize = 32;
+
+/// `s` cut to at most `max` characters (whole characters, so no surrogate pair is split).
+fn cut_chars(s: &str, max: usize) -> &str {
+    match s.char_indices().nth(max) {
+        Some((i, _)) => &s[..i],
+        None => s,
+    }
+}
+
+/// What-If scenarios: `<scenarios>` (after `protectedRanges`), within Excel's limits. A scenario
+/// without input cells is skipped, and `current` / `show` are written only while they still name a
+/// written scenario.
+pub(super) fn scenarios_xml(sheet: &Sheet) -> String {
+    let Some(sc) = &sheet.scenarios else { return String::new() };
+    let mut body = String::new();
+    // Old index -> new index of each written scenario.
+    let mut kept: Vec<Option<u32>> = Vec::with_capacity(sc.list.len());
+    let mut written = 0u32;
+    for d in &sc.list {
+        let cells = &d.cells[..d.cells.len().min(SCENARIO_CELLS_MAX)];
+        if cells.is_empty() {
+            kept.push(None);
+            continue;
+        }
+        kept.push(Some(written));
+        written += 1;
+        let _ = write!(body, "<scenario name=\"{}\"", esc_attr(cut_chars(&d.name, SCENARIO_TEXT_MAX)));
+        if d.locked {
+            body.push_str(" locked=\"1\"");
+        }
+        if d.hidden {
+            body.push_str(" hidden=\"1\"");
+        }
+        let _ = write!(body, " count=\"{}\"", cells.len());
+        if let Some(u) = d.user.as_deref().filter(|u| !u.is_empty()) {
+            let _ = write!(body, " user=\"{}\"", esc_attr(cut_chars(u, SCENARIO_USER_MAX)));
+        }
+        if let Some(c) = &d.comment {
+            let _ = write!(body, " comment=\"{}\"", esc_attr(cut_chars(c, SCENARIO_TEXT_MAX)));
+        }
+        body.push('>');
+        for c in cells {
+            let _ = write!(body, "<inputCell r=\"{}\"", esc_attr(&c.r));
+            if c.deleted {
+                body.push_str(" deleted=\"1\"");
+            }
+            if c.undone {
+                body.push_str(" undone=\"1\"");
+            }
+            let _ = write!(body, " val=\"{}\"", esc_attr(cut_chars(&c.val, SCENARIO_TEXT_MAX)));
+            if let Some(n) = c.num_fmt_id {
+                let _ = write!(body, " numFmtId=\"{n}\"");
+            }
+            body.push_str("/>");
+        }
+        body.push_str("</scenario>");
+    }
+    if written == 0 {
+        return String::new();
+    }
+    // An index past the list, or at a skipped scenario, is dropped.
+    let index = |i: Option<u32>| i.and_then(|i| usize::try_from(i).ok()).and_then(|i| kept.get(i).copied().flatten());
+    let mut s = String::from("<scenarios");
+    if let Some(i) = index(sc.current) {
+        let _ = write!(s, " current=\"{i}\"");
+    }
+    if let Some(i) = index(sc.show) {
+        let _ = write!(s, " show=\"{i}\"");
+    }
+    if let Some(r) = sc.sqref.as_deref().filter(|r| !r.trim().is_empty()) {
+        let _ = write!(s, " sqref=\"{}\"", esc_attr(r));
+    }
+    let _ = write!(s, ">{body}</scenarios>");
+    s
+}
+
 /// A note box's `<x:Anchor>` text and its width and height in points: the box read from the file
 /// or [`DEFAULT_NOTE_BOX`], its corners moved with the note's `cell` and kept on the sheet.
 fn note_anchor(cell: CellRef, b: Option<&NoteBox>) -> (String, (f64, f64)) {
