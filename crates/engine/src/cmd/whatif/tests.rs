@@ -180,6 +180,7 @@ fn scenarios() {
     s.execute("data.scenarioDelete", json!({"name": "Base"})).unwrap();
     let wb = &s.doc().unwrap().wb;
     assert!(super::load_scenarios(wb).is_empty());
+    assert!(wb.sheets[0].scenarios.is_none());
     assert!(wb.names.iter().all(|n| crate::cmd::stash::item_key(&n.name).as_deref() != Some("scenarios")));
     assert!(s.execute("data.scenarioSummary", json!({})).is_err());
 }
