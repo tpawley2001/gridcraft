@@ -373,13 +373,17 @@ fn dims(args: &[Arg], ri: usize, ci: usize) -> R<(usize, usize)> {
     Ok((r as usize, c as usize))
 }
 
-/// SEQUENCE's dimensions, as measured in Excel: 0 or more than 1,048,576 rows is `#VALUE!`; columns
-/// are not capped at the sheet's width, only by the total-size budget (`#NUM!`).
+/// SEQUENCE's dimensions, as measured in Excel: a negative or non-finite count, or more than
+/// 1,048,576 rows, is `#VALUE!`; then a count that truncates to 0 is `#CALC!` (the empty array);
+/// columns are not capped at the sheet's width, only by the total-size budget (`#NUM!`).
 fn sequence_dims(args: &[Arg]) -> R<(usize, usize)> {
     let r = if has(args, 0) { num(args, 0)?.trunc() } else { 1.0 };
     let c = if has(args, 1) { num(args, 1)?.trunc() } else { 1.0 };
-    if r < 1.0 || c < 1.0 || !r.is_finite() || !c.is_finite() || r > 1_048_576.0 {
+    if r < 0.0 || c < 0.0 || !r.is_finite() || !c.is_finite() || r > 1_048_576.0 {
         return Err(CellError::Value);
+    }
+    if r == 0.0 || c == 0.0 {
+        return Err(CellError::Calc);
     }
     if r * c > MAX_CELLS as f64 {
         return Err(CellError::Num);
