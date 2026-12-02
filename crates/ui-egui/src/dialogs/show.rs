@@ -534,6 +534,7 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
             cancel_solver_options(&mut d);
         } else {
             open = false;
+            super::function_arguments::closed(app, &d);
         }
     }
     if confirm && d.name == "insertPicture" && d.picture_target != app.view_key() {
@@ -580,7 +581,6 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
     } else if confirm {
         open = false;
     }
-    super::function_arguments::after(app, &d, open, confirm);
     if !open
         && !confirm
         && let Err(e) = end_pick(app, &mut d)

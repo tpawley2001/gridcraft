@@ -38,7 +38,6 @@ use analysis::toolpak_defaults;
 use charts::select_chart;
 use data::{abs, data_validation_fields, from_clipboard_form, remove_duplicates_range, validation_defaults};
 use find::go_to_entries;
-pub(crate) use function_arguments::open_on_call as open_function_arguments;
 pub(crate) use names::insert_name;
 use names::pasteable_names;
 pub(crate) use ref_edit::SHEET_DELETED;
@@ -358,7 +357,20 @@ impl Dialog {
         Dialog { save: Some(pending), ..Dialog::custom("saveLoss", "Save Workbook", json!({})) }
     }
 
+    /// Insert Function (no category asked for) opens Function Arguments instead on the call at the
+    /// caret of the edit, or on the first call of the active cell's formula, when there is one.
+    fn arguments_for_insert_function(app: &mut SheetApp, name: &str, params: &Json) -> Option<Dialog> {
+        if name != "insertFunction" || !params.get("category").is_none_or(Json::is_null) {
+            return None;
+        }
+        function_arguments::open(app, &json!({}))
+    }
+
     pub fn open(app: &mut SheetApp, name: &str, params: Json) -> Option<Dialog> {
+        Self::arguments_for_insert_function(app, name, &params).or_else(|| Self::open_named(app, name, params))
+    }
+
+    fn open_named(app: &mut SheetApp, name: &str, params: Json) -> Option<Dialog> {
         let sel = app.session.active().map(|d| d.selection.current().a1()).unwrap_or_default();
         let active = app.session.active().map(|d| d.selection.active.a1()).unwrap_or_default();
         let p = |k: &str| params.get(k).cloned().unwrap_or(Json::Null);
@@ -1059,6 +1071,7 @@ impl Dialog {
                 }
                 d
             }
+            "functionArguments" => function_arguments::open(app, &params)?,
             "insertFunction" => {
                 // A Function Library menu opens it on its own category.
                 let category = p("category").as_str().unwrap_or(crate::function_library::MOST_RECENTLY_USED).to_string();
@@ -1066,7 +1079,6 @@ impl Dialog {
                 d.focus_first_field = true;
                 d
             }
-            "functionArguments" => function_arguments::dialog(&params),
             "find" => {
                 let mut d = Dialog::custom("find", "Find and Replace", json!({"what": "", "with": "", "within": "sheet", "lookIn": "formulas"}));
                 d.tab = if p("replace").as_bool() == Some(true) { "Replace".into() } else { "Find".into() };
