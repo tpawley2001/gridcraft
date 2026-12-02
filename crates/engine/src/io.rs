@@ -173,6 +173,7 @@ fn open_plain(name: &str, bytes: &[u8], password: Option<&str>, csv_as_text: boo
     warnings.extend(adopt_python(&mut wb));
     warnings.extend(enforce_python_limits(&mut wb));
     crate::cmd::data::migrate_loaded_autofilters(&mut wb);
+    crate::cmd::whatif::migrate_legacy_scenarios(&mut wb);
     warnings.extend(refresh_pivots_on_load(&mut wb));
     Ok((wb, warnings))
 }

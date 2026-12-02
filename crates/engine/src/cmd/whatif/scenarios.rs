@@ -1,3 +1,5 @@
+use gridcraft_model::{ScenarioDef, ScenarioInputCell, Scenarios};
+
 use crate::cmd::stash;
 
 use super::{
@@ -7,13 +9,19 @@ use super::{
 
 // ---------------------------------------------------------------- scenarios
 
-/// Stash key ([`crate::cmd::stash`]) of the scenario list, kept as JSON in hidden workbook names.
+/// Stash key ([`crate::cmd::stash`]) of the scenario list older versions kept as JSON in hidden
+/// workbook names. It is still read, and moved into the sheets' own lists on the next write.
 const SCENARIO_KEY: &str = "scenarios";
 
 const MAX_SCENARIO_CELLS: usize = 32;
 
 const MAX_SCENARIOS: usize = 1000;
 
+/// Excel's limit on a scenario's name and comment.
+const MAX_SCENARIO_TEXT: usize = 255;
+
+/// The engine's view of one scenario; the sheet's own list ([`gridcraft_model::Scenarios`], what
+/// .xlsx `<scenarios>` reads and writes) is where it is stored.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Scenario {
     pub name: String,
@@ -24,19 +32,130 @@ pub(crate) struct Scenario {
     pub comment: String,
 }
 
-pub(crate) fn load_scenarios(wb: &Workbook) -> Vec<Scenario> {
+/// A stored input value as JSON: a finite number is a number (a whole one as an integer, so `7`
+/// reads back as `7`), anything else text.
+fn val_json(v: &str) -> Json {
+    match v.parse::<f64>() {
+        Ok(n) if n.is_finite() => {
+            if n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0 {
+                json!(n as i64)
+            } else {
+                json!(n)
+            }
+        }
+        _ => Json::String(v.to_string()),
+    }
+}
+
+/// A scenario value as the text an input cell stores.
+fn json_val(v: &Json) -> String {
+    match v {
+        Json::Number(n) => n.as_f64().map(|f| f.to_string()).unwrap_or_else(|| n.to_string()),
+        Json::String(t) => t.clone(),
+        Json::Bool(b) => if *b { "TRUE" } else { "FALSE" }.to_string(),
+        Json::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+fn from_def(def: &ScenarioDef, sheet: &str) -> Scenario {
+    Scenario {
+        name: def.name.clone(),
+        sheet: sheet.to_string(),
+        changing: def.cells.iter().map(|c| c.r.as_str()).collect::<Vec<_>>().join(","),
+        values: def.cells.iter().map(|c| val_json(&c.val)).collect(),
+        comment: def.comment.clone().unwrap_or_default(),
+    }
+}
+
+fn legacy_scenarios(wb: &Workbook) -> Vec<Scenario> {
     stash::get_json(wb, SCENARIO_KEY).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
 }
 
-/// Writes the scenario list, split over as many hidden names as Excel's formula limits need; an
-/// empty list leaves no name behind.
-fn store_scenarios(wb: &mut Workbook, list: &[Scenario]) -> Result<()> {
-    if list.is_empty() {
-        stash::remove(wb, SCENARIO_KEY);
-        return Ok(());
+/// Every sheet's scenarios, sheet by sheet; then, per sheet, those of the legacy hidden-name list
+/// that sheet doesn't already have.
+pub(crate) fn load_scenarios(wb: &Workbook) -> Vec<Scenario> {
+    let legacy = legacy_scenarios(wb);
+    let mut out = Vec::new();
+    for sh in &wb.sheets {
+        let start = out.len();
+        if let Some(sc) = &sh.scenarios {
+            out.extend(sc.list.iter().map(|d| from_def(d, &sh.name)));
+        }
+        for l in legacy.iter().filter(|l| l.sheet.eq_ignore_ascii_case(&sh.name)) {
+            if out.get(start..).is_some_and(|own| own.iter().all(|x: &Scenario| !x.name.eq_ignore_ascii_case(&l.name))) {
+                out.push(Scenario { sheet: sh.name.clone(), ..l.clone() });
+            }
+        }
     }
-    let v = serde_json::to_value(list).map_err(|e| EngineError::Other(format!("scenarios: {e}")))?;
-    stash::set_json(wb, SCENARIO_KEY, &v)
+    out
+}
+
+/// Writes the scenario list into each sheet's own list and drops the legacy hidden names. Flags
+/// the file gave a scenario (and its cells, while they are the same cells) are kept, and the
+/// sheet's current and shown scenario stay on the same scenario.
+fn store_scenarios(wb: &mut Workbook, list: &[Scenario]) -> Result<()> {
+    stash::remove(wb, SCENARIO_KEY);
+    let user = Some(wb.props.last_modified_by.clone()).filter(|u| !u.is_empty());
+    for sh in wb.sheets.iter_mut() {
+        let old = sh.scenarios.as_ref();
+        let old_list: &[ScenarioDef] = old.map(|o| o.list.as_slice()).unwrap_or_default();
+        let mut defs = Vec::new();
+        // For each old scenario, where it is now.
+        let mut moved: Vec<Option<u32>> = vec![None; old_list.len()];
+        for sc in list.iter().filter(|x| x.sheet.eq_ignore_ascii_case(&sh.name)) {
+            let refs: Vec<&str> = sc.changing.split(',').map(str::trim).filter(|r| !r.is_empty()).collect();
+            let prior = old_list.iter().position(|d| d.name.eq_ignore_ascii_case(&sc.name));
+            let prior_def = prior.and_then(|i| old_list.get(i));
+            let same_cells = prior_def.is_some_and(|d| d.cells.len() == refs.len() && d.cells.iter().zip(&refs).all(|(c, r)| c.r == *r));
+            let cells = refs
+                .iter()
+                .enumerate()
+                .map(|(k, r)| {
+                    let val = sc.values.get(k).map(json_val).unwrap_or_default();
+                    match prior_def.and_then(|d| d.cells.get(k)).filter(|_| same_cells) {
+                        Some(c) => ScenarioInputCell { r: (*r).to_string(), val, ..c.clone() },
+                        None => ScenarioInputCell { r: (*r).to_string(), val, ..Default::default() },
+                    }
+                })
+                .collect();
+            if let Some(slot) = prior.and_then(|i| moved.get_mut(i)) {
+                *slot = u32::try_from(defs.len()).ok();
+            }
+            defs.push(ScenarioDef {
+                name: sc.name.clone(),
+                locked: prior_def.is_none_or(|d| d.locked),
+                hidden: prior_def.is_some_and(|d| d.hidden),
+                user: match prior_def {
+                    Some(d) => d.user.clone(),
+                    None => user.clone(),
+                },
+                comment: Some(sc.comment.clone()).filter(|c| !c.is_empty()),
+                cells,
+            });
+        }
+        let remap = |i: Option<u32>| i.and_then(|i| moved.get(i as usize).copied().flatten());
+        let new = (!defs.is_empty()).then(|| Scenarios {
+            current: remap(old.and_then(|o| o.current)),
+            show: remap(old.and_then(|o| o.show)),
+            sqref: old.and_then(|o| o.sqref.clone()),
+            list: defs,
+        });
+        if sh.scenarios != new {
+            std::sync::Arc::make_mut(sh).scenarios = new;
+        }
+    }
+    Ok(())
+}
+
+/// Moves scenarios an older version kept in hidden workbook names into the sheets' own lists, so
+/// a save writes them where Excel reads them. Those of a sheet that no longer exists are dropped.
+pub(crate) fn migrate_legacy_scenarios(wb: &mut Workbook) {
+    if stash::get(wb, SCENARIO_KEY).is_none() {
+        return;
+    }
+    let list = load_scenarios(wb);
+    let _ = store_scenarios(wb, &list);
 }
 
 fn scenario_json(sc: &Scenario) -> Json {
@@ -54,8 +173,12 @@ pub(super) fn scenario_list(s: &mut Session, p: &Json) -> Result<Json> {
 pub(super) fn scenario_add(s: &mut Session, p: &Json) -> Result<Json> {
     const CMD: &str = "data.scenarioAdd";
     let name = str_param(p, "name").map(str::trim).filter(|n| !n.is_empty()).ok_or_else(|| bad(CMD, "missing `name`"))?.to_string();
-    if name.chars().count() > 255 {
+    if name.chars().count() > MAX_SCENARIO_TEXT {
         return Err(bad(CMD, "the name is too long (255 characters max)"));
+    }
+    let comment = str_param(p, "comment").unwrap_or("").to_string();
+    if comment.chars().count() > MAX_SCENARIO_TEXT {
+        return Err(bad(CMD, "the comment is too long (255 characters max)"));
     }
     let changing = str_param(p, "changing").ok_or_else(|| bad(CMD, "missing `changing`"))?.to_string();
     let d = s.doc()?;
@@ -74,7 +197,7 @@ pub(super) fn scenario_add(s: &mut Session, p: &Json) -> Result<Json> {
         None => cells.iter().map(|c| value_json(&sh.value(*c))).collect(),
     };
     let changing = cells.iter().map(|c| c.a1()).collect::<Vec<_>>().join(",");
-    let sc = Scenario { name: name.clone(), sheet: sh.name.clone(), changing, values, comment: str_param(p, "comment").unwrap_or("").to_string() };
+    let sc = Scenario { name: name.clone(), sheet: sh.name.clone(), changing, values, comment };
     let replace = bool_param(p, "replace").unwrap_or(false);
     let mut list = load_scenarios(&d.wb);
     match list.iter().position(|x| x.name.eq_ignore_ascii_case(&name) && x.sheet.eq_ignore_ascii_case(&sc.sheet)) {
@@ -155,6 +278,14 @@ pub(super) fn scenario_show(s: &mut Session, p: &Json) -> Result<Json> {
                 }
             }
             cx.touch(si, *c);
+        }
+        // Moves legacy scenarios too, so the index below is the stored one.
+        store_scenarios(&mut cx.wb, &list)?;
+        let shown = list.iter().filter(|x| x.sheet.eq_ignore_ascii_case(&sc.sheet)).position(|x| x.name.eq_ignore_ascii_case(&sc.name));
+        if let Some(scs) = cx.sheet_mut(si)?.scenarios.as_mut() {
+            let shown = shown.and_then(|k| u32::try_from(k).ok());
+            scs.show = shown;
+            scs.current = shown;
         }
         Ok(())
     })?;
