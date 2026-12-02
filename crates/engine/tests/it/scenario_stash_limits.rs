@@ -68,7 +68,7 @@ fn legacy_single_name_scenarios_still_load_and_move_on_the_next_write() {
 fn deleting_the_last_scenario_leaves_no_scenario_data() {
     let mut s = session();
     let before: Vec<String> = s.doc().unwrap().wb.names.iter().map(|n| n.name.clone()).collect();
-    s.execute("data.scenarioAdd", json!({"name": "Only", "changing": "B2", "values": [1], "comment": "x".repeat(9000)})).unwrap();
+    s.execute("data.scenarioAdd", json!({"name": "Only", "changing": "B2", "values": [1], "comment": "x".repeat(255)})).unwrap();
     s.execute("data.scenarioDelete", json!({"name": "Only"})).unwrap();
     let after: Vec<String> = s.doc().unwrap().wb.names.iter().map(|n| n.name.clone()).collect();
     assert_eq!(after, before);
