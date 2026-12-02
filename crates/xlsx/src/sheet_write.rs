@@ -338,7 +338,8 @@ struct CellWriteInput<'a> {
 fn write_sheet_extensions(s: &mut String, sheet: &Sheet, x14_cf: &str) {
     // Excel 2010 extensions: conditional formats, then sparklines.
     let has_kept_exts = !crate::extlist::sheet_exts(sheet, "").is_empty();
-    let has_exts = !x14_cf.is_empty() || !sheet.sparklines.is_empty() || has_kept_exts;
+    let sparklines: Vec<Sparkline> = sheet.sparklines.iter().filter(|sp| sparkline_writable(sp)).cloned().collect();
+    let has_exts = !x14_cf.is_empty() || !sparklines.is_empty() || has_kept_exts;
     if has_exts {
         s.push_str("<extLst>");
     }
@@ -346,9 +347,9 @@ fn write_sheet_extensions(s: &mut String, sheet: &Sheet, x14_cf: &str) {
     if !x14_cf.is_empty() {
         let _ = write!(s, "<ext uri=\"{EXT_X14_CF}\" xmlns:x14=\"{X14_NS}\"><x14:conditionalFormattings>{x14_cf}</x14:conditionalFormattings></ext>");
     }
-    if !sheet.sparklines.is_empty() {
+    if !sparklines.is_empty() {
         let _ = write!(s, "<ext uri=\"{{05C60535-1F16-4fd2-B633-F4F36F0B64E0}}\" xmlns:x14=\"{X14_NS}\"><x14:sparklineGroups xmlns:xm=\"{XM_NS}\">");
-        for members in sparkline_groups(&sheet.sparklines) {
+        for members in sparkline_groups(&sparklines) {
             write_sparkline_group(s, sheet, &members);
         }
         s.push_str("</x14:sparklineGroups></ext>");
@@ -361,6 +362,14 @@ fn write_sheet_extensions(s: &mut String, sheet: &Sheet, x14_cf: &str) {
         }
         s.push_str("</extLst>");
     }
+}
+
+/// Whether a sparkline can be saved: its data range is one row or one column ([MS-XLSX]
+/// CT_Sparkline), and Excel refuses a file whose sparkline reads a block of several rows and
+/// columns. A defined name or other text that isn't one area is written as it is.
+fn sparkline_writable(sp: &Sparkline) -> bool {
+    let (_, body) = gridcraft_core::split_sheet(sp.source.trim());
+    RangeRef::parse(body).is_none_or(|r| r.height() <= 1 || r.width() <= 1)
 }
 
 /// The sparklines of a sheet in saved groups, in order: sparklines read from one group (same

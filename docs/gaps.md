@@ -342,6 +342,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-01 | minor | G0879: `insert.sparkline` refuses a data range of several rows and columns ("Data reference is not valid."), and `.xlsx` save leaves out such a sparkline, as Excel refuses the file ([MS-XLSX] 2.6.9). |
 | 2026-12-01 | minor | G0871: A defined name's comment over 255 characters and note, comment or reply text over 32,767 characters (UTF-16 units) are refused at entry, as Excel repairs files with longer ones ([MS-OI29500] 2.1.568 j, 2.1.678 b). |
 | 2026-12-01 | minor | G0863: §6: legacy IFERROR/IFNA over an array constant in a value list, and IF's array-constant result under an operator there, are read and saved intersected like Excel. No score change. |
 | 2026-12-01 | minor | G0858: Replace that would leave a formula Excel refuses (a syntax error, a table that does not exist) is refused with "There's a problem with this formula" and changes nothing, instead of turning the formula into text. |
