@@ -524,7 +524,7 @@ impl Pattern {
                     let step = if idx.len() >= 2 { idx[1] as i64 - idx[0] as i64 } else { 1 };
                     let t0 = texts.first().cloned().unwrap_or_default();
                     let upper = t0.chars().all(|c| !c.is_lowercase()) && t0.chars().any(char::is_alphabetic) && t0.len() > 1;
-                    let lower = t0.chars().all(|c| !c.is_uppercase());
+                    let lower = t0.chars().all(|c| !c.is_uppercase()) && t0.chars().any(char::is_alphabetic);
                     return Pattern::List { list: list.clone(), last, first, step, upper, lower };
                 }
             }
@@ -588,7 +588,7 @@ impl Pattern {
                 let s = list.get(i)?.clone();
                 Some(Value::text(if *upper {
                     s.to_uppercase()
-                } else if *lower && !s.chars().next().is_some_and(char::is_uppercase) {
+                } else if *lower {
                     s.to_lowercase()
                 } else {
                     s
