@@ -7,8 +7,8 @@ use gridcraft_core::{CellError, Value, number_to_text};
 
 use crate::criteria::wildcard_find;
 use crate::util::{
-    A, MAX_CELLS, MAX_TEXT, R, S, arg, array_val, as_array, boolean, has, int, num, num_val, opt_bool, opt_int, opt_num, round_half_away, scalar,
-    text, text_val,
+    A, I32_SPAN, MAX_CELLS, MAX_TEXT, R, S, arg, array_val, as_array, boolean, excel_i32_digits, has, int, num, num_val, opt_bool, opt_int, opt_num,
+    round_half_away, scalar, text, text_val,
 };
 use crate::{Arg, Ctx, FnSpec, VAR};
 
@@ -161,6 +161,13 @@ fn mid(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let s = text(a, 0)?;
     let start = num(a, 1)?;
     if start.is_nan() || start < 1.0 {
+        return Err(CellError::Value);
+    }
+    let start = start.trunc();
+    if start >= 2.0 * I32_SPAN {
+        return Err(CellError::Value);
+    }
+    if opt_num(a, 2, 0.0)? >= I32_SPAN {
         return Err(CellError::Value);
     }
     let n = count_arg(a, 2, 0.0)?;
@@ -329,7 +336,8 @@ fn substitute(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     }
     if has(a, 3) {
         let inst = num(a, 3)?;
-        if inst.is_nan() || inst < 1.0 {
+        // Excel refuses instances from 2^31-1 up (measured), as well as those below 1.
+        if inst.is_nan() || inst < 1.0 || inst >= I32_SPAN - 1.0 {
             return Err(CellError::Value);
         }
         let inst = inst.trunc() as usize;
@@ -614,8 +622,14 @@ fn format_fixed(x: f64, decimals: i64, commas: bool) -> String {
 /// `too_big` is the error for a rounded value too large to write out (FIXED says `#VALUE!`, DOLLAR `#NUM!`).
 fn rounded(a: &[Arg], default_dec: f64, too_big: CellError) -> R<(f64, i64)> {
     let x = num(a, 0)?;
-    let d = opt_num(a, 1, default_dec)?.trunc();
-    if d > 127.0 {
+    let raw = opt_num(a, 1, default_dec)?.trunc();
+    if raw > 127.0 {
+        return Err(CellError::Value);
+    }
+    // Negative decimals in the 32-bit band are reduced as in ROUND's digits (-2^31-1 acts as -1); one that is
+    // still enormous after the reduction is #VALUE! (measured: -2^32+2), while one past the band stays 0.
+    let d = excel_i32_digits(raw);
+    if d != raw && d < -308.0 {
         return Err(CellError::Value);
     }
     let d = d.max(-308.0) as i64;
@@ -836,7 +850,11 @@ fn text_before_after(a: &[Arg], before: bool) -> R<Value> {
     let inst = if has(a, 2) { int(a, 2)? } else { 1 };
     let mode = opt_int(a, 3, 0)?;
     let match_end = opt_bool(a, 4, false)?;
-    if !(0..=1).contains(&mode) || inst == 0 || inst.unsigned_abs() as usize > s.len().max(1) {
+    // An instance given explicitly may not pass the text length, even for empty text; only all-empty
+    // delimiters (which match at every position) and an omitted instance let empty text through.
+    let all_empty = delims.iter().all(|d| d.is_empty());
+    let limit = if has(a, 2) && !all_empty { s.len() } else { s.len().max(1) };
+    if !(0..=1).contains(&mode) || inst == 0 || inst.unsigned_abs() as usize > limit {
         return Err(CellError::Value);
     }
     let mut m = find_matches(&s, &delims, mode == 1, inst < 0)?;

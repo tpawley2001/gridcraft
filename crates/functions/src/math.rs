@@ -8,7 +8,8 @@ use gridcraft_core::{Array, CellError, Value};
 
 use crate::criteria::Criterion;
 use crate::util::{
-    A, MAX_CELLS, R, S, array_val, as_array, check_size, has, num, num_val, numbers, opt_num, round_half_away, text, text_val, to_sig_digits,
+    A, I32_SPAN, MAX_CELLS, R, S, array_val, as_array, check_size, excel_i32_digits, has, num, num_val, numbers, opt_num, round_half_away, text,
+    text_val, to_sig_digits,
 };
 use crate::{Arg, Ctx, FnSpec, VAR};
 
@@ -62,7 +63,7 @@ fn clean(x: f64) -> f64 {
 }
 
 fn digits_arg(a: &[Arg], i: usize) -> R<i32> {
-    let d = opt_num(a, i, 0.0)?.trunc();
+    let d = excel_i32_digits(opt_num(a, i, 0.0)?);
     Ok(d.clamp(-400.0, 400.0) as i32)
 }
 
@@ -212,7 +213,12 @@ fn sumxmy2(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 // Rounding
 
 fn round(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    num_val(round_half_away(num(a, 0)?, digits_arg(a, 1)?))
+    let x = num(a, 0)?;
+    // Excel gives 0 for any digits of magnitude 2^31-1 or more, either sign (measured).
+    if opt_num(a, 1, 0.0)?.trunc().abs() >= I32_SPAN - 1.0 {
+        return num_val(0.0);
+    }
+    num_val(round_half_away(x, digits_arg(a, 1)?))
 }
 fn roundup(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     num_val(round_dir(num(a, 0)?, digits_arg(a, 1)?, true))
