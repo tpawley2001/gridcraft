@@ -11,6 +11,17 @@ pub(super) fn compiled() -> bool {
 
 pub(super) fn insert_sparkline(s: &mut Session, p: &Json) -> Result<Json> {
     let src = str_param(p, "range").ok_or_else(|| bad("insert.sparkline", "missing `range`"))?.to_string();
+    // One sparkline reads one row or one column ([MS-XLSX] CT_Sparkline): Excel refuses a file
+    // whose sparkline reads a block of several rows and columns.
+    let (sheet_name, body) = gridcraft_core::split_sheet(src.trim());
+    let area = match sheet_name {
+        Some(name) if name.is_empty() => None,
+        _ => gridcraft_core::RangeRef::parse(body),
+    };
+    let area = area.ok_or_else(|| bad("insert.sparkline", "`range` is not a valid reference"))?;
+    if area.height() > 1 && area.width() > 1 {
+        return Err(EngineError::Other("Data reference is not valid.".into()));
+    }
     let loc = cell_param(s, p, "location")?.ok_or_else(|| bad("insert.sparkline", "missing `location`"))?;
     let kind = match str_param(p, "type") {
         Some("column") => SparklineKind::Column,
