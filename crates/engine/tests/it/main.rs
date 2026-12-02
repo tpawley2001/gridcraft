@@ -12,6 +12,7 @@ mod autocorrect;
 mod autocorrect_boundaries;
 mod autocorrect_exceptions;
 mod autocorrect_sentence_caps;
+mod autofill_list_case;
 mod autofit_filter_buttons;
 mod big_clipboard_copy;
 mod border_style_names;
