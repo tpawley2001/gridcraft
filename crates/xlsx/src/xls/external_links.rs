@@ -107,7 +107,7 @@ impl Reader {
         let read = |c: &mut Cursor<'_, '_>| -> Result<(String, Vec<String>), IoError> {
             let high = c.u8()? & 1 != 0;
             let path = c.chars(usize::from(cch), high)?;
-            if path == "\0" || path == " " || path.starts_with('\u{2}') || (ctab == 0 && path.contains('\u{3}')) {
+            if path == "\0" || path == " " || path.starts_with('\u{2}') || is_program(ctab, &path) {
                 return Ok((path, vec![]));
             }
             let mut sheets = Vec::with_capacity(usize::from(ctab).min(c.remaining() / 3));
@@ -126,7 +126,7 @@ impl Reader {
             }
             // This workbook named by a path: not a link.
             Ok((path, _)) if path.starts_with('\u{2}') => return false,
-            Ok((path, _)) if ctab == 0 && path.contains('\u{3}') => {
+            Ok((path, _)) if is_program(ctab, &path) => {
                 let (service, topic) = path.split_once('\u{3}').unwrap_or_default();
                 let program = Program { service: service.to_string(), topic: topic.to_string(), items: Vec::new() };
                 (Ok(String::new()), vec![], Some(program))
@@ -309,6 +309,13 @@ impl Reader {
         }
         keep(kept, links, wb, report);
     }
+}
+
+/// Whether a SupBook names another program (DDE/OLE, `service \x03 topic`) rather than a
+/// workbook: no sheets and a U+0003 separator, but not an encoded file path, which starts with
+/// U+0001 and also uses U+0003 between directories ([MS-XLS] 2.5.277).
+fn is_program(ctab: u16, path: &str) -> bool {
+    ctab == 0 && !path.starts_with('\u{1}') && path.contains('\u{3}')
 }
 
 impl Program {
