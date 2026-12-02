@@ -514,16 +514,14 @@ pub(super) fn table_rename(s: &mut Session, p: &Json) -> Result<Json> {
         let shadowed_in_book = cx.wb.names.iter().any(|n| n.scope.is_none() && n.name.eq_ignore_ascii_case(&old));
         let sheet_of: std::collections::HashMap<String, usize> =
             cx.wb.sheets.iter().enumerate().map(|(i, s)| (s.name.to_ascii_lowercase(), i)).collect();
+        // A LET or LAMBDA local named like the table is not the table, so its own occurrences are
+        // left alone; structured references are never locals. A bare reference inside the scope of
+        // a local named like the new name would be captured by it: the rename is refused.
+        let captured = std::cell::Cell::new(false);
+        let r = crate::cmd::formulas::NameRename { old: &old, new: &name, sheet: None, tables: true, captured: &captured };
         let rename = |sheet: Option<usize>, e: gridcraft_formula::Expr| {
             let shadow = sheet.map_or(shadowed_in_book, |i| shadowed.get(i).copied().unwrap_or(false));
-            e.map(&mut |x| match x {
-                gridcraft_formula::Expr::Struct(mut st) if st.table.eq_ignore_ascii_case(&old) => {
-                    st.table = name.clone();
-                    gridcraft_formula::Expr::Struct(st)
-                }
-                gridcraft_formula::Expr::Name(n) if !shadow && n.eq_ignore_ascii_case(&old) => gridcraft_formula::Expr::Name(name.clone()),
-                o => o,
-            })
+            crate::cmd::formulas::rename_free_name(e, &r, !shadow, &mut Vec::new(), 0)
         };
         cx.wb.rewrite_references(&|host, e| rename(host.sheet, e));
         // A bare PivotTable source binds to a table before a defined name (`pivot::resolve_source`),
@@ -541,15 +539,12 @@ pub(super) fn table_rename(s: &mut Session, p: &Json) -> Result<Json> {
         }
         crate::cmd::edit::rewrite_python_refs(&mut cx.wb, &|host, e| rename(sheet_of.get(&host.to_ascii_lowercase()).copied(), e))?;
         // Calculated-column formulas too, so later edits of the column still match them.
-        crate::calc_column::rewrite_masters(&mut cx.wb, |_, _, e| {
-            Some(e.map(&mut |x| match x {
-                gridcraft_formula::Expr::Struct(mut st) if st.table.eq_ignore_ascii_case(&old) => {
-                    st.table = name.clone();
-                    gridcraft_formula::Expr::Struct(st)
-                }
-                o => o,
-            }))
-        });
+        crate::calc_column::rewrite_masters(&mut cx.wb, |_, _, e| Some(crate::cmd::formulas::rename_free_name(e, &r, false, &mut Vec::new(), 0)));
+        if captured.get() {
+            return Err(EngineError::Other(format!(
+                "The table can't be renamed to {name}: a LET or LAMBDA in a formula that uses it already has a local name {name}."
+            )));
+        }
         cx.structural = true;
         Ok(Json::Null)
     })
