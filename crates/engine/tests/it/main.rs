@@ -234,6 +234,7 @@ mod sheet_copy_self_reference;
 mod sort_cross_sheet_references;
 mod sort_exact_numbers;
 mod sparkline_data_range_shape;
+mod style_and_edit_range_name_limits;
 mod symbol_at_caret;
 mod text_collation_excel;
 mod three_d_sheet_move;
