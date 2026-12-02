@@ -70,11 +70,12 @@ fn print_range_covers_text_overflowing_the_last_column() {
     let mut s = s();
     s.execute("cell.set", json!({"cell": "A1", "input": "AAAAAAAAAAAAAAAAAAAA"})).unwrap();
     let pv = s.execute("file.printPreview", json!({})).unwrap();
-    assert_eq!(pv["pageList"][0]["range"], "A1:D1");
+    // The drawn text (20 Calibri 11 capitals) ends inside column C.
+    assert_eq!(pv["pageList"][0]["range"], "A1:C1");
     // Text from an earlier column that runs past the last used one counts too.
     s.execute("cell.set", json!({"cell": "B2", "input": "x"})).unwrap();
     let pv = s.execute("file.printPreview", json!({})).unwrap();
-    assert_eq!(pv["pageList"][0]["range"], "A1:D2");
+    assert_eq!(pv["pageList"][0]["range"], "A1:C2");
     // A print area set by the user is kept as it is.
     s.execute("pageLayout.pageSetup", json!({"printArea": "A1:B2"})).unwrap();
     let pv = s.execute("file.printPreview", json!({})).unwrap();
@@ -89,7 +90,8 @@ fn print_range_ignores_overflowing_text_in_hidden_rows_and_columns() {
     rows.execute("cell.set", json!({"cell": "A2", "input": long})).unwrap();
     rows.execute("home.hideRows", json!({"rows": "2:2"})).unwrap();
     let pv = rows.execute("file.printPreview", json!({})).unwrap();
-    assert_eq!(pv["pageList"][0]["range"], "A1:A2");
+    // A hidden row's cells put nothing on paper, so they don't extend the range either.
+    assert_eq!(pv["pageList"][0]["range"], "A1");
     rows.execute("home.unhideRows", json!({"rows": "2:2"})).unwrap();
     let pv = rows.execute("file.printPreview", json!({})).unwrap();
     assert_ne!(pv["pageList"][0]["range"], "A1:A2", "visible long text still widens the range");
