@@ -16,10 +16,10 @@ use crate::criteria::Criterion;
 use crate::util::{A, R, as_array, has, num_val};
 use crate::{Arg, Ctx, FnSpec};
 
-/// Column index of a label in the header row. A field argument is matched ignoring surrounding
-/// spaces; a criteria header (`exact`) must equal a field name apart from letter case, as in
-/// Excel, where a criteria header `"Sales "` names no field.
-fn find_column(db: &Array, label: &Value, exact: bool) -> Option<usize> {
+/// Column index of a label in the header row. Both a field argument and a criteria header must
+/// equal a field name apart from letter case (no trimming, no wildcards), as in Excel, where
+/// `" Sales"` or `"Sales "` names no field.
+fn find_column(db: &Array, label: &Value) -> Option<usize> {
     if let Value::Error(e) = label {
         return (0..db.cols).find(|&c| matches!(db.get(0, c), Some(Value::Error(header)) if header == e));
     }
@@ -28,13 +28,9 @@ fn find_column(db: &Array, label: &Value, exact: bool) -> Option<usize> {
         Value::Number(n) => Cow::Owned(gridcraft_core::number_to_text(*n)),
         _ => return None,
     };
-    fn trim(t: &str, exact: bool) -> &str {
-        if exact { t } else { t.trim() }
-    }
-    let label = trim(&label, exact);
     (0..db.cols).find(|&c| match db.get(0, c) {
-        Some(Value::Text(t)) => compare_text(trim(t, exact), label).is_eq(),
-        Some(Value::Number(n)) => gridcraft_core::number_to_text(*n) == label,
+        Some(Value::Text(t)) => compare_text(t, &label).is_eq(),
+        Some(Value::Number(n)) => gridcraft_core::number_to_text(*n) == *label,
         _ => false,
     })
 }
@@ -45,6 +41,11 @@ fn field_index(db: &Array, a: &[Arg]) -> R<Option<usize>> {
         return Ok(None);
     }
     let v = a.get(1).map(|x| x.value.scalar()).unwrap_or(Value::Empty);
+    // A logical is a column number (TRUE = 1, FALSE = 0), as in Excel.
+    let v = match v {
+        Value::Bool(b) => Value::Number(if b { 1.0 } else { 0.0 }),
+        v => v,
+    };
     match v {
         Value::Number(n) => {
             let i = n.trunc();
@@ -54,8 +55,7 @@ fn field_index(db: &Array, a: &[Arg]) -> R<Option<usize>> {
             }
             Ok(Some((i as usize).saturating_sub(1)))
         }
-        Value::Text(t) => find_column(db, &Value::Text(t), false).map(Some).ok_or(CellError::Value),
-        Value::Bool(_) => Err(CellError::Value),
+        Value::Text(t) => find_column(db, &Value::Text(t)).map(Some).ok_or(CellError::Value),
         Value::Error(e) => Err(e),
         _ => Ok(None),
     }
@@ -92,7 +92,7 @@ const SELECTION_WORK_BUDGET: usize = 500_000_000;
 /// Rows (1-based within the database, excluding the header) of matching records.
 fn matching_records(db: &Array, crit: &Array, ctx: &mut dyn Ctx) -> R<Vec<usize>> {
     // The database column under each criteria label, found once per label rather than per cell.
-    let columns: Vec<Option<usize>> = (0..crit.cols).map(|c| crit.get(0, c).and_then(|header| find_column(db, header, true))).collect();
+    let columns: Vec<Option<usize>> = (0..crit.cols).map(|c| crit.get(0, c).and_then(|header| find_column(db, header))).collect();
     // Per criteria row: its index and a list of (criteria column, database column or None when
     // the label is unknown, criterion).
     let mut rows: Vec<CriteriaRow> = Vec::new();
