@@ -82,6 +82,7 @@ mod kept_macro_dialog_sheets;
 mod lambda_optional_param_file_tests;
 mod legacy_active_sheet_tests;
 mod legacy_arrconst_intersect;
+mod legacy_lift_under_array_parent_export;
 mod legacy_outline_apply_styles;
 mod legacy_outline_settings;
 mod legacy_sumproduct_value_lists;

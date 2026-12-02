@@ -814,7 +814,7 @@ fn array_arg_ctx(name: &str, param: Param, ctx: Ctx, own: Ctx, discarded: bool) 
 /// Value-class positions legacy Excel reduces to one value even when they hold an array ([MS-XLS]
 /// operand classes, observed): the condition of an IF whose result is itself one value (the
 /// cell's, or a single-value parameter's or operator's), an array constant as a lookup value,
-/// INDEX's, OFFSET's and INDIRECT's single-value parameters, and IFERROR's and IFNA's arguments
+/// INDEX's, OFFSET's and INDIRECT's single-value parameters, TEXTSPLIT's text, and IFERROR's and IFNA's arguments
 /// where the call's own result may be several values (SUM's or TEXTJOIN's arguments): an array
 /// computed there, such as a scalar function lifted over array constants, gives its top-left
 /// value. An array constant written as IFERROR's or IFNA's value is reduced to its first element
@@ -826,6 +826,9 @@ fn reduced_to_first(name: &str, i: usize, param: Param, ctx: Ctx, operand: &Expr
         "VLOOKUP" | "HLOOKUP" | "MATCH" | "LOOKUP" => i == 0 && matches!(operand, Expr::Array(_)),
         "INDEX" | "OFFSET" | "INDIRECT" => param == Param::Single,
         "IFERROR" | "IFNA" => matches!(ctx, Ctx::Ref | Ctx::List) && (!matches!(operand, Expr::Array(_)) || (i == 0 && ctx == Ctx::Ref)),
+        // TEXTSPLIT returns an array for one text: given several, legacy Excel splits the first
+        // (`ARRAYTOTEXT(TEXTSPLIT({"a,b";"c,d"},","),1)` is {"a","b"}, measured in Excel).
+        "TEXTSPLIT" => i == 0,
         _ => false,
     }
 }
@@ -1046,6 +1049,12 @@ fn param(name: &str, i: usize, functions: FunctionInfo) -> Param {
     match name {
         "IF" if i == 0 => Param::Single,
         "IFERROR" | "IFNA" => Param::Single,
+        // TEXTSPLIT's text and SWITCH's expression take one value even under array evaluation:
+        // legacy Excel reads `ROWS(TEXTSPLIT({"a,b";"c,d"},","))` as one split of "a,b" and
+        // `ROWS(SWITCH(G1:G3,4,{1,2,3},0))` with G1:G3 intersected (#VALUE! outside its rows),
+        // where the dynamic-array evaluator lifts the call (measured in Excel). Under SUM's
+        // arguments an array constant still lifts SWITCH (`SUM(SWITCH({2,4},4,1,0))` is 1).
+        "TEXTSPLIT" | "SWITCH" if i == 0 => Param::Single,
         "CHOOSE" if i == 0 => Param::Value,
         "IF" | "CHOOSE" => Param::Pass,
         "SUMPRODUCT" | "MMULT" | "MINVERSE" | "MDETERM" | "TRANSPOSE" | "FREQUENCY" | "LINEST" | "LOGEST" | "TREND" | "GROWTH" => Param::Array,
@@ -1113,3 +1122,7 @@ fn scalar_arg(name: &str, i: usize) -> bool {
         _ => true,
     }
 }
+
+#[cfg(test)]
+#[path = "tests/legacy_lift_under_array_parent_read.rs"]
+mod legacy_lift_under_array_parent_read;
