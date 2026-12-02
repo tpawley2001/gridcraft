@@ -357,12 +357,16 @@ fn substitute(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 fn replace(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let old = text(a, 0)?;
     let start = num(a, 1)?;
-    if start.is_nan() || start < 1.0 {
+    // Positions and counts past the 32,767-character cell text limit are refused.
+    if start.is_nan() || !(1.0..32768.0).contains(&start) {
         return Err(CellError::Value);
     }
     let n = count_arg(a, 2, 0.0)?;
+    if n > 32767 {
+        return Err(CellError::Value);
+    }
     let new = text(a, 3)?;
-    let start = if start > 1e9 { 1_000_000_000 } else { start as usize } - 1;
+    let start = start as usize - 1;
     if has_astral(&old) {
         // Positions count UTF-16 code units, as Excel does; half a surrogate pair becomes U+FFFD.
         let units: Vec<u16> = old.encode_utf16().collect();
@@ -526,10 +530,17 @@ fn value(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
 fn numbervalue(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let s = text(a, 0)?;
     let dec = if a.len() > 1 { text(a, 1)?.chars().next().ok_or(CellError::Value)? } else { '.' };
-    let grp = if a.len() > 2 { text(a, 2)?.chars().next().ok_or(CellError::Value)? } else { ',' };
-    if dec == grp {
-        return Err(CellError::Value);
-    }
+    // An explicit group separator equal to the decimal one is refused; the default one gives way
+    // to the decimal separator (NUMBERVALUE("1,2",",") is 1.2).
+    let grp = if a.len() > 2 {
+        let g = text(a, 2)?.chars().next().ok_or(CellError::Value)?;
+        if g == dec {
+            return Err(CellError::Value);
+        }
+        Some(g)
+    } else {
+        Some(',').filter(|&g| g != dec)
+    };
     let mut body: String = s.chars().filter(|c| !c.is_whitespace()).collect();
     if body.is_empty() {
         return num_val(0.0);
@@ -548,7 +559,7 @@ fn numbervalue(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
             }
             seen_dec = true;
             out.push('.');
-        } else if c == grp {
+        } else if Some(c) == grp {
             if seen_dec {
                 return Err(CellError::Value);
             }
@@ -600,7 +611,8 @@ fn format_fixed(x: f64, decimals: i64, commas: bool) -> String {
     out
 }
 
-fn rounded(a: &[Arg], default_dec: f64) -> R<(f64, i64)> {
+/// `too_big` is the error for a rounded value too large to write out (FIXED says `#VALUE!`, DOLLAR `#NUM!`).
+fn rounded(a: &[Arg], default_dec: f64, too_big: CellError) -> R<(f64, i64)> {
     let x = num(a, 0)?;
     let d = opt_num(a, 1, default_dec)?.trunc();
     if d > 127.0 {
@@ -609,13 +621,13 @@ fn rounded(a: &[Arg], default_dec: f64) -> R<(f64, i64)> {
     let d = d.max(-308.0) as i64;
     let r = round_half_away(x, d as i32);
     if !r.is_finite() || r.abs() >= 1e300 {
-        return Err(CellError::Num);
+        return Err(too_big);
     }
     Ok((r, d))
 }
 
 fn fixed(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let (r, d) = rounded(a, 2.0)?;
+    let (r, d) = rounded(a, 2.0, CellError::Value)?;
     let no_commas = opt_bool(a, 2, false)?;
     let body = format_fixed(r, d, !no_commas);
     if body.len() + if r < 0.0 { 1 } else { 0 } > 255 {
@@ -625,7 +637,7 @@ fn fixed(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 
 fn dollar(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let (r, d) = rounded(a, 2.0)?;
+    let (r, d) = rounded(a, 2.0, CellError::Num)?;
     let negative = r < 0.0 || (r == 0.0 && d >= 0 && num(a, 0)? < 0.0);
     let body = format_fixed(r, d, true);
     let out = if negative { format!("(${body})") } else { format!("${body}") };

@@ -518,10 +518,14 @@ pub(super) fn skew(v: &[f64]) -> R<f64> {
     }
     let m = mean(v)?;
     let s = var_s(v)?.sqrt();
-    if s == 0.0 {
+    // A variance or third-moment sum that overflows is no usable answer (SKEW(1E200,-1E200,3E200)).
+    if s == 0.0 || !s.is_finite() {
         return Err(CellError::Div0);
     }
     let sum3: f64 = v.iter().map(|x| ((x - m) / s).powi(3)).sum();
+    if !sum3.is_finite() {
+        return Err(CellError::Div0);
+    }
     Ok(n / ((n - 1.0) * (n - 2.0)) * sum3)
 }
 

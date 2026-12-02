@@ -357,7 +357,7 @@ fn unique(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 // ---------------------------------------------------------------------------------------------
 // SEQUENCE / RANDARRAY
 
-/// Result dimensions for SEQUENCE/RANDARRAY: blank means 1; 0 → `#CALC!`; negative → `#VALUE!`.
+/// Result dimensions for RANDARRAY: blank means 1; 0 → `#CALC!`; negative → `#VALUE!`.
 fn dims(args: &[Arg], ri: usize, ci: usize) -> R<(usize, usize)> {
     let r = if has(args, ri) { num(args, ri)?.trunc() } else { 1.0 };
     let c = if has(args, ci) { num(args, ci)?.trunc() } else { 1.0 };
@@ -373,8 +373,22 @@ fn dims(args: &[Arg], ri: usize, ci: usize) -> R<(usize, usize)> {
     Ok((r as usize, c as usize))
 }
 
+/// SEQUENCE's dimensions, as measured in Excel: 0 or more than 1,048,576 rows is `#VALUE!`; columns
+/// are not capped at the sheet's width, only by the total-size budget (`#NUM!`).
+fn sequence_dims(args: &[Arg]) -> R<(usize, usize)> {
+    let r = if has(args, 0) { num(args, 0)?.trunc() } else { 1.0 };
+    let c = if has(args, 1) { num(args, 1)?.trunc() } else { 1.0 };
+    if r < 1.0 || c < 1.0 || !r.is_finite() || !c.is_finite() || r > 1_048_576.0 {
+        return Err(CellError::Value);
+    }
+    if r * c > MAX_CELLS as f64 {
+        return Err(CellError::Num);
+    }
+    Ok((r as usize, c as usize))
+}
+
 fn sequence(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let (r, c) = dims(args, 0, 1)?;
+    let (r, c) = sequence_dims(args)?;
     let start = if has(args, 2) { num(args, 2)? } else { 1.0 };
     let step = if has(args, 3) { num(args, 3)? } else { 1.0 };
     let data = (0..r * c).map(|i| Value::number(start + step * i as f64)).collect();
@@ -1461,7 +1475,7 @@ mod tests {
         assert_eq!(rows_of(&ev("SEQUENCE", vec![n(3.0)])), vec![vec![nv(1.0)], vec![nv(2.0)], vec![nv(3.0)]]);
         assert_eq!(rows_of(&ev("SEQUENCE", vec![n(2.0), n(2.0), n(0.0), n(5.0)])), vec![vec![nv(0.0), nv(5.0)], vec![nv(10.0), nv(15.0)]]);
         assert_eq!(rows_of(&ev("SEQUENCE", vec![empty(), n(3.0)])), vec![vec![nv(1.0), nv(2.0), nv(3.0)]]);
-        is_err(ev("SEQUENCE", vec![n(0.0)]), CellError::Calc);
+        is_err(ev("SEQUENCE", vec![n(0.0)]), CellError::Value);
         is_err(ev("SEQUENCE", vec![n(-1.0)]), CellError::Value);
         is_err(ev("SEQUENCE", vec![n(1e6), n(1e6)]), CellError::Num);
         is_err(ev("SEQUENCE", vec![t("x")]), CellError::Value);

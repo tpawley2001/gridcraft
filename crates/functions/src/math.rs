@@ -812,7 +812,7 @@ fn acoth(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     unary(a, |x| if x.abs() <= 1.0 { Err(CellError::Num) } else { Ok(0.5 * ((x + 1.0) / (x - 1.0)).ln()) })
 }
 fn degrees(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    unary(a, |x| Ok(x * 180.0 / PI))
+    unary(a, |x| Ok(x * (180.0 / PI)))
 }
 fn radians(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     unary(a, |x| Ok(x * (PI / 180.0)))
