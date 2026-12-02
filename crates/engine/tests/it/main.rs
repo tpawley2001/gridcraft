@@ -72,6 +72,7 @@ mod financial_edges_excel;
 mod find_notes_comments;
 mod fit_to_stored_counts;
 mod fixed_decimal;
+mod flash_fill_regions;
 mod flash_fill_substrings;
 mod font_scheme_minor;
 mod form_control_print;

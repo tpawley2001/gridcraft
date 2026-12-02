@@ -845,51 +845,90 @@ fn autofill_series(cx: &mut Ctx, sheet: usize, r: RangeRef, rows: bool) -> Resul
     Ok(())
 }
 
-/// Flash Fill: learns a transformation from the examples typed in the column of `at` (rows
-/// above it with values) from the column(s) to the left, and fills the remaining rows.
-/// Supported transformations: a token (word) of the source by index, concatenations of tokens
+/// Flash Fill: learns a transformation from the examples typed in the column of `at` and fills
+/// the remaining rows of the data region. The region's source columns are the contiguous
+/// non-empty columns directly left and right of the target column; its rows are the contiguous
+/// rows around `at` where any source column has a value. A first row whose example no program
+/// shares with the others is a header: it is neither an example nor filled.
+/// Supported transformations: a token (word) of any source by index, concatenations of tokens
 /// with literal separators, upper/lower/proper case, letter/digit runs inside a token, and
 /// substrings of a token by position from its start or end.
 pub fn flash_fill(cx: &mut Ctx, sheet: usize, at: CellRef) -> Result<usize> {
     let Some(sh) = cx.wb.sheet(sheet) else { return Ok(0) };
-    if at.col == 0 {
+    let filled = |r: u32, c: u32| !sh.value(CellRef::new(r, c)).is_empty();
+    let rows_of = |cols: &[u32]| {
+        let any = |r: u32| cols.iter().any(|&c| filled(r, c));
+        let mut top = at.row;
+        while top > 0 && any(top - 1) && at.row - top < FLASH_MAX_ROWS {
+            top -= 1;
+        }
+        let mut bottom = at.row;
+        while bottom + 1 < gridcraft_core::MAX_ROWS && any(bottom + 1) && bottom - top < FLASH_MAX_ROWS {
+            bottom += 1;
+        }
+        (top, bottom)
+    };
+    let right_of = |c: u32| c.checked_add(1).filter(|&c| c < gridcraft_core::MAX_COLS);
+    // Rows around the selection in the neighbouring columns, then every non-empty column of
+    // those rows on either side, then the rows again over all of them.
+    let near: Vec<u32> = [at.col.checked_sub(1), right_of(at.col)].into_iter().flatten().collect();
+    let (top, bottom) = rows_of(&near);
+    let used = |c: u32| (top..=bottom).any(|r| filled(r, c));
+    let mut cols = Vec::new();
+    let mut c = at.col;
+    while let Some(p) = c.checked_sub(1)
+        && cols.len() < FLASH_MAX_COLUMNS
+        && used(p)
+    {
+        cols.insert(0, p);
+        c = p;
+    }
+    let mut c = at.col;
+    while let Some(n) = right_of(c)
+        && cols.len() < 2 * FLASH_MAX_COLUMNS
+        && used(n)
+    {
+        cols.push(n);
+        c = n;
+    }
+    if cols.is_empty() {
         return Ok(0);
     }
-    let src_col = at.col - 1;
-    // Rows of the data region in the source column.
-    let mut top = at.row;
-    while top > 0 && !sh.value(CellRef::new(top - 1, src_col)).is_empty() {
-        top -= 1;
-    }
-    let mut bottom = at.row;
-    while bottom + 1 < gridcraft_core::MAX_ROWS && !sh.value(CellRef::new(bottom + 1, src_col)).is_empty() && bottom - top < 1_000_000 {
-        bottom += 1;
-    }
-    // Header row: skip a first row whose target is text and source looks like a header? Keep simple.
+    let (top, bottom) = rows_of(&cols);
     let mut examples = Vec::new();
     let mut todo = Vec::new();
     // Flash Fill works on the text cells show (a date as formatted, not its serial number).
     for r in top..=bottom {
-        let src = crate::display::cell_text(&cx.wb, sh, CellRef::new(r, src_col));
-        if sh.value(CellRef::new(r, at.col)).is_empty() {
-            todo.push((r, src));
+        let src: Vec<String> = cols.iter().map(|&c| crate::display::cell_text(&cx.wb, sh, CellRef::new(r, c))).collect();
+        if filled(r, at.col) {
+            examples.push((r, src, crate::display::cell_text(&cx.wb, sh, CellRef::new(r, at.col))));
         } else {
-            examples.push((src, crate::display::cell_text(&cx.wb, sh, CellRef::new(r, at.col))));
+            todo.push((r, src));
         }
     }
-    if examples.is_empty() {
-        return Ok(0);
-    }
-    let Some(program) = learn(&examples) else { return Ok(0) };
-    let mut n = 0;
-    let style = sh.style_id(CellRef::new(top, at.col));
+    let learn_from = |exs: &[(u32, Vec<String>, String)]| {
+        let pairs: Vec<(Vec<String>, String)> = exs.iter().map(|(_, s, d)| (s.clone(), d.clone())).collect();
+        if pairs.is_empty() { None } else { learn(&pairs) }
+    };
+    // Only the region's first row can be a header, and only when the examples disagree with it.
+    let program = match learn_from(&examples) {
+        Some(p) => p,
+        None if examples.first().is_some_and(|e| e.0 == top) => {
+            examples.remove(0);
+            let Some(p) = learn_from(&examples) else { return Ok(0) };
+            p
+        }
+        None => return Ok(0),
+    };
+    let style_row = examples.first().map_or(top, |e| e.0);
+    let style = sh.style_id(CellRef::new(style_row, at.col));
     let mut writes = Vec::new();
     for (r, src) in todo {
         if let Some(out) = program.apply(&src) {
             writes.push((CellRef::new(r, at.col), out));
-            n += 1;
         }
     }
+    let n = writes.len();
     let sh = cx.sheet_mut(sheet)?;
     for (c, out) in &writes {
         sh.set_cell(*c, Cell { value: Value::text(out.as_str()), formula: None, style, py: None });
@@ -900,17 +939,22 @@ pub fn flash_fill(cx: &mut Ctx, sheet: usize, at: CellRef) -> Result<usize> {
     Ok(n)
 }
 
+/// Rows a data region may span on either side of the selection, and source columns on each side.
+const FLASH_MAX_ROWS: u32 = 1_000_000;
+const FLASH_MAX_COLUMNS: usize = 16;
+
 #[derive(Clone, Debug, PartialEq)]
 enum Piece {
     Lit(String),
-    /// Token index (negative from the end) with a case transform.
-    Tok(i32, Case),
+    /// Source column (in region order), then the token index (negative from the end) with a
+    /// case transform.
+    Tok(usize, i32, Case),
     /// First character of a token.
-    Initial(i32, Case),
+    Initial(usize, i32, Case),
     /// A letter or digit run inside a token: token index, run index (both negative from the end).
-    Run(i32, i32, Case),
+    Run(usize, i32, i32, Case),
     /// Characters `start..end` of a token, each position counted from its start or its end.
-    Sub(i32, Anchor, Anchor, Case),
+    Sub(usize, i32, Anchor, Anchor, Case),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -985,22 +1029,25 @@ fn apply_case(s: &str, c: Case) -> String {
 }
 
 impl Piece {
-    /// The text this piece takes from a source's tokens, `None` when the source lacks it.
-    fn eval(&self, toks: &[Vec<char>]) -> Option<String> {
-        let tok = |i: i32| toks.get(nth(toks.len(), i)?);
+    /// The text this piece takes from the sources' tokens, `None` when a source lacks it.
+    fn eval(&self, cols: &[Vec<Vec<char>>]) -> Option<String> {
+        let tok = |col: usize, i: i32| {
+            let toks = cols.get(col)?;
+            toks.get(nth(toks.len(), i)?)
+        };
         let text = |chars: &[char], c: Case| apply_case(&chars.iter().collect::<String>(), c);
         match self {
             Piece::Lit(l) => Some(l.clone()),
-            Piece::Tok(i, c) => Some(text(tok(*i)?, *c)),
-            Piece::Initial(i, c) => Some(text(tok(*i)?.get(..1)?, *c)),
-            Piece::Run(i, r, c) => {
-                let t = tok(*i)?;
+            Piece::Tok(k, i, c) => Some(text(tok(*k, *i)?, *c)),
+            Piece::Initial(k, i, c) => Some(text(tok(*k, *i)?.get(..1)?, *c)),
+            Piece::Run(k, i, r, c) => {
+                let t = tok(*k, *i)?;
                 let rs = runs(t);
                 let (s, e) = *rs.get(nth(rs.len(), *r)?)?;
                 Some(text(t.get(s..e)?, *c))
             }
-            Piece::Sub(i, a, b, c) => {
-                let t = tok(*i)?;
+            Piece::Sub(k, i, a, b, c) => {
+                let t = tok(*k, *i)?;
                 let (s, e) = (a.at(t.len())?, b.at(t.len())?);
                 (s < e).then_some(())?;
                 Some(text(t.get(s..e)?, *c))
@@ -1009,38 +1056,40 @@ impl Piece {
     }
 
     /// Ranking terms after literals and piece count: kind (whole token, run, part of a token),
-    /// positions counted from the end, case change.
-    fn rank(&self) -> (u32, u32, u32) {
+    /// positions counted from the end, case change, source column.
+    fn rank(&self) -> (u32, u32, u32, u32) {
         let neg = |i: &i32| u32::from(*i < 0);
         let end = |a: &Anchor| u32::from(matches!(a, Anchor::End(_)));
         let case = |c: &Case| u32::from(*c != Case::Same);
+        let col = |k: &usize| u32::try_from(*k).unwrap_or(u32::MAX);
         match self {
-            Piece::Lit(_) => (0, 0, 0),
-            Piece::Tok(i, c) => (0, neg(i), case(c)),
-            Piece::Run(i, r, c) => (1, neg(i) + neg(r), case(c)),
-            Piece::Initial(i, c) => (2, neg(i), case(c)),
-            Piece::Sub(i, a, b, c) => (2, neg(i) + end(a) + end(b), case(c)),
+            Piece::Lit(_) => (0, 0, 0, 0),
+            Piece::Tok(k, i, c) => (0, neg(i), case(c), col(k)),
+            Piece::Run(k, i, r, c) => (1, neg(i) + neg(r), case(c), col(k)),
+            Piece::Initial(k, i, c) => (2, neg(i), case(c), col(k)),
+            Piece::Sub(k, i, a, b, c) => (2, neg(i) + end(a) + end(b), case(c), col(k)),
         }
     }
 }
 
 impl Program {
-    fn apply(&self, src: &str) -> Option<String> {
-        let toks = tokens(src);
+    /// The program's output for a row whose source columns hold `srcs`.
+    fn apply(&self, srcs: &[String]) -> Option<String> {
+        let cols: Vec<Vec<Vec<char>>> = srcs.iter().map(|s| tokens(s)).collect();
         let mut out = String::new();
         for p in &self.0 {
-            out.push_str(&p.eval(&toks)?);
+            out.push_str(&p.eval(&cols)?);
         }
         Some(out)
     }
 }
 
 /// Finds the best-ranked program consistent with every example.
-fn learn(examples: &[(String, String)]) -> Option<Program> {
+fn learn(examples: &[(Vec<String>, String)]) -> Option<Program> {
     let exs: Vec<Example> = examples
         .iter()
         .take(FLASH_MAX_EXAMPLES)
-        .map(|(s, d)| Example { toks: tokens(s).into_iter().take(FLASH_MAX_TOKENS).collect(), out: d.chars().collect() })
+        .map(|(s, d)| Example { cols: s.iter().map(|s| tokens(s).into_iter().take(FLASH_MAX_TOKENS).collect()).collect(), out: d.chars().collect() })
         .collect();
     let program = synthesize(&exs)?;
     examples.iter().all(|(s, d)| program.apply(s).as_deref() == Some(d.as_str())).then_some(program)
@@ -1057,13 +1106,15 @@ const FLASH_STATES_PER_POS: usize = 6;
 const FLASH_PIECES_PER_STATE: usize = 512;
 
 struct Example {
-    toks: Vec<Vec<char>>,
+    /// Tokens of each source column.
+    cols: Vec<Vec<Vec<char>>>,
     out: Vec<char>,
 }
 
 /// Search cost, compared in order: literal characters, pieces, kind, positions from the end,
-/// substrings that don't continue where the previous part of the same token ended, case changes.
-type Cost = [u32; 6];
+/// substrings that don't continue where the previous part of the same token ended, case changes,
+/// source columns further from the first.
+type Cost = [u32; 7];
 
 struct Node {
     /// Characters of each example's output explained so far.
@@ -1112,22 +1163,33 @@ fn prefix_len(s: &str, rest: &[char]) -> Option<usize> {
 
 /// Pieces whose text on `ex` starts its output at `p`, best kinds first.
 fn candidates(ex: &Example, p: usize) -> Vec<Piece> {
-    let rest = ex.out.get(p..).unwrap_or(&[]);
-    let n = i32::try_from(ex.toks.len()).unwrap_or(0);
     let mut out = Vec::new();
+    for (k, toks) in ex.cols.iter().enumerate() {
+        if source_candidates(&mut out, k, toks, ex.out.get(p..).unwrap_or(&[])) {
+            break;
+        }
+    }
+    out.truncate(FLASH_PIECES_PER_STATE);
+    out
+}
+
+/// Adds the pieces of source column `k` (tokens `toks`) whose text starts `rest`; true once the
+/// candidate limit is reached.
+fn source_candidates(out: &mut Vec<Piece>, k: usize, toks: &[Vec<char>], rest: &[char]) -> bool {
+    let n = i32::try_from(toks.len()).unwrap_or(0);
     let both = |i: usize| {
         let i = i32::try_from(i).unwrap_or(0);
         [i, i - n]
     };
     let text = |chars: &[char], c: Case| apply_case(&chars.iter().collect::<String>(), c);
-    for (i, t) in ex.toks.iter().enumerate() {
+    for (i, t) in toks.iter().enumerate() {
         for c in CASES {
             if prefix_len(&text(t, c), rest).is_some() {
-                out.extend(both(i).map(|i| Piece::Tok(i, c)));
+                out.extend(both(i).map(|i| Piece::Tok(k, i, c)));
             }
         }
     }
-    for (i, t) in ex.toks.iter().enumerate() {
+    for (i, t) in toks.iter().enumerate() {
         let rs = runs(t);
         let rn = i32::try_from(rs.len()).unwrap_or(0);
         for (r, &(s, e)) in rs.iter().enumerate() {
@@ -1135,20 +1197,20 @@ fn candidates(ex: &Example, p: usize) -> Vec<Piece> {
             for c in CASES {
                 if prefix_len(&text(t.get(s..e).unwrap_or(&[]), c), rest).is_some() {
                     for ti in both(i) {
-                        out.extend([r, r - rn].map(|r| Piece::Run(ti, r, c)));
+                        out.extend([r, r - rn].map(|r| Piece::Run(k, ti, r, c)));
                     }
                 }
             }
         }
     }
-    for (i, t) in ex.toks.iter().enumerate() {
+    for (i, t) in toks.iter().enumerate() {
         for c in CASES {
             if prefix_len(&text(t.get(..1).unwrap_or(&[]), c), rest).is_some() {
-                out.extend(both(i).map(|i| Piece::Initial(i, c)));
+                out.extend(both(i).map(|i| Piece::Initial(k, i, c)));
             }
         }
     }
-    for (i, t) in ex.toks.iter().enumerate() {
+    for (i, t) in toks.iter().enumerate() {
         let len = t.len();
         if len > FLASH_MAX_SUB_TOKEN {
             continue;
@@ -1167,11 +1229,16 @@ fn candidates(ex: &Example, p: usize) -> Vec<Piece> {
                         Case::Proper if first => ch.to_uppercase().collect(),
                         Case::Proper => ch.to_lowercase().collect(),
                     };
-                    let Some(k) = prefix_len(&piece, rest.get(q..).unwrap_or(&[])) else { break };
-                    q += k;
+                    let Some(m) = prefix_len(&piece, rest.get(q..).unwrap_or(&[])) else { break };
+                    q += m;
                     // Case changes of text without letters add nothing.
                     let cased = t.get(s..e).unwrap_or(&[]).iter().any(|ch| ch.is_alphabetic());
                     if c != Case::Same && !cased {
+                        continue;
+                    }
+                    // A single character inside a word is as well explained by literal text
+                    // (the `o` of `.com` is not the second letter of `North`).
+                    if first && s > 0 && e < len {
                         continue;
                     }
                     let (Ok(s32), Ok(e32), Ok(sb), Ok(eb)) = (u32::try_from(s), u32::try_from(e), u32::try_from(len - s), u32::try_from(len - e))
@@ -1184,19 +1251,18 @@ fn candidates(ex: &Example, p: usize) -> Vec<Piece> {
                                 if a == Anchor::Start(0) && b == Anchor::Start(1) {
                                     continue; // an initial
                                 }
-                                out.push(Piece::Sub(ti, a, b, c));
+                                out.push(Piece::Sub(k, ti, a, b, c));
                             }
                         }
                     }
                     if out.len() >= FLASH_PIECES_PER_STATE {
-                        return out;
+                        return true;
                     }
                 }
             }
         }
     }
-    out.truncate(FLASH_PIECES_PER_STATE);
-    out
+    false
 }
 
 /// Searches for the cheapest program explaining every example at once: a shortest-path search
@@ -1209,7 +1275,7 @@ fn synthesize(exs: &[Example]) -> Option<Program> {
     }
     let target: Vec<usize> = exs.iter().map(|e| e.out.len()).collect();
     let mut search = Search {
-        nodes: vec![Node { pos: vec![0; exs.len()], cost: [0; 6], prev: None, last: None }],
+        nodes: vec![Node { pos: vec![0; exs.len()], cost: [0; 7], prev: None, last: None }],
         index: std::collections::HashMap::from([(vec![0; exs.len()], 0usize)]),
         buckets: vec![Vec::new(); len0 + 1],
     };
@@ -1238,16 +1304,16 @@ fn synthesize(exs: &[Example]) -> Option<Program> {
             'piece: for piece in &pieces {
                 let mut np = Vec::with_capacity(exs.len());
                 for (e, &q) in exs.iter().zip(&pos) {
-                    let Some(text) = piece.eval(&e.toks) else { continue 'piece };
+                    let Some(text) = piece.eval(&e.cols) else { continue 'piece };
                     let Some(k) = prefix_len(&text, e.out.get(q..).unwrap_or(&[])) else { continue 'piece };
                     np.push(q + k);
                 }
-                let (kind, neg, case) = piece.rank();
+                let (kind, neg, case, col) = piece.rank();
                 let gap = match (piece, &last) {
-                    (Piece::Sub(i, Anchor::Start(s), ..), Some(Piece::Sub(j, _, Anchor::Start(e), _))) => u32::from(i == j && s != e),
+                    (Piece::Sub(k, i, Anchor::Start(s), ..), Some(Piece::Sub(l, j, _, Anchor::Start(e), _))) => u32::from(k == l && i == j && s != e),
                     _ => 0,
                 };
-                let c = [cost[0], cost[1] + 1, cost[2] + kind, cost[3] + neg, cost[4] + gap, cost[5] + case];
+                let c = [cost[0], cost[1] + 1, cost[2] + kind, cost[3] + neg, cost[4] + gap, cost[5] + case, cost[6] + col];
                 relax(&mut search, np, c, id, piece.clone(), Some(piece.clone()));
             }
         }
@@ -1317,12 +1383,12 @@ mod tests {
 
     #[test]
     fn flash_programs() {
-        let p = learn(&[("John Smith".into(), "Smith, John".into())]).unwrap();
-        assert_eq!(p.apply("Ada Lovelace").as_deref(), Some("Lovelace, Ada"));
-        let p = learn(&[("jane doe".into(), "JD".into())]).unwrap();
-        assert_eq!(p.apply("alan turing").as_deref(), Some("AT"));
-        let p = learn(&[("alice@example.com".into(), "alice".into())]).unwrap();
-        assert_eq!(p.apply("bob@example.com").as_deref(), Some("bob"));
+        let p = learn(&[(vec!["John Smith".into()], "Smith, John".into())]).unwrap();
+        assert_eq!(p.apply(&["Ada Lovelace".into()]).as_deref(), Some("Lovelace, Ada"));
+        let p = learn(&[(vec!["jane doe".into()], "JD".into())]).unwrap();
+        assert_eq!(p.apply(&["alan turing".into()]).as_deref(), Some("AT"));
+        let p = learn(&[(vec!["alice@example.com".into()], "alice".into())]).unwrap();
+        assert_eq!(p.apply(&["bob@example.com".into()]).as_deref(), Some("bob"));
     }
 
     #[test]
@@ -1330,12 +1396,12 @@ mod tests {
         // A long word and a long output of repeated digits: many ways to explain each character.
         let src = "1".repeat(300);
         let dst = format!("<{}>", "1".repeat(500));
-        let p = learn(&[(src, dst.clone())]);
+        let p = learn(&[(vec![src], dst.clone())]);
         if let Some(p) = p {
-            assert_eq!(p.apply(&"1".repeat(300)).as_deref(), Some(dst.as_str()));
+            assert_eq!(p.apply(&["1".repeat(300)]).as_deref(), Some(dst.as_str()));
         }
         let many = (0..200).map(|i| format!("w{i}")).collect::<Vec<_>>().join(" ");
-        assert!(learn(&[(many, "x".repeat(2000))]).is_none());
+        assert!(learn(&[(vec![many], "x".repeat(2000))]).is_none());
     }
 
     #[test]
