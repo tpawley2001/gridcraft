@@ -342,6 +342,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-02 | minor | G0890: What-If scenario changing cells and summary result cells follow inserted and deleted rows, columns and cells, as Excel; a deleted changing cell is kept and marked deleted (storytold/gridcraft#3853). |
 | 2026-12-02 | minor | G0883: `home.fontName` and `home.formatCells` (cells and `chars`) refuse a font name outside 1 to 31 characters (UTF-16 units), and `.xlsx` save cuts a longer name from another file to 31 and writes an empty one as the Normal font, as Excel repairs files that break this ([MS-OI29500] 2.1.711, 2.1.672). |
 | 2026-12-01 | minor | G0879: `insert.sparkline` refuses a data range of several rows and columns ("Data reference is not valid."), and `.xlsx` save leaves out such a sparkline, as Excel refuses the file ([MS-XLSX] 2.6.9). |
 | 2026-12-01 | minor | G0871: A defined name's comment over 255 characters and note, comment or reply text over 32,767 characters (UTF-16 units) are refused at entry, as Excel repairs files with longer ones ([MS-OI29500] 2.1.568 j, 2.1.678 b). |
