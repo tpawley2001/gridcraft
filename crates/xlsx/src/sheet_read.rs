@@ -1176,7 +1176,7 @@ fn charge(used: &mut u64, cost: u64, cap: u64) -> bool {
 }
 
 /// The first `max` characters of `s`.
-fn truncate_chars(s: &str, max: usize) -> String {
+pub(crate) fn truncate_chars(s: &str, max: usize) -> String {
     match s.char_indices().nth(max) {
         Some((at, _)) => s.get(..at).unwrap_or(s).to_string(),
         None => s.to_string(),

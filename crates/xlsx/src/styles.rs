@@ -1086,7 +1086,7 @@ pub fn write_styles(wb: &Workbook, dxfs: &[Style], extra_fmts: &[String], mut nf
         } else {
             let _ = write!(style_xfs, ">{}{}</xf>", al.unwrap_or_default(), pr.unwrap_or_default());
         }
-        let _ = write!(cell_styles, "<cellStyle name=\"{}\" xfId=\"{named}\"", esc_attr(name));
+        let _ = write!(cell_styles, "<cellStyle name=\"{}\" xfId=\"{named}\"", esc_attr(&crate::sheet_read::truncate_chars(name, 255)));
         let id = wb.cell_style_ids.iter().find(|(n, _)| n == name).map(|(_, id)| id.clone()).unwrap_or_else(|| builtin_style_id(name));
         cell_styles.push_str(&cell_style_id_attrs(&id));
         cell_styles.push_str("/>");

@@ -260,6 +260,9 @@ fn allow_edit_ranges(s: &mut Session, p: &Json) -> Result<Json> {
             }
         }
         "add" => {
+            if title.is_some_and(|t| t.chars().count() > 255) {
+                return Err(bad("review.allowEditRanges", "a range title must be at most 255 characters"));
+            }
             let t = match title {
                 Some(t) => t.to_string(),
                 None => {
@@ -281,6 +284,9 @@ fn allow_edit_ranges(s: &mut Session, p: &Json) -> Result<Json> {
             let i = find(title)?;
             let mut r = sh.edit_ranges.get(i).cloned().ok_or_else(|| bad("review.allowEditRanges", "no such range"))?;
             if let Some(n) = str_param(p, "newTitle").map(str::trim).filter(|n| !n.is_empty()) {
+                if n.chars().count() > 255 {
+                    return Err(bad("review.allowEditRanges", "a range title must be at most 255 characters"));
+                }
                 if sh.edit_ranges.iter().enumerate().any(|(j, x)| j != i && x.title.eq_ignore_ascii_case(n)) {
                     return Err(bad("review.allowEditRanges", format!("a range titled `{n}` already exists")));
                 }
