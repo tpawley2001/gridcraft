@@ -445,6 +445,9 @@ impl Links {
             // A name of a linked workbook: `[1]!Rate`, or `[1]Totals!Limit` when sheet-level.
             let n = ext.names.get(i).and_then(Option::as_ref).ok_or(Unsupported("a name in another workbook that can't be read"))?;
             return match n.sheet {
+                // A DDE or OLE item can be any text (`R1C1`, `!OLE_LINK1`): quoted unless it is a
+                // valid name.
+                None if !super::valid_name(&n.name) => Ok(format!("[{}]!'{}'", ext.number, n.name.replace('\'', "''"))),
                 None => Ok(format!("[{}]!{}", ext.number, n.name)),
                 Some(s) => {
                     let sheet = ext.sheets.get(s).ok_or(Unsupported("a name in another workbook that can't be read"))?;
@@ -600,6 +603,14 @@ pub(crate) fn external_sheet_text(text: &str) -> (String, bool) {
             inner.push(d);
         }
         let quoted = text.get(i..end).unwrap_or_default();
+        // A quoted item of a linked program (`[1]!'R1C1'`, see `Links::extern_name`).
+        let item =
+            out.strip_suffix("]!").and_then(|o| o.rsplit_once('[')).is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if item {
+            external = true;
+            out.push_str(quoted);
+            continue;
+        }
         let book = inner.strip_prefix('[').and_then(|r| r.split_once(']')).filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
         match book {
             Some((n, rest)) if text.get(end..).is_some_and(|t| t.starts_with('!')) => {

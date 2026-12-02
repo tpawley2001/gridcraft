@@ -1002,3 +1002,10 @@ fn another_workbook_by_file_name_or_path_parses() {
         assert_eq!(parse(src).ok(), Some(Expr::Name(name.into())), "{src}");
     }
 }
+#[test]
+fn quoted_items_of_linked_programs_print_as_they_are() {
+    // A DDE or OLE item read from a file (`[1]!'R1C1'`, `[1]!'!OLE_LINK1'`) is not split at a `!` inside its quotes.
+    for n in ["[1]!'R1C1'", "[2]!'!OLE_LINK1'", "[1]!'a''b!c'"] {
+        assert_eq!(print(&Expr::Name(n.to_string())), n);
+    }
+}

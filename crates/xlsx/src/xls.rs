@@ -748,7 +748,7 @@ fn globals(stream: &[u8], decrypted: bool, budget: &mut Budget, report: &mut Rea
                 if internal || addin {
                     g.external.other_supbook();
                 } else {
-                    let same_sheet = g.external.supbook(&mut c, g.links.books.len().saturating_sub(1), ctab, cch, report);
+                    let same_sheet = g.external.supbook(&mut c, g.links.books.len().saturating_sub(1), ctab, cch);
                     if let Some(b) = g.links.books.last_mut() {
                         b.same_sheet = same_sheet;
                     }
