@@ -39,20 +39,21 @@ pub fn grammar_violation(expr: &Expr) -> Option<String> {
 
 /// Why `expr` can't be a conditional formatting formula ([MS-XLSX] 2.2.2.2), or `None` when it
 /// can: besides [`grammar_violation`], no structured reference, array constant, union or
-/// intersection operator, or LAMBDA, and no range operator: `:` may only join two plain cell
+/// intersection operator, LAMBDA, or 3-D reference (`Sheet1:Sheet2!B2`; the Excel 2010 rule form,
+/// [MS-XLSX] 2.6.27, forbids it too), and no range operator: `:` may only join two plain cell
 /// references into one area (`$D$1:D5`, `A:A`, `1:3`, `Sheet2!A1:B2`); between any other operands
 /// (`$D$1:INDEX($D:$D,ROW(D1))`, `Start:B5`, `A1:B2:C3`) it makes a workbook Excel can't open.
 pub fn cf_formula_violation(expr: &Expr) -> Option<String> {
-    grammar_violation(expr).or_else(|| restricted_violation(expr, false))
+    grammar_violation(expr).or_else(|| restricted_violation(expr))
 }
 
 /// Why `expr` can't be a data validation formula ([MS-XLSX] 2.2.2.3), or `None` when it can: the
-/// conditional formatting restrictions plus no 3-D reference (`Sheet1:Sheet2!B2`).
+/// same restrictions as [`cf_formula_violation`].
 pub fn dv_formula_violation(expr: &Expr) -> Option<String> {
-    grammar_violation(expr).or_else(|| restricted_violation(expr, true))
+    grammar_violation(expr).or_else(|| restricted_violation(expr))
 }
 
-fn restricted_violation(expr: &Expr, no_3d: bool) -> Option<String> {
+fn restricted_violation(expr: &Expr) -> Option<String> {
     use crate::SheetSel;
     let mut bad: Option<&'static str> = None;
     // A trim reference (`A1.:.B5`) wraps its own range; it is left as it is.
@@ -73,8 +74,8 @@ fn restricted_violation(expr: &Expr, no_3d: bool) -> Option<String> {
             Expr::Binary(BinOp::Union, ..) => Some("the union operator"),
             Expr::Binary(BinOp::Intersect, ..) => Some("the intersection operator"),
             Expr::Call(name, _) if name == "LAMBDA" => Some("LAMBDA functions"),
-            Expr::Ref(r) if no_3d && matches!(r.sheet, SheetSel::Span(..)) => Some("references to a range of sheets"),
-            Expr::SheetRefError(SheetSel::Span(..)) | Expr::LinkedRefError(SheetSel::Span(..)) if no_3d => Some("references to a range of sheets"),
+            Expr::Ref(r) if matches!(r.sheet, SheetSel::Span(..)) => Some("references to a range of sheets"),
+            Expr::SheetRefError(SheetSel::Span(..)) | Expr::LinkedRefError(SheetSel::Span(..)) => Some("references to a range of sheets"),
             _ => None,
         };
     });
@@ -162,13 +163,18 @@ mod tests {
 
     #[test]
     fn rule_formulas_refuse_what_their_grammar_forbids() {
-        for f in ["T[A]>0", "A1>MAX({1,2})", "SUM((A1,B1))>0", "SUM(A1:B3 B1:B3)>0", "LAMBDA(x,x)(A1)>0", "COUNTIF($D$1:INDEX($D:$D,ROW(D1)),D1)=1"] {
+        for f in [
+            "T[A]>0",
+            "A1>MAX({1,2})",
+            "SUM((A1,B1))>0",
+            "SUM(A1:B3 B1:B3)>0",
+            "LAMBDA(x,x)(A1)>0",
+            "COUNTIF($D$1:INDEX($D:$D,ROW(D1)),D1)=1",
+            "SUM(Sheet1:Sheet2!B2)>0",
+        ] {
             assert!(cf(f).is_some(), "CF {f}");
             assert!(dv(f).is_some(), "DV {f}");
         }
-        // Only data validation refuses a 3-D reference.
-        assert!(dv("SUM(Sheet1:Sheet2!B2)>0").is_some());
-        assert!(cf("SUM(Sheet1:Sheet2!B2)>0").is_none());
     }
 
     #[test]
