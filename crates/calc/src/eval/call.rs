@@ -434,32 +434,45 @@ impl<'h> Evaluator<'h> {
             1 => choices.last().map(|d| self.chosen_value(d)),
             _ => None,
         };
-        if !self.spend((array.data.len() as u64).saturating_mul(pairs.len() as u64 + 1)) {
+        // The output is the broadcast of `expr` with every array-valued result and default: a
+        // dimension of 1 repeats, a shorter one reads #N/A outside it.
+        let (mut rows, mut cols) = (array.rows, array.cols);
+        for result in pairs.iter().map(|(_, r)| r).chain(default.iter()) {
+            if let Value::Array(a) = result {
+                rows = rows.max(a.rows);
+                cols = cols.max(a.cols);
+            }
+        }
+        let cells = (rows as u64).saturating_mul(cols as u64);
+        if !self.spend(cells.saturating_mul(pairs.len() as u64 + 1)) {
             return err(CellError::Calc);
         }
-        let pick = |result: &Value, i: usize| match result {
-            Value::Array(a) => a.get_broadcast(i / array.cols.max(1), i % array.cols.max(1)),
+        let pick = |result: &Value, r: usize, c: usize| match result {
+            Value::Array(a) => a.get_broadcast(r, c),
             v => v.clone(),
         };
-        let mut data = Vec::with_capacity(array.data.len());
-        for (i, value) in array.data.iter().enumerate() {
-            let mut out = None;
-            if let Value::Error(error) = value {
-                out = Some(Value::Error(*error));
-            }
-            for (candidate, result) in &pairs {
-                if out.is_some() {
-                    break;
+        let mut data = Vec::with_capacity(usize::try_from(cells).unwrap_or(0));
+        for r in 0..rows {
+            for c in 0..cols {
+                let value = array.get_broadcast(r, c);
+                let mut out = None;
+                if let Value::Error(error) = value {
+                    out = Some(Value::Error(error));
                 }
-                if let Value::Error(error) = candidate {
-                    out = Some(Value::Error(*error));
-                } else if switch_matches(value, candidate) {
-                    out = Some(pick(result, i));
+                for (candidate, result) in &pairs {
+                    if out.is_some() {
+                        break;
+                    }
+                    if let Value::Error(error) = candidate {
+                        out = Some(Value::Error(*error));
+                    } else if switch_matches(&value, candidate) {
+                        out = Some(pick(result, r, c));
+                    }
                 }
+                data.push(out.unwrap_or_else(|| default.as_ref().map_or(Value::Error(CellError::NA), |d| pick(d, r, c))));
             }
-            data.push(out.unwrap_or_else(|| default.as_ref().map_or(Value::Error(CellError::NA), |d| pick(d, i))));
         }
-        Array::new(array.rows, array.cols, data).map_or_else(|| err(CellError::Value), |a| Ev::V(a.into()))
+        Array::new(rows, cols, data).map_or_else(|| err(CellError::Value), |a| Ev::V(a.into()))
     }
 
     /// `T(value)`: text as it is, anything else empty text. A reference to more than one cell is
