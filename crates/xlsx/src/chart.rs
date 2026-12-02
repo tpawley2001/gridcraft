@@ -368,7 +368,7 @@ fn live_matches(wb: &Workbook, home: usize, f: &str, p: &CachedPoints) -> bool {
         let si = match &r.sheet {
             SheetSel::Current => Some(home),
             SheetSel::Named(n) => wb.sheet_index(n),
-            SheetSel::Span(..) => None,
+            SheetSel::Span(..) | SheetSel::Bang => None,
         };
         let Some(sheet) = si.and_then(|i| wb.sheet(i)) else { return false };
         areas.push((sheet, r.range()));
@@ -462,7 +462,7 @@ fn reads_as_reference(wb: &Workbook, si: usize, t: &str) -> bool {
             Ok(Expr::Ref(r)) => match &r.sheet {
                 SheetSel::Named(n) => wb.sheet_index(n).is_some(),
                 SheetSel::Span(..) => true,
-                SheetSel::Current => false,
+                SheetSel::Current | SheetSel::Bang => false,
             },
             _ => false,
         }
@@ -1445,7 +1445,7 @@ fn ref_target(wb: &Workbook, sheet_idx: usize, f: &str) -> Option<(usize, RangeR
     let si = match &r.sheet {
         SheetSel::Current => sheet_idx,
         SheetSel::Named(n) => wb.sheet_index(n)?,
-        SheetSel::Span(..) => return None,
+        SheetSel::Span(..) | SheetSel::Bang => return None,
     };
     Some((si, r.range()))
 }
@@ -1474,7 +1474,7 @@ fn expr_target(wb: &Workbook, sheet_idx: usize, e: &Expr, depth: u32) -> Option<
             let si = match &r.sheet {
                 SheetSel::Current => sheet_idx,
                 SheetSel::Named(n) => wb.sheet_index(n)?,
-                SheetSel::Span(..) => return None,
+                SheetSel::Span(..) | SheetSel::Bang => return None,
             };
             Some((si, r.range()))
         }

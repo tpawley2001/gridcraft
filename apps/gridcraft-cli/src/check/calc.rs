@@ -129,7 +129,7 @@ impl NameGraph {
 /// name's own sheet when unqualified (a workbook-scoped name has none, so it covers nothing).
 fn ref_sheets(wb: &Workbook, sel: &SheetSel, scope: Option<usize>) -> std::ops::Range<usize> {
     let found = match sel {
-        SheetSel::Current => scope.map(|s| (s, s)),
+        SheetSel::Current | SheetSel::Bang => scope.map(|s| (s, s)),
         SheetSel::Named(n) => wb.sheet_index(n).map(|s| (s, s)),
         SheetSel::Span(a, b) => wb.sheet_index(a).zip(wb.sheet_index(b)),
     };

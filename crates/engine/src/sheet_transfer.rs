@@ -217,7 +217,7 @@ impl Deps {
     }
     fn sel(&mut self, sel: &SheetSel) {
         match sel {
-            SheetSel::Current => {}
+            SheetSel::Current | SheetSel::Bang => {}
             SheetSel::Named(n) if n.starts_with('[') => self.external = true,
             SheetSel::Named(n) => self.sheets.push(n.clone()),
             SheetSel::Span(a, b) if a.starts_with('[') || b.starts_with('[') => self.external = true,

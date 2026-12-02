@@ -493,7 +493,8 @@ impl<'h> Evaluator<'h> {
     fn resolve_sheet(&self, s: &SheetSel) -> Result<Vec<usize>, CellError> {
         let wb = self.host.workbook();
         match s {
-            SheetSel::Current => Ok(vec![self.sheet]),
+            // A name's bang references are given the using cell's sheet before it is evaluated.
+            SheetSel::Current | SheetSel::Bang => Ok(vec![self.sheet]),
             SheetSel::Named(n) => wb.sheet_index(n).map(|i| vec![i]).ok_or(CellError::Ref),
             SheetSel::Span(a, b) => {
                 let (i, j) = (wb.sheet_index(a).ok_or(CellError::Ref)?, wb.sheet_index(b).ok_or(CellError::Ref)?);
@@ -598,7 +599,7 @@ impl<'h> Evaluator<'h> {
                         Some(s) => SheetSel::Named(s.clone()),
                         None => return Expr::Error(CellError::Ref),
                     },
-                    SheetSel::Span(..) => return Expr::Error(CellError::Ref),
+                    SheetSel::Span(..) | SheetSel::Bang => return Expr::Error(CellError::Ref),
                 };
                 Expr::Ref(r)
             }
@@ -804,6 +805,11 @@ impl<'h> Evaluator<'h> {
                         expr
                     };
                     let saved = self.sheet;
+                    // A bang reference (`!$B$2`) reads the sheet of the cell using the name.
+                    let expr = match self.host.workbook().sheet(saved) {
+                        Some(using) => bang_on(expr, &using.name),
+                        None => expr,
+                    };
                     // Unqualified references in a name refer to the scope sheet.
                     self.sheet = scope;
                     let r = self.eval_root(&expr);
@@ -1229,4 +1235,13 @@ mod fuel_tests {
         let r = eval_with(3, "=MAP({1,2,3},LAMBDA(x,x*2))");
         assert!(matches!(r, Value::Array(_)) && !matches!(&r, Value::Array(a) if a.data.iter().any(|v| matches!(v, Value::Error(_)))), "{r:?}");
     }
+}
+
+/// `expr` with its bang references (`!$B$2`, [MS-XLSX] 2.2.2.5) on sheet `using`.
+fn bang_on(expr: Expr, using: &str) -> Expr {
+    expr.map(&mut |e| match e {
+        Expr::Ref(Reference { sheet: SheetSel::Bang, kind }) => Expr::Ref(Reference { sheet: SheetSel::Named(using.to_string()), kind }),
+        Expr::SheetRefError(SheetSel::Bang) => Expr::Error(CellError::Ref),
+        other => other,
+    })
 }

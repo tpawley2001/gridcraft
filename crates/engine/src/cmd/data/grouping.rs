@@ -348,7 +348,7 @@ fn summary_spans(e: &gridcraft_formula::Expr, at: CellRef, sheet: &str, before: 
         let same_sheet = match &r.sheet {
             SheetSel::Current => true,
             SheetSel::Named(n) => n.eq_ignore_ascii_case(sheet),
-            SheetSel::Span(..) => false,
+            SheetSel::Span(..) | SheetSel::Bang => false,
         };
         let rr = r.range();
         if !same_sheet || rr.is_single() {

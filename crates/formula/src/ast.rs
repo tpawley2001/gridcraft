@@ -37,6 +37,9 @@ pub enum SheetSel {
     Named(String),
     /// 3-D span `Sheet1:Sheet3`.
     Span(String, String),
+    /// A defined name's `!A1` ([MS-XLSX] 2.2.2.5 bang reference): the sheet of the cell that
+    /// uses the name. Only name formulas hold it; a typed cell formula refuses it.
+    Bang,
 }
 
 /// `[2]Prices` (a sheet in linked workbook 2) → `(2, "Prices")`; `[2]` alone (before a linked

@@ -311,7 +311,7 @@ fn definition(rgce: &[u8], links: &Links, number: usize) -> Option<String> {
         Expr::Ref(mut r) => {
             foreign |= match &mut r.sheet {
                 SheetSel::Named(a) | SheetSel::Span(a, _) => !own(a),
-                SheetSel::Current => true,
+                SheetSel::Current | SheetSel::Bang => true,
             };
             Expr::Ref(r)
         }
