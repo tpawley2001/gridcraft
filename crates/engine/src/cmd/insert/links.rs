@@ -108,11 +108,24 @@ fn links_outside(wb: &Workbook, sheet: usize, target: &str) -> bool {
     !(on_sheet && RangeRef::parse(body).is_some())
 }
 
+/// Most UTF-16 code units a note's, comment's or reply's text may hold: the text is a rich-text
+/// `t` element, at most 32,767 characters ([MS-OI29500] 2.1.678 b, ECMA-376 Part 1 18.7.7).
+/// Excel repairs a file with longer text, dropping it, so a longer text is refused, not cut.
+const MAX_COMMENT_TEXT: usize = 32_767;
+
+fn comment_text(p: &Json) -> Result<String> {
+    let text = str_param(p, "text").unwrap_or("");
+    if text.encode_utf16().count() > MAX_COMMENT_TEXT {
+        return Err(EngineError::Other(format!("The text is longer than {MAX_COMMENT_TEXT} characters.")));
+    }
+    Ok(text.to_string())
+}
+
 pub(super) fn comment(s: &mut Session, p: &Json, threaded: bool) -> Result<Json> {
     let sheet = target_sheet(s, p)?;
     crate::cmd::refuse_unless_allowed(s, sheet, "Editing notes and comments", |p| p.objects)?;
     let at = cell_param_on(s, p, "cell", sheet)?.unwrap_or(s.doc()?.selection.active);
-    let text = str_param(p, "text").unwrap_or("").to_string();
+    let text = comment_text(p)?;
     let named = str_param(p, "author").map(str::to_string);
     let author = named.clone().unwrap_or_else(|| s.prefs.user_name.clone());
     edit(s, |cx| {
@@ -149,7 +162,7 @@ pub(super) fn comment(s: &mut Session, p: &Json, threaded: bool) -> Result<Json>
 pub(super) fn reply_comment(s: &mut Session, p: &Json) -> Result<Json> {
     let sheet = target_sheet(s, p)?;
     let at = cell_param_on(s, p, "cell", sheet)?.unwrap_or(s.doc()?.selection.active);
-    let text = str_param(p, "text").unwrap_or("").to_string();
+    let text = comment_text(p)?;
     let author = str_param(p, "author").map(str::to_string).unwrap_or_else(|| s.prefs.user_name.clone());
     edit(s, |cx| {
         let c = cx.sheet_mut(sheet)?.comments.get_mut(&at).ok_or_else(|| EngineError::Other("There's no comment in this cell.".into()))?;

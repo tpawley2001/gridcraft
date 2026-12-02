@@ -422,6 +422,11 @@ fn define_name(s: &mut Session, p: &Json) -> Result<Json> {
         return Err(EngineError::Other("There's a problem with this formula.".into()));
     }
     let comment = str_param(p, "comment").unwrap_or("").to_string();
+    // A defined name's comment is at most 255 characters ([MS-OI29500] 2.1.568 j, ECMA-376 Part 1
+    // 18.2.5); Excel repairs a file with a longer one, so it is refused rather than cut.
+    if comment.encode_utf16().count() > 255 {
+        return Err(EngineError::Other("The comment is longer than 255 characters.".into()));
+    }
     // Editing an existing name (Name Manager › Edit…): it must exist, and its new name must not
     // collide with another name in the target scope.
     let old = match str_param(p, "oldName") {
