@@ -95,7 +95,14 @@ fn as_legacy_file(bytes: &[u8]) -> Vec<u8> {
         let mut body = Vec::new();
         part.read_to_end(&mut body).unwrap();
         if name == "xl/worksheets/sheet1.xml" {
-            body = String::from_utf8(body).unwrap().replace(" cm=\"1\"", "").into_bytes();
+            // A dynamic-array formula is saved as a one-cell `<f t="array" ref="..">` with `cm="1"`;
+            // a legacy (pre-dynamic-array) file has a plain `<f>` there instead.
+            let mut xml = String::from_utf8(body).unwrap().replace(" cm=\"1\"", "");
+            while let Some(start) = xml.find("<f t=\"array\"") {
+                let end = start + xml[start..].find('>').unwrap();
+                xml.replace_range(start..=end, "<f>");
+            }
+            body = xml.into_bytes();
         }
         z.start_file(name, o).unwrap();
         z.write_all(&body).unwrap();
@@ -152,7 +159,10 @@ fn same_as_dynamic_rows_read_without_intersection() {
     let mut bad = Vec::new();
     for (i, f) in SAME_AS_DYNAMIC.iter().enumerate() {
         let formula = sh.cell(CellRef::new(i as u32, 1)).and_then(|c| c.formula.as_ref()).unwrap();
-        if formula.text.contains('@') {
+        // A leading `@INDEX(` is Excel's own display of a legacy INDEX (it may return a reference) and
+        // leaves the single value alone; any other `@` intersects the array.
+        let inner = formula.text.strip_prefix("@INDEX(").unwrap_or(&formula.text);
+        if inner.contains('@') {
             bad.push(format!("{f}: read back as {}, but legacy Excel gives the whole-array value", formula.text));
         }
     }
