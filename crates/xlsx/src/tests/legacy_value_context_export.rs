@@ -98,12 +98,13 @@ fn legacy_array_constants_in_value_lists_read_intersected() {
         ("SUM(N(IFNA({1,#N/A,3},10)))", "SUM(N(IFNA(@{1,#N/A,3},10)))"),
         ("CONCAT(IFNA({\"a\",#N/A},\"z\"))", "CONCAT(IFNA(@{\"a\",#N/A},\"z\"))"),
         ("OR(IFNA({FALSE,#N/A},TRUE))", "OR(IFNA(@{FALSE,#N/A},TRUE))"),
+        // An operation on a range is intersected (legacy_range_op_intersect.rs); only a bare range keeps its array.
+        ("SUM(IFERROR(1/M40:M42,10))", "SUM(IFERROR(1/@M40:M42,10))"),
     ];
     let whole = [
         "SUM(IFNA(H40:H42,10))",
         "SUM(IFNA(K1:K80,10))",
         "SUM(IFERROR(1/{1,0,2},10))",
-        "SUM(IFERROR(1/M40:M42,10))",
         "SUM(IFERROR(K1:K80,0))",
         "SUM(IF({1,2,3}>1,1,0))",
         "SUM(IF({TRUE,FALSE,TRUE},{1,2,3},0))",

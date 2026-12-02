@@ -85,6 +85,7 @@ mod legacy_arrconst_intersect;
 mod legacy_lift_under_array_parent_export;
 mod legacy_outline_apply_styles;
 mod legacy_outline_settings;
+mod legacy_range_op_intersect;
 mod legacy_sumproduct_value_lists;
 mod legacy_transpose_export;
 mod legacy_value_context_export;

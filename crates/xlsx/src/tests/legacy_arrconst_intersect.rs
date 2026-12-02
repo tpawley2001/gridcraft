@@ -158,6 +158,11 @@ fn same_as_dynamic_rows_read_without_intersection() {
     let sh = back.sheet(0).unwrap();
     let mut bad = Vec::new();
     for (i, f) in SAME_AS_DYNAMIC.iter().enumerate() {
+        // Row 3 (`SUM(IFERROR(1/M40:M42,10))`) was measured only as a dynamic-array formula; legacy Excel
+        // intersects an operation on a range (legacy_range_op_intersect.rs).
+        if i == 3 {
+            continue;
+        }
         let formula = sh.cell(CellRef::new(i as u32, 1)).and_then(|c| c.formula.as_ref()).unwrap();
         // A leading `@INDEX(` is Excel's own display of a legacy INDEX (it may return a reference) and
         // leaves the single value alone; any other `@` intersects the array.
