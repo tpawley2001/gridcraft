@@ -949,7 +949,13 @@ fn valuetotext(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 
 fn arraytotext(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let strict = format_arg(a, 1)?;
-    let arr = as_array(&arg(a, 0)?.value);
+    let first = arg(a, 0)?;
+    // A first argument that evaluates to one error (a failing TEXTSPLIT, FILTER or HSTACK)
+    // returns that error; errors inside an array or a reference are written as text.
+    if let (Value::Error(e), false) = (&first.value, first.from_ref) {
+        return Err(*e);
+    }
+    let arr = as_array(&first.value);
     let mut out = String::new();
     if strict {
         out.push('{');
