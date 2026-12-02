@@ -593,10 +593,11 @@ fn lenient_fixed_decimal_places<'de, D: serde::Deserializer<'de>>(d: D) -> std::
     Ok(cmd::file::fixed_decimal_places(&v).unwrap_or(2))
 }
 
-/// A font name a new workbook can use: trimmed, 1..=31 characters, no control characters.
+/// A font name Excel accepts: trimmed, 1..=31 characters counted as UTF-16 units (ECMA-376
+/// Part 1 §18.8.29 `name`, §18.4.5 `rFont`), no control characters.
 pub(crate) fn valid_font_name(name: &str) -> Option<&str> {
     let t = name.trim();
-    let n = t.chars().count();
+    let n = t.encode_utf16().count();
     ((1..=31).contains(&n) && !t.chars().any(char::is_control)).then_some(t)
 }
 

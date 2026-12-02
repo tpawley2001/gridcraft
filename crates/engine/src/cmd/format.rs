@@ -364,8 +364,14 @@ fn underline(s: &mut Session, p: &Json) -> Result<Json> {
     Ok(json!({"on": on}))
 }
 
+/// `name` as a font name Excel accepts (trimmed), else `cmd`'s refusal.
+pub(super) fn checked_font_name<'a>(cmd: &str, name: &'a str) -> Result<&'a str> {
+    crate::valid_font_name(name).ok_or_else(|| bad(cmd, "Font name must be 1 to 31 characters, with no control characters."))
+}
+
 fn font_name(s: &mut Session, p: &Json) -> Result<Json> {
-    let Some(name) = str_param(p, "name").map(str::to_string) else { return Err(bad("home.fontName", "missing `name`")) };
+    let Some(name) = str_param(p, "name") else { return Err(bad("home.fontName", "missing `name`")) };
+    let name = checked_font_name("home.fontName", name)?.to_string();
     if chars::has_chars(p) {
         return chars::run(s, p, "home.fontName");
     }
@@ -770,6 +776,12 @@ fn format_cells(s: &mut Session, p: &Json) -> Result<Json> {
     }
     if let Some(code) = patch.get("num_fmt").and_then(Json::as_str) {
         check_code_len("home.formatCells", code)?;
+    }
+    let mut patch = patch;
+    if let Some(name) = patch.get_mut("font").and_then(|f| f.get_mut("name"))
+        && let Some(n) = name.as_str()
+    {
+        *name = Json::String(checked_font_name("home.formatCells", n)?.to_string());
     }
     // Validate by merging into the active style once.
     let base = serde_json::to_value(active_style(s)?).map_err(|e| EngineError::Other(e.to_string()))?;

@@ -134,8 +134,8 @@ pub fn char_change(id: &str, p: &Json, base: &Font, covered: Covered<'_>) -> Res
             (Box::new(move |f: &RunFont| f.overlay(&d)), json!({"on": on}))
         }
         "home.fontName" => {
-            let name = str_param(p, "name").filter(|n| !n.trim().is_empty()).ok_or_else(|| bad(id, "missing `name`"))?;
-            set(RunFont { name: Some(name.to_string()), ..RunFont::default() })
+            let name = str_param(p, "name").ok_or_else(|| bad(id, "missing `name`"))?;
+            set(RunFont { name: Some(super::checked_font_name(id, name)?.to_string()), ..RunFont::default() })
         }
         "home.fontSize" => {
             let size = f64_param(p, "size").ok_or_else(|| bad(id, "missing `size`"))?;
@@ -175,7 +175,7 @@ fn format_cells_font(p: &Json) -> Result<RunFont> {
     for (k, v) in font {
         let wrong = || bad(cmd, format!("invalid `style.font.{k}`"));
         match k.as_str() {
-            "name" => d.name = Some(v.as_str().filter(|n| !n.trim().is_empty()).ok_or_else(wrong)?.to_string()),
+            "name" => d.name = Some(super::checked_font_name(cmd, v.as_str().ok_or_else(wrong)?)?.to_string()),
             "size" => {
                 let size = v.as_f64().filter(|x| (1.0..=409.0).contains(x)).ok_or_else(wrong)?;
                 d.size = Some((size * 2.0).round() / 2.0);

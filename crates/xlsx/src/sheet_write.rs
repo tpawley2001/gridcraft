@@ -1497,7 +1497,9 @@ fn write_cell(s: &mut String, input: CellWriteInput<'_>, sid: &dyn Fn(gridcraft_
         Value::Text(t) => {
             // A typed string's rich text runs are part of its shared string; a formula's cached
             // result stays plain, and so do runs that don't cover the text.
-            let rich = runs.filter(|_| cell.is_some_and(|x| x.formula.is_none() && x.py.is_none())).and_then(|r| crate::runs::runs_xml(t, r));
+            let rich = runs
+                .filter(|_| cell.is_some_and(|x| x.formula.is_none() && x.py.is_none()))
+                .and_then(|r| crate::runs::runs_xml(t, r, &out.default_font_name));
             let i = match rich {
                 Some(body) => out.sst.index_rich(t, body),
                 None => out.sst.index(t),
