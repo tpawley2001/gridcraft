@@ -382,6 +382,9 @@ fn shift_sheet_features(sh: &mut Sheet, axis: Axis, at: u32, count: u32, insert:
         er.ranges = er.ranges.iter().filter_map(|r| map_range(*r)).collect();
     }
     sh.edit_ranges.retain(|er| !er.ranges.is_empty());
+    if let Some(sc) = sh.scenarios.as_mut() {
+        shift_scenarios(sc, map_cell, map_range);
+    }
     for ie in sh.ignored_errors.iter_mut() {
         ie.ranges = ie.ranges.iter().filter_map(|r| map_range(*r)).collect();
     }
@@ -1336,6 +1339,33 @@ fn pre_image(e: &Edit, c: CellRef) -> CellRef {
         .unwrap_or(c)
 }
 
+/// Moves a sheet's scenario changing cells and summary result cells with the cells they name.
+/// A changing cell whose cell was deleted keeps its address and value and is marked `deleted`
+/// (ECMA-376 Part 1 18.3.1.52); text that is not an address is left as it is.
+fn shift_scenarios(
+    sc: &mut gridcraft_model::Scenarios,
+    map_cell: impl Fn(CellRef) -> Option<CellRef>,
+    map_range: impl Fn(RangeRef) -> Option<RangeRef>,
+) {
+    for ic in sc.list.iter_mut().flat_map(|d| d.cells.iter_mut()).filter(|ic| !ic.deleted) {
+        let Some(c) = CellRef::parse(&ic.r) else { continue };
+        match map_cell(c) {
+            Some(n) => ic.r = n.a1(),
+            None => ic.deleted = true,
+        }
+    }
+    if let Some(sqref) = sc.sqref.as_deref() {
+        let kept: Vec<String> = sqref
+            .split_whitespace()
+            .filter_map(|t| match RangeRef::parse(t) {
+                Some(r) => map_range(r).map(|m| m.a1()),
+                None => Some(t.to_string()),
+            })
+            .collect();
+        sc.sqref = (!kept.is_empty()).then(|| kept.join(" "));
+    }
+}
+
 /// Shifts what Insert/Delete Cells moves along with the cells: merged areas, conditional
 /// format, validation, table, filter and print-area ranges, notes, links and sparklines.
 pub(super) fn shift_cell_features(sh: &mut Sheet, e: &Edit) {
@@ -1351,6 +1381,9 @@ pub(super) fn shift_cell_features(sh: &mut Sheet, e: &Edit) {
         er.ranges = er.ranges.iter().filter_map(|r| map_range(*r, e)).collect();
     }
     sh.edit_ranges.retain(|er| !er.ranges.is_empty());
+    if let Some(sc) = sh.scenarios.as_mut() {
+        shift_scenarios(sc, map_cell, |r| map_range(r, e));
+    }
     for ie in sh.ignored_errors.iter_mut() {
         ie.ranges = ie.ranges.iter().filter_map(|r| map_range(*r, e)).collect();
     }
