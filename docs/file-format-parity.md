@@ -258,6 +258,7 @@ Visible Excel 5 dialog sheets in XLSX have detached print views for whole-workbo
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-01 | minor | G0870: `.xlsx` with a Total Row shown, each `tableColumn` totals attribute is saved from its totals-row cell ([MS-OI29500] 2.1.682): a function only over its plain `SUBTOTAL(n,Table[Column])`, `custom` with `<totalsRowFormula>` and no label over any other formula, a label over text, nothing over other values; deleting the worksheet row holding the Total Row turns it off and keeps every data row (storytold/gridcraft#3751) (`table_totals_sync.rs`). |
 | 2026-12-01 | minor | G0839: `.xls` same-sheet SupBook ([MS-XLS] 2.4.271, path a single NUL) no longer drops the workbook's other external links, their names and references; 3-D references through it read as the formula's own sheet (`xls_same_sheet_supbook_tests.rs`) |
 | 2026-12-01 | minor | G0837: `.xls` charts keep their 3-D view (Chart3d, [MS-XLS] 2.4.46: rotation, elevation, perspective, height, depth, gap depth, right-angle axes) and 3-D bar shape (Chart3DBarShape) instead of opening flat; surface charts (Surf) open as 3-D surface or contour charts instead of being skipped, and all save as `.xlsx` (`xls_chart_3d_tests.rs`) |
 | 2026-11-29 | minor | G0787: `file.encryptWithPassword` (File › Info › Encrypt with Password) adds, changes or removes the password a workbook is encrypted with when saved as `.xlsx`/`.xlsm`; `""` removes it, at most 255 characters (`encrypt_with_password_cmd.rs`). |

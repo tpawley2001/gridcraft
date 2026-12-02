@@ -285,7 +285,41 @@ fn write_cell_style_names(s: &mut String, names: [(&str, &Option<String>); 3], c
     }
 }
 
-pub(super) fn table_xml(t: &Table, cols: &[String], name: &str, id: u32, cell_styles: &[(String, Style)], out: &mut Out) -> String {
+/// A column's saved totals: its function, its label and its custom formula (file spelling).
+///
+/// With the Total Row shown they come from the totals-row cell, since Office requires each
+/// `totalsRowFunction` to match that cell ([MS-OI29500] 2.1.682): a function only over the plain
+/// `SUBTOTAL(n,Table[Column])` the function writes, `custom` (with `<totalsRowFormula>` and no
+/// label) over any other formula, a label over text, and nothing over any other value or a blank.
+/// A hidden Total Row keeps the column's calculation, as Excel's files do: turning the row back on
+/// restores it (#4296).
+fn saved_totals(t: &Table, i: usize, sheet: &Sheet) -> (TotalsFn, Option<String>, Option<String>) {
+    let col = t.columns.get(i);
+    let totals = col.map(|c| c.totals).unwrap_or_default();
+    let label = col.and_then(|c| c.totals_label.clone());
+    if !t.totals_row {
+        return match totals {
+            TotalsFn::Custom => (totals, None, label.map(|f| text_to_file(&f))),
+            _ => (totals, label, None),
+        };
+    }
+    let at = u32::try_from(i).ok().and_then(|i| t.range.start.col.checked_add(i)).map(|c| CellRef::new(t.range.end.row, c));
+    let cell = at.and_then(|c| sheet.cells.get(c));
+    if let Some(f) = cell.and_then(|c| c.formula.as_deref()) {
+        let saved = crate::fmla::to_file(f);
+        let plain = col.zip(totals.subtotal_code()).map(|(c, code)| text_to_file(&format!("=SUBTOTAL({code},{}[{}])", t.name, c.name)));
+        return match plain {
+            Some(p) if p.eq_ignore_ascii_case(&saved) => (totals, None, None),
+            _ => (TotalsFn::Custom, None, Some(saved)),
+        };
+    }
+    match cell.map(|c| c.value.scalar()) {
+        Some(Value::Text(l)) => (TotalsFn::None, Some(l.to_string()), None),
+        _ => (TotalsFn::None, None, None),
+    }
+}
+
+pub(super) fn table_xml(t: &Table, cols: &[String], name: &str, id: u32, sheet: &Sheet, cell_styles: &[(String, Style)], out: &mut Out) -> String {
     let mut s =
         format!("{XML_DECL}<table xmlns=\"{NS_MAIN}\" id=\"{id}\" name=\"{0}\" displayName=\"{0}\" ref=\"{1}\"", esc_attr(name), t.range.a1());
     if !t.header_row {
@@ -361,9 +395,7 @@ pub(super) fn table_xml(t: &Table, cols: &[String], name: &str, id: u32, cell_st
         {
             let _ = write!(s, " queryTableFieldId=\"{f}\"");
         }
-        let totals = col.map(|c| c.totals).unwrap_or_default();
-        // A hidden Total Row keeps each column's calculation, as Excel's files do: turning the row
-        // back on restores it (#4296). The reader takes them whether the row is shown or not.
+        let (totals, label, custom) = saved_totals(t, i, sheet);
         let f = match totals {
             TotalsFn::None => None,
             TotalsFn::Average => Some("average"),
@@ -378,7 +410,7 @@ pub(super) fn table_xml(t: &Table, cols: &[String], name: &str, id: u32, cell_st
         };
         if let Some(f) = f {
             let _ = write!(s, " totalsRowFunction=\"{f}\"");
-        } else if let Some(l) = col.and_then(|c| c.totals_label.as_ref()) {
+        } else if let Some(l) = label.as_ref() {
             let _ = write!(s, " totalsRowLabel=\"{}\"", esc_attr(l));
         }
         if let Some(c) = col {
@@ -398,7 +430,6 @@ pub(super) fn table_xml(t: &Table, cols: &[String], name: &str, id: u32, cell_st
             );
         }
         let calc = col.and_then(|c| c.formula.as_ref()).filter(|f| !f.is_empty());
-        let custom = if totals == TotalsFn::Custom { col.and_then(|c| c.totals_label.as_ref()) } else { None };
         let xml = col.and_then(|c| c.xml.as_ref());
         if calc.is_none() && custom.is_none() && xml.is_none() {
             s.push_str("/>");
@@ -408,8 +439,8 @@ pub(super) fn table_xml(t: &Table, cols: &[String], name: &str, id: u32, cell_st
         if let Some(f) = calc {
             let _ = write!(s, "<calculatedColumnFormula>{}</calculatedColumnFormula>", esc(&text_to_file(f)));
         }
-        if let Some(f) = custom {
-            let _ = write!(s, "<totalsRowFormula>{}</totalsRowFormula>", esc(&text_to_file(f)));
+        if let Some(f) = custom.as_ref() {
+            let _ = write!(s, "<totalsRowFormula>{}</totalsRowFormula>", esc(f));
         }
         if let Some(x) = xml {
             let _ = write!(s, "<xmlColumnPr mapId=\"{}\" xpath=\"{}\"", x.map_id, esc_attr(&x.xpath));
