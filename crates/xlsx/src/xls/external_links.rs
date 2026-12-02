@@ -319,15 +319,21 @@ impl Program {
 
     /// Whether Office can hold it ([MS-OI29500] 2.1.840, 2.1.844): a DDE service of 1 to 255
     /// characters, a topic of at most 255, both together under 255 and at most one `[`..`]` pair
-    /// in them; an OLE ProgID of 1 to 255 characters and a linked file. No control characters.
+    /// in them; an OLE ProgID of 1 to 255 characters and a linked file (an encoded VirtualPath
+    /// decoded). No control characters.
     fn fits(&self) -> bool {
         let (s, t) = (self.service.chars().count(), self.topic.chars().count());
         let clean = |x: &str| !x.chars().any(char::is_control);
-        if !(1..=255).contains(&s) || !clean(&self.service) || !clean(&self.topic) {
+        if !(1..=255).contains(&s) || !clean(&self.service) {
             return false;
         }
         if self.is_ole() {
-            return !self.topic.is_empty();
+            // The linked file, as an encoded VirtualPath spells it.
+            let path = virtual_path(&self.topic);
+            return !path.is_empty() && clean(&path);
+        }
+        if !clean(&self.topic) {
+            return false;
         }
         let both = || self.service.chars().chain(self.topic.chars());
         t <= 255 && s + t < 255 && both().filter(|&c| c == '[').count() <= 1 && both().filter(|&c| c == ']').count() <= 1
@@ -661,6 +667,23 @@ mod tests {
         assert!(text(&namex(4)).is_err() && text(&namex(5)).is_err() && text(&namex(6)).is_err());
         let xml = std::str::from_utf8(&wb.preserved.as_ref().unwrap().parts[0].data).unwrap().to_string();
         assert!(xml.contains(r#"<definedNames><definedName name="Rate" refersTo="=#REF!"/><definedName name="Limit" sheetId="0"/><definedName name="_xlnm.Print_Area"/></definedNames>"#), "{xml}");
+    }
+
+    #[test]
+    fn an_ole_link_to_an_encoded_path_targets_the_decoded_file() {
+        let path = "Word.Document.8\u{3}\u{1}\u{1}C\u{3}docs\u{3}memo.doc";
+        let body = [&[0u8][..], path.as_bytes()].concat();
+        let (mut links, mut wb, mut report, mut r) = (Links::default(), gridcraft_model::Workbook::new(), ReadReport::default(), Reader::default());
+        links.books.push(SupBook::default());
+        r.supbook(&mut Cursor::new(&[&body[..]]), 0, 0, path.len() as u16);
+        // fOleLink, lStgName 1, `!OLE_LINK1`.
+        let item = [&0x0010u16.to_le_bytes()[..], &1u32.to_le_bytes(), &[10, 0], b"!OLE_LINK1"].concat();
+        assert!(r.extern_name(&mut Cursor::new(&[&item[..]])));
+        r.finish(&mut links, &mut wb, &mut report);
+        let part = &wb.preserved.as_ref().unwrap().parts[0];
+        assert!(std::str::from_utf8(&part.data).unwrap().contains("<oleLink"));
+        let target = &part.rels[0].target;
+        assert!(target.starts_with("file:///C:") && target.ends_with("memo.doc") && !target.chars().any(char::is_control), "{target}");
     }
 
     #[test]
