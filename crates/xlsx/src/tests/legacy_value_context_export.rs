@@ -53,3 +53,105 @@ fn single_value_uses_stay_legacy() {
         assert_eq!(cell(&sheet, &format!("B{}", i + 1)).attr("cm"), None, "{f} stays a legacy formula");
     }
 }
+
+/// `bytes` with every cell formula of the first sheet rewritten as Excel before dynamic arrays saved it: a plain
+/// `<f>` without dynamic-array metadata (a one-cell `t="array"` formula is a Ctrl+Shift+Enter array instead).
+fn as_legacy_file(bytes: &[u8]) -> Vec<u8> {
+    use std::io::{Read, Write};
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec())).unwrap();
+    let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let o: zip::write::SimpleFileOptions = Default::default();
+    for i in 0..archive.len() {
+        let mut part = archive.by_index(i).unwrap();
+        let name = part.name().unwrap().to_string();
+        let mut body = Vec::new();
+        part.read_to_end(&mut body).unwrap();
+        if name == "xl/worksheets/sheet1.xml" {
+            let mut xml = String::from_utf8(body).unwrap().replace(" cm=\"1\"", "");
+            while let Some(start) = xml.find("<f t=\"array\"") {
+                let end = start + xml[start..].find('>').unwrap();
+                xml.replace_range(start..=end, "<f>");
+            }
+            body = xml.into_bytes();
+        }
+        z.start_file(name, o).unwrap();
+        z.write_all(&body).unwrap();
+    }
+    z.finish().unwrap().into_inner()
+}
+
+/// Legacy IFNA/IFERROR over an array constant in a value list, and an IF's array-constant result as an arithmetic
+/// operand there, keep only the constant's first element (measured in Excel): the reader puts `@` on the constant,
+/// and the reading saves back as the legacy text. A computed array, a range, the IF given straight to the list and
+/// array-evaluating parents keep the whole array: read from a legacy file, they get no `@`.
+#[test]
+fn legacy_array_constants_in_value_lists_read_intersected() {
+    let intersected = [
+        ("SUM(IFNA({1,#N/A,3},10))", "SUM(IFNA(@{1,#N/A,3},10))"),
+        ("SUM(IFNA({1,#N/A,3},{10,20,30}))", "SUM(IFNA(@{1,#N/A,3},{10,20,30}))"),
+        ("SUM(IFERROR({1,#DIV/0!,3},10))", "SUM(IFERROR(@{1,#DIV/0!,3},10))"),
+        ("SUM(IF(TRUE,{1,2,3},0)*1)", "SUM(IF(TRUE,@{1,2,3},0)*1)"),
+        ("MAX(IFNA({1,#N/A,3},10))", "MAX(IFNA(@{1,#N/A,3},10))"),
+        ("AVERAGE(IFNA({1,#N/A,3},10))", "AVERAGE(IFNA(@{1,#N/A,3},10))"),
+        ("COUNTA(IFNA({1,#N/A,3},10))", "COUNTA(IFNA(@{1,#N/A,3},10))"),
+        ("SUM(LARGE(IFNA({1,#N/A,3},10),{1,2}))", "SUM(LARGE(IFNA(@{1,#N/A,3},10),{1,2}))"),
+        ("SUM(N(IFNA({1,#N/A,3},10)))", "SUM(N(IFNA(@{1,#N/A,3},10)))"),
+        ("CONCAT(IFNA({\"a\",#N/A},\"z\"))", "CONCAT(IFNA(@{\"a\",#N/A},\"z\"))"),
+        ("OR(IFNA({FALSE,#N/A},TRUE))", "OR(IFNA(@{FALSE,#N/A},TRUE))"),
+    ];
+    let whole = [
+        "SUM(IFNA(H40:H42,10))",
+        "SUM(IFNA(K1:K80,10))",
+        "SUM(IFERROR(1/{1,0,2},10))",
+        "SUM(IFERROR(1/M40:M42,10))",
+        "SUM(IFERROR(K1:K80,0))",
+        "SUM(IF({1,2,3}>1,1,0))",
+        "SUM(IF({TRUE,FALSE,TRUE},{1,2,3},0))",
+        "SUM(IF(TRUE,{1,2,3}))",
+        "SUM(IF(TRUE,K1:K80))",
+        "SUM(CHOOSE(1,{1,2,3}))",
+        "SUM(TEXT({1,2},\"0\")+0)",
+        "MIN(IF({1,2,3}>1,{1,2,3}))",
+        "COUNT(IFERROR(1/{1,0,2},\"x\"))",
+        "SUMPRODUCT(IFNA({1,#N/A,3},10))",
+        "ROWS(IFNA({1;2;3},0))",
+        "COLUMNS(IF(TRUE,{1,2,3}))",
+        "INDEX(IFNA({1,#N/A,3},10),3)",
+        "INDEX(IF(TRUE,{1,2,3}),3)",
+        "SUM(INDEX(IFNA({1,#N/A,3},10),0))",
+        "SUM(SMALL({5,1,3},{1,2}))",
+        "TEXTJOIN(\",\",TRUE,IF({1,2,3}>1,\"y\",\"n\"))",
+    ];
+    let mut wb = Workbook::new();
+    let s = wb.sheet_mut(0).unwrap();
+    let formulas: Vec<&str> = intersected.iter().map(|(f, _)| *f).chain(whole).collect();
+    for (i, f) in formulas.iter().enumerate() {
+        s.cells.set(CellRef::new(i as u32, 1), Cell::formula(Formula::new(f)));
+    }
+    let (back, _) = crate::read_xlsx(&as_legacy_file(&write_xlsx(&wb).unwrap())).unwrap();
+    let text = |i: usize| back.sheet(0).unwrap().cell(CellRef::new(i as u32, 1)).and_then(|c| c.formula.as_ref()).unwrap().text.clone();
+    let mut bad = Vec::new();
+    for (i, (f, read)) in intersected.iter().enumerate() {
+        if text(i) != *read {
+            bad.push(format!("{f}: read as {}, expected {read}", text(i)));
+        }
+    }
+    // INDEX over an array keeps the whole-formula `@` Excel shows (`@INDEX({10,20,30},2)`), which reads one value.
+    for (i, f) in whole.iter().enumerate() {
+        let read = text(intersected.len() + i);
+        if read.strip_prefix('@').filter(|_| f.starts_with("INDEX(")).unwrap_or(&read).contains('@') {
+            bad.push(format!("{f} keeps the whole array, read as {}", text(intersected.len() + i)));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    // The reading is the legacy formula's: it is saved back without dynamic-array metadata, as it was read.
+    let resaved = write_xlsx(&back).unwrap();
+    let mut pkg = Package::open(&resaved).unwrap();
+    let sheet = pkg.read_xml("xl/worksheets/sheet1.xml").unwrap().unwrap();
+    for (i, (f, _)) in intersected.iter().enumerate() {
+        let c = cell(&sheet, &format!("B{}", i + 1));
+        assert_eq!(c.attr("cm"), None, "{f}");
+        let saved = c.child("f").map(|f| f.text.replace("_xlfn.", ""));
+        assert_eq!(saved.as_deref(), Some(*f));
+    }
+}

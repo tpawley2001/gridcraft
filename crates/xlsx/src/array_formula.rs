@@ -15,7 +15,12 @@
 //! arrays, so nothing there is intersected, except IF's condition and IFERROR's and IFNA's
 //! arguments ([`Param::Single`]). Two kinds of array are reduced to their first element with
 //! `@`: the condition of an IF whose result is one value, and an array constant as a lookup
-//! value. This is file-format policy, not a second evaluator: unknown results are never
+//! value. So is an array constant written as an operand of a value list (SUM's, MAX's, CONCAT's,
+//! LARGE's array, N's argument) one step down: as IFERROR's or IFNA's value
+//! (`SUM(IFNA({1,#N/A,3},10))` is 1), or as the result of an IF whose condition is one value when
+//! that IF is an arithmetic operand there (`SUM(IF(TRUE,{1,2,3},0)*1)` is 1). A computed array or
+//! a range in those places, the same IF given straight to the list, and array-evaluating parents
+//! (SUMPRODUCT, INDEX's array, ROWS) keep the whole array (measured in Excel). This is file-format policy, not a second evaluator: unknown results are never
 //! calculated.
 
 use std::collections::HashMap;
@@ -332,6 +337,9 @@ struct Legacy<'a> {
     /// Analysing an argument that legacy Excel reduces to its first value when it is an array
     /// (see [`Legacy::call`]).
     first_of_array: bool,
+    /// Analysing an arithmetic operand of a value list (SUM's argument `IF(…)*1`), where an IF with
+    /// one-value condition reduces an array-constant result to its first value (see [`Legacy::call`]).
+    list_operand: bool,
     /// Analysing a range argument of a criteria function (SUMIF's range, COUNTIFS' criteria
     /// ranges) evaluated as an array, where `INDIRECT` of several texts gives one reference per
     /// text (see [`Legacy::call`]).
@@ -364,6 +372,7 @@ impl<'a> Legacy<'a> {
             discarded: false,
             union_arg: false,
             first_of_array: false,
+            list_operand: false,
             criteria_range: false,
             top: Kind::Scalar,
         }
@@ -465,9 +474,13 @@ impl<'a> Legacy<'a> {
         // The flag reaches the INDIRECT call through parentheses, and not its arguments.
         let criteria_range = std::mem::take(&mut self.criteria_range);
         self.criteria_range = criteria_range && matches!(e, Expr::Paren(_) | Expr::Call(..));
+        // The flag reaches the IF call through parentheses, and not its arguments.
+        let list_operand = std::mem::take(&mut self.list_operand);
+        self.list_operand = list_operand && matches!(e, Expr::Paren(_) | Expr::Call(..));
         let (e, kind) = self.node(e, sheet, ctx, depth);
         self.union_arg = false;
         self.first_of_array = false;
+        self.list_operand = false;
         self.criteria_range = false;
         if first_of_array && ctx == Ctx::Value && kind == Kind::Array {
             // Legacy Excel evaluates the argument once, with its first (top-left) value.
@@ -645,6 +658,7 @@ impl<'a> Legacy<'a> {
         // `SUMPRODUCT(SUMIF(INDIRECT(ROW(INDIRECT("1:3"))&"M!A:A"),k,INDIRECT(…&"M!H:H")))` adds
         // the SUMIF of sheets 1M, 2M and 3M, as legacy Excel computes it.
         let criteria_range = std::mem::take(&mut self.criteria_range) && ctx == Ctx::Array && name == "INDIRECT";
+        let list_operand = std::mem::take(&mut self.list_operand) && ctx == Ctx::Value && name == "IF";
         let lambda_name = !(self.functions.is_builtin)(&name) && !host_function(&name) && self.wb.name(&name, sheet).is_some();
         if args.len() > 255
             || lambda_name
@@ -674,9 +688,20 @@ impl<'a> Legacy<'a> {
                 operand = x;
             }
             let arg_ctx = array_arg_ctx(&name, param, ctx, arg_ctx, self.discarded);
+            // IFERROR's and IFNA's arguments in a value list outside array evaluation (SUM's): a
+            // range, or an operation on ranges and array constants, keeps its whole array
+            // (`SUM(IFNA(H1:H3,10))`, `SUM(IFERROR(1/{1,0,2},10))`, measured in Excel).
+            let arg_ctx = if matches!(name.as_str(), "IFERROR" | "IFNA") && ctx == Ctx::Ref && arg_ctx == Ctx::Value && whole_array(operand, true) {
+                Ctx::List
+            } else {
+                arg_ctx
+            };
             self.union_arg = arg_ctx == Ctx::Value && matches!(operand, Expr::Binary(BinOp::Union, ..));
             self.criteria_range = arg_ctx == Ctx::Array && criteria_range_param(&name, i);
-            self.first_of_array = !self.discarded && arg_ctx == Ctx::Value && reduced_to_first(&name, i, param, ctx, operand);
+            // IF's array-constant result, when IF is an arithmetic operand of a value list and its
+            // condition is one value.
+            let if_result = list_operand && i > 0 && kinds.first() == Some(&Kind::Scalar) && matches!(operand, Expr::Array(_));
+            self.first_of_array = !self.discarded && arg_ctx == Ctx::Value && (if_result || reduced_to_first(&name, i, param, ctx, operand));
             let (arg, kind) = self.expr(arg, sheet, arg_ctx, depth);
             // A value parameter given several values evaluates the function once per value.
             lifted |= match param {
@@ -792,14 +817,28 @@ fn array_arg_ctx(name: &str, param: Param, ctx: Ctx, own: Ctx, discarded: bool) 
 /// INDEX's, OFFSET's and INDIRECT's single-value parameters, and IFERROR's and IFNA's arguments
 /// where the call's own result may be several values (SUM's or TEXTJOIN's arguments): an array
 /// computed there, such as a scalar function lifted over array constants, gives its top-left
-/// value. An array constant written as IFERROR's argument is left as it is. Arrays elsewhere still
-/// lift the function.
+/// value. An array constant written as IFERROR's or IFNA's value is reduced to its first element
+/// in a value list outside array evaluation (SUM's argument), and left as it is elsewhere (the
+/// fallback, SUMPRODUCT's argument). Arrays elsewhere still lift the function.
 fn reduced_to_first(name: &str, i: usize, param: Param, ctx: Ctx, operand: &Expr) -> bool {
     match name {
         "IF" => i == 0 && ctx == Ctx::Value,
         "VLOOKUP" | "HLOOKUP" | "MATCH" | "LOOKUP" => i == 0 && matches!(operand, Expr::Array(_)),
         "INDEX" | "OFFSET" | "INDIRECT" => param == Param::Single,
-        "IFERROR" | "IFNA" => matches!(ctx, Ctx::Ref | Ctx::List) && !matches!(operand, Expr::Array(_)),
+        "IFERROR" | "IFNA" => matches!(ctx, Ctx::Ref | Ctx::List) && (!matches!(operand, Expr::Array(_)) || (i == 0 && ctx == Ctx::Ref)),
+        _ => false,
+    }
+}
+
+/// A range, or an operation on ranges and literals, without functions or names: legacy IFERROR and
+/// IFNA keep its whole array in a value list. An array constant on its own (`top`) is reduced.
+fn whole_array(e: &Expr, top: bool) -> bool {
+    match e {
+        Expr::Ref(_) | Expr::Struct(_) => true,
+        Expr::Number(_) | Expr::Text(_) | Expr::Bool(_) | Expr::Error(_) | Expr::Array(_) => !top,
+        Expr::Paren(x) | Expr::Unary(UnOp::Neg | UnOp::Plus | UnOp::Percent, x) => whole_array(x, top),
+        Expr::Binary(BinOp::Range | BinOp::Union | BinOp::Intersect, ..) => false,
+        Expr::Binary(_, a, b) => whole_array(a, false) && whole_array(b, false),
         _ => false,
     }
 }
@@ -869,8 +908,12 @@ impl Legacy<'_> {
             cur_ctx = operand(op, cur_ctx);
             cur = *a;
         }
+        // An arithmetic operand in a chain that is a value list's argument (`SUM(IF(…)*1)`).
+        let list_operand = |op: BinOp| ctx == Ctx::Ref && matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Pow);
+        self.list_operand = spine.last().is_some_and(|(op, ..)| list_operand(*op));
         let (mut acc, mut kind) = self.expr(cur, sheet, cur_ctx, depth);
         for (i, (op, b, node_ctx)) in spine.into_iter().enumerate().rev() {
+            self.list_operand = list_operand(op);
             let (b, kb) = self.expr(b, sheet, operand(op, node_ctx), depth);
             let node = Expr::Binary(op, Box::new(acc), Box::new(b));
             let k = if matches!(op, BinOp::Range | BinOp::Union | BinOp::Intersect) {
