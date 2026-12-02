@@ -1180,7 +1180,14 @@ fn ignore_blank_is_not_lifted_by_a_missing_formula_or_the_end_of_a_range() {
     // A running no-duplicates rule over `$D$1:INDEX(…)`: the blank D1 is the end of a range, not a
     // limit, so the repeat in D3 is still refused.
     s.execute("cell.set", json!({"cell": "D2", "input": "x"})).unwrap();
-    s.execute("data.validation", json!({"range": "D1:D9", "type": "custom", "formula1": "=COUNTIF($D$1:INDEX($D:$D,ROW(D1)),D1)=1"})).unwrap();
+    // Entry refuses the range operator ([MS-XLSX] 2.2.2.3; Excel can't open such a file); a rule
+    // already in the sheet, as another producer's file may hold it, still evaluates.
+    assert!(
+        s.execute("data.validation", json!({"range": "D1:D9", "type": "custom", "formula1": "=COUNTIF($D$1:INDEX($D:$D,ROW(D1)),D1)=1"})).is_err()
+    );
+    s.execute("data.validation", json!({"range": "D1:D9", "type": "custom", "formula1": "=COUNTIF($D$1:$D$9,D1)=1"})).unwrap();
+    let n = s.doc().unwrap().wb.sheets[0].validations.len() - 1;
+    std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().wb).sheet_mut(0).unwrap().validations[n].f1 = "COUNTIF($D$1:INDEX($D:$D,ROW(D1)),D1)=1".into();
     assert!(!ok(&mut s, "D3", "x"));
     assert!(ok(&mut s, "D3", "y"));
 }
@@ -1213,7 +1220,13 @@ fn ignore_blank_skips_bracketed_range_ends_and_let_names() {
     let ok =
         |s: &mut Session, cell: &str, input: &str| s.execute("data.validate", json!({"cell": cell, "input": input})).unwrap()["ok"] == json!(true);
     s.execute("cell.set", json!({"cell": "D2", "input": "x"})).unwrap();
-    s.execute("data.validation", json!({"range": "D3", "type": "custom", "formula1": "=COUNTIF(($D$1):INDEX($D:$D,ROW($D$3)),D3)=1"})).unwrap();
+    assert!(
+        s.execute("data.validation", json!({"range": "D3", "type": "custom", "formula1": "=COUNTIF(($D$1):INDEX($D:$D,ROW($D$3)),D3)=1"})).is_err()
+    );
+    s.execute("data.validation", json!({"range": "D3", "type": "custom", "formula1": "=COUNTIF($D$1:$D$3,D3)=1"})).unwrap();
+    let n = s.doc().unwrap().wb.sheets[0].validations.len() - 1;
+    std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().wb).sheet_mut(0).unwrap().validations[n].f1 =
+        "COUNTIF(($D$1):INDEX($D:$D,ROW($D$3)),D3)=1".into();
     assert!(!ok(&mut s, "D3", "x"));
     assert!(ok(&mut s, "D3", "y"));
     // A LET or LAMBDA variable is the formula's own value, not the workbook name of the same

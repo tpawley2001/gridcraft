@@ -4,7 +4,7 @@
 
 use gridcraft_core::CellError;
 
-use crate::{BinOp, Expr};
+use crate::{BinOp, Expr, UnOp};
 
 /// Why `expr` breaks the file-format formula grammar, or `None` when it is allowed: an error
 /// literal outside the grammar's list (`#SPILL!`, `#CALC!`), a constant where only a reference may
@@ -39,8 +39,9 @@ pub fn grammar_violation(expr: &Expr) -> Option<String> {
 
 /// Why `expr` can't be a conditional formatting formula ([MS-XLSX] 2.2.2.2), or `None` when it
 /// can: besides [`grammar_violation`], no structured reference, array constant, union or
-/// intersection operator, or LAMBDA. The range operator stays allowed (`$D$1:INDEX($D:$D,ROW(D1))`
-/// is a common rule idiom).
+/// intersection operator, or LAMBDA, and no range operator: `:` may only join two plain cell
+/// references into one area (`$D$1:D5`, `A:A`, `1:3`, `Sheet2!A1:B2`); between any other operands
+/// (`$D$1:INDEX($D:$D,ROW(D1))`, `Start:B5`, `A1:B2:C3`) it makes a workbook Excel can't open.
 pub fn cf_formula_violation(expr: &Expr) -> Option<String> {
     grammar_violation(expr).or_else(|| restricted_violation(expr, false))
 }
@@ -54,11 +55,19 @@ pub fn dv_formula_violation(expr: &Expr) -> Option<String> {
 fn restricted_violation(expr: &Expr, no_3d: bool) -> Option<String> {
     use crate::SheetSel;
     let mut bad: Option<&'static str> = None;
+    // A trim reference (`A1.:.B5`) wraps its own range; it is left as it is.
+    let mut trimmed: Option<&Expr> = None;
     expr.walk(&mut |e| {
         if bad.is_some() {
             return;
         }
+        if let Expr::Unary(UnOp::Trim(_), inner) = e {
+            trimmed = Some(&**inner);
+        }
         bad = match e {
+            // The parser folds two plain cell references into one area, so this is `:` between
+            // other operands (a call, a name, a parenthesised operand, a chain).
+            Expr::Binary(BinOp::Range, ..) if !trimmed.is_some_and(|t| std::ptr::eq(t, e)) => Some("the range operator between these operands"),
             Expr::Struct(_) => Some("structured references (table references)"),
             Expr::Array(_) => Some("array constants"),
             Expr::Binary(BinOp::Union, ..) => Some("the union operator"),
@@ -153,7 +162,7 @@ mod tests {
 
     #[test]
     fn rule_formulas_refuse_what_their_grammar_forbids() {
-        for f in ["T[A]>0", "A1>MAX({1,2})", "SUM((A1,B1))>0", "SUM(A1:B3 B1:B3)>0", "LAMBDA(x,x)(A1)>0"] {
+        for f in ["T[A]>0", "A1>MAX({1,2})", "SUM((A1,B1))>0", "SUM(A1:B3 B1:B3)>0", "LAMBDA(x,x)(A1)>0", "COUNTIF($D$1:INDEX($D:$D,ROW(D1)),D1)=1"] {
             assert!(cf(f).is_some(), "CF {f}");
             assert!(dv(f).is_some(), "DV {f}");
         }
@@ -164,7 +173,15 @@ mod tests {
 
     #[test]
     fn rule_formulas_keep_argument_commas_ranges_and_names() {
-        for f in ["SUM(A2:A3,B2:B3)>0", "COUNTIF($D$1:INDEX($D:$D,ROW(D1)),D1)=1", "ItemList", "INDIRECT(\"T[A]\")", "Sheet2!A1>0"] {
+        for f in [
+            "SUM(A2:A3,B2:B3)>0",
+            "COUNTIF($D$1:D1,D1)=1",
+            "SUM(Sheet2!A1:B2)>0",
+            "SUM(A1.:.INDEX(B:B,3))>0",
+            "ItemList",
+            "INDIRECT(\"T[A]\")",
+            "Sheet2!A1>0",
+        ] {
             assert!(cf(f).is_none(), "CF {f}");
             assert!(dv(f).is_none(), "DV {f}");
         }
