@@ -1529,7 +1529,7 @@ fn ungroup_sheets(s: &mut Session, _p: &Json) -> Result<Json> {
 #[cfg(test)]
 mod table_column_dxf_tests {
     use gridcraft_core::RangeRef;
-    use gridcraft_model::{Style, TableColumn};
+    use gridcraft_model::{Style, Table, TableColumn};
 
     fn col(name: &str, bold: bool) -> TableColumn {
         TableColumn {
