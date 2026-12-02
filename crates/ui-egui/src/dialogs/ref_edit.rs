@@ -371,7 +371,7 @@ pub(super) fn end_pick(app: &mut SheetApp, d: &mut Dialog) -> Result<(), String>
 /// being picked into, and a button that collapses the dialog to the box or expands it again.
 pub(super) fn ref_edit(app: &SheetApp, ui: &mut egui::Ui, d: &mut Dialog, key: &str, label: RefLabel<'_>, width: f32) {
     let lang = crate::i18n::current(ui.ctx());
-    let mut s = d.values.get(key).and_then(Json::as_str).unwrap_or("").to_string();
+    let mut s = box_text(d, key);
     let collapsed = d.refs.collapsed.as_deref() == Some(key);
     ui.horizontal(|ui| {
         let id = ref_edit_id(key);
@@ -407,12 +407,7 @@ pub(super) fn ref_edit(app: &SheetApp, ui: &mut egui::Ui, d: &mut Dialog, key: &
                 r.request_focus();
             }
         }
-        let t = theme::Tokens::get(ui.ctx());
-        let (icon, tip) = if collapsed { (Icon::Expand, "Expand dialog") } else { (Icon::Collapse, "Collapse dialog") };
-        let b = crate::widgets::icon_button(ui, icon, t.text_dim, tip, vec2(22.0, 20.0));
-        let name = lang.tr(tip).to_string();
-        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
-        if b.clicked() {
+        if collapse_button(ui, collapsed).clicked() {
             if collapsed {
                 d.refs.collapsed = None;
             } else {
@@ -424,7 +419,67 @@ pub(super) fn ref_edit(app: &SheetApp, ui: &mut egui::Ui, d: &mut Dialog, key: &
     if d.refs.target.as_deref() == Some(key) {
         d.refs.target_drawn = true;
     }
-    d.values.insert(key.into(), json!(s));
+    set_box_text(d, key, s);
+}
+
+/// The button right of a reference box: collapses the dialog to the box, or expands it again.
+pub(super) fn collapse_button(ui: &mut egui::Ui, collapsed: bool) -> egui::Response {
+    let lang = crate::i18n::current(ui.ctx());
+    let t = theme::Tokens::get(ui.ctx());
+    let (icon, tip) = if collapsed { (Icon::Expand, "Expand dialog") } else { (Icon::Collapse, "Collapse dialog") };
+    let b = crate::widgets::icon_button(ui, icon, t.text_dim, tip, vec2(22.0, 20.0));
+    let name = lang.tr(tip).to_string();
+    b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+    b
+}
+
+/// The reference box key of Function Arguments' argument `i`.
+fn argument_key(i: usize) -> String {
+    format!("args.{i}")
+}
+
+/// Collapses Function Arguments to its argument box `i` from the expanded dialog, which draws
+/// its own boxes: the box counts as drawn this frame, so it keeps picking once it is shown
+/// collapsed on the next.
+pub(super) fn collapse_to_argument(app: &SheetApp, ui: &egui::Ui, d: &mut Dialog, i: usize) {
+    let key = argument_key(i);
+    d.collapse_to(app, &key);
+    d.refs.target_drawn = true;
+    ui.memory_mut(|m| m.request_focus(ref_edit_id(&key)));
+}
+
+/// The index of Function Arguments' argument box `key` (`args.<i>`): its text is item `i` of the
+/// dialog's `args` array rather than a value of its own.
+pub(super) fn argument_index(d: &Dialog, key: &str) -> Option<usize> {
+    if d.name != "functionArguments" {
+        return None;
+    }
+    key.strip_prefix("args.")?.parse().ok()
+}
+
+/// What the reference box `key` holds.
+fn box_text(d: &Dialog, key: &str) -> String {
+    let value = match argument_index(d, key) {
+        Some(i) => d.values.get("args").and_then(|a| a.get(i)),
+        None => d.values.get(key),
+    };
+    value.and_then(Json::as_str).unwrap_or("").to_string()
+}
+
+/// Writes what the reference box `key` holds; an argument box past the end of `args` lengthens it.
+fn set_box_text(d: &mut Dialog, key: &str, s: String) {
+    let Some(i) = argument_index(d, key) else {
+        d.values.insert(key.into(), json!(s));
+        return;
+    };
+    let mut args: Vec<Json> = d.values.get("args").and_then(Json::as_array).cloned().unwrap_or_default();
+    if args.len() <= i {
+        args.resize(i + 1, json!(""));
+    }
+    if let Some(slot) = args.get_mut(i) {
+        *slot = json!(s);
+    }
+    d.values.insert("args".into(), Json::Array(args));
 }
 
 /// The anchors of one part of a reference (`$A$1`, `A`, `$3`): its column letters and row digits,

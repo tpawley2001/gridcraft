@@ -156,6 +156,13 @@ fn sync_editor(app: &mut SheetApp, call: &str, full: &str, before: &str) {
     ed.sync_caret = true;
 }
 
+/// While the dialog is collapsed to an argument box, the cell edit follows what the box picks.
+pub(super) fn follow_pick(app: &mut SheetApp, d: &Dialog) {
+    let locale = app.editor.as_ref().map_or(app.ui.language.formula_locale(), |e| e.locale);
+    let (call, full) = compose(d, locale);
+    sync_editor(app, &call, &full, &text_value(d, "before"));
+}
+
 #[derive(Clone, Default)]
 struct Cache {
     wb: usize,
@@ -257,6 +264,7 @@ pub(super) fn function_arguments(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut 
     let canonical = locale.canonical_name(&name).to_ascii_uppercase();
     ui.label(egui::RichText::new(locale.function_name(&canonical)).strong());
     let mut active = d.values.get("active").and_then(Json::as_u64).map_or(0, |a| a as usize);
+    let mut collapse = None;
     if fields.is_empty() {
         ui.label(language.tr("This function takes no arguments."));
     }
@@ -267,8 +275,17 @@ pub(super) fn function_arguments(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut 
                 let l = ui.label(if field.optional { text } else { text.strong() });
                 let Some(value) = args.get_mut(i) else { continue };
                 let r = ui
-                    .add(egui::TextEdit::singleline(value).id(egui::Id::unique("gridcraft.functionArguments").with(i)).desired_width(220.0))
-                    .labelled_by(l.id);
+                    .horizontal(|ui| {
+                        let r = ui
+                            .add(egui::TextEdit::singleline(value).id(egui::Id::unique("gridcraft.functionArguments").with(i)).desired_width(220.0))
+                            .labelled_by(l.id);
+                        // Collapses the dialog to this box, to pick its reference on the sheet.
+                        if super::ref_edit::collapse_button(ui, false).clicked() {
+                            collapse = Some(i);
+                        }
+                        r
+                    })
+                    .inner;
                 if i == 0 {
                     take_first_focus(d, &r);
                 }
@@ -284,6 +301,9 @@ pub(super) fn function_arguments(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut 
     });
     d.values.insert("args".into(), json!(args));
     d.values.insert("active".into(), json!(active));
+    if let Some(i) = collapse {
+        super::ref_edit::collapse_to_argument(app, ui, d, i);
+    }
     let (call, full) = compose(d, locale);
     let before = text_value(d, "before");
     sync_editor(app, &call, &full, &before);
