@@ -96,6 +96,17 @@ pub(crate) fn to_int(n: f64) -> R<i64> {
     Ok(n.trunc() as i64)
 }
 
+/// 2^31: Excel reads several whole-number arguments (rounding digits) as a 32-bit integer.
+pub(crate) const I32_SPAN: f64 = 2_147_483_648.0;
+
+/// A whole-number "digits" argument as Excel reads it past the 32-bit range (measured): truncated toward
+/// zero, and when 2^31 <= |t| < 2^32 the magnitude is reduced modulo 2^31 keeping the sign (so +-2^31 acts as
+/// 0 and -2^31-1 as -1). Values outside that band are returned truncated, for the caller's own limits.
+pub(crate) fn excel_i32_digits(d: f64) -> f64 {
+    let t = d.trunc();
+    if t.abs() >= I32_SPAN && t.abs() < 2.0 * I32_SPAN { t.signum() * (t.abs() - I32_SPAN) } else { t }
+}
+
 /// Text coercion for a scalar parameter.
 pub(crate) fn text(args: &[Arg], i: usize) -> R<String> {
     let a = arg(args, i)?;

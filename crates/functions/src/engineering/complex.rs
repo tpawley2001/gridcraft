@@ -451,6 +451,10 @@ pub(super) fn imsub(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 
 pub(super) fn impower(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let (z, s) = cx_arg(a, 0)?;
+    // A logical power is #VALUE! (measured: IMPOWER("1+i",TRUE)); numeric text is accepted.
+    if matches!(a.get(1).map(|x| &x.value), Some(Value::Bool(_))) {
+        return Err(CellError::Value);
+    }
     let n = num(a, 1)?;
     let r = z.powf(n)?;
     fmt_complex(r, s.unwrap_or('i'))

@@ -359,6 +359,8 @@ mod excel_edge_1201_tests;
 #[cfg(test)]
 mod excel_edge_1201b_tests;
 #[cfg(test)]
+mod excel_edge_1201tz_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
 
