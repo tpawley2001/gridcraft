@@ -447,6 +447,64 @@ pub fn gallery() -> Vec<String> {
     v
 }
 
+/// Editing a cell of a table's Total Row updates its column's saved total, so the file says what
+/// the cell holds ([MS-OI29500] 2.1.682: a total function only over its own
+/// `SUBTOTAL(n,Table[Column])`): any other formula makes it a custom total, text a label, and a
+/// number, logical value or blank no total.
+pub(crate) fn sync_totals(cx: &mut crate::cmd::Ctx) {
+    if cx.structural || cx.wb.sheets.iter().all(|s| s.tables.iter().all(|t| !t.totals_row)) {
+        return;
+    }
+    let changed: Vec<(usize, CellRef)> = cx
+        .changed
+        .iter()
+        .filter(|(si, c)| {
+            cx.wb.sheet(*si).is_some_and(|sh| sh.tables.iter().any(|t| t.totals_row && c.row == t.range.end.row && t.range.contains(*c)))
+        })
+        .copied()
+        .collect();
+    for (si, c) in changed {
+        let Some(sh) = cx.wb.sheet_mut(si) else { continue };
+        let formula = sh.cell(c).and_then(|x| x.formula.clone());
+        let text = sh.cell(c).filter(|x| x.formula.is_none()).and_then(|x| x.value.as_text().map(str::to_string));
+        let Some(t) = sh.tables.iter_mut().find(|t| t.totals_row && c.row == t.range.end.row && t.range.contains(c)) else { continue };
+        let name = t.name.clone();
+        let Some(col) = t.columns.get_mut((c.col - t.range.start.col) as usize) else { continue };
+        let (totals, label) = match (formula, text) {
+            (Some(f), _) => match total_function(&f, &name, &col.name) {
+                Some(func) => (func, None),
+                None => (TotalsFn::Custom, Some(f.text.strip_prefix('=').unwrap_or(&f.text).to_string())),
+            },
+            (None, Some(text)) => (TotalsFn::None, Some(text)),
+            (None, None) => (TotalsFn::None, None),
+        };
+        col.totals = totals;
+        col.totals_label = label;
+    }
+}
+
+/// The total function `f` is when it is exactly `SUBTOTAL(n,Table[Column])` over `column`.
+fn total_function(f: &Formula, table: &str, column: &str) -> Option<TotalsFn> {
+    let qualify = |e: gridcraft_formula::Expr| {
+        e.map(&mut |x| match x {
+            gridcraft_formula::Expr::Struct(mut r) if r.table.is_empty() => {
+                r.table = table.to_string();
+                gridcraft_formula::Expr::Struct(r)
+            }
+            x => x,
+        })
+    };
+    let now = gridcraft_formula::print(&qualify(gridcraft_formula::Expr::clone(&*f.expr_arc()?)));
+    [TotalsFn::Average, TotalsFn::Count, TotalsFn::CountNums, TotalsFn::Max, TotalsFn::Min, TotalsFn::Sum, TotalsFn::StdDev, TotalsFn::Var]
+        .into_iter()
+        .find(|func| {
+            func.subtotal_code().is_some_and(|code| {
+                gridcraft_formula::parse(&format!("SUBTOTAL({code},{table}[{column}])"))
+                    .is_ok_and(|e| gridcraft_formula::print(&qualify(e)).eq_ignore_ascii_case(&now))
+            })
+        })
+}
+
 /// Editing a table's header row renames the column, as in Excel: an empty or repeated header
 /// gets a unique name written back into the cell, and structured references follow the rename.
 pub(crate) fn sync_headers(cx: &mut crate::cmd::Ctx) {
