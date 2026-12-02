@@ -546,7 +546,7 @@ fn handle_press(app: &mut SheetApp, input: &InteractionInput<'_>) {
         .filter(|ed| !ref_box_picks && ed.can_point() && !mods.shift && !mods.command && app.ui.generate_getpivotdata)
         .map(|ed| ed.sheet)
         .and_then(|formula_sheet| getpivotdata_text(app, wb, sh, c, formula_sheet));
-    if app.editor.is_some() && app.function_arguments_open() {
+    if app.editor.is_some() && app.function_arguments_open() && !ref_box_picks {
         return;
     }
     // Point mode while editing a formula: clicking inserts a reference.

@@ -264,6 +264,9 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
             if let Some(key) = &collapsed {
                 let title = d.title.clone();
                 ref_edit(app, ui, &mut d, key, RefLabel::Named(&title), (width - 40.0).min(380.0));
+                if d.name == "functionArguments" {
+                    super::function_arguments::follow_pick(app, &d);
+                }
                 return;
             }
             ui.set_min_width(width - 20.0);
