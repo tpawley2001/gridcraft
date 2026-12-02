@@ -152,18 +152,18 @@ fn scenarios() {
     assert_eq!(n(&s, "B10"), 300.0);
     s.execute("data.scenarioShow", json!({"name": "Base"})).unwrap();
     assert_eq!(n(&s, "B10"), 200.0);
-    // Stored in a hidden workbook name.
+    // Stored in the worksheet's own scenario list (what .xlsx `<scenarios>` reads and writes).
     let d = s.doc().unwrap();
-    assert!(d.wb.names.iter().any(|n| crate::cmd::stash::item_key(&n.name).as_deref() == Some("scenarios") && n.hidden));
+    assert_eq!(d.wb.sheets[0].scenarios.as_ref().map(|x| x.list.len()), Some(2));
     assert_eq!(super::load_scenarios(&d.wb).len(), 2);
-    // Long data survives an xlsx round trip.
-    s.execute("data.scenarioAdd", json!({"name": "Long", "changing": "B2", "values": [1], "comment": "x".repeat(600)})).unwrap();
+    // The longest comment Excel accepts (255 characters) survives an xlsx round trip.
+    s.execute("data.scenarioAdd", json!({"name": "Long", "changing": "B2", "values": [1], "comment": "x".repeat(255)})).unwrap();
     assert_eq!(super::load_scenarios(&s.doc().unwrap().wb).len(), 3);
     let b64 = s.execute("file.saveBytes", json!({"format": "xlsx"})).unwrap()["base64"].as_str().unwrap().to_string();
     s.execute("file.open", json!({"name": "sc.xlsx", "base64": b64})).unwrap();
     let l = s.execute("data.scenarioManager", json!({})).unwrap();
     assert_eq!(l["scenarios"].as_array().unwrap().len(), 3, "{l}");
-    assert_eq!(l["scenarios"][2]["comment"].as_str().unwrap().len(), 600);
+    assert_eq!(l["scenarios"][2]["comment"].as_str().unwrap().len(), 255);
     s.execute("data.scenarioDelete", json!({"name": "Long"})).unwrap();
     let r = s.execute("data.scenarioSummary", json!({"resultCells": "B10"})).unwrap();
     assert_eq!(r["sheet"], "Scenario Summary");
