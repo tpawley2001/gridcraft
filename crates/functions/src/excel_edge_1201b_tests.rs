@@ -73,5 +73,8 @@ fn sequence_dimension_limits() {
     v_err(ev("SEQUENCE", vec![n(1_048_577.0)]));
     assert_eq!(dims(&ev("SEQUENCE", vec![n(1_048_576.0)])), (1_048_576, 1));
     assert_eq!(dims(&ev("SEQUENCE", vec![n(1.0), n(16_385.0)])), (1, 16_385));
-    v_err(ev("SEQUENCE", vec![n(0.0)]));
+    // Excel: SEQUENCE(0) is #CALC! (ERROR.TYPE gives 14; the file stores it as #VALUE! plus a
+    // rich-value error marker); a negative count is #VALUE!.
+    is_err(ev("SEQUENCE", vec![n(0.0)]), CellError::Calc);
+    v_err(ev("SEQUENCE", vec![n(-1.0)]));
 }

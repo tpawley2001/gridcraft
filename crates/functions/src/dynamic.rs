@@ -1475,7 +1475,7 @@ mod tests {
         assert_eq!(rows_of(&ev("SEQUENCE", vec![n(3.0)])), vec![vec![nv(1.0)], vec![nv(2.0)], vec![nv(3.0)]]);
         assert_eq!(rows_of(&ev("SEQUENCE", vec![n(2.0), n(2.0), n(0.0), n(5.0)])), vec![vec![nv(0.0), nv(5.0)], vec![nv(10.0), nv(15.0)]]);
         assert_eq!(rows_of(&ev("SEQUENCE", vec![empty(), n(3.0)])), vec![vec![nv(1.0), nv(2.0), nv(3.0)]]);
-        is_err(ev("SEQUENCE", vec![n(0.0)]), CellError::Value);
+        is_err(ev("SEQUENCE", vec![n(0.0)]), CellError::Calc);
         is_err(ev("SEQUENCE", vec![n(-1.0)]), CellError::Value);
         is_err(ev("SEQUENCE", vec![n(1e6), n(1e6)]), CellError::Num);
         is_err(ev("SEQUENCE", vec![t("x")]), CellError::Value);
