@@ -463,7 +463,8 @@ fn define_name(s: &mut Session, p: &Json) -> Result<Json> {
 /// References to a renamed name follow it: every one the workbook holds
 /// ([`gridcraft_model::Workbook::rewrite_references`]) and Python cells' `xl()` references, on
 /// the sheets where `old` resolves to the renamed name (its own sheet for a sheet-scoped name;
-/// every sheet without a same-named sheet-level name for a workbook-level one).
+/// every sheet without a same-named sheet-level name for a workbook-level one), and a sheet-level
+/// name's sheet-qualified references (`Two!Rate`) wherever they are written.
 fn rename_name_in_formulas(wb: &mut gridcraft_model::Workbook, old: &str, old_scope: Option<usize>, new: &str) -> Result<()> {
     let shadowed: Vec<usize> = wb.names.iter().filter(|n| n.name.eq_ignore_ascii_case(old)).filter_map(|n| n.scope).collect();
     let applies = |sheet: usize| match old_scope {
@@ -472,18 +473,20 @@ fn rename_name_in_formulas(wb: &mut gridcraft_model::Workbook, old: &str, old_sc
     };
     // Set when an occurrence would be captured by a LET or LAMBDA local of the new name.
     let captured = std::cell::Cell::new(false);
-    let rename = |e: gridcraft_formula::Expr| {
+    // A sheet-scoped name is also written `<Sheet>!old`, meant wherever it's written.
+    let scope_sheet = old_scope.and_then(|i| wb.sheets.get(i)).map(|s| s.name.clone());
+    let r = NameRename { old, new, sheet: scope_sheet.as_deref(), tables: false, captured: &captured };
+    let rename = |e: gridcraft_formula::Expr, bare: bool| {
         let mut bound = Vec::new();
-        rename_free_name(e, old, new, false, &mut bound, &captured, 0)
+        rename_free_name(e, &r, bare, &mut bound, 0)
     };
-    // Every reference held where the renamed name is the one meant: on its sheet (or, for a
-    // workbook name, every sheet without one of its own), and in workbook names.
-    wb.rewrite_references(&|host, e| if host.sheet.is_none_or(applies) { rename(e) } else { e });
+    // Every reference held where the renamed name is the one meant: the bare name on its sheet
+    // (or, for a workbook name, every sheet without one of its own) and in workbook names, and a
+    // sheet-qualified one on every sheet.
+    wb.rewrite_references(&|host, e| rename(e, host.sheet.is_none_or(applies)));
     // Python cells' `xl("…")` references too.
     let sheet_of: std::collections::HashMap<String, usize> = wb.sheets.iter().enumerate().map(|(i, s)| (s.name.to_ascii_lowercase(), i)).collect();
-    crate::cmd::edit::rewrite_python_refs(wb, &|host, e| {
-        if sheet_of.get(&host.to_ascii_lowercase()).copied().is_none_or(applies) { rename(e) } else { e }
-    })?;
+    crate::cmd::edit::rewrite_python_refs(wb, &|host, e| rename(e, sheet_of.get(&host.to_ascii_lowercase()).copied().is_none_or(applies)))?;
     if captured.get() {
         return Err(EngineError::Other(format!(
             "The name can't be changed to {new}: a LET or LAMBDA in a formula that uses it already has a local name {new}."
@@ -492,18 +495,44 @@ fn rename_name_in_formulas(wb: &mut gridcraft_model::Workbook, old: &str, old_sc
     Ok(())
 }
 
-/// `e` with every free occurrence of the name `old` renamed to `new`. A LET or LAMBDA local is not
-/// the defined name, so its own occurrences (of `old`) are left alone, and a free occurrence
-/// inside the scope of a local named `new` would be captured by it: that sets `captured`. `bound`
-/// holds the locals in scope. With `tables`, `old` is a table: its structured references
-/// (`old[Col]`, never a local) are renamed too. Nesting deeper than any formula the parser accepts is left as it is.
+/// A defined name being renamed from `old` to `new`; `sheet` is its scope sheet's name for a
+/// sheet-level name. `captured` is set when an occurrence would be captured by a LET or LAMBDA
+/// local of the new name. With `tables`, `old` is a table: its structured references (`old[Col]`,
+/// never a local) are renamed too.
+pub(crate) struct NameRename<'a> {
+    pub(crate) old: &'a str,
+    pub(crate) new: &'a str,
+    pub(crate) sheet: Option<&'a str>,
+    pub(crate) tables: bool,
+    pub(crate) captured: &'a std::cell::Cell<bool>,
+}
+
+impl NameRename<'_> {
+    /// `<sheet>!new` for a qualified name `n` = `<sheet>!old` whose sheet is the renamed name's
+    /// scope sheet (case-insensitively, quoted or not), keeping the sheet part as written.
+    fn qualified(&self, n: &str) -> Option<String> {
+        let sheet = self.sheet?;
+        let (written, name) = n.rsplit_once('!')?;
+        if !name.eq_ignore_ascii_case(self.old) {
+            return None;
+        }
+        let bare = written.strip_prefix('\'').and_then(|w| w.strip_suffix('\'')).map(|w| w.replace("''", "'"));
+        let same = bare.as_deref().unwrap_or(written).eq_ignore_ascii_case(sheet) || written.eq_ignore_ascii_case(sheet);
+        same.then(|| format!("{written}!{}", self.new))
+    }
+}
+
+/// `e` with every free occurrence of the name `old` renamed to `new` (when `bare`, that is where the
+/// unqualified name means the renamed one) and every `<scope sheet>!old` to `<scope sheet>!new`.
+/// A LET or LAMBDA local is not the defined name, so its own occurrences (of `old`) are left
+/// alone, and a free occurrence inside the scope of a local named `new` would be captured by it:
+/// that sets `captured`. `bound` holds the locals in scope. Nesting deeper than any formula the
+/// parser accepts is left as it is.
 pub(crate) fn rename_free_name(
     e: gridcraft_formula::Expr,
-    old: &str,
-    new: &str,
-    tables: bool,
+    r: &NameRename,
+    bare: bool,
     bound: &mut Vec<String>,
-    captured: &std::cell::Cell<bool>,
     depth: usize,
 ) -> gridcraft_formula::Expr {
     use gridcraft_formula::Expr;
@@ -512,18 +541,22 @@ pub(crate) fn rename_free_name(
         return e;
     }
     let is_bound = |bound: &[String], n: &str| bound.iter().any(|b| b.eq_ignore_ascii_case(n));
-    let walk = |e: Expr, bound: &mut Vec<String>| rename_free_name(e, old, new, tables, bound, captured, depth + 1);
+    let walk = |e: Expr, bound: &mut Vec<String>| rename_free_name(e, r, bare, bound, depth + 1);
     match e {
-        Expr::Struct(mut st) if tables && st.table.eq_ignore_ascii_case(old) => {
-            st.table = new.to_string();
+        Expr::Struct(mut st) if r.tables && st.table.eq_ignore_ascii_case(r.old) => {
+            st.table = r.new.to_string();
             Expr::Struct(st)
         }
-        Expr::Name(n) if n.eq_ignore_ascii_case(old) && !is_bound(bound, &n) => {
-            if is_bound(bound, new) {
-                captured.set(true);
+        Expr::Name(n) if bare && n.eq_ignore_ascii_case(r.old) && !is_bound(bound, &n) => {
+            if is_bound(bound, r.new) {
+                r.captured.set(true);
             }
-            Expr::Name(new.to_string())
+            Expr::Name(r.new.to_string())
         }
+        Expr::Name(n) => match r.qualified(&n) {
+            Some(q) => Expr::Name(q),
+            None => Expr::Name(n),
+        },
         Expr::Call(name, args) if name == "LET" && args.len() >= 3 && !args.len().is_multiple_of(2) => {
             let saved = bound.len();
             let mut args = args;
