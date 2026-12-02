@@ -154,12 +154,11 @@ fn scenarios() {
     assert_eq!(n(&s, "B10"), 200.0);
     // Stored in a hidden workbook name.
     let d = s.doc().unwrap();
-    assert!(d.wb.names.iter().any(|n| n.name == super::SCENARIO_NAME && n.hidden));
+    assert!(d.wb.names.iter().any(|n| crate::cmd::stash::item_key(&n.name).as_deref() == Some("scenarios") && n.hidden));
     assert_eq!(super::load_scenarios(&d.wb).len(), 2);
-    // Long data is split into 250-character literals and survives an xlsx round trip.
+    // Long data survives an xlsx round trip.
     s.execute("data.scenarioAdd", json!({"name": "Long", "changing": "B2", "values": [1], "comment": "x".repeat(600)})).unwrap();
-    let f = s.doc().unwrap().wb.names.iter().find(|n| n.name == super::SCENARIO_NAME).unwrap().formula.clone();
-    assert!(f.matches("\"&\"").count() >= 2, "{f}");
+    assert_eq!(super::load_scenarios(&s.doc().unwrap().wb).len(), 3);
     let b64 = s.execute("file.saveBytes", json!({"format": "xlsx"})).unwrap()["base64"].as_str().unwrap().to_string();
     s.execute("file.open", json!({"name": "sc.xlsx", "base64": b64})).unwrap();
     let l = s.execute("data.scenarioManager", json!({})).unwrap();
@@ -179,7 +178,9 @@ fn scenarios() {
     s.execute("data.scenarioDelete", json!({"name": "Best"})).unwrap();
     assert_eq!(s.execute("data.scenarioManager", json!({})).unwrap()["scenarios"].as_array().unwrap().len(), 1);
     s.execute("data.scenarioDelete", json!({"name": "Base"})).unwrap();
-    assert!(s.doc().unwrap().wb.names.iter().all(|n| n.name != super::SCENARIO_NAME));
+    let wb = &s.doc().unwrap().wb;
+    assert!(super::load_scenarios(wb).is_empty());
+    assert!(wb.names.iter().all(|n| crate::cmd::stash::item_key(&n.name).as_deref() != Some("scenarios")));
     assert!(s.execute("data.scenarioSummary", json!({})).is_err());
 }
 

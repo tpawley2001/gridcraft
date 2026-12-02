@@ -1,12 +1,14 @@
+use crate::cmd::stash;
+
 use super::{
-    Cell, CellRef, DefinedName, Deserialize, EngineError, HashMap, Json, Result, Serialize, Session, Sheet, StyleId, Trial, Value, Workbook, bad,
-    bool_param, cell_list, edit, json, json_value, str_param, value_json,
+    Cell, CellRef, Deserialize, EngineError, HashMap, Json, Result, Serialize, Session, Sheet, StyleId, Trial, Value, Workbook, bad, bool_param,
+    cell_list, edit, json, json_value, str_param, value_json,
 };
 
 // ---------------------------------------------------------------- scenarios
 
-/// Hidden workbook-scope name holding the scenarios as a quoted JSON string.
-pub(crate) const SCENARIO_NAME: &str = "_sc_scenarios";
+/// Stash key ([`crate::cmd::stash`]) of the scenario list, kept as JSON in hidden workbook names.
+const SCENARIO_KEY: &str = "scenarios";
 
 const MAX_SCENARIO_CELLS: usize = 32;
 
@@ -23,56 +25,18 @@ pub(crate) struct Scenario {
 }
 
 pub(crate) fn load_scenarios(wb: &Workbook) -> Vec<Scenario> {
-    let Some(n) = wb.names.iter().find(|n| n.scope.is_none() && n.name.eq_ignore_ascii_case(SCENARIO_NAME)) else { return vec![] };
-    serde_json::from_str(&string_literals(&n.formula)).unwrap_or_default()
+    stash::get_json(wb, SCENARIO_KEY).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
 }
 
-/// Concatenates the string literals of a `"a"&"b""c"` formula.
-fn string_literals(f: &str) -> String {
-    let mut out = String::new();
-    let mut it = f.chars().peekable();
-    let mut in_str = false;
-    while let Some(c) = it.next() {
-        if !in_str {
-            if c == '"' {
-                in_str = true;
-            }
-            continue;
-        }
-        if c == '"' {
-            if it.peek() == Some(&'"') {
-                it.next();
-                out.push('"');
-            } else {
-                in_str = false;
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-fn store_scenarios(wb: &mut Workbook, list: &[Scenario]) {
-    wb.names.retain(|n| !(n.scope.is_none() && n.name.eq_ignore_ascii_case(SCENARIO_NAME)));
+/// Writes the scenario list, split over as many hidden names as Excel's formula limits need; an
+/// empty list leaves no name behind.
+fn store_scenarios(wb: &mut Workbook, list: &[Scenario]) -> Result<()> {
     if list.is_empty() {
-        return;
+        stash::remove(wb, SCENARIO_KEY);
+        return Ok(());
     }
-    let text = serde_json::to_string(list).unwrap_or_else(|_| "[]".into());
-    wb.names.push(DefinedName {
-        name: SCENARIO_NAME.into(),
-        scope: None,
-        // Excel caps string literals at 255 characters: store `"…"&"…"` chunks.
-        formula: text
-            .chars()
-            .collect::<Vec<char>>()
-            .chunks(250)
-            .map(|c| format!("\"{}\"", c.iter().collect::<String>().replace('"', "\"\"")))
-            .collect::<Vec<_>>()
-            .join("&"),
-        comment: "GridCraft Scenario Manager data".into(),
-        hidden: true,
-    });
+    let v = serde_json::to_value(list).map_err(|e| EngineError::Other(format!("scenarios: {e}")))?;
+    stash::set_json(wb, SCENARIO_KEY, &v)
 }
 
 fn scenario_json(sc: &Scenario) -> Json {
@@ -128,10 +92,7 @@ pub(super) fn scenario_add(s: &mut Session, p: &Json) -> Result<Json> {
             list.push(sc.clone());
         }
     }
-    edit(s, |cx| {
-        store_scenarios(&mut cx.wb, &list);
-        Ok(())
-    })?;
+    edit(s, |cx| store_scenarios(&mut cx.wb, &list))?;
     Ok(scenario_json(&sc))
 }
 
@@ -207,10 +168,7 @@ pub(super) fn scenario_delete(s: &mut Session, p: &Json) -> Result<Json> {
         check_scenario_unprotected(&d.wb, sc)?;
     }
     let removed = list.remove(i);
-    edit(s, |cx| {
-        store_scenarios(&mut cx.wb, &list);
-        Ok(())
-    })?;
+    edit(s, |cx| store_scenarios(&mut cx.wb, &list))?;
     Ok(json!({"deleted": removed.name}))
 }
 

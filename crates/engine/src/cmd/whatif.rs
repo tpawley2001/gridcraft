@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use gridcraft_calc::{Calc, Key};
 use gridcraft_core::{CellRef, RangeRef, Value};
-use gridcraft_model::{CalcMode, Cell, DataTable, DefinedName, Sheet, StyleId, Workbook};
+use gridcraft_model::{CalcMode, Cell, DataTable, Sheet, StyleId, Workbook};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 
@@ -26,7 +26,7 @@ use advanced_filter::advanced_filter;
 pub(crate) use advanced_filter::criterion_matches;
 use consolidate::consolidate;
 #[cfg(test)]
-pub(crate) use scenarios::{SCENARIO_NAME, load_scenarios};
+pub(crate) use scenarios::load_scenarios;
 use scenarios::{scenario_add, scenario_delete, scenario_list, scenario_show, scenario_summary};
 
 pub fn specs() -> Vec<CommandSpec> {
