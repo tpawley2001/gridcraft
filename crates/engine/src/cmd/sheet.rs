@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gridcraft_core::{CellRef, MAX_COLS, MAX_ROWS, RangeRef};
 use gridcraft_formula::adjust::{Axis, Edit};
-use gridcraft_model::{Anchor, AnchorEnd, AnchorMode, PivotDataCell, PivotLookup, Sheet, Visibility, Workbook};
+use gridcraft_model::{Anchor, AnchorEnd, AnchorMode, PivotDataCell, PivotLookup, Sheet, Table, Visibility, Workbook};
 use serde_json::{Value as Json, json};
 
 use super::{
@@ -319,6 +319,24 @@ pub(crate) fn refit_objects(before: &Workbook, after: &mut Arc<Workbook>) {
     }
 }
 
+/// Turns the Total Row off when `e` deletes it but keeps the table: the rows above it stay data
+/// rows, as in Excel (storytold/gridcraft#3751), instead of the last data row becoming the totals
+/// row. Call before mapping the table's range.
+fn drop_deleted_totals_row(t: &mut Table, e: &Edit) {
+    if !t.totals_row {
+        return;
+    }
+    let totals = RangeRef::new(CellRef::new(t.range.end.row, t.range.start.col), t.range.end);
+    let deleted = match *e {
+        Edit::Delete { axis: Axis::Rows, .. } => map_range(totals, e).is_none(),
+        Edit::DeleteCells { axis: Axis::Rows, range } => range.contains_range(&totals),
+        _ => false,
+    };
+    if deleted {
+        t.totals_row = false;
+    }
+}
+
 /// Shifts everything that has a position on the sheet for an insert/delete.
 fn shift_sheet_features(sh: &mut Sheet, axis: Axis, at: u32, count: u32, insert: bool) {
     let map_line = |v: u32| -> Option<u32> {
@@ -381,6 +399,7 @@ fn shift_sheet_features(sh: &mut Sheet, axis: Axis, at: u32, count: u32, insert:
             if axis == Axis::Cols {
                 shift_table_columns(t, at, count, insert);
             }
+            drop_deleted_totals_row(t, &e);
             t.range = r;
         } else {
             t.range = RangeRef::default();
@@ -1351,6 +1370,9 @@ pub(super) fn shift_cell_features(sh: &mut Sheet, e: &Edit) {
             && range.end.row >= t.range.end.row
         {
             shift_table_columns(t, range.start.col, range.width(), matches!(e, Edit::InsertCells { .. }));
+        }
+        if map_range(t.range, e).is_some() {
+            drop_deleted_totals_row(t, e);
         }
         t.range = map_range(t.range, e).unwrap_or_default();
     }
