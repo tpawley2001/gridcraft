@@ -738,7 +738,7 @@ pub fn color_attrs(c: &Color) -> String {
 
 /// `scheme`: the theme font the face follows (`<scheme val="major"/>` or `"minor"`), if any. `dxf`: a
 /// differential format's font, which writes only what it states.
-fn font_xml(f: &Font, dxf: Option<&DxfStated>, scheme: Option<&str>) -> String {
+fn font_xml(f: &Font, dxf: Option<&DxfStated>, scheme: Option<&str>, default_font: &str) -> String {
     let stated = dxf.cloned().unwrap_or_default();
     let mut s = String::from("<font>");
     for (on, said, tag) in [(f.bold, stated.bold, "b"), (f.italic, stated.italic, "i"), (f.strike, stated.strike, "strike")] {
@@ -787,7 +787,7 @@ fn font_xml(f: &Font, dxf: Option<&DxfStated>, scheme: Option<&str>) -> String {
     }
     if dxf.is_none() {
         let family = f.family.filter(|v| *v <= MAX_FONT_FAMILY).unwrap_or(DEFAULT_FONT_FAMILY);
-        let _ = write!(s, "<name val=\"{}\"/><family val=\"{family}\"/>", esc_attr(&f.name));
+        let _ = write!(s, "<name val=\"{}\"/><family val=\"{family}\"/>", esc_attr(font_name_val(&f.name, default_font)));
         if let Some(charset) = f.charset {
             let _ = write!(s, "<charset val=\"{charset}\"/>");
         }
@@ -796,7 +796,7 @@ fn font_xml(f: &Font, dxf: Option<&DxfStated>, scheme: Option<&str>) -> String {
         }
     } else {
         if stated.name || f.name != def.name {
-            let _ = write!(s, "<name val=\"{}\"/>", esc_attr(&f.name));
+            let _ = write!(s, "<name val=\"{}\"/>", esc_attr(font_name_val(&f.name, default_font)));
         }
         if let Some(family) = f.family.filter(|v| *v <= MAX_FONT_FAMILY) {
             let _ = write!(s, "<family val=\"{family}\"/>");
@@ -810,6 +810,31 @@ fn font_xml(f: &Font, dxf: Option<&DxfStated>, scheme: Option<&str>) -> String {
     }
     s.push_str("</font>");
     s
+}
+
+/// The longest font name Excel accepts, in UTF-16 units (ECMA-376 Part 1 §18.8.29 `name`,
+/// §18.4.5 `rFont`; Excel repairs a file with a longer one).
+const MAX_FONT_NAME_UNITS: usize = 31;
+
+/// The font name to write for `name`: cut to its first 31 UTF-16 units (never inside a character),
+/// or `default_font` when empty. Only the written attribute changes, not the model.
+pub(crate) fn font_name_val<'a>(name: &'a str, default_font: &'a str) -> &'a str {
+    let name = if name.is_empty() { default_font } else { name };
+    let mut units = 0;
+    for (i, c) in name.char_indices() {
+        units += c.len_utf16();
+        if units > MAX_FONT_NAME_UNITS {
+            return name.get(..i).unwrap_or(name);
+        }
+    }
+    name
+}
+
+/// The name an empty font name is written as: the Normal style's font name, or Calibri when that
+/// is empty too.
+pub(crate) fn default_font_name(wb: &Workbook) -> &str {
+    let name = wb.styles.get(gridcraft_model::StyleId::DEFAULT).font.name.as_str();
+    if name.is_empty() { "Calibri" } else { name }
 }
 
 /// The `<scheme>` a cell font writes: the heading link while its face is still the theme's heading
@@ -1098,7 +1123,7 @@ pub fn write_styles(wb: &Workbook, dxfs: &[Style], extra_fmts: &[String], mut nf
     let table_styles = table_styles_xml(&wb.table_styles, &mut dxfs);
     let mut dx = String::new();
     for d in &dxfs {
-        dx.push_str(&dxf_xml("dxf", d, &mut nf));
+        dx.push_str(&dxf_xml("dxf", d, &mut nf, default_font_name(wb)));
     }
     for f in extra_fmts {
         nf.id(f);
@@ -1118,7 +1143,7 @@ pub fn write_styles(wb: &Workbook, dxfs: &[Style], extra_fmts: &[String], mut nf
     for (i, f) in fonts.iter().enumerate() {
         // A Normal font in the theme's body face follows the theme, as Excel writes it (#805); so
         // does every other body-face font that kept the scheme link (#2517).
-        s.push_str(&font_xml(f, None, font_scheme(f, i == 0, &wb.theme)));
+        s.push_str(&font_xml(f, None, font_scheme(f, i == 0, &wb.theme), default_font_name(wb)));
     }
     let _ = write!(s, "</fonts><fills count=\"{}\">", fills.len());
     for f in &fills {
@@ -1164,8 +1189,9 @@ fn colors_xml(wb: &Workbook) -> String {
     s
 }
 
-/// A differential format element named `tag` (`dxf`, or `x14:dxf` inline in a worksheet rule).
-pub fn dxf_xml(tag: &str, d: &Style, nf: &mut NumFmts) -> String {
+/// A differential format element named `tag` (`dxf`, or `x14:dxf` inline in a worksheet rule);
+/// an empty font name is written as `default_font`.
+pub fn dxf_xml(tag: &str, d: &Style, nf: &mut NumFmts, default_font: &str) -> String {
     let mut dx = format!("<{tag}>");
     let def = Style::default();
     if d.font.bold
@@ -1191,7 +1217,7 @@ pub fn dxf_xml(tag: &str, d: &Style, nf: &mut NumFmts) -> String {
         || d.dxf_stated.name
         || d.dxf_stated.scheme.is_some()
     {
-        dx.push_str(&font_xml(&d.font, Some(&d.dxf_stated), None));
+        dx.push_str(&font_xml(&d.font, Some(&d.dxf_stated), None, default_font));
     }
     if d.num_fmt != def.num_fmt {
         let id = nf.id(d.num_fmt.as_str());
@@ -1225,6 +1251,26 @@ pub fn dxf_id(dxfs: &mut Vec<Style>, s: &Style) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cell_font_names_are_written_as_excel_accepts_them() {
+        let written = |name: &str, dxf: bool| {
+            let f = Font { name: name.to_string(), ..Font::default() };
+            let stated = DxfStated { name: true, ..DxfStated::default() };
+            let out = font_xml(&f, dxf.then_some(&stated), None, "Cambria");
+            let start = out.find("<name val=\"").unwrap() + 11;
+            let end = start + out[start..].find('"').unwrap();
+            out[start..end].to_string()
+        };
+        for dxf in [false, true] {
+            let long = "F".repeat(40);
+            assert_eq!(written(&long, dxf), long[..31]);
+            // The 31st unit is the first half of a surrogate pair: the whole character goes.
+            let split = format!("{}\u{1F600}x", "F".repeat(30));
+            assert_eq!(written(&split, dxf), "F".repeat(30));
+            assert_eq!(written("", dxf), "Cambria");
+        }
+    }
 
     #[test]
     fn absent_or_invalid_reading_order_is_unspecified() {

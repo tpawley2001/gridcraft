@@ -109,10 +109,10 @@ fn push_flag(s: &mut String, tag: &str, v: Option<bool>) {
 /// A run's `<rPr>` with exactly the properties it states, in the schema's order (CT_RPrElt:
 /// rFont, charset, family, b, i, strike, outline, shadow, condense, extend, color, sz, u,
 /// vertAlign, scheme).
-fn push_rpr(s: &mut String, f: &RunFont) {
+fn push_rpr(s: &mut String, f: &RunFont, default_font: &str) {
     s.push_str("<rPr>");
     if let Some(n) = &f.name {
-        let _ = write!(s, "<rFont val=\"{}\"/>", esc_attr(n));
+        let _ = write!(s, "<rFont val=\"{}\"/>", esc_attr(crate::styles::font_name_val(n, default_font)));
     }
     if let Some(v) = f.charset {
         let _ = write!(s, "<charset val=\"{v}\"/>");
@@ -170,14 +170,15 @@ fn push_rpr(s: &mut String, f: &RunFont) {
 }
 
 /// The `<r>` elements of `text` split by `runs`; `None` when the runs don't cover the text
-/// exactly (the caller writes the plain `<t>`).
-pub fn runs_xml(text: &str, runs: &[Run]) -> Option<String> {
+/// exactly (the caller writes the plain `<t>`). An empty run font name is written as
+/// `default_font`, the workbook's Normal font name.
+pub fn runs_xml(text: &str, runs: &[Run], default_font: &str) -> Option<String> {
     let parts = split_runs(text, runs)?;
     let mut s = String::new();
     for (piece, font) in parts {
         s.push_str("<r>");
         if !font.is_empty() {
-            push_rpr(&mut s, font);
+            push_rpr(&mut s, font, default_font);
         }
         s.push_str(&t_el(piece));
         s.push_str("</r>");
@@ -196,11 +197,29 @@ mod tests {
         )
         .unwrap();
         let runs = read_runs(&e, "ab").unwrap();
-        let xml = runs_xml("ab", &runs).unwrap();
+        let xml = runs_xml("ab", &runs, "Calibri").unwrap();
         assert_eq!(
             xml,
             r#"<r><rPr><rFont val="Arial"/><family val="2"/><b val="0"/><color theme="4" tint="-0.25"/><sz val="9.5"/><scheme val="minor"/></rPr><t>a</t></r><r><t>b</t></r>"#
         );
+    }
+
+    #[test]
+    fn run_font_names_are_written_as_excel_accepts_them() {
+        let written = |name: &str| {
+            let xml = format!(r#"<si><r><rPr><rFont val="{name}"/></rPr><t>a</t></r></si>"#);
+            let runs = read_runs(&crate::xml::parse(xml.as_bytes()).unwrap(), "a").unwrap();
+            let out = runs_xml("a", &runs, "Cambria").unwrap();
+            let start = out.find("<rFont val=\"").unwrap() + 12;
+            let end = start + out[start..].find('"').unwrap();
+            out[start..end].to_string()
+        };
+        let long = "F".repeat(40);
+        assert_eq!(written(&long), long[..31]);
+        // The 31st unit is the first half of a surrogate pair: the whole character goes.
+        let split = format!("{}\u{1F600}x", "F".repeat(30));
+        assert_eq!(written(&split), "F".repeat(30));
+        assert_eq!(written(""), "Cambria");
     }
 
     #[test]

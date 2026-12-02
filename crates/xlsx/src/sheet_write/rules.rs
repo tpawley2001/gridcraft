@@ -238,7 +238,7 @@ pub(super) fn x14_cf_rule_xml(cf: &CondFormat, own: &str, priority: u32, out: &m
     for f in formulas {
         let _ = write!(s, "<xm:f>{}</xm:f>", esc(&text_to_file(f)));
     }
-    s.push_str(&dxf_xml("x14:dxf", style, &mut out.num_fmts));
+    s.push_str(&dxf_xml("x14:dxf", style, &mut out.num_fmts, &out.default_font_name));
     s.push_str("</x14:cfRule>");
     Some(s)
 }

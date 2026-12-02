@@ -186,6 +186,8 @@ pub struct Out {
     pub(crate) names: crate::array_formula::NameCache,
     /// The code of the Python cells written so far, in order: script `i` of the Python part.
     pub python_scripts: Vec<String>,
+    /// The name an empty rich-text run font name is written as (see [`crate::styles::font_name_val`]).
+    pub default_font_name: String,
 }
 
 impl Out {
@@ -568,6 +570,7 @@ pub fn write_xlsx_named_with(wb: &Workbook, kind: XlsxKind, book_name: Option<&s
         functions,
         names: Default::default(),
         python_scripts: vec![],
+        default_font_name: crate::styles::default_font_name(wb).to_string(),
     };
     out.kept.reserve_vml_blocks(wb);
     out.cell_pictures.reserve_stored(wb);
