@@ -133,11 +133,9 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
                 }
                 let fx = crate::widgets::icon_button(ui, Icon::Fx, t.text, "Insert Function", vec2(26.0, 24.0));
                 if fx.clicked() {
-                    // While editing inside a call it opens Function Arguments on that call.
-                    match app.editor.as_ref().and_then(crate::editor::EditState::call_at_caret) {
-                        Some(call) => crate::dialogs::open_function_arguments(app, call),
-                        None => app.open_dialog("insertFunction", json!({})),
-                    }
+                    // While editing inside a call (or on a cell with a formula) Insert Function opens
+                    // Function Arguments on that call instead.
+                    app.open_dialog("insertFunction", json!({}));
                 }
                 layout.buttons = cancel.rect.union(fx.rect);
                 if let Some(badge) = python_badge(app, ui, &t) {
@@ -985,6 +983,13 @@ fn editor_other_shortcuts(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, e
     if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::F4)) {
         cycle_anchor(ed);
     }
+    if ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, Key::F3)) {
+        app.editor = Some(ed.clone());
+        app.open_dialog("insertFunction", json!({}));
+        if let Some(back) = app.editor.take() {
+            *ed = back;
+        }
+    }
     if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::F3)) {
         app.open_dialog("pasteName", json!({"shortcut": true}));
     }
@@ -1006,11 +1011,8 @@ fn editor_other_shortcuts(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, e
     let select_all = ui.input(|i| {
         i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::A, pressed: true, modifiers, .. } if modifiers.command && !modifiers.shift))
     });
-    if select_all
-        && let Some(call) = ed.call_at_caret()
-        && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::A))
-    {
-        crate::dialogs::open_function_arguments(app, call);
+    if select_all && ed.call_at_caret().is_some() && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::A)) {
+        app.open_dialog("functionArguments", json!({}));
     }
     if ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, Key::U)) {
         app.run_or_alert("view.expandFormulaBar", json!({}));

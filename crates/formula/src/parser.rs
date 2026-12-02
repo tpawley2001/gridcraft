@@ -127,7 +127,7 @@ pub fn parse_tokens(toks: Vec<Token>) -> Result<Expr, ParseError> {
         return Err(ParseError { msg: "name directly before `(`".into(), pos: w.first().map_or(0, |t| t.start) });
     }
     let toks = significant_spaces(toks);
-    let mut p = Parser { toks, i: 0, depth: 0, input: false, calls: 0, max_calls: usize::MAX, name: false };
+    let mut p = Parser { toks, i: 0, depth: 0, locale: crate::FormulaLocale::En, calls: 0, max_calls: usize::MAX, name: false };
     let e = p.expr(0, false)?;
     let e = finish(&mut p, e)?;
     prints_back(e)
@@ -204,7 +204,7 @@ fn parse_top(src: &str, locale: crate::FormulaLocale, allow_union: bool, typed: 
     let toks = tokenize_with(body, locale, typed).map_err(|e| ParseError { msg: e.msg, pos: e.pos })?;
     let toks = significant_spaces(toks);
     let max_calls = if typed { MAX_TYPED_CALL_LEVELS } else { usize::MAX };
-    let mut p = Parser { toks, i: 0, depth: 0, input: locale == crate::FormulaLocale::Es, calls: 0, max_calls, name: allow_union };
+    let mut p = Parser { toks, i: 0, depth: 0, locale, calls: 0, max_calls, name: allow_union };
     let e = p.expr(0, allow_union)?;
     finish(&mut p, e)
 }
@@ -306,7 +306,7 @@ struct Parser {
     toks: Vec<Token>,
     i: usize,
     depth: usize,
-    input: bool,
+    locale: crate::FormulaLocale,
     /// Function calls whose arguments are being parsed.
     calls: usize,
     /// Most nested function calls allowed: [`MAX_TYPED_CALL_LEVELS`] for typed formulas.
@@ -702,7 +702,7 @@ impl Parser {
                 },
                 Tok::Text(s) => Expr::Text(Arc::from(s)),
                 Tok::Bool(b) => Expr::Bool(b),
-                Tok::Word(w) if self.input => crate::input::boolean_alias(&w)
+                Tok::Word(w) if self.locale != crate::FormulaLocale::En => crate::input::boolean_alias(&w, self.locale)
                     .map(Expr::Bool)
                     .ok_or_else(|| self.err(format!("array constants may only contain constants, found {}", describe(&Tok::Word(w)))))?,
                 Tok::Error(e) => Expr::Error(e),
