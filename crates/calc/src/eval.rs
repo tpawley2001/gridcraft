@@ -1068,6 +1068,15 @@ fn flush_finished(v: Value) -> Value {
     }
 }
 
+/// `expr` with its bang references (`!$B$2`, [MS-XLSX] 2.2.2.5) on sheet `using`.
+fn bang_on(expr: Expr, using: &str) -> Expr {
+    expr.map(&mut |e| match e {
+        Expr::Ref(Reference { sheet: SheetSel::Bang, kind }) => Expr::Ref(Reference { sheet: SheetSel::Named(using.to_string()), kind }),
+        Expr::SheetRefError(SheetSel::Bang) => Expr::Error(CellError::Ref),
+        other => other,
+    })
+}
+
 #[cfg(test)]
 mod fuel_tests {
     use super::*;
@@ -1235,13 +1244,4 @@ mod fuel_tests {
         let r = eval_with(3, "=MAP({1,2,3},LAMBDA(x,x*2))");
         assert!(matches!(r, Value::Array(_)) && !matches!(&r, Value::Array(a) if a.data.iter().any(|v| matches!(v, Value::Error(_)))), "{r:?}");
     }
-}
-
-/// `expr` with its bang references (`!$B$2`, [MS-XLSX] 2.2.2.5) on sheet `using`.
-fn bang_on(expr: Expr, using: &str) -> Expr {
-    expr.map(&mut |e| match e {
-        Expr::Ref(Reference { sheet: SheetSel::Bang, kind }) => Expr::Ref(Reference { sheet: SheetSel::Named(using.to_string()), kind }),
-        Expr::SheetRefError(SheetSel::Bang) => Expr::Error(CellError::Ref),
-        other => other,
-    })
 }
