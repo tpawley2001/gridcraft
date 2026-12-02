@@ -306,6 +306,15 @@ fn saved_totals(t: &Table, i: usize, sheet: &Sheet) -> (TotalsFn, Option<String>
     let at = u32::try_from(i).ok().and_then(|i| t.range.start.col.checked_add(i)).map(|c| CellRef::new(t.range.end.row, c));
     let cell = at.and_then(|c| sheet.cells.get(c));
     if let Some(f) = cell.and_then(|c| c.formula.as_deref()) {
+        // A custom total read from a file keeps its own spelling (`[Col]` rather than `Table[Col]`)
+        // while the cell still holds that formula.
+        if totals == TotalsFn::Custom
+            && let Some(l) = label.as_deref()
+            && let (Ok(kept), Some(now)) = (gridcraft_formula::parse(l.strip_prefix('=').unwrap_or(l)), f.expr_arc())
+            && in_table(kept, &t.name) == in_table(gridcraft_formula::Expr::clone(&now), &t.name)
+        {
+            return (totals, None, Some(text_to_file(l)));
+        }
         let saved = crate::fmla::to_file(f);
         let plain = col.zip(totals.subtotal_code()).map(|(c, code)| text_to_file(&format!("=SUBTOTAL({code},{}[{}])", t.name, c.name)));
         return match plain {
@@ -317,6 +326,17 @@ fn saved_totals(t: &Table, i: usize, sheet: &Sheet) -> (TotalsFn, Option<String>
         Some(Value::Text(l)) => (TotalsFn::None, Some(l.to_string()), None),
         _ => (TotalsFn::None, None, None),
     }
+}
+
+/// `e` with each table-less structured reference (`[Col]`) naming `table`.
+fn in_table(e: gridcraft_formula::Expr, table: &str) -> gridcraft_formula::Expr {
+    e.map(&mut |x| match x {
+        gridcraft_formula::Expr::Struct(mut r) if r.table.is_empty() => {
+            r.table = table.to_string();
+            gridcraft_formula::Expr::Struct(r)
+        }
+        x => x,
+    })
 }
 
 pub(super) fn table_xml(t: &Table, cols: &[String], name: &str, id: u32, sheet: &Sheet, cell_styles: &[(String, Style)], out: &mut Out) -> String {
