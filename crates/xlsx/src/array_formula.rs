@@ -833,15 +833,28 @@ fn reduced_to_first(name: &str, i: usize, param: Param, ctx: Ctx, operand: &Expr
     }
 }
 
-/// A range, or an operation on ranges and literals, without functions or names: legacy IFERROR and
-/// IFNA keep its whole array in a value list. An array constant on its own (`top`) is reduced.
+/// A range, or an operation on literals and array constants, without functions or names: legacy
+/// IFERROR and IFNA keep its whole array in a value list. An array constant on its own (`top`) is
+/// reduced. An operation on a reference is not: legacy Excel intersects the reference
+/// (`SUM(IFERROR(1/(E1:E10-5),0))` below the range is 0, measured in Excel).
 fn whole_array(e: &Expr, top: bool) -> bool {
     match e {
         Expr::Ref(_) | Expr::Struct(_) => true,
         Expr::Number(_) | Expr::Text(_) | Expr::Bool(_) | Expr::Error(_) | Expr::Array(_) => !top,
-        Expr::Paren(x) | Expr::Unary(UnOp::Neg | UnOp::Plus | UnOp::Percent, x) => whole_array(x, top),
+        Expr::Paren(x) => whole_array(x, top),
+        Expr::Unary(UnOp::Neg | UnOp::Plus | UnOp::Percent, x) => !has_reference(x) && whole_array(x, top),
         Expr::Binary(BinOp::Range | BinOp::Union | BinOp::Intersect, ..) => false,
-        Expr::Binary(_, a, b) => whole_array(a, false) && whole_array(b, false),
+        Expr::Binary(_, a, b) => !has_reference(a) && !has_reference(b) && whole_array(a, false) && whole_array(b, false),
+        _ => false,
+    }
+}
+
+/// Whether a reference or structured reference appears among an operation's operands.
+fn has_reference(e: &Expr) -> bool {
+    match e {
+        Expr::Ref(_) | Expr::Struct(_) => true,
+        Expr::Paren(x) | Expr::Unary(_, x) => has_reference(x),
+        Expr::Binary(_, a, b) => has_reference(a) || has_reference(b),
         _ => false,
     }
 }
