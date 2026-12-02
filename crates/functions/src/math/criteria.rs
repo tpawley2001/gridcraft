@@ -6,7 +6,11 @@ use super::{Arg, Array, CellError, Criterion, Ctx, R, Value, as_array, has, num_
 /// A range argument of the criteria functions (COUNTIF's range, SUMIFS's sum and criteria ranges, ...).
 /// These take references, so an error that didn't come from a cell, like the `#REF!` left when the
 /// range was deleted, is the result (Excel returns `#REF!`), not a one-cell range holding the error.
+/// A range must be a single area: a union such as `(A1:A2,A3)` is `#VALUE!`, as in Excel.
 fn criteria_range(arg: &Arg) -> R<std::borrow::Cow<'_, Array>> {
+    if arg.multi_area {
+        return Err(CellError::Value);
+    }
     if !arg.from_ref
         && let Value::Error(e) = &arg.value
     {
