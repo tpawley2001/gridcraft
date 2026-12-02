@@ -207,6 +207,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-01 | minor | IMLN of a number with both parts non-zero is `#NUM!` when re^2 + im^2 underflows (`IMLN("1e-160+1e-160i")`); a purely real or imaginary number still uses its non-zero part as the modulus. Covered by `imln_tiny_modulus_measured.rs`; no score change. |
 | 2026-12-01 | minor | TOCOL/TOROW/WRAPROWS/WRAPCOLS/HSTACK/VSTACK keep a laid-out empty cell as a blank element in every ignore mode: COUNTA counts it, TEXTJOIN with ignore_empty FALSE, CONCAT and ARRAYTOTEXT join it as empty text (was 0). Spilled it still shows 0; IFERROR/IFNA over the array give 0. Covered by `shaping_blank_elements_measured_1201.rs`; no score change. |
 | 2026-12-01 | minor | COMPLEX refuses a logical coefficient with `#VALUE!`. IMLN takes the modulus without squaring when re^2 + im^2 underflows (`IMLN("1e-300i")` is -690.78+pi/2 i); a subnormal modulus is still `#NUM!`. TOROW/TOCOL with ignore 2 keep a blank cell as an empty element: TEXTJOIN ignoring empties skips it, otherwise it joins as 0 (spilled it still shows 0). Covered by `complex_imln_torow_blank_measured.rs`; no score change. |
 | 2026-12-01 | minor | LAMBDA optional parameters (`[y]`, `_xlop.y` in files) evaluate: an argument not passed or left empty is omitted (ISOMITTED TRUE) and reads as a blank cell; typed and read from a file (was #VALUE!) |

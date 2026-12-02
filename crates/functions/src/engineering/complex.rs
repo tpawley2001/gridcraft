@@ -63,9 +63,12 @@ impl Cx {
         let e = self.re.exp();
         Ok(Cx::new(e * cos, e * sin))
     }
-    /// ln z. Overflow of re^2 + im^2 is #NUM! as in [`Cx::plain_abs`], but a sum that underflows
-    /// takes the modulus without squaring (|1e-300i| = 1e-300); a modulus below the smallest
-    /// normal double (0 or subnormal) is #NUM!.
+    /// ln z. Overflow of re^2 + im^2 is #NUM! as in [`Cx::plain_abs`]. A purely real or purely
+    /// imaginary number takes the absolute value of its non-zero part as the modulus, so
+    /// |1e-300i| = 1e-300 even though the square underflows; when both parts are non-zero the
+    /// modulus comes from re^2 + im^2 and a sum below the smallest normal double is #NUM!
+    /// (1e-160+1e-160i). A modulus below the smallest normal double (0 or subnormal) is #NUM!.
+    /// Inferred from measured Excel rows rather than documented.
     pub(super) fn ln(self) -> R<Cx> {
         let sum = self.re * self.re + self.im * self.im;
         if !sum.is_finite() {
@@ -73,10 +76,12 @@ impl Cx {
         }
         let r = if self.im == 0.0 {
             self.re.abs()
+        } else if self.re == 0.0 {
+            self.im.abs()
         } else if sum >= f64::MIN_POSITIVE {
             sum.sqrt()
         } else {
-            self.abs()
+            return Err(CellError::Num);
         };
         if r < f64::MIN_POSITIVE {
             return Err(CellError::Num);
