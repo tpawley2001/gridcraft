@@ -858,41 +858,21 @@ fn warn_row_state(cx: &mut Ctx<'_>, name: &str, st: &RowState) {
     }
 }
 
-fn read_cell(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &El, pos: CellRef) {
-    let style = cx.style(c.attr_u32("s"));
-    let v = c.child("v").map(|v| v.text.as_str());
-    // A superscript or subscript run in the cell's string makes its row print taller.
-    let script_runs = match c.attr("t") {
-        Some("s") => v
-            .and_then(|v| v.trim().parse::<usize>().ok())
-            .filter(|i| cx.sst_script_runs.contains(i))
-            .map(|i| cx.sst_script_run_fonts.get(&i).cloned().unwrap_or_default()),
-        Some("inlineStr") => c.child("is").filter(|is| xml::has_script_run(is)).map(xml::script_run_fonts),
-        _ => None,
-    };
-    if let Some(fonts) = script_runs {
-        sheet.script_run_cells.insert(pos);
-        if !fonts.is_empty() {
-            sheet.script_run_fonts.insert(pos, fonts);
-        }
-    }
-    // The rich text runs of the cell's string, attached once the final value is known.
-    let mut runs: Option<Vec<gridcraft_model::Run>> = None;
-    // Text longer than Excel allows is kept whole, since cutting it would lose the user's data at
-    // the next save; it is counted for the warning as the cell is read (see below).
-    let mut long = false;
-    let value = match c.attr("t").unwrap_or("n") {
-        "s" => shared_string(cx, v, &mut runs, &mut long),
+/// The value a cell element states, by its type `t`; `long` is set for text longer than Excel
+/// allows in a cell, and `runs` to a string's rich text runs.
+fn cell_value(cx: &mut Ctx<'_>, c: &El, v: Option<&str>, runs: &mut Option<Vec<gridcraft_model::Run>>, long: &mut bool) -> Value {
+    match c.attr("t").unwrap_or("n") {
+        "s" => shared_string(cx, v, runs, long),
         "str" => v
             .map(|v| {
                 let text = xml::decode_xstring(v);
-                long = xml::exceeds_cell_text(&text);
+                *long = xml::exceeds_cell_text(&text);
                 Value::text(text)
             })
             .unwrap_or(Value::Empty),
         "inlineStr" => {
-            let value = inline_string(c, v, &mut runs);
-            long = matches!(&value, Value::Text(t) if xml::exceeds_cell_text(t));
+            let value = inline_string(c, v, runs);
+            *long = matches!(&value, Value::Text(t) if xml::exceeds_cell_text(t));
             value
         }
         "b" => v.map(|v| Value::Bool(matches!(v.trim(), "1" | "true" | "TRUE"))).unwrap_or(Value::Empty),
@@ -918,7 +898,33 @@ fn read_cell(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &El, pos
             },
             None => Value::Empty,
         },
+    }
+}
+
+fn read_cell(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &El, pos: CellRef) {
+    let style = cx.style(c.attr_u32("s"));
+    let v = c.child("v").map(|v| v.text.as_str());
+    // A superscript or subscript run in the cell's string makes its row print taller.
+    let script_runs = match c.attr("t") {
+        Some("s") => v
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|i| cx.sst_script_runs.contains(i))
+            .map(|i| cx.sst_script_run_fonts.get(&i).cloned().unwrap_or_default()),
+        Some("inlineStr") => c.child("is").filter(|is| xml::has_script_run(is)).map(xml::script_run_fonts),
+        _ => None,
     };
+    if let Some(fonts) = script_runs {
+        sheet.script_run_cells.insert(pos);
+        if !fonts.is_empty() {
+            sheet.script_run_fonts.insert(pos, fonts);
+        }
+    }
+    // The rich text runs of the cell's string, attached once the final value is known.
+    let mut runs: Option<Vec<gridcraft_model::Run>> = None;
+    // Text longer than Excel allows is kept whole, since cutting it would lose the user's data at
+    // the next save; it is counted for the warning as the cell is read (see below).
+    let mut long = false;
+    let value = cell_value(cx, c, v, &mut runs, &mut long);
     // A cube formula's (or OLAP PivotTable value's) link to its MDX record, set once the cell is.
     let mdx = c.attr("vm").and_then(|vm| cx.mdx.record(vm));
     let rich = c.attr("vm").filter(|_| mdx.is_none()).and_then(|vm| {
