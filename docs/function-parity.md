@@ -208,6 +208,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-04 | minor | REGEXEXTRACT lifts element by element over an array computed by another function (`TRIM(A1:A10)`, `A1:A10&""`, `VSTACK(A1,A2)`), as Excel; only an array constant written in the formula still gives its first element (was: every non-reference array). Covered by `regexextract_computed_array.rs`; no score change. |
 | 2026-12-04 | minor | REGEXEXTRACT mode 2 gives `#N/A` when the pattern has capture groups and nothing matches, as Excel (was `#VALUE!`); a pattern with no groups is still `#VALUE!`, matched or not (`regexextract_mode2_no_match.rs`); no score change. |
 | 2026-12-04 | minor | DATE reads a day argument outside -32,768..32,767 as 32,767 at any size, negative ones included, as measured in Excel; a huge day no longer gives #NUM! (`date_day_clamp.rs`) |
 | 2026-12-04 | minor | Whole-number arguments past the 32-bit range, as Excel: MIDB start past 2^31-1 and MID start of 2^32-1 are `#VALUE!`; UNICHAR(2^31-1) is `#N/A`; EXPAND sizes outside -2^31..2^31-1 are `#VALUE!`; WRAPROWS/WRAPCOLS wrap counts outside it are `#NUM!`; SEQUENCE columns of 2^31-1 or more are `#VALUE!`; VLOOKUP/HLOOKUP indexes outside it are `#REF!`. Covered by `int_argument_edges_measured_1201zb.rs`; no score change. |

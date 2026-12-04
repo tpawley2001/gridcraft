@@ -580,7 +580,8 @@ impl<'h> Evaluator<'h> {
             if let Some(refused) = self.refused_reference(spec.name, i, &ev, a) {
                 return refused;
             }
-            let arg = self.builtin_arg(spec, args.len(), i, ev, matches!(a, Expr::Missing), &mut state);
+            let mut arg = self.builtin_arg(spec, args.len(), i, ev, matches!(a, Expr::Missing), &mut state);
+            arg.from_literal = is_array_constant(a);
             evaluated.push(arg);
         }
         let (criteria, lambda) = (state.criteria, state.lambda);
@@ -733,7 +734,7 @@ impl<'h> Evaluator<'h> {
         };
         // Only an argument left out (`f(a,,b)`) is omitted; one that computes a blank is given.
         let blank_value = !from_ref && value == Value::Empty && lambda_at != Some(i) && !missing;
-        Arg { value, from_ref, blank_value, trimmed_blanks, multi_area }
+        Arg { value, from_ref, blank_value, trimmed_blanks, multi_area, from_literal: false }
     }
 
     /// Calls a worksheet function with its evaluated arguments.
@@ -816,7 +817,8 @@ impl<'h> Evaluator<'h> {
                         }
                     };
                     let missing = args.get(i).is_some_and(|a| matches!(a, Expr::Missing));
-                    let arg = self.builtin_arg(spec, args.len(), i, ev, missing, &mut state);
+                    let mut arg = self.builtin_arg(spec, args.len(), i, ev, missing, &mut state);
+                    arg.from_literal = args.get(i).is_some_and(is_array_constant);
                     evaluated.push(arg);
                 }
                 out.push(match failed {
@@ -881,7 +883,7 @@ impl<'h> Evaluator<'h> {
             let arg = if let Some(&(_, area, _)) = ranges.iter().find(|(r, _, _)| *r == i) {
                 // Blank counts (COUNTIFS with `""`) add the cells reading the range leaves out.
                 let trimmed_blanks = self.trimmed_blanks(&area);
-                Arg { value: Value::Empty, from_ref: true, blank_value: false, trimmed_blanks, multi_area: false }
+                Arg { value: Value::Empty, from_ref: true, blank_value: false, trimmed_blanks, multi_area: false, from_literal: false }
             } else {
                 let missing = args.get(i).is_some_and(|a| matches!(a, Expr::Missing));
                 self.builtin_arg(spec, n, i, ev, missing, &mut state)
@@ -1023,7 +1025,7 @@ impl<'h> Evaluator<'h> {
         let (Some(sum), Some(count)) = (gridcraft_functions::lookup("SUM"), gridcraft_functions::lookup("COUNT")) else {
             return Err(err(CellError::Name));
         };
-        let args = [Arg { value, from_ref, blank_value, trimmed_blanks: 0, multi_area: false }];
+        let args = [Arg { value, from_ref, blank_value, trimmed_blanks: 0, multi_area: false, from_literal: false }];
         if kind != Agg::Count {
             match gridcraft_functions::call(sum, &args, &mut FnCtx { ev: self, criteria: None, lambda: None, capped_text: false }) {
                 Value::Number(n) => acc.sum.add(n),
@@ -1178,4 +1180,14 @@ fn unary_plus_operand(a: &Expr) -> Option<&Expr> {
 /// Whether SWITCH's expression equals a case value: same kind and equal, text without case.
 fn switch_matches(value: &Value, candidate: &Value) -> bool {
     compare(value, candidate) == std::cmp::Ordering::Equal && same_kind(value, candidate)
+}
+
+/// Whether `a` is an array constant written in the formula (`{"a";"b"}`, possibly in
+/// parentheses), rather than an array computed by a function or operator.
+fn is_array_constant(a: &Expr) -> bool {
+    let mut inner = a;
+    while let Expr::Paren(x) = inner {
+        inner = x;
+    }
+    matches!(inner, Expr::Array(_))
 }

@@ -132,16 +132,19 @@ pub struct Arg {
     /// A reference of several areas (a union such as `(A1,B2)`), whose cells `value` holds as
     /// one flattened row.
     pub multi_area: bool,
+    /// An array constant written in the formula as this argument (`{"a";"b"}`), not an array
+    /// computed by another function or operator. False unless the evaluator says otherwise.
+    pub from_literal: bool,
 }
 
 impl Arg {
     /// A literal (non-reference) argument.
     pub fn val(value: impl Into<Value>) -> Arg {
-        Arg { value: value.into(), from_ref: false, blank_value: false, trimmed_blanks: 0, multi_area: false }
+        Arg { value: value.into(), from_ref: false, blank_value: false, trimmed_blanks: 0, multi_area: false, from_literal: false }
     }
     /// An argument that came from a cell or range reference.
     pub fn reference(value: impl Into<Value>) -> Arg {
-        Arg { value: value.into(), from_ref: true, blank_value: false, trimmed_blanks: 0, multi_area: false }
+        Arg { value: value.into(), from_ref: true, blank_value: false, trimmed_blanks: 0, multi_area: false, from_literal: false }
     }
 }
 
