@@ -103,7 +103,7 @@ pub(crate) const I32_SPAN: f64 = 2_147_483_648.0;
 /// `None` when the result lies outside -2^31 ..= 2^31-1 (or is not finite). Each caller picks its error.
 pub(crate) fn whole_i32(n: f64) -> Option<i32> {
     let t = n.trunc();
-    if t >= -I32_SPAN && t < I32_SPAN { Some(t as i32) } else { None }
+    if (-I32_SPAN..I32_SPAN).contains(&t) { Some(t as i32) } else { None }
 }
 
 /// A whole-number "digits" argument as Excel reads it past the 32-bit range (measured): truncated toward
