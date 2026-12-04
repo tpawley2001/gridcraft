@@ -100,12 +100,15 @@ fn legacy_array_constants_in_value_lists_read_intersected() {
         ("OR(IFNA({FALSE,#N/A},TRUE))", "OR(IFNA(@{FALSE,#N/A},TRUE))"),
         // An operation on a range is intersected (legacy_range_op_intersect.rs); only a bare range keeps its array.
         ("SUM(IFERROR(1/M40:M42,10))", "SUM(IFERROR(1/@M40:M42,10))"),
+        // So is a bare range, and an operation on an array constant gives its first element
+        // (engine tests/legacy_iferror_value_arg_1202g.rs, measured in Excel).
+        ("SUM(IFNA(H40:H42,10))", "SUM(IFNA(@H40:H42,10))"),
+        ("SUM(IFNA(K1:K80,10))", "SUM(IFNA(@K1:K80,10))"),
+        ("SUM(IFERROR(1/{1,0,2},10))", "SUM(IFERROR(@(1/{1,0,2}),10))"),
+        ("SUM(IFERROR(K1:K80,0))", "SUM(IFERROR(@K1:K80,0))"),
+        ("COUNT(IFERROR(1/{1,0,2},\"x\"))", "COUNT(IFERROR(@(1/{1,0,2}),\"x\"))"),
     ];
     let whole = [
-        "SUM(IFNA(H40:H42,10))",
-        "SUM(IFNA(K1:K80,10))",
-        "SUM(IFERROR(1/{1,0,2},10))",
-        "SUM(IFERROR(K1:K80,0))",
         "SUM(IF({1,2,3}>1,1,0))",
         "SUM(IF({TRUE,FALSE,TRUE},{1,2,3},0))",
         "SUM(IF(TRUE,{1,2,3}))",
@@ -113,7 +116,6 @@ fn legacy_array_constants_in_value_lists_read_intersected() {
         "SUM(CHOOSE(1,{1,2,3}))",
         "SUM(TEXT({1,2},\"0\")+0)",
         "MIN(IF({1,2,3}>1,{1,2,3}))",
-        "COUNT(IFERROR(1/{1,0,2},\"x\"))",
         "SUMPRODUCT(IFNA({1,#N/A,3},10))",
         "ROWS(IFNA({1;2;3},0))",
         "COLUMNS(IF(TRUE,{1,2,3}))",
@@ -155,4 +157,15 @@ fn legacy_array_constants_in_value_lists_read_intersected() {
         let saved = c.child("f").map(|f| f.text.replace("_xlfn.", ""));
         assert_eq!(saved.as_deref(), Some(*f));
     }
+}
+
+/// Typed (dynamic-array) IFERROR/IFNA over a bare range in a value list sums the whole range; legacy Excel would
+/// intersect it (`SUM(IFNA(H40:H42,10))` is #VALUE! outside rows 40:42, measured), so it keeps its metadata.
+#[test]
+fn iferror_over_bare_range_in_value_list_saved_dynamic() {
+    let formulas = ["SUM(IFNA(E1:E3,10))", "SUM(IFERROR(1/{1,0,2},10))", "SUMPRODUCT(IFNA({1,2,3},10))"];
+    let sheet = written(&formulas);
+    assert_eq!(cell(&sheet, "B1").attr("cm"), Some("1"), "{}", formulas[0]);
+    assert_eq!(cell(&sheet, "B2").attr("cm"), Some("1"), "{}", formulas[1]);
+    assert_eq!(cell(&sheet, "B3").attr("cm"), None, "{}", formulas[2]);
 }

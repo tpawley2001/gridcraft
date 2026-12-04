@@ -17,10 +17,11 @@
 //! `@`: the condition of an IF whose result is one value, and an array constant as a lookup
 //! value. So is an array constant written as an operand of a value list (SUM's, MAX's, CONCAT's,
 //! LARGE's array, N's argument) one step down: as IFERROR's or IFNA's value
-//! (`SUM(IFNA({1,#N/A,3},10))` is 1), or as the result of an IF whose condition is one value when
-//! that IF is an arithmetic operand there (`SUM(IF(TRUE,{1,2,3},0)*1)` is 1). A computed array or
-//! a range in those places, the same IF given straight to the list, and array-evaluating parents
-//! (SUMPRODUCT, INDEX's array, ROWS) keep the whole array (measured in Excel). This is file-format policy, not a second evaluator: unknown results are never
+//! (`SUM(IFNA({1,#N/A,3},10))` is 1, and so is `SUM(IFERROR(1/{1,0,2},10))`; a range there is
+//! intersected), or as the result of an IF whose condition is one value when that IF is an
+//! arithmetic operand there (`SUM(IF(TRUE,{1,2,3},0)*1)` is 1). The same IF given straight to the
+//! list and array-evaluating parents (SUMPRODUCT, INDEX's array, ROWS) keep the whole array
+//! (measured in Excel). This is file-format policy, not a second evaluator: unknown results are never
 //! calculated.
 
 use std::collections::HashMap;
@@ -688,14 +689,6 @@ impl<'a> Legacy<'a> {
                 operand = x;
             }
             let arg_ctx = array_arg_ctx(&name, param, ctx, arg_ctx, self.discarded);
-            // IFERROR's and IFNA's arguments in a value list outside array evaluation (SUM's): a
-            // range, or an operation on ranges and array constants, keeps its whole array
-            // (`SUM(IFNA(H1:H3,10))`, `SUM(IFERROR(1/{1,0,2},10))`, measured in Excel).
-            let arg_ctx = if matches!(name.as_str(), "IFERROR" | "IFNA") && ctx == Ctx::Ref && arg_ctx == Ctx::Value && whole_array(operand, true) {
-                Ctx::List
-            } else {
-                arg_ctx
-            };
             self.union_arg = arg_ctx == Ctx::Value && matches!(operand, Expr::Binary(BinOp::Union, ..));
             self.criteria_range = arg_ctx == Ctx::Array && criteria_range_param(&name, i);
             // IF's array-constant result, when IF is an arithmetic operand of a value list and its
@@ -817,9 +810,12 @@ fn array_arg_ctx(name: &str, param: Param, ctx: Ctx, own: Ctx, discarded: bool) 
 /// INDEX's, OFFSET's and INDIRECT's single-value parameters, TEXTSPLIT's text, and IFERROR's and IFNA's arguments
 /// where the call's own result may be several values (SUM's or TEXTJOIN's arguments): an array
 /// computed there, such as a scalar function lifted over array constants, gives its top-left
-/// value. An array constant written as IFERROR's or IFNA's value is reduced to its first element
-/// in a value list outside array evaluation (SUM's argument), and left as it is elsewhere (the
-/// fallback, SUMPRODUCT's argument). Arrays elsewhere still lift the function.
+/// value. IFERROR's and IFNA's value in a value list outside array evaluation (SUM's argument) is
+/// value-typed: a bare range is intersected, and an array constant or an operation on one gives its
+/// first element (`SUM(IFNA(H40:H42,10))` is #VALUE! outside rows 40:42,
+/// `SUM(IFERROR(1/{1,0,2},10))` is 1, measured in Excel). An array constant written as the fallback,
+/// or under an array-evaluating parent (SUMPRODUCT's argument), is left as it is. Arrays elsewhere
+/// still lift the function.
 fn reduced_to_first(name: &str, i: usize, param: Param, ctx: Ctx, operand: &Expr) -> bool {
     match name {
         "IF" => i == 0 && ctx == Ctx::Value,
@@ -829,32 +825,6 @@ fn reduced_to_first(name: &str, i: usize, param: Param, ctx: Ctx, operand: &Expr
         // TEXTSPLIT returns an array for one text: given several, legacy Excel splits the first
         // (`ARRAYTOTEXT(TEXTSPLIT({"a,b";"c,d"},","),1)` is {"a","b"}, measured in Excel).
         "TEXTSPLIT" => i == 0,
-        _ => false,
-    }
-}
-
-/// A range, or an operation on literals and array constants, without functions or names: legacy
-/// IFERROR and IFNA keep its whole array in a value list. An array constant on its own (`top`) is
-/// reduced. An operation on a reference is not: legacy Excel intersects the reference
-/// (`SUM(IFERROR(1/(E1:E10-5),0))` below the range is 0, measured in Excel).
-fn whole_array(e: &Expr, top: bool) -> bool {
-    match e {
-        Expr::Ref(_) | Expr::Struct(_) => true,
-        Expr::Number(_) | Expr::Text(_) | Expr::Bool(_) | Expr::Error(_) | Expr::Array(_) => !top,
-        Expr::Paren(x) => whole_array(x, top),
-        Expr::Unary(UnOp::Neg | UnOp::Plus | UnOp::Percent, x) => !has_reference(x) && whole_array(x, top),
-        Expr::Binary(BinOp::Range | BinOp::Union | BinOp::Intersect, ..) => false,
-        Expr::Binary(_, a, b) => !has_reference(a) && !has_reference(b) && whole_array(a, false) && whole_array(b, false),
-        _ => false,
-    }
-}
-
-/// Whether a reference or structured reference appears among an operation's operands.
-fn has_reference(e: &Expr) -> bool {
-    match e {
-        Expr::Ref(_) | Expr::Struct(_) => true,
-        Expr::Paren(x) | Expr::Unary(_, x) => has_reference(x),
-        Expr::Binary(_, a, b) => has_reference(a) || has_reference(b),
         _ => false,
     }
 }
