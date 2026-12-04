@@ -8,7 +8,7 @@ use gridcraft_core::{CellError, Value, number_to_text};
 use crate::criteria::wildcard_find;
 use crate::util::{
     A, I32_SPAN, MAX_CELLS, MAX_TEXT, R, S, arg, array_val, as_array, boolean, excel_i32_digits, has, int, num, num_val, opt_bool, opt_int, opt_num,
-    round_half_away, scalar, text, text_val,
+    round_half_away, scalar, text, text_val, whole_i32,
 };
 use crate::{Arg, Ctx, FnSpec, VAR};
 
@@ -164,7 +164,8 @@ fn mid(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
         return Err(CellError::Value);
     }
     let start = start.trunc();
-    if start >= 2.0 * I32_SPAN {
+    // Measured: MID accepts a start up to 2^32-2 (past the text, so ""); 2^32-1 and beyond are #VALUE!.
+    if start >= 2.0 * I32_SPAN - 1.0 {
         return Err(CellError::Value);
     }
     if opt_num(a, 2, 0.0)? >= I32_SPAN {
@@ -180,6 +181,15 @@ fn mid(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let from = (start - 1).min(units.len());
     let to = from.saturating_add(n).min(units.len());
     text_val(String::from_utf16_lossy(units.get(from..to).unwrap_or_default()))
+}
+
+/// MIDB reads its start as a 32-bit signed integer: past 2^31-1 it is `#VALUE!` (measured), where MID
+/// still accepts it. Otherwise it is MID.
+fn midb(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
+    if num(a, 1)?.trunc() >= I32_SPAN {
+        return Err(CellError::Value);
+    }
+    mid(a, c)
 }
 
 /// True when `s` holds a character outside the Basic Multilingual Plane (two UTF-16 code units).
@@ -501,6 +511,11 @@ fn code(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 
 fn unichar(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let n = num(a, 0)?.trunc();
+    // A whole number in the 32-bit range whose low 16 bits are FFFE or FFFF is a noncharacter pattern,
+    // `#N/A` even past U+10FFFF (measured: 2^31-1); other values past U+10FFFF are `#VALUE!`.
+    if n > 1_114_111.0 && whole_i32(n).is_some_and(|v| v & 0xFFFE == 0xFFFE) {
+        return Err(CellError::NA);
+    }
     if !(1.0..=1_114_111.0).contains(&n) {
         return Err(CellError::Value);
     }
@@ -1987,7 +2002,7 @@ pub(crate) fn specs() -> Vec<FnSpec> {
         f!("RIGHT", 1, 2, Text, S, "RIGHT(text, [num_chars])", "Returns the last characters of a text.", right),
         f!("RIGHTB", 1, 2, Text, S, "RIGHTB(text, [num_bytes])", "Byte version of RIGHT (same as RIGHT for single-byte text).", right),
         f!("MID", 3, 3, Text, S, "MID(text, start_num, num_chars)", "Returns characters from the middle of a text.", mid),
-        f!("MIDB", 3, 3, Text, S, "MIDB(text, start_num, num_bytes)", "Byte version of MID (same as MID for single-byte text).", mid),
+        f!("MIDB", 3, 3, Text, S, "MIDB(text, start_num, num_bytes)", "Byte version of MID (same as MID for single-byte text).", midb),
         f!("LEN", 1, 1, Text, S, "LEN(text)", "Counts the characters in a text.", len),
         f!("LENB", 1, 1, Text, S, "LENB(text)", "Byte version of LEN (same as LEN for single-byte text).", len),
         f!("LOWER", 1, 1, Text, S, "LOWER(text)", "Converts text to lower case.", lower),
