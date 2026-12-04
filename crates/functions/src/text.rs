@@ -1640,43 +1640,16 @@ fn left_recursive(pattern: &str, names: &[(String, usize)]) -> bool {
         match ch {
             '\\' => {
                 commit(&mut stack, &mut pending);
-                let e = c.get(i + 1).copied();
-                if e == Some('Q') {
-                    let mut j = i + 2;
-                    while j < c.len() && !starts(&c, j, r"\E") {
-                        pending = Some(true);
-                        j += 1;
-                    }
-                    i = j + 2;
-                    continue;
+                let (end, consumes) = scan_escape(&c, i);
+                if consumes.is_some() {
+                    pending = consumes;
                 }
-                pending = Some(!matches!(e, Some('b' | 'B' | 'A' | 'z' | 'Z' | 'G' | 'K' | 'E')));
-                i += 2;
-                if c.get(i) == Some(&'{') && matches!(e, Some('x' | 'p' | 'P' | 'o' | 'N' | 'k' | 'g')) {
-                    i = (i..c.len()).find(|&j| c.get(j) == Some(&'}')).map_or(c.len(), |j| j + 1);
-                }
+                i = end;
             }
             '[' => {
                 commit(&mut stack, &mut pending);
                 pending = Some(true);
-                let mut j = i + 1;
-                if c.get(j) == Some(&'^') {
-                    j += 1;
-                }
-                if c.get(j) == Some(&']') {
-                    j += 1;
-                }
-                while let Some(&x) = c.get(j) {
-                    match x {
-                        ']' => break,
-                        '\\' => j += 2,
-                        '[' if c.get(j + 1) == Some(&':') => {
-                            j = (j + 2..c.len()).find(|&k| starts(&c, k, ":]")).map_or(j + 1, |k| k + 2);
-                        }
-                        _ => j += 1,
-                    }
-                }
-                i = j + 1;
+                i = class_end(&c, i);
             }
             '(' => {
                 commit(&mut stack, &mut pending);
@@ -1685,52 +1658,24 @@ fn left_recursive(pattern: &str, names: &[(String, usize)]) -> bool {
                     continue;
                 }
                 if let Some((target, end)) = call_target(&c, i, ncaps, names) {
-                    for f in stack.iter().rev() {
-                        if !f.empty || f.looks {
-                            break;
-                        }
-                        if f.group == Some(target) {
-                            return true;
-                        }
+                    if calls_own_start(&stack, target) {
+                        return true;
                     }
                     pending = Some(true);
                     i = end;
                     continue;
                 }
-                let named = starts(&c, i, "(?P<") || starts(&c, i, "(?'") || (starts(&c, i, "(?<") && !matches!(c.get(i + 3), Some('=' | '!')));
-                let plain = !starts(&c, i, "(?");
-                let group = if named || plain {
-                    ncaps += 1;
-                    Some(ncaps)
-                } else {
-                    None
-                };
-                let looks = ["(?=", "(?!", "(?<=", "(?<!"].iter().any(|p| starts(&c, i, p));
-                // Where the group's body starts.
-                let body = if plain {
-                    i + 1
-                } else if named {
-                    let close = if c.get(i + 2) == Some(&'\'') { '\'' } else { '>' };
-                    (i + 3..c.len()).find(|&j| c.get(j) == Some(&close)).map_or(c.len(), |j| j + 1)
-                } else if looks {
-                    i + if c.get(i + 2) == Some(&'<') { 4 } else { 3 }
-                } else {
-                    let mut j = i + 2;
-                    while c.get(j).is_some_and(|x| x.is_ascii_alphabetic() || matches!(x, '-' | '^')) {
-                        j += 1;
+                match group_opener(&c, i) {
+                    Opener::Flags(end) => i = end,
+                    Opener::Group { capture, looks, body } => {
+                        let group = capture.then(|| {
+                            ncaps += 1;
+                            ncaps
+                        });
+                        stack.push(Frame { group, looks, empty: true, all_consume: true });
+                        i = body;
                     }
-                    match c.get(j) {
-                        // `(?i)` sets flags without opening a group.
-                        Some(')') => {
-                            i = j + 1;
-                            continue;
-                        }
-                        Some(':') => j + 1,
-                        _ => i + 3,
-                    }
-                };
-                stack.push(Frame { group, looks, empty: true, all_consume: true });
-                i = body;
+                }
             }
             ')' => {
                 commit(&mut stack, &mut pending);
@@ -1791,6 +1736,93 @@ fn left_recursive(pattern: &str, names: &[(String, usize)]) -> bool {
         }
     }
     false
+}
+
+/// Whether a call into group `target` here comes before anything in that group consumed.
+fn calls_own_start(stack: &[Frame], target: usize) -> bool {
+    for f in stack.iter().rev() {
+        if !f.empty || f.looks {
+            return false;
+        }
+        if f.group == Some(target) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Where the escape at `i` ends and whether it consumes a character (`None` for `\Q\E` quoting
+/// nothing).
+fn scan_escape(c: &[char], i: usize) -> (usize, Option<bool>) {
+    let e = c.get(i + 1).copied();
+    if e == Some('Q') {
+        let mut j = i + 2;
+        while j < c.len() && !starts(c, j, r"\E") {
+            j += 1;
+        }
+        return (j + 2, (j > i + 2).then_some(true));
+    }
+    let consumes = !matches!(e, Some('b' | 'B' | 'A' | 'z' | 'Z' | 'G' | 'K' | 'E'));
+    let mut end = i + 2;
+    if c.get(end) == Some(&'{') && matches!(e, Some('x' | 'p' | 'P' | 'o' | 'N' | 'k' | 'g')) {
+        end = (end..c.len()).find(|&j| c.get(j) == Some(&'}')).map_or(c.len(), |j| j + 1);
+    }
+    (end, Some(consumes))
+}
+
+/// Where the character class at `i` ends.
+fn class_end(c: &[char], i: usize) -> usize {
+    let mut j = i + 1;
+    if c.get(j) == Some(&'^') {
+        j += 1;
+    }
+    if c.get(j) == Some(&']') {
+        j += 1;
+    }
+    while let Some(&x) = c.get(j) {
+        match x {
+            ']' => break,
+            '\\' => j += 2,
+            '[' if c.get(j + 1) == Some(&':') => {
+                j = (j + 2..c.len()).find(|&k| starts(c, k, ":]")).map_or(j + 1, |k| k + 2);
+            }
+            _ => j += 1,
+        }
+    }
+    j + 1
+}
+
+/// What an opening parenthesis starts.
+enum Opener {
+    /// Inline flags (`(?i)`), ending at the given index.
+    Flags(usize),
+    /// A group: whether it captures, whether it is a lookaround, and where its body starts.
+    Group { capture: bool, looks: bool, body: usize },
+}
+
+fn group_opener(c: &[char], i: usize) -> Opener {
+    let named = starts(c, i, "(?P<") || starts(c, i, "(?'") || (starts(c, i, "(?<") && !matches!(c.get(i + 3), Some('=' | '!')));
+    if !starts(c, i, "(?") {
+        return Opener::Group { capture: true, looks: false, body: i + 1 };
+    }
+    if named {
+        let close = if c.get(i + 2) == Some(&'\'') { '\'' } else { '>' };
+        let body = (i + 3..c.len()).find(|&j| c.get(j) == Some(&close)).map_or(c.len(), |j| j + 1);
+        return Opener::Group { capture: true, looks: false, body };
+    }
+    if ["(?=", "(?!", "(?<=", "(?<!"].iter().any(|p| starts(c, i, p)) {
+        let body = i + if c.get(i + 2) == Some(&'<') { 4 } else { 3 };
+        return Opener::Group { capture: false, looks: true, body };
+    }
+    let mut j = i + 2;
+    while c.get(j).is_some_and(|x| x.is_ascii_alphabetic() || matches!(x, '-' | '^')) {
+        j += 1;
+    }
+    match c.get(j) {
+        Some(')') => Opener::Flags(j + 1),
+        Some(':') => Opener::Group { capture: false, looks: false, body: j + 1 },
+        _ => Opener::Group { capture: false, looks: false, body: i + 3 },
+    }
 }
 
 /// The group a call at `i` names (0 the whole pattern) and where the call ends; `ncaps` groups
