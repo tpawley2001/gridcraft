@@ -30,6 +30,16 @@ pub(crate) fn finish(r: R<Value>) -> Value {
     }
 }
 
+/// [`finish`] without the text limit, for a function whose long text result another function may
+/// still consume.
+pub(crate) fn finish_long(r: R<Value>) -> Value {
+    match r {
+        Ok(Value::Number(n)) => Value::number(n),
+        Ok(v) => v,
+        Err(e) => Value::Error(e),
+    }
+}
+
 /// A finite number or `#NUM!`.
 pub(crate) fn num_val(n: f64) -> R<Value> {
     if n.is_finite() { Ok(Value::Number(if n == 0.0 { 0.0 } else { n })) } else { Err(CellError::Num) }
