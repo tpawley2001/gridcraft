@@ -201,7 +201,49 @@ pub(crate) fn to_utf8(xml: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     if xml.len() >= 4 && xml[0] == 0 && xml[2] == 0 && xml[1] != 0 {
         return std::borrow::Cow::Owned(utf16(false, xml));
     }
+    // An 8-bit encoding named in the declaration (XML 1.0 §4.3.3): Excel reads the part in it.
+    // ASCII is the same in all of them, so a part with no byte >= 0x80 needs nothing.
+    if xml.iter().any(|&b| b >= 0x80)
+        && let Some(cp) = declared_encoding(xml).and_then(|label| single_byte_codepage(&label))
+    {
+        // The declaration keeps its label; quick-xml without the encoding feature ignores it.
+        return std::borrow::Cow::Owned(crate::csv::decode_codepage(xml, cp).into_bytes());
+    }
     std::borrow::Cow::Borrowed(xml)
+}
+
+/// The `encoding` label of the XML declaration at the very start of `xml`, if there is one.
+fn declared_encoding(xml: &[u8]) -> Option<String> {
+    let rest = xml.strip_prefix(b"<?xml")?;
+    if !rest.first().is_some_and(u8::is_ascii_whitespace) {
+        return None;
+    }
+    let end = rest.windows(2).position(|w| w == b"?>")?;
+    let decl = rest.get(..end)?;
+    let at = decl.windows(8).position(|w| w == b"encoding")?;
+    let after = decl.get(at + 8..)?.trim_ascii_start().strip_prefix(b"=")?.trim_ascii_start();
+    let (&quote, body) = after.split_first()?;
+    if quote != b'"' && quote != b'\'' {
+        return None;
+    }
+    let len = body.iter().position(|&b| b == quote)?;
+    let label = std::str::from_utf8(body.get(..len)?).ok()?;
+    Some(label.trim().to_ascii_lowercase())
+}
+
+/// The Windows code page an 8-bit encoding label (lower case) is read as. Latin-1 and ASCII labels
+/// read as windows-1252, as the WHATWG Encoding Standard maps them.
+fn single_byte_codepage(label: &str) -> Option<u16> {
+    Some(match label {
+        "iso-8859-1" | "iso8859-1" | "iso_8859-1" | "latin1" | "l1" | "us-ascii" | "ascii" | "windows-1252" | "cp1252" => 1252,
+        "windows-1250" | "cp1250" => 1250,
+        "windows-1251" | "cp1251" => 1251,
+        "windows-1253" | "cp1253" => 1253,
+        "windows-1254" | "cp1254" => 1254,
+        "windows-1256" | "cp1256" => 1256,
+        "windows-1257" | "cp1257" => 1257,
+        _ => return None,
+    })
 }
 
 fn local(name: &str) -> String {
@@ -252,7 +294,8 @@ pub fn parse_vml(xml: &[u8]) -> Result<El, IoError> {
 /// caption's unclosed `<br>`) neither hides nor moves it. `None` when there is none, or when the
 /// markup before it is malformed.
 pub fn first_start(xml: &[u8], local_name: &str) -> Option<El> {
-    let mut reader = Reader::from_reader(xml);
+    let data = to_utf8(xml);
+    let mut reader = Reader::from_reader(data.as_ref());
     {
         let cfg = reader.config_mut();
         cfg.check_end_names = false;
