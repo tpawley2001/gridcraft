@@ -160,50 +160,6 @@ fn name_slot_violation(name: &str, args: &[Expr]) -> Option<usize> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn cf(f: &str) -> Option<String> {
-        cf_formula_violation(&crate::parse(f).unwrap())
-    }
-    fn dv(f: &str) -> Option<String> {
-        dv_formula_violation(&crate::parse(f).unwrap())
-    }
-
-    #[test]
-    fn rule_formulas_refuse_what_their_grammar_forbids() {
-        for f in [
-            "T[A]>0",
-            "A1>MAX({1,2})",
-            "SUM((A1,B1))>0",
-            "SUM(A1:B3 B1:B3)>0",
-            "LAMBDA(x,x)(A1)>0",
-            "COUNTIF($D$1:INDEX($D:$D,ROW(D1)),D1)=1",
-            "SUM(Sheet1:Sheet2!B2)>0",
-        ] {
-            assert!(cf(f).is_some(), "CF {f}");
-            assert!(dv(f).is_some(), "DV {f}");
-        }
-    }
-
-    #[test]
-    fn rule_formulas_keep_argument_commas_ranges_and_names() {
-        for f in [
-            "SUM(A2:A3,B2:B3)>0",
-            "COUNTIF($D$1:D1,D1)=1",
-            "SUM(Sheet2!A1:B2)>0",
-            "SUM(A1.:.INDEX(B:B,3))>0",
-            "ItemList",
-            "INDIRECT(\"T[A]\")",
-            "Sheet2!A1>0",
-        ] {
-            assert!(cf(f).is_none(), "CF {f}");
-            assert!(dv(f).is_none(), "DV {f}");
-        }
-    }
-}
-
 /// Whether a call to `name` may stand where only a reference may: a function that can return a
 /// reference, or a name that isn't a built-in worksheet function (a LAMBDA name, `_xludf.` and
 /// add-in calls, an unknown name), since a call that can't be classified is never refused.
@@ -755,3 +711,47 @@ const BUILTIN_FUNCTIONS: &[&str] = &[
     "Z.TEST",
     "ZTEST",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cf(f: &str) -> Option<String> {
+        cf_formula_violation(&crate::parse(f).unwrap())
+    }
+    fn dv(f: &str) -> Option<String> {
+        dv_formula_violation(&crate::parse(f).unwrap())
+    }
+
+    #[test]
+    fn rule_formulas_refuse_what_their_grammar_forbids() {
+        for f in [
+            "T[A]>0",
+            "A1>MAX({1,2})",
+            "SUM((A1,B1))>0",
+            "SUM(A1:B3 B1:B3)>0",
+            "LAMBDA(x,x)(A1)>0",
+            "COUNTIF($D$1:INDEX($D:$D,ROW(D1)),D1)=1",
+            "SUM(Sheet1:Sheet2!B2)>0",
+        ] {
+            assert!(cf(f).is_some(), "CF {f}");
+            assert!(dv(f).is_some(), "DV {f}");
+        }
+    }
+
+    #[test]
+    fn rule_formulas_keep_argument_commas_ranges_and_names() {
+        for f in [
+            "SUM(A2:A3,B2:B3)>0",
+            "COUNTIF($D$1:D1,D1)=1",
+            "SUM(Sheet2!A1:B2)>0",
+            "SUM(A1.:.INDEX(B:B,3))>0",
+            "ItemList",
+            "INDIRECT(\"T[A]\")",
+            "Sheet2!A1>0",
+        ] {
+            assert!(cf(f).is_none(), "CF {f}");
+            assert!(dv(f).is_none(), "DV {f}");
+        }
+    }
+}
