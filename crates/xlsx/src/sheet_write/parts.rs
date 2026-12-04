@@ -634,7 +634,7 @@ pub(super) fn protected_ranges_xml(sheet: &Sheet) -> String {
     let mut s = String::new();
     for r in sheet.edit_ranges.iter().filter(|r| !r.ranges.is_empty()) {
         let sqref: Vec<String> = r.ranges.iter().map(|x| x.a1()).collect();
-        let _ = write!(s, "<protectedRange name=\"{}\" sqref=\"{}\"", esc_attr(&crate::sheet_read::truncate_chars(&r.title, 255)), sqref.join(" "));
+        let _ = write!(s, "<protectedRange name=\"{}\" sqref=\"{}\"", esc_attr(cut_utf16(&r.title, 255)), sqref.join(" "));
         if let Some(h) = &r.password {
             s.push_str(&password_attrs(h, ""));
         }
@@ -659,6 +659,19 @@ fn cut_chars(s: &str, max: usize) -> &str {
         Some((i, _)) => &s[..i],
         None => s,
     }
+}
+
+/// `s` cut to at most `max` UTF-16 code units, without splitting a surrogate pair (a character
+/// that would straddle the limit is dropped whole).
+fn cut_utf16(s: &str, max: usize) -> &str {
+    let mut units = 0usize;
+    for (i, ch) in s.char_indices() {
+        units += ch.len_utf16();
+        if units > max {
+            return &s[..i];
+        }
+    }
+    s
 }
 
 /// What-If scenarios: `<scenarios>` (after `protectedRanges`), within Excel's limits. A scenario
@@ -694,7 +707,7 @@ pub(super) fn scenarios_xml(sheet: &Sheet) -> String {
         }
         body.push('>');
         for c in cells {
-            let _ = write!(body, "<inputCell r=\"{}\"", esc_attr(&c.r));
+            let _ = write!(body, "<inputCells r=\"{}\"", esc_attr(&c.r));
             if c.deleted {
                 body.push_str(" deleted=\"1\"");
             }
