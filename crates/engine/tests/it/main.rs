@@ -139,6 +139,7 @@ mod recalculate_before_save;
 mod recently_used;
 mod regex_pcre_core;
 mod regex_pcre_followup;
+mod regexextract_array_constants;
 mod regression_one_cell_y_excel;
 mod regression_plots;
 mod replace_keeps_formulas;
