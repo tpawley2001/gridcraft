@@ -159,7 +159,7 @@ ANCHORARRAY with one cell-range argument uses spill evaluation: multi-cell and b
 | BINOM.DIST / BINOM.DIST.RANGE | Trial count is truncated, then must be at most 2,147,483,646; larger trials return `#NUM!`. |
 | BETA.DIST | Density mode returns `#NUM!` at the lower or upper interval endpoint when the corresponding shape parameter is less than or equal to 1; cumulative endpoint results remain 0 and 1. |
 | HARMEAN | Returns `#N/A` when arrays and references contain no numeric observations; zero and negative numeric observations still return `#NUM!`. |
-| DATE | A positive day argument above 32,767 counts as 32,767 days into the normalized month (`DATE(2024,1,10000000)` = `DATE(2024,1,32767)`); month and negative-day normalization and the year 0..9999 bounds are unchanged. |
+| DATE | A day argument outside -32,768..32,767, at any size and negative ones included, counts as 32,767 days into the normalized month (`DATE(2024,1,2^31)` = `DATE(2024,1,-32769)` = `DATE(2024,1,32767)`); month normalization and the year 0..9999 bounds are unchanged. |
 | CELL | Without a reference, describes the active sheet's active cell when the sheet calculates (an edit or Calculate Now; a selection alone recalculates nothing), as Excel; with a reference, that cell. |
 
 **~82% ready.** The library is broad and has 96 test functions in `crates/functions` with many
@@ -208,6 +208,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-04 | minor | DATE reads a day argument outside -32,768..32,767 as 32,767 at any size, negative ones included, as measured in Excel; a huge day no longer gives #NUM! (`date_day_clamp.rs`) |
 | 2026-12-04 | minor | Whole-number arguments past the 32-bit range, as Excel: MIDB start past 2^31-1 and MID start of 2^32-1 are `#VALUE!`; UNICHAR(2^31-1) is `#N/A`; EXPAND sizes outside -2^31..2^31-1 are `#VALUE!`; WRAPROWS/WRAPCOLS wrap counts outside it are `#NUM!`; SEQUENCE columns of 2^31-1 or more are `#VALUE!`; VLOOKUP/HLOOKUP indexes outside it are `#REF!`. Covered by `int_argument_edges_measured_1201zb.rs`; no score change. |
 | 2026-12-04 | minor | REGEXTEST, REGEXEXTRACT and REGEXREPLACE read `\X` as one extended grapheme cluster (combining marks, CR LF, emoji sequences, flag pairs; was `#VALUE!`). A call into a group before the group consumed anything (`(?R)?`, `a\|(?R)`) is `#VALUE!`, where PCRE2 stops with a recursion loop; other calls still recurse. REGEXREPLACE replacements read `\u`, `\l`, `\U`, `\L` and `\E` case changes over literal text and groups, and a result past 32,767 characters stays a value for the formula that consumes it (`LEN` sees 65,534) while a cell holding it still shows `#VALUE!`; results past 524,272 bytes are `#VALUE!`. Covered by `regex_edges_measured_1201rx.rs`; no score change. |
 | 2026-12-01 | minor | IMLN of a number with both parts non-zero is `#NUM!` when re^2 + im^2 underflows (`IMLN("1e-160+1e-160i")`); a purely real or imaginary number still uses its non-zero part as the modulus. Covered by `imln_tiny_modulus_measured.rs`; no score change. |
