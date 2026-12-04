@@ -6,8 +6,8 @@ use super::frame::{Bx, CatAxis, ValAxis, frame, on, value_range};
 use super::legend::{cat_label, pareto_line_color, point_color};
 use super::lines::decimate;
 use super::{
-    AXIS, Chart, ChartData, Ctx, DOWN, Fmt, GRID, HAlign, LABEL_SIZE, MAX_CATS, MAX_LABELS, MAX_LINE_PTS, MAX_MARKERS, MAX_SERIES, MAX_WEDGES, PX_PER_PT,
-    Prim, QuartileMethod, Rgba, STOCK, Scale, SeriesData, TAU, TEXT, UP, VAlign, WHITE, clean, nice_scale, radar_scale, with_fixed,
+    AXIS, Chart, ChartData, Ctx, DOWN, Fmt, GRID, HAlign, LABEL_SIZE, MAX_CATS, MAX_LABELS, MAX_LINE_PTS, MAX_MARKERS, MAX_SERIES, MAX_WEDGES,
+    PX_PER_PT, Prim, QuartileMethod, Rgba, STOCK, Scale, SeriesData, TAU, TEXT, UP, VAlign, WHITE, clean, nice_scale, radar_scale, with_fixed,
 };
 use crate::points;
 use gridcraft_model::Series;
@@ -125,15 +125,8 @@ pub(super) fn pareto(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) {
     // A cumulative percentage axis is fixed at 0–100%: Excel shows it that way, and the line
     // below maps each cumulative share straight onto the plot height.
     let ys2 = Scale { min: 0.0, max: 1.0, step: 0.2 };
-    let plot = frame(
-        ctx,
-        area,
-        CatAxis::Labels(&labels, &[], None),
-        &ValAxis::new(ys, &value_fmt),
-        Some(&ValAxis::new(ys2, &pct)),
-        false,
-        chart.gridlines,
-    );
+    let plot =
+        frame(ctx, area, CatAxis::Labels(&labels, &[], None), &ValAxis::new(ys, &value_fmt), Some(&ValAxis::new(ys2, &pct)), false, chart.gridlines);
     if !plot.ok() {
         return;
     }

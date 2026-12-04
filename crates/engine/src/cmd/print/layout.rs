@@ -1154,7 +1154,6 @@ pub fn page_break_bands(wb: &Workbook, sh: &Sheet, lay: &SheetLayout) -> (Bands,
     (out_rows, out_cols)
 }
 
-
 /// A tab printing covers.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Tab {

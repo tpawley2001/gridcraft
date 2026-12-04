@@ -1318,10 +1318,8 @@ pub(crate) fn read_paper(e: &El, pr: &mut gridcraft_model::PrintSettings) {
     if e.attr("orientation") == Some("landscape") {
         pr.orientation = Orientation::Landscape;
     }
-    let dimensions = e
-        .attr("paperWidth")
-        .and_then(crate::tables::paper_dimension_pt)
-        .zip(e.attr("paperHeight").and_then(crate::tables::paper_dimension_pt));
+    let dimensions =
+        e.attr("paperWidth").and_then(crate::tables::paper_dimension_pt).zip(e.attr("paperHeight").and_then(crate::tables::paper_dimension_pt));
     // A complete custom size (paperWidth and paperHeight) takes precedence over the paper ID. An
     // unknown custom size has no paper in the model: keep the default rather than use the ID.
     let paper = match dimensions {
