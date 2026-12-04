@@ -45,6 +45,7 @@ Basis 0 discount securities, ACCRINTM and the AMOR first period now retain an en
 
 | Category | Excel | Ours | Working | % working | Missing |
 |---|---|---|---|---|---|
+| 2026-12-04 | minor | REGEXEXTRACT given an array constant as its text, pattern or return mode uses only the first element and returns one result, as Excel (was one result per element); references still lift per cell (`regexextract_array_constants.rs`); no score change. |
 | Statistical | 111 | 111 | 111 | 100% | — |
 | Math and trigonometry | 80 | 80 | 80 | 100% | — |
 | Financial | 55 | 55 | 55 | 100% | — |
