@@ -80,7 +80,27 @@ struct RowState {
     shared_copy_refused: bool,
     dropped: u64,
     rows: u64,
+    /// Cells and row properties read again where one was already read (see `read_row`).
+    repeated: u64,
+    /// Cells placed out of column order or in another row's element.
+    elsewhere: u64,
+    /// The furthest cell read so far, in row-major order.
+    furthest: Option<CellRef>,
+    /// One bit per column: the columns of its own row the row elements read since the row number
+    /// last changed have held.
+    seen: Vec<u64>,
+    /// The row number of the row elements whose cells `seen` holds.
+    seen_row: Option<u32>,
+    /// How many of `seen`'s words, from the first, may hold a bit.
+    seen_words: usize,
+    /// Cell texts longer than Excel allows, counted as they are read (see `read_cell`).
+    long: u64,
 }
+
+/// What a worksheet's streamed elements may hold: a row its cells and an extension list, without
+/// a count (a row longer than the grid is wide is placed as before, its extra cells dropped by the
+/// row reader with their own warning). `sheetFormatPr` holds none the schema knows.
+const ROW_CHILDREN: &[(&str, usize)] = &[("c", usize::MAX), ("extLst", usize::MAX)];
 
 /// The known dynamic range `pos` lies in, when it isn't the range's anchor: the cell's cached
 /// value gives way to the formula that will fill it (or, for a Python cell, becomes its
@@ -227,7 +247,7 @@ pub fn read_sheet(cx: &mut Ctx<'_>, part: &str, name: &str) -> Result<(Sheet, cr
     // Excel prints a row stored without customHeight at the height that fits its content.
     sheet.fit_auto_row_heights_in_print = true;
     let mut st = RowState::default();
-    let res = xml::parse_streaming_partial(&bytes, &["sheetFormatPr", "row"], &mut |row| {
+    let res = xml::parse_streaming_strict(&bytes, xml::Streaming { split: &["sheetFormatPr", "row"], children: ROW_CHILDREN }, &mut |row| {
         if row.name == "sheetFormatPr" {
             read_sheet_format(&row, &mut sheet, dw);
         } else {
@@ -235,19 +255,25 @@ pub fn read_sheet(cx: &mut Ctx<'_>, part: &str, name: &str) -> Result<(Sheet, cr
         }
         Ok(())
     });
-    let root = match res {
-        Ok(r) => r,
-        Err((IoError::TooLarge(m), _)) => return Err(IoError::TooLarge(m)),
-        Err((e, partial)) => {
-            cx.warn(format!("sheet \"{name}\" is damaged ({e}); kept {} rows", st.rows));
+    let (root, dropped_elements) = match res {
+        Ok(s) => (s.root, s.dropped),
+        Err(xml::StreamFailure { error: IoError::TooLarge(m), .. }) => return Err(IoError::TooLarge(m)),
+        Err(f) => {
+            cx.warn(format!("sheet \"{name}\" is damaged ({}); kept {} rows", f.error, st.rows));
             // The children that closed before the damage still apply; the rest is dropped.
-            partial.map(|p| *p).unwrap_or_default()
+            (f.partial.map(|p| *p).unwrap_or_default(), f.dropped)
         }
     };
     if st.dropped > 0 {
         cx.warn(format!("sheet \"{name}\": {} cells or rows outside the 1,048,576 × 16,384 grid were dropped", st.dropped));
     }
+    if dropped_elements > 0 {
+        cx.warn(format!(
+            "sheet \"{name}\": dropped {dropped_elements} element(s), counting what they held, that a row may not hold (a second unknown element of a name)"
+        ));
+    }
     settle_python_spills_past_budget(&st, &mut sheet);
+    warn_row_state(cx, name, &st);
     drop(bytes);
 
     // Relationships by id: hyperlinks, drawings and tables each look one up.
@@ -723,8 +749,23 @@ fn read_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &El) ->
     {
         info.style = Some(cx.style(Some(s)));
     }
-    if info != LineInfo::default() || sheet.default_rows_hidden == Some(true) {
-        sheet.rows.insert(r, info);
+    // A row whose properties are read again over ones already read is counted, the later ones
+    // kept. A repeated row without properties isn't counted.
+    let has_props = info != LineInfo::default();
+    if (has_props || sheet.default_rows_hidden == Some(true)) && sheet.rows.insert(r, info).is_some() && has_props {
+        st.repeated = st.repeated.saturating_add(1);
+    }
+    // The rightmost column of the cells this row element has held so far: a cell not to its right
+    // is out of column order.
+    let mut rightmost: Option<u32> = None;
+    st.seen.resize(MAX_COLS.div_ceil(64) as usize, 0);
+    // A row element with another row number than the one before starts with no column held: the
+    // words the earlier ones may have set are cleared. Row elements of the same number in a row
+    // share the bits, so a cell repeating one of an earlier element for its row is seen.
+    if st.seen_row != Some(r) {
+        st.seen.iter_mut().take(st.seen_words).for_each(|w| *w = 0);
+        st.seen_row = Some(r);
+        st.seen_words = 0;
     }
     let mut next_col = 0u32;
     for c in row.kids("c") {
@@ -744,35 +785,96 @@ fn read_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &El) ->
             continue;
         }
         next_col = pos.col + 1;
+        // Every cell is placed where its address says. A cell of this row element's own row at a
+        // column held already, by this element or by an element for the same row right before it,
+        // repeats it, whatever the reader stored for it. Past that, a cell at the furthest position
+        // read so far, in row-major order, repeats it; one before it repeats an address when a
+        // cell, a cell picture or a Python spill value is stored there. So a cell the reader stores
+        // nothing for (such as a blank cell without a style or a value inside another formula's
+        // array) is seen repeated by a cell of its own row in a later row element only when no
+        // element for another row came between them, or at the furthest position read so far;
+        // elsewhere it is counted as out of order when it is, or not at all. A cell of the
+        // element's own row takes one bit test; only a cell that isn't past the furthest one
+        // (never, in a file Excel wrote) is looked up, in up to three maps.
+        let past = st.furthest.is_none_or(|f| pos > f);
+        let (word, bit) = ((pos.col / 64) as usize, 1u64 << (pos.col % 64));
+        let mut held = false;
+        if pos.row == r
+            && let Some(w) = st.seen.get_mut(word)
+        {
+            held = *w & bit != 0;
+            *w |= bit;
+        }
+        let repeat = held
+            || !past
+                && (st.furthest == Some(pos)
+                    || sheet.cells.get(pos).is_some()
+                    || sheet.cell_pictures.contains_key(&pos)
+                    || sheet.spill.contains_key(&pos));
+        if repeat {
+            st.repeated = st.repeated.saturating_add(1);
+        } else if pos.row != r || rightmost.is_some_and(|m| pos.col <= m) {
+            // Out of column order, or naming another row than the one it sits in: placed where
+            // its address says, as it always has been, and said.
+            st.elsewhere = st.elsewhere.saturating_add(1);
+        }
+        if past {
+            st.furthest = Some(pos);
+        }
+        rightmost = rightmost.max(Some(pos.col));
         read_cell(cx, sheet, st, c, pos);
+    }
+    // The words up to the rightmost cell's hold every bit this element's cells set.
+    if let Some(m) = rightmost {
+        st.seen_words = st.seen_words.max(((m / 64) as usize).saturating_add(1));
     }
     Ok(())
 }
 
-fn read_cell(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &El, pos: CellRef) {
-    let style = cx.style(c.attr_u32("s"));
-    let v = c.child("v").map(|v| v.text.as_str());
-    // A superscript or subscript run in the cell's string makes its row print taller.
-    let script_runs = match c.attr("t") {
-        Some("s") => v
-            .and_then(|v| v.trim().parse::<usize>().ok())
-            .filter(|i| cx.sst_script_runs.contains(i))
-            .map(|i| cx.sst_script_run_fonts.get(&i).cloned().unwrap_or_default()),
-        Some("inlineStr") => c.child("is").filter(|is| xml::has_script_run(is)).map(xml::script_run_fonts),
-        _ => None,
-    };
-    if let Some(fonts) = script_runs {
-        sheet.script_run_cells.insert(pos);
-        if !fonts.is_empty() {
-            sheet.script_run_fonts.insert(pos, fonts);
-        }
+/// Says what the rows of sheet `name` read twice, placed elsewhere or read past Excel's length.
+fn warn_row_state(cx: &mut Ctx<'_>, name: &str, st: &RowState) {
+    if st.repeated > 0 {
+        // A later cell or row is read again where the earlier one was, which mostly leaves the
+        // last one read; not always: a cell repeating a picture cell's address replaces the
+        // cell's value, but the picture stays and is what is saved, and an empty cell repeating a
+        // value in a Python cell's spill leaves that value.
+        cx.warn(format!(
+            "sheet \"{name}\": {} cell(s), or a row's properties, repeated an address or row already read; the later ones were read again",
+            st.repeated
+        ));
     }
-    // The rich text runs of the cell's string, attached once the final value is known.
-    let mut runs: Option<Vec<gridcraft_model::Run>> = None;
-    let value = match c.attr("t").unwrap_or("n") {
-        "s" => shared_string(cx, v, &mut runs),
-        "str" => v.map(|v| Value::text(xml::decode_xstring(v))).unwrap_or(Value::Empty),
-        "inlineStr" => inline_string(c, v, &mut runs),
+    if st.elsewhere > 0 {
+        cx.warn(format!(
+            "sheet \"{name}\": {} cell(s) sat out of column order, or in another row's element, and were placed where their addresses say",
+            st.elsewhere
+        ));
+    }
+    if st.long > 0 {
+        cx.warn(format!(
+            "sheet \"{name}\": {} cell text(s) longer than Excel's limit of {} UTF-16 units were read; they were not cut to that length",
+            st.long,
+            gridcraft_core::MAX_CELL_CHARS
+        ));
+    }
+}
+
+/// The value a cell element states, by its type `t`; `long` is set for text longer than Excel
+/// allows in a cell, and `runs` to a string's rich text runs.
+fn cell_value(cx: &mut Ctx<'_>, c: &El, v: Option<&str>, runs: &mut Option<Vec<gridcraft_model::Run>>, long: &mut bool) -> Value {
+    match c.attr("t").unwrap_or("n") {
+        "s" => shared_string(cx, v, runs, long),
+        "str" => v
+            .map(|v| {
+                let text = xml::decode_xstring(v);
+                *long = xml::exceeds_cell_text(&text);
+                Value::text(text)
+            })
+            .unwrap_or(Value::Empty),
+        "inlineStr" => {
+            let value = inline_string(c, v, runs);
+            *long = matches!(&value, Value::Text(t) if xml::exceeds_cell_text(t));
+            value
+        }
         "b" => v.map(|v| Value::Bool(matches!(v.trim(), "1" | "true" | "TRUE"))).unwrap_or(Value::Empty),
         "e" => v.map(|v| Value::Error(CellError::parse(v.trim()).unwrap_or(CellError::Value))).unwrap_or(Value::Empty),
         "d" => match v.and_then(|v| parse_iso_datetime(v.trim(), cx.date_system)) {
@@ -796,7 +898,33 @@ fn read_cell(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &El, pos
             },
             None => Value::Empty,
         },
+    }
+}
+
+fn read_cell(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &El, pos: CellRef) {
+    let style = cx.style(c.attr_u32("s"));
+    let v = c.child("v").map(|v| v.text.as_str());
+    // A superscript or subscript run in the cell's string makes its row print taller.
+    let script_runs = match c.attr("t") {
+        Some("s") => v
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|i| cx.sst_script_runs.contains(i))
+            .map(|i| cx.sst_script_run_fonts.get(&i).cloned().unwrap_or_default()),
+        Some("inlineStr") => c.child("is").filter(|is| xml::has_script_run(is)).map(xml::script_run_fonts),
+        _ => None,
     };
+    if let Some(fonts) = script_runs {
+        sheet.script_run_cells.insert(pos);
+        if !fonts.is_empty() {
+            sheet.script_run_fonts.insert(pos, fonts);
+        }
+    }
+    // The rich text runs of the cell's string, attached once the final value is known.
+    let mut runs: Option<Vec<gridcraft_model::Run>> = None;
+    // Text longer than Excel allows is kept whole, since cutting it would lose the user's data at
+    // the next save; it is counted for the warning as the cell is read (see below).
+    let mut long = false;
+    let value = cell_value(cx, c, v, &mut runs, &mut long);
     // A cube formula's (or OLAP PivotTable value's) link to its MDX record, set once the cell is.
     let mdx = c.attr("vm").and_then(|vm| cx.mdx.record(vm));
     let rich = c.attr("vm").filter(|_| mdx.is_none()).and_then(|vm| {
@@ -863,6 +991,10 @@ fn read_cell(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &El, pos
     let value = match spilled_from {
         // A Python cell's spilled values are kept: they are its result until it runs again.
         Some(r) if python_anchor && r.count() <= gridcraft_model::python::MAX_RESULT_CELLS as u64 => {
+            // A Python cell's spilled text is kept and saved, so a long one counts.
+            if long && matches!(value, Value::Text(_)) {
+                st.long = st.long.saturating_add(1);
+            }
             if !value.is_empty() {
                 sheet.spill.insert(pos, value);
             }
@@ -884,6 +1016,14 @@ fn read_cell(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &El, pos
         && let Some(r) = st.dynamic.last().filter(|r| r.start == pos)
     {
         sheet.spill_ranges.insert(pos, *r);
+    }
+    // A long text is counted as the cell is read, so one that a later cell at the same address
+    // replaces is still counted. Not counted, since the cell doesn't keep them: a picture's
+    // fallback (returned above), a value inside another formula's array, and the cached result of
+    // a formula that parses, which opening the workbook calculates again (one that doesn't parse
+    // keeps its cached text, and is counted).
+    if long && formula.as_ref().is_none_or(|f| f.expr.is_none()) && matches!(value, Value::Text(_)) {
+        st.long = st.long.saturating_add(1);
     }
     // Runs describe a typed string only: not a formula's or a Python cell's result.
     if formula.is_none() && py.is_none() {
@@ -937,14 +1077,18 @@ fn read_picture_cell(
 }
 
 /// A shared string cell's text, with the string's rich text runs put in `runs`.
-fn shared_string(cx: &mut Ctx<'_>, v: Option<&str>, runs: &mut Option<Vec<gridcraft_model::Run>>) -> Value {
+/// `long` is set when the string is longer than Excel allows in a cell.
+fn shared_string(cx: &mut Ctx<'_>, v: Option<&str>, runs: &mut Option<Vec<gridcraft_model::Run>>, long: &mut bool) -> Value {
     let Some(i) = v.and_then(|v| v.trim().parse::<usize>().ok()) else { return Value::Empty };
-    match cx.sst.get(i) {
+    match cx.sst.get(i).and_then(Option::as_ref) {
         Some(s) => {
+            // A text within the limit in bytes is within it in units; only longer ones are looked up.
+            *long = s.len() > gridcraft_core::MAX_CELL_CHARS as usize && cx.long_strings.contains(&i);
             let text = s.clone();
             *runs = cx.sst_runs.get(&i).cloned();
             Value::Text(text)
         }
+        // Past the table, or a string that lost text at the element cap and kept none.
         None => {
             cx.warn("some cells refer to missing shared strings");
             Value::Empty

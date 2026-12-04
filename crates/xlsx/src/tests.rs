@@ -90,6 +90,7 @@ mod legacy_sumproduct_value_lists;
 mod legacy_transpose_export;
 mod legacy_value_context_export;
 mod legacy_vml_controls_tests;
+mod limits;
 mod linked_picture_tests;
 mod literal_category_roundtrip;
 mod locale_numfmt;
