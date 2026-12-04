@@ -53,6 +53,34 @@ fn reject_multi_cell_refs(spec: &FnSpec, args: &[Arg]) -> Option<Vec<Arg>> {
     Some(args.iter().enumerate().map(|(i, a)| if multi(i, a) { Arg::val(Value::Error(CellError::Value)) } else { a.clone() }).collect())
 }
 
+/// Functions that read only the first element (row 1, column 1) of an array value at a scalar
+/// parameter instead of lifting over it, as measured in Excel 365 for REGEXEXTRACT with an array
+/// constant as its text, pattern or return mode. References still lift per cell. A computed array
+/// (from SEQUENCE or another function) can't be told from a constant here, so it is treated the
+/// same; Excel's behaviour for those is unmeasured.
+const FIRST_ELEMENT: &[&str] = &["REGEXEXTRACT"];
+
+/// For [`FIRST_ELEMENT`] functions, `args` with each array value (not a reference) at a scalar
+/// parameter reduced to its first element; `None` when nothing changes.
+fn first_elements(spec: &FnSpec, args: &[Arg]) -> Option<Vec<Arg>> {
+    let reduce = |i: usize, a: &Arg| !a.from_ref && spec.is_scalar_arg(i) && matches!(a.value, Value::Array(_));
+    if !FIRST_ELEMENT.contains(&spec.name) || !args.iter().enumerate().any(|(i, a)| reduce(i, a)) {
+        return None;
+    }
+    Some(
+        args.iter()
+            .enumerate()
+            .map(|(i, a)| match &a.value {
+                Value::Array(arr) if reduce(i, a) => {
+                    let first = arr.data.first().cloned().unwrap_or(Value::Empty);
+                    Arg { blank_value: matches!(first, Value::Empty), value: first, ..a.clone() }
+                }
+                _ => a.clone(),
+            })
+            .collect(),
+    )
+}
+
 /// Lookups whose every call searches a lookup vector from its start, so a call lifted over `n`
 /// needles does `n` x (vector length) work. Their search arguments don't lift.
 const SCANS: &[&str] = &["VLOOKUP", "HLOOKUP", "LOOKUP", "MATCH", "XLOOKUP", "XMATCH"];
@@ -145,6 +173,8 @@ fn element_args(spec: &FnSpec, args: &[Arg], r: usize, c: usize, cell_args: &mut
 fn call_lifted_within(spec: &FnSpec, args: &[Arg], ctx: &mut dyn Ctx, budget: usize) -> Value {
     let rejected = if spec.value_args.is_empty() { None } else { reject_multi_cell_refs(spec, args) };
     let args = rejected.as_deref().unwrap_or(args);
+    let firsts = first_elements(spec, args);
+    let args = firsts.as_deref().unwrap_or(args);
     let mut rows = 0usize;
     let mut cols = 0usize;
     let mut any = false;
