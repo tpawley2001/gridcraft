@@ -513,7 +513,8 @@ fn read_protected_ranges(e: &El, sheet: &mut Sheet) {
 }
 
 /// What-If scenarios: `<scenarios>` (ECMA-376 Part 1 §18.3.1.76) with its `<scenario>` and
-/// `<inputCell>` children, kept as read; Excel's limits apply on save.
+/// `<inputCells>` children (§18.3.1.52), kept as read; Excel's limits apply on save. `<inputCell>`
+/// (written by earlier builds of this app) is read too, in document order, so a save repairs it.
 fn read_scenarios(e: &El, sheet: &mut Sheet) {
     let text = |x: &El, a: &str| x.attr(a).map(str::to_string);
     let list: Vec<gridcraft_model::ScenarioDef> = e
@@ -525,7 +526,9 @@ fn read_scenarios(e: &El, sheet: &mut Sheet) {
             user: text(sc, "user"),
             comment: text(sc, "comment"),
             cells: sc
-                .kids("inputCell")
+                .children
+                .iter()
+                .filter(|c| c.name == "inputCells" || c.name == "inputCell")
                 .map(|c| gridcraft_model::ScenarioInputCell {
                     r: c.attr("r").unwrap_or("").to_string(),
                     deleted: c.flag("deleted", false),

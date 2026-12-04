@@ -1,5 +1,5 @@
 //! A worksheet's What-If scenarios (`<scenarios>`, ECMA-376 Part 1 §18.3.1.76, `<scenario>` §18.3.1.75,
-//! `<inputCell>` §18.3.1.52) survive open and save, in CT_Worksheet order, within Excel's limits
+//! `<inputCells>` §18.3.1.52) survive open and save, in CT_Worksheet order, within Excel's limits
 //! (name/comment/val at most 255 characters, user 1..54, at most 32 input cells, current/show in range).
 
 use std::io::{Read, Write};
@@ -85,18 +85,18 @@ fn tags<'a>(xml: &'a str, name: &str) -> Vec<&'a str> {
     out
 }
 
-/// The `<scenario>` blocks of a sheet XML: (start tag, inputCell start tags).
+/// The `<scenario>` blocks of a sheet XML: (start tag, inputCells start tags).
 fn scenarios(xml: &str) -> Vec<(String, Vec<String>)> {
     let mut out = vec![];
     for chunk in xml.split("<scenario ").skip(1) {
         let tag = format!("<scenario {}", &chunk[..=chunk.find('>').unwrap()]);
         let body = if tag.ends_with("/>") { "" } else { &chunk[..chunk.find("</scenario>").unwrap()] };
-        out.push((tag, tags(body, "inputCell").into_iter().map(str::to_string).collect()));
+        out.push((tag, tags(body, "inputCells").into_iter().map(str::to_string).collect()));
     }
     out
 }
 
-const TWO: &str = r#"<scenarios current="1" show="0" sqref="D1:D3"><scenario name="Base" locked="1" hidden="1" count="3" user="Ann" comment="Base case &amp; more"><inputCell r="B1" val="10"/><inputCell r="B2" val="0.05" numFmtId="10"/><inputCell r="B3" val="abc"/></scenario><scenario name="High" count="1" user="Bob"><inputCell r="B1" val="20"/></scenario></scenarios>"#;
+const TWO: &str = r#"<scenarios current="1" show="0" sqref="D1:D3"><scenario name="Base" locked="1" hidden="1" count="3" user="Ann" comment="Base case &amp; more"><inputCells r="B1" val="10"/><inputCells r="B2" val="0.05" numFmtId="10"/><inputCells r="B3" val="abc"/></scenario><scenario name="High" count="1" user="Bob"><inputCells r="B1" val="20"/></scenario></scenarios>"#;
 
 fn check_two(xml: &str) {
     let outer = tags(xml, "scenarios");
@@ -146,7 +146,7 @@ fn two_scenarios_round_trip() {
 fn deleted_and_undone_flags_kept() {
     let xml = saved_sheet(
         &round_trip(
-            r#"<scenarios><scenario name="S" count="2" user="Ann"><inputCell r="B1" deleted="1" undone="1" val="5"/><inputCell r="B2" val="0.1"/></scenario></scenarios>"#,
+            r#"<scenarios><scenario name="S" count="2" user="Ann"><inputCells r="B1" deleted="1" undone="1" val="5"/><inputCells r="B2" val="0.1"/></scenario></scenarios>"#,
         ),
         1,
     );
@@ -164,7 +164,7 @@ fn deleted_and_undone_flags_kept() {
 fn out_of_range_current_and_show_dropped() {
     let xml = saved_sheet(
         &round_trip(
-            r#"<scenarios current="5" show="7"><scenario name="A" count="1" user="Ann"><inputCell r="B1" val="1"/></scenario><scenario name="B" count="1" user="Ann"><inputCell r="B1" val="2"/></scenario></scenarios>"#,
+            r#"<scenarios current="5" show="7"><scenario name="A" count="1" user="Ann"><inputCells r="B1" val="1"/></scenario><scenario name="B" count="1" user="Ann"><inputCells r="B1" val="2"/></scenario></scenarios>"#,
         ),
         1,
     );
@@ -178,9 +178,9 @@ fn out_of_range_current_and_show_dropped() {
 #[test]
 fn limits_on_save() {
     let long = |c: char, n: usize| c.to_string().repeat(n);
-    let cells: String = (1..=33).map(|r| format!(r#"<inputCell r="B{r}" val="{r}"/>"#)).collect();
+    let cells: String = (1..=33).map(|r| format!(r#"<inputCells r="B{r}" val="{r}"/>"#)).collect();
     let src = format!(
-        r#"<scenarios><scenario name="{}" count="1" user="{}" comment="{}"><inputCell r="B1" val="{}"/></scenario><scenario name="Many" count="33" user="">{cells}</scenario></scenarios>"#,
+        r#"<scenarios><scenario name="{}" count="1" user="{}" comment="{}"><inputCells r="B1" val="{}"/></scenario><scenario name="Many" count="33" user="">{cells}</scenario></scenarios>"#,
         long('N', 300),
         long('U', 60),
         long('C', 300),
@@ -207,4 +207,29 @@ fn no_scenarios_no_element() {
     let bytes = round_trip("");
     assert!(!saved_sheet(&bytes, 1).contains("<scenarios"));
     assert!(!saved_sheet(&bytes, 2).contains("<scenarios"));
+}
+
+/// Earlier builds wrote the input cells as `<inputCell>`, which is not in the schema (Excel cannot open
+/// such a file). They still read, and a save writes the schema's `<inputCells>`.
+#[test]
+fn legacy_singular_input_cell_read_and_saved_as_input_cells() {
+    let xml = saved_sheet(
+        &round_trip(
+            r#"<scenarios><scenario name="Old" count="2" user="Ann"><inputCell r="B1" val="7"/><inputCell r="B2" val="0.2"/></scenario></scenarios>"#,
+        ),
+        1,
+    );
+    let s = scenarios(&xml);
+    assert_eq!(s.len(), 1, "the scenario survives: {xml}");
+    let vals: Vec<Option<String>> = s[0].1.iter().map(|c| attr(c, "val")).collect();
+    assert_eq!(vals, vec![Some("7".to_string()), Some("0.2".to_string())], "{xml}");
+    assert!(tags(&xml, "inputCell").is_empty(), "no singular <inputCell> is written: {xml}");
+}
+
+/// Every scenario element written is a schema element: `<inputCells>`, never `<inputCell>`.
+#[test]
+fn saved_input_cells_use_the_schema_element_name() {
+    let xml = saved_sheet(&round_trip(TWO), 1);
+    assert!(tags(&xml, "inputCell").is_empty(), "{xml}");
+    assert_eq!(tags(&xml, "inputCells").len(), 4, "{xml}");
 }

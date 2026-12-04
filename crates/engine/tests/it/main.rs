@@ -4,6 +4,7 @@ mod accessibility_contrast;
 mod accessibility_more_rules;
 mod accessibility_rules;
 mod accrint_excel;
+mod aer_title_utf16;
 mod amor_feb_end_excel;
 mod analysis_chart_output;
 mod auto_outline;

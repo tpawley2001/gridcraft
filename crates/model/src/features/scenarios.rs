@@ -1,5 +1,5 @@
 //! A worksheet's What-If scenarios (XLSX `<scenarios>`, ECMA-376 Part 1 §18.3.1.76; `<scenario>`
-//! §18.3.1.75; `<inputCell>` §18.3.1.52). Values are kept as read; file limits apply on save.
+//! §18.3.1.75; `<inputCells>` §18.3.1.52). Values are kept as read; file limits apply on save.
 
 use serde::{Deserialize, Serialize};
 
