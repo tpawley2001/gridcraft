@@ -367,7 +367,9 @@ fn single_cell_ids(wb: &Workbook) -> std::collections::HashSet<u32> {
             Ok(())
         };
         // A part that can't be parsed keeps no ids: it is written back as it is either way.
-        let _ = crate::xml::parse_streaming(&part.data, &["singleXmlCell"], &mut add);
+        // A `singleXmlCell` holds one `xmlCellPr` and at most one `extLst`; only its `id` is read.
+        let how = crate::xml::Streaming { split: &["singleXmlCell"], children: &[("xmlCellPr", 1), ("extLst", 1)] };
+        let _ = crate::xml::parse_streaming(&part.data, how, &mut add);
     }
     ids
 }

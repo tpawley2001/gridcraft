@@ -10,7 +10,8 @@ use crate::xml::{El, decode_xstring, esc_attr, num, t_el};
 
 /// The runs of a string item (`<si>` or `<is>`) whose text is `text` ([`crate::xml::rich_text`]).
 /// `None` when the item is plain text, mixes a bare `<t>` with runs, has more than
-/// [`MAX_RUNS_PER_CELL`] runs, or its runs don't add up to `text`: such an item is kept as flat
+/// [`MAX_RUNS_PER_CELL`] runs, has a run holding an element a run can't (the schema's `CT_RElt`
+/// holds only `rPr` and `t`), or its runs don't add up to `text`: such an item is kept as flat
 /// text. A run without `rPr` is a run that sets nothing.
 pub fn read_runs(e: &El, text: &str) -> Option<Vec<Run>> {
     let mut runs = Vec::new();
@@ -19,7 +20,7 @@ pub fn read_runs(e: &El, text: &str) -> Option<Vec<Run>> {
         match c.name.as_str() {
             "t" => return None,
             "r" => {
-                if runs.len() >= MAX_RUNS_PER_CELL {
+                if runs.len() >= MAX_RUNS_PER_CELL || c.children.iter().any(|k| !matches!(k.name.as_str(), "rPr" | "t")) {
                     return None;
                 }
                 let mut raw = String::new();
