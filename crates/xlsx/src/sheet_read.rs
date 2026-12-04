@@ -1318,7 +1318,17 @@ pub(crate) fn read_paper(e: &El, pr: &mut gridcraft_model::PrintSettings) {
     if e.attr("orientation") == Some("landscape") {
         pr.orientation = Orientation::Landscape;
     }
-    if let Some(p) = e.attr_u32("paperSize").and_then(paper_name) {
+    let dimensions = e
+        .attr("paperWidth")
+        .and_then(crate::tables::paper_dimension_pt)
+        .zip(e.attr("paperHeight").and_then(crate::tables::paper_dimension_pt));
+    // A complete custom size (paperWidth and paperHeight) takes precedence over the paper ID. An
+    // unknown custom size has no paper in the model: keep the default rather than use the ID.
+    let paper = match dimensions {
+        Some((w, h)) => gridcraft_model::paper::for_size(w, h).map(str::to_string),
+        None => e.attr_u32("paperSize").and_then(paper_name),
+    };
+    if let Some(p) = paper {
         pr.paper = p;
         pr.paper_set = true;
     }
@@ -1394,6 +1404,22 @@ mod data_table_edge_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// From storytold/gridcraft#2494: complete custom paper dimensions take precedence over the ID.
+    #[test]
+    fn custom_paper_dimensions_take_precedence_over_the_id() {
+        let page_setup = |attrs: &[(&str, &str)]| El {
+            name: "pageSetup".into(),
+            attrs: attrs.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect(),
+            ..El::default()
+        };
+        let mut pr = gridcraft_model::PrintSettings::default();
+        read_paper(&page_setup(&[("paperSize", "9"), ("paperWidth", "140.315pc"), ("paperHeight", "198.6617pi")]), &mut pr);
+        assert_eq!(pr.paper, "A1");
+        let mut pr = gridcraft_model::PrintSettings::default();
+        read_paper(&page_setup(&[("paperSize", "9"), ("paperHeight", "198.6617pi")]), &mut pr);
+        assert_eq!(pr.paper, "A4");
+    }
 
     #[test]
     fn shared_formula_budget_stops_expansion() {

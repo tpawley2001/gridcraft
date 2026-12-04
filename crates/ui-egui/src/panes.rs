@@ -208,6 +208,7 @@ fn format_chart(app: &mut SheetApp, ui: &mut Ui) {
                 ("Doughnut", "doughnut", ""),
                 ("Scatter", "scatter", ""),
                 ("Radar", "radar", ""),
+                ("Pareto", "pareto", ""),
                 ("3-D Surface", "surface", ""),
                 ("Wireframe 3-D Surface", "surfaceWireframe", ""),
                 ("Contour", "contour", ""),

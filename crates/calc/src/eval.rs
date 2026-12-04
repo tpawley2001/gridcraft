@@ -242,6 +242,11 @@ pub trait Host {
     fn range_values(&mut self, sheet: usize, range: RangeRef) -> Vec<Value> {
         range.iter().map(|c| self.cell_value(sheet, c)).collect()
     }
+    /// Finds the smallest rectangle covering the non-empty cells of a block without reading its
+    /// full grid. The outer `None` leaves the read to `range_values`. `Some(None)` means all blank.
+    fn range_nonempty_bounds(&mut self, _sheet: usize, _range: RangeRef) -> Option<Option<RangeRef>> {
+        None
+    }
     /// The sheet's used range ([`used_range_of`]). Hosts that keep the workbook unchanged while
     /// evaluating can remember it.
     fn used_range(&mut self, sheet: usize) -> Option<RangeRef> {

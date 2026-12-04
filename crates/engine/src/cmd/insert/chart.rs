@@ -63,6 +63,7 @@ pub fn chart_kind(t: &str, sub: &str) -> ChartKind {
         ("radar", "markers") | ("radarMarkers", _) => ChartKind::RadarMarkers,
         ("radar", _) => ChartKind::Radar,
         ("histogram", _) => ChartKind::Histogram,
+        ("pareto", _) => ChartKind::Pareto,
         ("waterfall", _) => ChartKind::Waterfall,
         ("funnel", _) => ChartKind::Funnel,
         ("treemap", _) => ChartKind::Treemap,
@@ -326,10 +327,10 @@ pub fn build_chart(s: &Session, p: &Json) -> Result<(usize, Chart)> {
         },
         title,
         series,
-        legend: if matches!(kind, ChartKind::Pie | ChartKind::PieOfPie | ChartKind::BarOfPie | ChartKind::Doughnut) {
-            LegendPos::Right
-        } else {
-            LegendPos::Bottom
+        legend: match kind {
+            ChartKind::Pie | ChartKind::PieOfPie | ChartKind::BarOfPie | ChartKind::Doughnut => LegendPos::Right,
+            ChartKind::Pareto => LegendPos::None,
+            _ => LegendPos::Bottom,
         },
         data_labels: false,
         data_table: None,

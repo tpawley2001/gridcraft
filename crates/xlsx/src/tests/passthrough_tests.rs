@@ -713,6 +713,33 @@ fn a_prefixed_query_table_keeps_its_field_links_when_columns_move() {
 }
 
 #[test]
+fn query_table_field_remapping_leaves_extensions_untouched() {
+    let mut zip = Unpacked::new(&query_table_package()).parts;
+    let query = format!(
+        r#"<q:queryTable xmlns:q="{NS_MAIN}" xmlns:x="urn:example"><q:queryTableRefresh><q:queryTableFields count="2"><q:queryTableField id="1" tableColumnId="1"/><q:queryTableField id="2" tableColumnId="2"/><x:queryTableField id="77" tableColumnId="99"/><q:extLst><q:queryTableField id="88" tableColumnId="98"/></q:extLst></q:queryTableFields></q:queryTableRefresh><q:extLst><x:queryTableFields count="42"><x:queryTableField id="99" tableColumnId="97"/></x:queryTableFields><q:queryTableRefresh><q:queryTableFields count="41"><q:queryTableField id="98" tableColumnId="96"/></q:queryTableFields></q:queryTableRefresh></q:extLst></q:queryTable>"#
+    );
+    zip.insert("xl/queryTables/queryTable1.xml".to_string(), query.into_bytes());
+    let items: Vec<(&str, &[u8])> = zip.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
+    let (mut wb, _) = read_xlsx(&make_zip(&items)).unwrap();
+    Arc::make_mut(&mut wb.sheets[0]).tables[0].columns.pop();
+    let u = Unpacked::new(&write_xlsx(&wb).unwrap());
+    let sheet = sheet_part(&u, "Data");
+    let (_, table) = u.rels(&sheet).into_iter().map(|r| (r.1, r.2)).find(|(ty, _)| ty.ends_with("/table")).unwrap();
+    let (_, query) = u.rels(&table).into_iter().map(|r| (r.1, r.2)).find(|(ty, _)| ty.ends_with("/queryTable")).unwrap();
+    let text = u.text(&query);
+    assert!(text.contains(r#"<q:queryTableFields count="1">"#), "{text}");
+    assert!(!text.contains(r#"id="2" tableColumnId="2""#), "{text}");
+    for retained in [
+        r#"<x:queryTableField id="77" tableColumnId="99"/>"#,
+        r#"<q:queryTableField id="88" tableColumnId="98"/>"#,
+        r#"<x:queryTableFields count="42"><x:queryTableField id="99" tableColumnId="97"/></x:queryTableFields>"#,
+        r#"<q:queryTableFields count="41"><q:queryTableField id="98" tableColumnId="96"/></q:queryTableFields>"#,
+    ] {
+        assert!(text.contains(retained), "missing {retained}: {text}");
+    }
+}
+
+#[test]
 fn a_query_field_whose_column_is_gone_is_dropped_on_save() {
     let (mut wb, _) = read_xlsx(&query_table_package()).unwrap();
     Arc::make_mut(&mut wb.sheets[0]).tables[0].columns.pop();

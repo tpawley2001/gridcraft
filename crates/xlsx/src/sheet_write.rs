@@ -716,6 +716,12 @@ fn write_sheet_printing<'a>(s: &mut String, sheet: &'a Sheet, part: &str, rels: 
     {
         let _ = write!(s, " paperSize=\"{id}\"");
     }
+    // A paper with no paper ID (A1, A0) is saved by its size, which takes precedence over the ID.
+    if paper_id(&p.paper).is_none()
+        && let Some((w, h)) = gridcraft_model::paper::size_pt(&p.paper)
+    {
+        let _ = write!(s, " paperHeight=\"{h}pt\" paperWidth=\"{w}pt\"");
+    }
     if p.scale != 100 && (10..=400).contains(&p.scale) {
         let _ = write!(s, " scale=\"{}\"", p.scale);
     }

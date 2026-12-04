@@ -1191,70 +1191,78 @@ fn check_lines_protection(s: &Session, p: &Json, axis: Axis, at: u32, count: u32
         return Ok(());
     }
     let end = at.saturating_add(count.saturating_sub(1)).min(if axis == Axis::Rows { MAX_ROWS - 1 } else { MAX_COLS - 1 });
-    if !lines_fully_unlocked(sh, &locked, axis, at, end) {
+    let lines = LockedLines::of(sh, axis, &locked);
+    if !(at..=end).all(|i| lines.unlocked(sh, i, &locked)) {
         return Err(refuse());
     }
     Ok(())
 }
 
-/// Whether one line's empty cells are all unlocked, from its own format and its stored cells' crossing indices.
-type LineCheck<'a> = dyn Fn(Option<gridcraft_model::StyleId>, &std::collections::BTreeSet<u32>) -> bool + 'a;
+/// Whether every cell of a row or column is unlocked, which Excel requires before it deletes the
+/// line on a protected sheet ("You are trying to delete a row that contains a locked cell"),
+/// however the Delete Rows or Delete Columns permission is set.
+///
+/// A cell the sheet does not store is judged by the style `Sheet::style_id` gives it: its row's
+/// format, then its column's, then the default: the workbook's Normal style, locked unless the
+/// file unlocked it (see `unlocked`). Reading a line with no format of
+/// its own as the default refused every delete, even over a row the user had unlocked through
+/// its columns; reading it as unlocked passed a blank row whose cells are all locked by default.
+/// The cross lines' formats are summarised once here, since a delete can span a million rows.
+struct LockedLines {
+    axis: Axis,
+    /// Cross lines (columns for a row, rows for a column) whose own format is locked.
+    locked_cross: Vec<u32>,
+    /// How many cross lines have no format of their own, and so no say over a cell they cross.
+    plain_count: u32,
+}
 
-/// Whether every cell of lines `at..=end` is unlocked, as Excel requires to delete them on a
-/// protected sheet. A stored cell is judged by its own format; an empty cell by the format it
-/// draws with (`Sheet::style_id`): its row's, else its column's, else the locked default.
-/// Works from the line-format maps and the stored cells, never address by address.
-fn lines_fully_unlocked(sh: &Sheet, locked: &dyn Fn(gridcraft_model::StyleId) -> bool, axis: Axis, at: u32, end: u32) -> bool {
-    use std::collections::{BTreeMap, BTreeSet};
-    let block = if axis == Axis::Rows { RangeRef::rows(at, end) } else { RangeRef::cols(at, end) };
-    // Crossing indices of the stored cells, per deleted line.
-    let mut stored: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
-    for (c, cell) in sh.cells.iter_range(block) {
-        if locked(cell.style) {
+impl LockedLines {
+    fn of(sh: &Sheet, axis: Axis, locked: &impl Fn(gridcraft_model::StyleId) -> bool) -> Self {
+        let (cross, cross_len) = if axis == Axis::Rows { (&sh.cols, MAX_COLS) } else { (&sh.rows, MAX_ROWS) };
+        let styled: Vec<_> = cross.iter().filter_map(|(k, x)| x.style.map(|st| (*k, st))).collect();
+        let locked_cross = styled.iter().filter(|(_, st)| locked(*st)).map(|(k, _)| *k).collect();
+        Self { axis, locked_cross, plain_count: cross_len - styled.len() as u32 }
+    }
+
+    fn unlocked(&self, sh: &Sheet, i: u32, locked: &impl Fn(gridcraft_model::StyleId) -> bool) -> bool {
+        let rows = self.axis == Axis::Rows;
+        let (line, cross_len) = if rows { (RangeRef::rows(i, i), MAX_COLS) } else { (RangeRef::cols(i, i), MAX_ROWS) };
+        let mut stored = std::collections::HashSet::new();
+        for (at, cell) in sh.cells.iter_range(line) {
+            if locked(cell.style) {
+                return false;
+            }
+            stored.insert(if rows { at.col } else { at.row });
+        }
+        if stored.len() as u32 == cross_len {
+            return true;
+        }
+        let (own_lines, cross) = if rows { (&sh.rows, &sh.cols) } else { (&sh.cols, &sh.rows) };
+        let own = own_lines.get(&i).and_then(|x| x.style);
+        // A row's own format is the first one its empty cells take, so it decides alone.
+        if rows && let Some(st) = own {
+            return !locked(st);
+        }
+        // Otherwise a cross line's locked format reaches every cell of this line it crosses
+        // (for a column, a row's format comes before the column's own).
+        if self.locked_cross.iter().any(|k| !stored.contains(k)) {
             return false;
         }
-        let (line, cross) = if axis == Axis::Rows { (c.row, c.col) } else { (c.col, c.row) };
-        stored.entry(line).or_default().insert(cross);
-    }
-    let row_style = |r: u32| sh.rows.get(&r).and_then(|x| x.style);
-    let col_style = |c: u32| sh.cols.get(&c).and_then(|x| x.style);
-    // Whether one line's empty cells are all unlocked, given its own format and stored cells.
-    let line_ok: Box<LineCheck<'_>> = match axis {
-        Axis::Rows => {
-            // A row with no format of its own shows its columns' formats.
-            let locked_cols: Vec<u32> = (0..MAX_COLS).filter(|&c| locked(col_style(c).unwrap_or_default())).collect();
-            Box::new(move |own, cells| match own {
-                Some(st) => !locked(st) || cells.len() as u64 >= MAX_COLS as u64,
-                None => locked_cols.iter().all(|c| cells.contains(c)),
-            })
+        // The cells left are those under a cross line with no format. Deleting a column, they take
+        // the column's own format, which may unlock them all. Deleting a row, neither line has a
+        // format, so they take the default; when it is locked, each has to be a stored cell, and
+        // the stored ones were all checked above.
+        if !rows && own.is_some_and(|st| !locked(st)) {
+            return true;
         }
-        Axis::Cols => {
-            // A row's own format outranks the column's for that row's empty cells.
-            let locked_rows: Vec<u32> = sh.rows.iter().filter(|(_, x)| x.style.is_some_and(locked)).map(|(r, _)| *r).collect();
-            let unstyled_rows = MAX_ROWS as u64 - sh.rows.values().filter(|x| x.style.is_some()).count() as u64;
-            Box::new(move |own, cells| {
-                if !locked_rows.iter().all(|r| cells.contains(r)) {
-                    return false;
-                }
-                if own.is_some_and(|st| !locked(st)) {
-                    return true;
-                }
-                // The column's format is locked: each row without its own format needs a stored cell here.
-                cells.iter().filter(|r| row_style(**r).is_none()).count() as u64 >= unstyled_rows
-            })
+        // Neither line has a format, so the cells take the workbook's Normal style, which a file
+        // may have unlocked: then they all are.
+        if own.is_none() && !locked(gridcraft_model::StyleId::DEFAULT) {
+            return true;
         }
-    };
-    let own_style = |i: u32| if axis == Axis::Rows { row_style(i) } else { col_style(i) };
-    let infos = if axis == Axis::Rows { &sh.rows } else { &sh.cols };
-    let mut lines: BTreeSet<u32> = infos.range(at..=end).filter(|(_, x)| x.style.is_some()).map(|(i, _)| *i).collect();
-    lines.extend(stored.keys().copied());
-    let empty = BTreeSet::new();
-    if !lines.iter().all(|&i| line_ok(own_style(i), stored.get(&i).unwrap_or(&empty))) {
-        return false;
+        let plain = stored.iter().filter(|k| !cross.get(k).is_some_and(|x| x.style.is_some())).count();
+        plain as u32 == self.plain_count
     }
-    // The remaining lines have no format and no stored cells: all alike.
-    let plain = (end as u64 - at as u64 + 1).saturating_sub(lines.len() as u64);
-    plain == 0 || line_ok(None, &empty)
 }
 
 /// Where a range of the edited sheet goes after a structural edit (`None` = deleted).

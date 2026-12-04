@@ -4,9 +4,8 @@ use super::*;
 use gridcraft_model::DateGrouping;
 
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::{Reader, Writer};
-
-use crate::xml::parse;
+use quick_xml::name::ResolveResult;
+use quick_xml::{NsReader, Writer};
 
 /// Valid table name: letters, digits, `_` and `.`, starting with a letter, `_` or `\`
 /// (Microsoft "Names in formulas" rules).
@@ -201,51 +200,93 @@ fn criterion_xml(s: &mut String, c: &FilterCriterion, out: &mut Out) {
 /// (`TableColumn::query_field_id`). A field whose column is gone is dropped, and the count follows.
 pub(super) fn remap_query_fields(query: &str, t: &Table) -> String {
     let new_id: HashMap<u32, u32> = t.columns.iter().enumerate().filter_map(|(i, c)| Some((c.query_field_id?, u32::try_from(i + 1).ok()?))).collect();
-    let Ok(root) = parse(query.as_bytes()) else { return query.to_string() };
-    let kept = root
-        .path(&["queryTableRefresh", "queryTableFields"])
-        .map_or(0, |fs| fs.kids("queryTableField").filter(|f| f.attr_u32("id").is_some_and(|id| new_id.contains_key(&id))).count());
-    let mut reader = Reader::from_reader(query.as_bytes());
+    let Some((_, counts)) = walk_query_fields(query, &new_id, None) else { return query.to_string() };
+    walk_query_fields(query, &new_id, Some(&counts)).map(|(xml, _)| xml).unwrap_or_else(|| query.to_string())
+}
+
+/// The only elements we edit are direct SpreadsheetML children of the query-table hierarchy.
+/// Extensions can contain unrelated elements with exactly the same local names.
+fn query_level(parent: Option<u8>, local: &str, spreadsheet: bool) -> u8 {
+    if !spreadsheet {
+        return 0;
+    }
+    match (parent, local) {
+        (None, "queryTable") => 1,
+        (Some(1), "queryTableRefresh") => 2,
+        (Some(2), "queryTableFields") => 3,
+        (Some(3), "queryTableField") => 4,
+        _ => 0,
+    }
+}
+
+/// First pass counts retained fields in each container; the second writes those counts and fields.
+fn walk_query_fields(query: &str, new_id: &HashMap<u32, u32>, counts: Option<&[usize]>) -> Option<(String, Vec<usize>)> {
+    let mut reader = NsReader::from_reader(query.as_bytes());
     let mut writer = Writer::new(Vec::new());
     let mut buf = Vec::new();
-    // Depth inside a dropped field, whose children go with it.
+    let mut ancestors = Vec::new();
+    let mut found = Vec::new();
+    let mut container = 0usize;
     let mut dropped = 0usize;
     loop {
         buf.clear();
-        let ev = match reader.read_event_into(&mut buf) {
-            Ok(Event::Eof) => break,
-            Ok(ev) => ev,
-            Err(_) => return query.to_string(),
-        };
+        let (namespace, event) = reader.read_resolved_event_into(&mut buf).ok()?;
+        let spreadsheet = matches!(namespace, ResolveResult::Bound(ns) if ns.as_ref() == NS_MAIN);
+        if matches!(event, Event::Eof) {
+            break;
+        }
         if dropped > 0 {
-            match ev {
+            match event {
                 Event::Start(_) => dropped += 1,
                 Event::End(_) => dropped -= 1,
                 _ => {}
             }
             continue;
         }
-        let out = match ev {
-            Event::Start(e) if e.local_name().as_ref() == "queryTableField" => match query_field_el(&e, &new_id) {
-                Some(f) => Event::Start(f),
-                None => {
-                    dropped = 1;
-                    continue;
+        let empty = matches!(&event, Event::Empty(_));
+        let out = match event {
+            Event::Start(e) | Event::Empty(e) => {
+                let level = query_level(ancestors.last().copied(), e.local_name().as_ref(), spreadsheet);
+                let mut element = e.to_owned();
+                if level == 3 {
+                    found.push(0usize);
+                    if let Some(counts) = counts {
+                        element = set_attr(&e, "count", &counts.get(container)?.to_string());
+                    }
+                    container += 1;
+                } else if level == 4 {
+                    match query_field_el(&e, new_id) {
+                        Some(field) => {
+                            *found.last_mut()? += 1;
+                            element = field;
+                        }
+                        None => {
+                            if !empty {
+                                dropped = 1;
+                            }
+                            continue;
+                        }
+                    }
                 }
-            },
-            Event::Empty(e) if e.local_name().as_ref() == "queryTableField" => match query_field_el(&e, &new_id) {
-                Some(f) => Event::Empty(f),
-                None => continue,
-            },
-            Event::Start(e) if e.local_name().as_ref() == "queryTableFields" => Event::Start(set_attr(&e, "count", &kept.to_string())),
-            Event::Empty(e) if e.local_name().as_ref() == "queryTableFields" => Event::Empty(set_attr(&e, "count", &kept.to_string())),
+                if empty {
+                    Event::Empty(element)
+                } else {
+                    ancestors.push(level);
+                    Event::Start(element)
+                }
+            }
+            Event::End(e) => {
+                ancestors.pop()?;
+                Event::End(e)
+            }
             other => other,
         };
-        if writer.write_event(out).is_err() {
-            return query.to_string();
-        }
+        writer.write_event(out).ok()?;
     }
-    String::from_utf8(writer.into_inner()).unwrap_or_else(|_| query.to_string())
+    if !ancestors.is_empty() {
+        return None;
+    }
+    Some((String::from_utf8(writer.into_inner()).ok()?, found))
 }
 
 /// A `queryTableField` with its `tableColumnId` set to its column's new id; None when the column is gone.

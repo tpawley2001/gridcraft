@@ -23,6 +23,7 @@ pub fn is_chartex(k: ChartKind) -> bool {
     use craft_drawingml::chart::ChartType;
     match k {
         ChartKind::Histogram => ChartType::Histogram.is_chartex(),
+        ChartKind::Pareto => ChartType::Pareto.is_chartex(),
         ChartKind::BoxWhisker => ChartType::BoxWhisker.is_chartex(),
         ChartKind::Waterfall => ChartType::Waterfall.is_chartex(),
         ChartKind::Funnel => ChartType::Funnel.is_chartex(),
@@ -94,10 +95,12 @@ pub fn read_chartex(root: &El) -> Option<Chart> {
     let mut kind = None;
     let mut series = vec![];
     let mut data_labels = false;
+    let mut pareto_line = false;
     for s in region.kids("series") {
         let layout = s.attr("layoutId").unwrap_or("");
-        // A Pareto line belongs to its histogram.
+        // A Pareto line belongs to its columns, which make the chart a Pareto.
         if layout == "paretoLine" {
+            pareto_line = true;
             continue;
         }
         let k = kind_of(layout)?;
@@ -130,6 +133,7 @@ pub fn read_chartex(root: &El) -> Option<Chart> {
             _ => LegendPos::Right,
         },
     };
+    let kind = if pareto_line && kind == Some(ChartKind::Histogram) { Some(ChartKind::Pareto) } else { kind };
     let axis_title = |id: &str| plot.kids("axis").find(|a| a.attr("id") == Some(id)).and_then(|a| a.path(&["title", "tx"])).and_then(text);
     Some(Chart {
         up_down_bars: None,
@@ -308,8 +312,15 @@ pub fn write_chartex(wb: &Workbook, si: usize, ch: &Chart, names: &mut Vec<Strin
         ChartKind::Sunburst => "sunburst",
         _ => "clusteredColumn",
     };
+    let pareto = ch.kind == ChartKind::Pareto;
+    // Excel stores one clusteredColumn series per value column and a paretoLine for each,
+    // hiding every column after the first. Opening a Pareto made from two value columns in
+    // Excel 365 and saving it keeps that shape (observed 2026-10-18); the hidden series are
+    // part of Excel's own file, so they stay here too.
     for (i, ser) in ch.series.iter().enumerate() {
-        let _ = write!(s, "<cx:series layoutId=\"{layout}\" uniqueId=\"{{00000000-0000-0000-0000-{:08X}{i:04X}}}\">", ch.id);
+        // Excel shows the first Pareto series and hides the rest.
+        let hidden = if pareto && i > 0 { " hidden=\"1\"" } else { "" };
+        let _ = write!(s, "<cx:series layoutId=\"{layout}\" uniqueId=\"{{00000000-0000-0000-0000-{:08X}{i:04X}}}\"{hidden}>", ch.id);
         if let Some(n) = &ser.name {
             s.push_str(&tx_xml(n, wb, si, names));
         }
@@ -350,13 +361,32 @@ pub fn write_chartex(wb: &Workbook, si: usize, ch: &Chart, names: &mut Vec<Strin
                 );
             }
             ChartKind::Treemap => s.push_str("<cx:layoutPr><cx:parentLabelLayout val=\"overlapping\"/></cx:layoutPr>"),
+            ChartKind::Pareto => {
+                if ser.categories.is_some() {
+                    s.push_str("<cx:layoutPr><cx:aggregation/></cx:layoutPr>");
+                } else {
+                    s.push_str("<cx:layoutPr><cx:binning intervalClosed=\"r\"/></cx:layoutPr>");
+                }
+            }
             _ => {}
         }
+        if pareto {
+            s.push_str("<cx:axisId val=\"1\"/>");
+        }
         s.push_str("</cx:series>");
+        if pareto {
+            let _ = write!(
+                s,
+                "<cx:series layoutId=\"paretoLine\" ownerIdx=\"{}\" uniqueId=\"{{00000000-0000-0000-0000-{:08X}{:04X}}}\"><cx:axisId val=\"2\"/></cx:series>",
+                i * 2,
+                ch.id,
+                0x8000 + i
+            );
+        }
     }
     s.push_str("</cx:plotAreaRegion>");
     let gap = match ch.kind {
-        ChartKind::Histogram => Some("0"),
+        ChartKind::Histogram | ChartKind::Pareto => Some("0"),
         ChartKind::BoxWhisker => Some("1"),
         ChartKind::Waterfall => Some("0.5"),
         ChartKind::Funnel => Some("0.06"),
@@ -382,6 +412,9 @@ pub fn write_chartex(wb: &Workbook, si: usize, ch: &Chart, names: &mut Vec<Strin
                 }
             );
         }
+    }
+    if pareto {
+        s.push_str("<cx:axis id=\"2\"><cx:valScaling max=\"1\" min=\"0\"/><cx:units unit=\"percentage\"/><cx:tickLabels/></cx:axis>");
     }
     s.push_str("</cx:plotArea>");
     let pos = match ch.legend {

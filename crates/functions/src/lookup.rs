@@ -861,9 +861,21 @@ mod tests {
         close(ev("MATCH", vec![n(1.0), av(arr(vec![vec![Value::Number(1.0)]]))]), 1.0);
     }
 
-    /// A blank lookup value is blank, not numeric zero, for XMATCH and XLOOKUP: it finds a blank
-    /// entry and misses numbers, whether it is a reference to a blank cell or a written empty
-    /// argument (measured in Excel 365). MATCH keeps Excel's zero coercion (#4044).
+    #[test]
+    fn xmatch() {
+        let v = col(&[10.0, 20.0, 30.0]);
+        close(ev("XMATCH", vec![n(20.0), rf(v.clone())]), 2.0);
+        is_err(ev("XMATCH", vec![n(25.0), rf(v.clone())]), CellError::NA);
+        close(ev("XMATCH", vec![n(25.0), rf(v.clone()), n(1.0)]), 3.0);
+        close(ev("XMATCH", vec![n(25.0), rf(v.clone()), n(-1.0)]), 2.0);
+        close(ev("XMATCH", vec![n(30.0), rf(v.clone()), n(0.0), n(2.0)]), 3.0);
+        close(ev("XMATCH", vec![t("a?c"), av(arr(vec![vec![tv("xyz"), tv("abc")]])), n(2.0)]), 2.0);
+        let r = ev("XMATCH", vec![av(row(&[30.0, 10.0])), rf(v)]);
+        assert_eq!(rows_of(&r), vec![vec![nv(3.0), nv(1.0)]]);
+    }
+
+    /// A reference to a blank cell is a blank lookup value, not numeric zero, for XMATCH and
+    /// XLOOKUP: it finds a blank entry and misses numbers. MATCH keeps Excel's zero coercion (#4044).
     #[test]
     fn xmatch_and_xlookup_treat_a_blank_reference_as_blank() {
         let numbers = || av(row(&[0.0, 1.0, 3.0]));
@@ -884,28 +896,27 @@ mod tests {
             close(ev("XMATCH", vec![blank(), just_blank(), n(0.0), n(mode)]), 1.0);
             close(ev("XLOOKUP", vec![blank(), zero(), av(col(&[10.0])), n(999.0), n(0.0), n(mode)]), 999.0);
             close(ev("XLOOKUP", vec![blank(), just_blank(), av(col(&[10.0])), n(999.0), n(0.0), n(mode)]), 10.0);
+            // The approximate binary modes (-1 next smaller, 1 next larger) still take a present
+            // exact blank before their fallback, in both search directions.
+            for mm in [-1.0, 1.0] {
+                close(ev("XMATCH", vec![blank(), just_blank(), n(mm), n(mode)]), 1.0);
+                close(ev("XMATCH", vec![blank(), zero_then_blank(), n(mm), n(mode)]), 2.0);
+                close(ev("XLOOKUP", vec![blank(), just_blank(), av(col(&[10.0])), n(999.0), n(mm), n(mode)]), 10.0);
+                close(ev("XLOOKUP", vec![blank(), zero_then_blank(), av(col(&[10.0, 20.0])), n(999.0), n(mm), n(mode)]), 20.0);
+            }
+            // Without a blank entry, next larger finds nothing: a blank ranks above every
+            // non-blank entry (measured in Excel 365: XMATCH(Z1,M1:M3,1) is #N/A).
+            is_err(ev("XMATCH", vec![blank(), zero(), n(1.0), n(mode)]), CellError::NA);
+            close(ev("XLOOKUP", vec![blank(), zero(), av(col(&[10.0])), n(999.0), n(1.0), n(mode)]), 999.0);
         }
-        // Controls: numeric zero is still a key; a written blank is blank too (measured
-        // `XMATCH(,M1:M3)` = #N/A); MATCH reads a blank as zero.
+        // Controls: numeric zero is still a key. A written blank is blank too (measured in Excel
+        // 365: XMATCH(,M1:M3) over 0, 1, 3 is #N/A); MATCH keeps the zero coercion.
         close(ev("XMATCH", vec![n(0.0), numbers()]), 1.0);
         close(ev("XLOOKUP", vec![n(0.0), keys(), values(), n(999.0), n(0.0)]), 10.0);
         is_err(ev("XMATCH", vec![n(0.0), just_blank(), n(0.0), n(2.0)]), CellError::NA);
         is_err(ev("XMATCH", vec![empty(), zero(), n(0.0), n(2.0)]), CellError::NA);
         close(ev("MATCH", vec![blank(), numbers(), n(0.0)]), 1.0);
         is_err(ev("XMATCH", vec![empty(), numbers()]), CellError::NA);
-    }
-
-    #[test]
-    fn xmatch() {
-        let v = col(&[10.0, 20.0, 30.0]);
-        close(ev("XMATCH", vec![n(20.0), rf(v.clone())]), 2.0);
-        is_err(ev("XMATCH", vec![n(25.0), rf(v.clone())]), CellError::NA);
-        close(ev("XMATCH", vec![n(25.0), rf(v.clone()), n(1.0)]), 3.0);
-        close(ev("XMATCH", vec![n(25.0), rf(v.clone()), n(-1.0)]), 2.0);
-        close(ev("XMATCH", vec![n(30.0), rf(v.clone()), n(0.0), n(2.0)]), 3.0);
-        close(ev("XMATCH", vec![t("a?c"), av(arr(vec![vec![tv("xyz"), tv("abc")]])), n(2.0)]), 2.0);
-        let r = ev("XMATCH", vec![av(row(&[30.0, 10.0])), rf(v)]);
-        assert_eq!(rows_of(&r), vec![vec![nv(3.0), nv(1.0)]]);
     }
 
     /// Lookups compare numbers exactly, unlike `=` (15 significant digits). Observed in Excel 365.
