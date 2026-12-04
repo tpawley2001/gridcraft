@@ -1079,7 +1079,7 @@ fn printed_page_sequence(reach: &[usize], order: PageOrder, cap: usize) -> Vec<(
 }
 
 /// Inclusive-start/end index spans of the pages along one axis.
-pub(crate) type Bands = Vec<(u32, u32)>;
+pub type Bands = Vec<(u32, u32)>;
 
 /// Room a column band leaves free at its right edge, in the sheet pixels the column bands are
 /// measured in: 1.5 sheet pixels x `col_scale` (about 1.1 pt at 100%). Excel starts a new band
@@ -1134,6 +1134,24 @@ pub(crate) fn split_bands(wb: &Workbook, sh: &Sheet, lay: &SheetLayout, cap: usi
         cap,
     );
     (rows, cols)
+}
+
+/// Page bands for the grid's editing overlay, extending only the last printed bands to their
+/// actual printable capacity. The original layout, print area, scale and page sequence stay intact.
+pub fn page_break_bands(wb: &Workbook, sh: &Sheet, lay: &SheetLayout) -> (Bands, Bands) {
+    let (Some(row), Some(col)) = (lay.row_bands.last(), lay.col_bands.last()) else { return (Vec::new(), Vec::new()) };
+    let mut tail = lay.clone();
+    tail.area = RangeRef::new(CellRef::new(row.0, col.0), CellRef::new(MAX_ROWS - 1, MAX_COLS - 1));
+    let (rows, cols) = split_bands(wb, sh, &tail, 1);
+    let mut out_rows = lay.row_bands.clone();
+    let mut out_cols = lay.col_bands.clone();
+    if let (Some(last), Some(extended)) = (out_rows.last_mut(), rows.first()) {
+        *last = *extended;
+    }
+    if let (Some(last), Some(extended)) = (out_cols.last_mut(), cols.first()) {
+        *last = *extended;
+    }
+    (out_rows, out_cols)
 }
 
 /// A tab printing covers.

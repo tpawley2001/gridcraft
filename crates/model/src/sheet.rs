@@ -243,6 +243,10 @@ pub struct Sheet {
     /// The window is protected (`sheetView windowProtection`), kept for the round trip.
     #[serde(default)]
     pub window_protection: bool,
+    /// Excel's Show page breaks (Options › Advanced, "Display options for this worksheet"): dashed
+    /// page boundaries in Normal view. Page Break Preview turns it on; not saved with the file.
+    #[serde(skip)]
+    pub show_page_breaks: bool,
     pub zoom: u16,
     /// Each view's own zoom as stated in the file (`zoomScaleNormal`, `zoomScaleSheetLayoutView`
     /// for Page Break Preview, `zoomScalePageLayoutView`), kept for the round trip. `None` = not
@@ -526,6 +530,7 @@ impl Sheet {
             show_ruler: true,
             show_white_space: true,
             window_protection: false,
+            show_page_breaks: false,
             zoom: 100,
             zoom_normal: None,
             zoom_page_break: None,

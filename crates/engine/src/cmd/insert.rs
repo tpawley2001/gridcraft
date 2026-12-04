@@ -94,7 +94,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Insert Chart",
             ["Insert", "Charts"],
             None,
-            "{range?, type?: column|bar|line|pie|doughnut|area|scatter|bubble|radar|combo|histogram|waterfall|funnel|treemap|sunburst|boxWhisker|stock|surface|surfaceWireframe|contour|contourWireframe, subtype?: clustered|stacked|stacked100|markers|stacked100Markers|wireframe, title?, at?: \"H2\", width?, height?}",
+            "{range?, type?: column|bar|line|pie|doughnut|area|scatter|bubble|radar|combo|histogram|pareto|waterfall|funnel|treemap|sunburst|boxWhisker|stock|surface|surfaceWireframe|contour|contourWireframe, subtype?: clustered|stacked|stacked100|markers|stacked100Markers|wireframe, title?, at?: \"H2\", width?, height?}",
             has_doc,
             insert_chart
         ),

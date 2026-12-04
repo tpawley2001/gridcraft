@@ -31,7 +31,7 @@ use window::{
     arrange_all, custom_views, hide_window, new_window, reset_window_position, ruler, set_view, side_by_side, split, switch_windows,
     synchronous_scrolling, unhide_window, watch_window,
 };
-pub(crate) use window::{keep_view_modes, keep_watch_list, window_param};
+pub(crate) use window::{keep_page_breaks, keep_view_modes, keep_watch_list, window_param};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![

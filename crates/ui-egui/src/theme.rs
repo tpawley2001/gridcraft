@@ -62,6 +62,8 @@ pub struct Tokens {
     /// Behind the pages in Page Layout view.
     pub desk: Color32,
     pub gridline: Color32,
+    /// Normal view's dashed page breaks. The grid is white in both themes, so this stays dark.
+    pub page_break: Color32,
     pub header_bg: Color32,
     pub header_text: Color32,
     pub header_line: Color32,
@@ -323,6 +325,8 @@ impl Tokens {
             grid_bg: rgb(0xFFFDF8),
             desk: pick(dark, rgb(0xDCCDA8), rgb(0x0A141B)),
             gridline: rgb(0xE4DBC8),
+            // Normal view's dashed page breaks (upstream's Excel grey).
+            page_break: rgb(0x616161),
             header_bg: pick(dark, rgb(0xEADBB8), rgb(0x16262F)),
             header_text: pick(dark, rgb(0x4A3826), rgb(0xCFC3A8)),
             header_line: pick(dark, rgb(0xC4AE85), rgb(0x3A4F5C)),

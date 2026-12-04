@@ -269,6 +269,7 @@ fn history(s: &mut Session, p: &Json, undo: bool) -> Result<Json> {
     }
     let d = s.doc_mut()?;
     super::extra::keep_watch_list(&now, &mut d.wb);
+    super::extra::keep_page_breaks(d, &now);
     d.calc.rebuild(&d.wb);
     d.revision += 1;
     Ok(if undo { json!({"undone": label}) } else { json!({"redone": label}) })

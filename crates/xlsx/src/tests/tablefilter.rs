@@ -20,12 +20,12 @@ fn table(range: &str, cols: &[&str]) -> Table {
         columns: cols
             .iter()
             .map(|n| TableColumn {
-                query_field_id: None,
                 name: (*n).into(),
                 totals: TotalsFn::None,
                 totals_label: None,
                 formula: None,
                 unique_name: None,
+                query_field_id: None,
                 xml: None,
                 header_row_dxf: None,
                 data_dxf: None,

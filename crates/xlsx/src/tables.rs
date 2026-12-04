@@ -165,6 +165,22 @@ pub fn paper_id(name: &str) -> Option<u32> {
         })
 }
 
+/// SpreadsheetML paper dimensions carry an explicit unit. Return points for known units.
+pub fn paper_dimension_pt(value: &str) -> Option<f32> {
+    let value = value.trim();
+    let split = value.find(|c: char| c.is_ascii_alphabetic())?;
+    let n: f32 = value.get(..split)?.trim().parse().ok()?;
+    let factor = match value.get(split..)?.trim() {
+        "mm" => 72.0 / 25.4,
+        "cm" => 72.0 / 2.54,
+        "in" => 72.0,
+        "pt" => 1.0,
+        "pc" | "pi" => 12.0,
+        _ => return None,
+    };
+    (n.is_finite() && n > 0.0).then_some(n * factor)
+}
+
 /// Functions introduced after Excel 2007 that files store with the `_xlfn.` prefix. Entries with
 /// `_xlws.` get `_xlfn._xlws.`.
 /// NETWORKDAYS.INTL and WORKDAY.INTL are in the file format's own function list, so they're saved without `_xlfn.` (#3517).
@@ -398,14 +414,15 @@ pub const EMU_PER_PX: f64 = 9525.0;
 mod tests {
     use super::*;
 
-    /// Every paper in the shared table saves with an XLSX id, so it reopens as itself. ECMA-376
-    /// has no upright ISO B6 id (35 is the B6 envelope stated wide), so `B6 (ISO)` alone has none.
+    /// Papers without an XLSX id are written with custom paper dimensions.
     #[test]
     fn every_shared_paper_has_an_xlsx_id() {
         for (name, _, _) in gridcraft_model::paper::PAPERS {
             let id = paper_id(name);
-            if name == "B6 (ISO)" {
+            if matches!(name, "B6 (ISO)" | "A0" | "A1") {
                 assert_eq!(id, None);
+                let (w, h) = gridcraft_model::paper::size_pt(name).unwrap();
+                assert_eq!(gridcraft_model::paper::for_size(w, h), Some(name));
             } else {
                 assert_eq!(id.and_then(paper_name).as_deref(), Some(name), "{name}");
             }
@@ -501,6 +518,8 @@ mod tests {
         assert_eq!(paper_id("b5"), Some(13));
         assert_eq!(paper_id("B5 (JIS)"), Some(13));
         assert_eq!(paper_id("B4 (ISO)"), Some(42));
+        assert_eq!(paper_id("A2"), Some(66));
+        assert_eq!(paper_name(66).as_deref(), Some("A2"));
         // The Japanese papers page setup names.
         assert_eq!(paper_name(43).as_deref(), Some("Japanese Postcard"));
         assert_eq!(paper_name(88).as_deref(), Some("B6"));

@@ -777,6 +777,7 @@ pub enum ChartKind {
     /// Filled radar (`c:radarChart` with `radarStyle val="filled"`): each series is a filled polygon.
     RadarFilled,
     Histogram,
+    Pareto,
     Waterfall,
     Funnel,
     Treemap,
