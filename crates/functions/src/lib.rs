@@ -22,6 +22,26 @@ use gridcraft_core::{Array, CellError, DateSystem, Value};
 /// `f!(NAME, min, max, Category, scalar_args, "SIG", "description", path::to::impl)`; prefix the
 /// arguments with `volatile;` for volatile functions.
 macro_rules! f {
+    // A text result past the cell limit is kept for the formula that consumes it.
+    (long_text; $name:literal, $min:expr, $max:expr, $cat:ident, $scal:expr, $sig:literal, $desc:literal, $imp:expr) => {
+        $crate::FnSpec {
+            name: $name,
+            min_args: $min,
+            max_args: $max,
+            category: $crate::Category::$cat,
+            volatile: false,
+            scalar_args: $scal,
+            value_args: &[],
+            signature: $sig,
+            description: $desc,
+            imp: {
+                fn w(a: &[$crate::Arg], c: &mut dyn $crate::Ctx) -> gridcraft_core::Value {
+                    $crate::util::finish_long(($imp)(a, c))
+                }
+                w
+            },
+        }
+    };
     (volatile; $name:literal, $min:expr, $max:expr, $cat:ident, $scal:expr, $sig:literal, $desc:literal, $imp:expr) => {
         $crate::FnSpec {
             name: $name,

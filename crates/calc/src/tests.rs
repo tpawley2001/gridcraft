@@ -3741,6 +3741,20 @@ fn concat_operator_cuts_at_the_cell_limit() {
     assert_eq!(t.get("A5"), Value::Error(CellError::Value));
 }
 
+/// A REGEXREPLACE result past the cell limit reaches the function that consumes it, but a cell
+/// (or a spilled element) cannot hold it.
+#[test]
+fn long_function_text_is_an_error_only_in_a_cell() {
+    let mut t = T::new();
+    t.set("A1", "=LEN(REGEXREPLACE(REPT(\"a\",32767),\"a\",\"bb\"))");
+    t.set("A2", "=REGEXREPLACE(REPT(\"a\",32767),\"a\",\"bb\")");
+    t.set("A3", "=REGEXREPLACE(REPT(\"a\",32767),\"a\",{\"b\",\"bb\"})");
+    assert!(t.num("A1") > 32767.0);
+    assert_eq!(t.get("A2"), Value::Error(CellError::Value));
+    assert!(matches!(t.get("A3"), Value::Text(_)));
+    assert_eq!(t.get("B3"), Value::Error(CellError::Value));
+}
+
 /// `rebuild` and `cells_changed` read formulas through `Formula::with_expr`, which borrows the
 /// cached tree or parses on the fly. The dependency graph must come out the same for formulas that
 /// carry their tree and for formulas that only carry their text (as after loading a file).

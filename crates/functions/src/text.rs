@@ -1018,6 +1018,19 @@ const BACKTRACK_LIMIT: usize = 1_000_000;
 const HSPACE: &str = r"\t\x20\xA0\x{1680}\x{180E}\x{2000}-\x{200A}\x{202F}\x{205F}\x{3000}";
 const VSPACE: &str = r"\n\x0B\x0C\r\x{85}\x{2028}\x{2029}";
 
+/// PCRE2's `\X`, one extended grapheme cluster (UAX #29) built from the Grapheme_Cluster_Break
+/// property: CR LF, a control, or optional prepends, then a regional-indicator pair, a Hangul
+/// syllable, an emoji ZWJ sequence or any other character, then its extending marks. The longer
+/// readings come first, as both engines prefer the first branch that matches.
+const GRAPHEME: &str = concat!(
+    r"(?:\r\n|[\p{gcb=CR}\p{gcb=LF}\p{gcb=Control}]|\p{gcb=Prepend}*(?:",
+    r"\p{gcb=RI}\p{gcb=RI}",
+    r"|\p{gcb=L}*(?:\p{gcb=V}+|\p{gcb=LV}\p{gcb=V}*|\p{gcb=LVT})\p{gcb=T}*|\p{gcb=L}+|\p{gcb=T}+",
+    r"|\p{Extended_Pictographic}(?:\p{gcb=Extend}*\p{gcb=ZWJ}\p{Extended_Pictographic})*",
+    r"|[^\p{gcb=CR}\p{gcb=LF}\p{gcb=Control}]",
+    r")[\p{gcb=Extend}\p{gcb=ZWJ}\p{gcb=SpacingMark}]*)"
+);
+
 /// Brackets a call into a group (`(?1)`, `(?R)`) in the translated pattern until it is inlined.
 /// Pattern text with these characters is written as `\x{..}` escapes, so they never clash.
 const CALL_OPEN: char = '\u{E000}';
@@ -1237,6 +1250,7 @@ impl Pcre {
             'v' => self.out.push_str(&format!("[{VSPACE}]")),
             'V' => self.out.push_str(&format!("[^{VSPACE}]")),
             'R' => self.out.push_str(&format!(r"(?>\r\n|[{VSPACE}])")),
+            'X' => self.out.push_str(GRAPHEME),
             'Z' => self.out.push_str(r"(?=(?:\r?\n)?\z)"),
             'N' if c.get(next) != Some(&'{') => self.out.push_str(r"[^\n]"),
             // PCRE2 has no `\u`, `\U`, `\L`, `\l` or `\N{name}`.
@@ -1597,6 +1611,228 @@ fn counted_end(c: &[char], i: usize) -> Option<usize> {
     (c.get(j) == Some(&'}')).then_some(j + 1)
 }
 
+/// A group open while scanning for left recursion: its capture number (0 the whole pattern),
+/// whether its current branch can still match empty, and whether every closed branch consumed.
+struct Frame {
+    group: Option<usize>,
+    looks: bool,
+    empty: bool,
+    all_consume: bool,
+}
+
+/// Whether `pattern` calls a group (`(?R)`, `(?1)`, `(?&name)`, ..) from inside that group before
+/// anything in it consumed a character. PCRE2 stops such a match with a recursion-loop error, which
+/// Excel shows as #VALUE!; the inlining in [`Pcre::render`] would instead quietly match nothing.
+/// An approximation: it looks at each branch's leading items, not at what a match actually tries.
+fn left_recursive(pattern: &str, names: &[(String, usize)]) -> bool {
+    let c: Vec<char> = pattern.chars().collect();
+    let mut stack = vec![Frame { group: Some(0), looks: false, empty: true, all_consume: true }];
+    let mut ncaps = 0;
+    // Whether the last item consumes a character, until a quantifier or the next item settles it.
+    let mut pending: Option<bool> = None;
+    let commit = |stack: &mut Vec<Frame>, pending: &mut Option<bool>| {
+        if let (Some(true), Some(f)) = (pending.take(), stack.last_mut()) {
+            f.empty = false;
+        }
+    };
+    let mut i = 0;
+    while let Some(&ch) = c.get(i) {
+        match ch {
+            '\\' => {
+                commit(&mut stack, &mut pending);
+                let e = c.get(i + 1).copied();
+                if e == Some('Q') {
+                    let mut j = i + 2;
+                    while j < c.len() && !starts(&c, j, r"\E") {
+                        pending = Some(true);
+                        j += 1;
+                    }
+                    i = j + 2;
+                    continue;
+                }
+                pending = Some(!matches!(e, Some('b' | 'B' | 'A' | 'z' | 'Z' | 'G' | 'K' | 'E')));
+                i += 2;
+                if c.get(i) == Some(&'{') && matches!(e, Some('x' | 'p' | 'P' | 'o' | 'N' | 'k' | 'g')) {
+                    i = (i..c.len()).find(|&j| c.get(j) == Some(&'}')).map_or(c.len(), |j| j + 1);
+                }
+            }
+            '[' => {
+                commit(&mut stack, &mut pending);
+                pending = Some(true);
+                let mut j = i + 1;
+                if c.get(j) == Some(&'^') {
+                    j += 1;
+                }
+                if c.get(j) == Some(&']') {
+                    j += 1;
+                }
+                while let Some(&x) = c.get(j) {
+                    match x {
+                        ']' => break,
+                        '\\' => j += 2,
+                        '[' if c.get(j + 1) == Some(&':') => {
+                            j = (j + 2..c.len()).find(|&k| starts(&c, k, ":]")).map_or(j + 1, |k| k + 2);
+                        }
+                        _ => j += 1,
+                    }
+                }
+                i = j + 1;
+            }
+            '(' => {
+                commit(&mut stack, &mut pending);
+                if starts(&c, i, "(?#") || starts(&c, i, "(*") {
+                    i = (i..c.len()).find(|&j| c.get(j) == Some(&')')).map_or(c.len(), |j| j + 1);
+                    continue;
+                }
+                if let Some((target, end)) = call_target(&c, i, ncaps, names) {
+                    for f in stack.iter().rev() {
+                        if !f.empty || f.looks {
+                            break;
+                        }
+                        if f.group == Some(target) {
+                            return true;
+                        }
+                    }
+                    pending = Some(true);
+                    i = end;
+                    continue;
+                }
+                let named = starts(&c, i, "(?P<") || starts(&c, i, "(?'") || (starts(&c, i, "(?<") && !matches!(c.get(i + 3), Some('=' | '!')));
+                let plain = !starts(&c, i, "(?");
+                let group = if named || plain {
+                    ncaps += 1;
+                    Some(ncaps)
+                } else {
+                    None
+                };
+                let looks = ["(?=", "(?!", "(?<=", "(?<!"].iter().any(|p| starts(&c, i, p));
+                // Where the group's body starts.
+                let body = if plain {
+                    i + 1
+                } else if named {
+                    let close = if c.get(i + 2) == Some(&'\'') { '\'' } else { '>' };
+                    (i + 3..c.len()).find(|&j| c.get(j) == Some(&close)).map_or(c.len(), |j| j + 1)
+                } else if looks {
+                    i + if c.get(i + 2) == Some(&'<') { 4 } else { 3 }
+                } else {
+                    let mut j = i + 2;
+                    while c.get(j).is_some_and(|x| x.is_ascii_alphabetic() || matches!(x, '-' | '^')) {
+                        j += 1;
+                    }
+                    match c.get(j) {
+                        // `(?i)` sets flags without opening a group.
+                        Some(')') => {
+                            i = j + 1;
+                            continue;
+                        }
+                        Some(':') => j + 1,
+                        _ => i + 3,
+                    }
+                };
+                stack.push(Frame { group, looks, empty: true, all_consume: true });
+                i = body;
+            }
+            ')' => {
+                commit(&mut stack, &mut pending);
+                if stack.len() > 1
+                    && let Some(f) = stack.pop()
+                {
+                    pending = Some(!f.looks && f.all_consume && !f.empty);
+                }
+                i += 1;
+            }
+            '|' => {
+                commit(&mut stack, &mut pending);
+                if let Some(f) = stack.last_mut() {
+                    f.all_consume &= !f.empty;
+                    f.empty = true;
+                }
+                i += 1;
+            }
+            '?' | '*' => {
+                pending = None;
+                i += 1;
+                if matches!(c.get(i), Some('?' | '+')) {
+                    i += 1;
+                }
+            }
+            '+' => {
+                i += 1;
+                if matches!(c.get(i), Some('?' | '+')) {
+                    i += 1;
+                }
+            }
+            '{' => match counted_end(&c, i) {
+                Some(end) => {
+                    if c.get(i + 1) == Some(&'0') {
+                        pending = None;
+                    }
+                    i = end;
+                    if matches!(c.get(i), Some('?' | '+')) {
+                        i += 1;
+                    }
+                }
+                None => {
+                    commit(&mut stack, &mut pending);
+                    pending = Some(true);
+                    i += 1;
+                }
+            },
+            '^' | '$' => {
+                commit(&mut stack, &mut pending);
+                pending = Some(false);
+                i += 1;
+            }
+            _ => {
+                commit(&mut stack, &mut pending);
+                pending = Some(true);
+                i += 1;
+            }
+        }
+    }
+    false
+}
+
+/// The group a call at `i` names (0 the whole pattern) and where the call ends; `ncaps` groups
+/// opened before it.
+fn call_target(c: &[char], i: usize, ncaps: usize, names: &[(String, usize)]) -> Option<(usize, usize)> {
+    let j = i + 2;
+    if !starts(c, i, "(?") {
+        return None;
+    }
+    if starts(c, j, "R)") {
+        return Some((0, j + 2));
+    }
+    let (sign, from) = match c.get(j) {
+        Some('+') => (1, j + 1),
+        Some('-') => (-1, j + 1),
+        _ => (0, j),
+    };
+    let mut k = from;
+    while c.get(k).is_some_and(char::is_ascii_digit) {
+        k += 1;
+    }
+    if k > from && c.get(k) == Some(&')') {
+        let n: usize = c.get(from..k)?.iter().collect::<String>().parse().ok()?;
+        let n = match sign {
+            0 => Some(n),
+            1 => ncaps.checked_add(n),
+            _ => (ncaps + 1).checked_sub(n),
+        }?;
+        return Some((n, k + 1));
+    }
+    let from = if starts(c, j, "&") {
+        j + 1
+    } else if starts(c, j, "P>") {
+        j + 2
+    } else {
+        return None;
+    };
+    let end = (from..c.len()).find(|&k| c.get(k) == Some(&')'))?;
+    let name: String = c.get(from..end)?.iter().collect();
+    names.iter().find(|(n, _)| *n == name).map(|&(_, n)| (n, end + 1))
+}
+
 fn build_regex(pattern: &str, insensitive: bool) -> R<Re> {
     if pattern.len() > MAX_TEXT {
         return Err(CellError::Value);
@@ -1604,6 +1840,9 @@ fn build_regex(pattern: &str, insensitive: bool) -> R<Re> {
     let pcre = Pcre::translate(pattern)?;
     if !pcre.recursive {
         return compile_regex(&pcre.out, insensitive);
+    }
+    if left_recursive(pattern, &pcre.names) {
+        return Err(CellError::Value);
     }
     let mut last = Err(CellError::Value);
     for depth in CALL_DEPTHS {
@@ -1802,6 +2041,17 @@ enum Piece {
     Before,
     /// The text after the match.
     After,
+    /// A case change for what follows: `\u`, `\l`, `\U`, `\L` or `\E`.
+    Case(char),
+}
+
+/// Upper- or lower-cases `ch` onto `out`.
+fn push_cased(out: &mut String, ch: char, upper: bool) {
+    if upper {
+        out.extend(ch.to_uppercase());
+    } else {
+        out.extend(ch.to_lowercase());
+    }
 }
 
 /// The digits from `first` on, as a group number (one too large for `usize` names no group).
@@ -1820,7 +2070,9 @@ fn is_name_char(c: char) -> bool {
 
 /// A replacement split into pieces: `$n`, `${n}` and `\n` (digits) a group, `${name}` and
 /// `$name` a named group, `$&` the match, `` $` `` and `$'` the text before and after it, `$$`
-/// a `$`, `\n` a line feed and `\\` a backslash. Any other `$` is #VALUE!.
+/// a `$`, `\n` a line feed and `\\` a backslash. `\u` and `\l` upper- or lower-case the next
+/// character, `\U` and `\L` everything up to `\E` (PCRE2's extended substitution). Any other `$`
+/// is #VALUE!.
 fn template(rep: &str) -> R<Vec<Piece>> {
     let mut out = Vec::new();
     let mut lit = String::new();
@@ -1874,6 +2126,10 @@ fn template(rep: &str) -> R<Vec<Piece>> {
                     lit.push(if c == 'n' { '\n' } else { '\\' });
                     continue;
                 }
+                Some(c @ ('u' | 'l' | 'U' | 'L' | 'E')) => {
+                    it.next();
+                    Piece::Case(c)
+                }
                 _ => {
                     lit.push('\\');
                     continue;
@@ -1899,8 +2155,19 @@ fn template(rep: &str) -> R<Vec<Piece>> {
 /// have, or once `out` would pass `limit` bytes, before anything that long is built (#2162).
 fn expand_capped(re: &Re, cap: &Caps, pieces: &[Piece], s: &str, out: &mut String, limit: usize) -> R<()> {
     let (start, end, _) = cap.group(0).ok_or(CellError::Value)?;
+    // The case in force (`\U`, `\L`) and a one-character change waiting (`\u`, `\l`).
+    let mut span: Option<bool> = None;
+    let mut next: Option<bool> = None;
     for p in pieces {
         let piece = match p {
+            Piece::Case(c) => {
+                match c {
+                    'u' | 'l' => next = Some(*c == 'u'),
+                    'U' | 'L' => span = Some(*c == 'U'),
+                    _ => span = None,
+                }
+                continue;
+            }
             Piece::Text(t) => t.as_str(),
             Piece::Index(i) if *i < re.group_count() => cap.group(*i).map_or("", |m| m.2),
             Piece::Name(n) if re.has_group(n) => cap.named(n).unwrap_or(""),
@@ -1911,10 +2178,31 @@ fn expand_capped(re: &Re, cap: &Caps, pieces: &[Piece], s: &str, out: &mut Strin
         if out.len().saturating_add(piece.len()) > limit {
             return Err(CellError::Value);
         }
-        out.push_str(piece);
+        if span.is_none() && (next.is_none() || piece.is_empty()) {
+            out.push_str(piece);
+            continue;
+        }
+        let mut chars = piece.chars();
+        if let Some(upper) = next.take()
+            && let Some(ch) = chars.next()
+        {
+            push_cased(out, ch, upper);
+        }
+        match span {
+            Some(upper) => chars.for_each(|ch| push_cased(out, ch, upper)),
+            None => out.push_str(chars.as_str()),
+        }
+        // Case mapping can lengthen text (`ß` is `SS`).
+        if out.len() > limit {
+            return Err(CellError::Value);
+        }
     }
     Ok(())
 }
+
+/// The longest REGEXREPLACE result built, in bytes: four times the cell limit of four-byte
+/// characters. Past it the result is #VALUE!.
+const LONG_TEXT: usize = MAX_TEXT * 4 * 4;
 
 fn regexreplace(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let s = text(a, 0)?;
@@ -1927,9 +2215,10 @@ fn regexreplace(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 
 /// Replaces every match (`occ` 0), the `occ`-th from the front, or the `-occ`-th from the back.
 fn replace_matches(s: &str, re: &Re, rep: &R<Vec<Piece>>, occ: i64) -> R<Value> {
-    // Built match by match within a bound past which the text can only be too long (a character
-    // is at most four bytes), instead of building every replacement first (#2162).
-    let limit = MAX_TEXT * 4;
+    // Built match by match within a memory bound, instead of building every replacement first
+    // (#2162). The result may pass the cell limit: a formula can still measure or cut it
+    // (`LEN(REGEXREPLACE(..))`), and a cell holding it applies its own rule.
+    let limit = LONG_TEXT;
     let expand = |cap: &Caps, out: &mut String| expand_capped(re, cap, rep.as_ref().map_err(|e| *e)?, s, out, limit);
     let mut caps = re.matches(s);
     let mut out = String::new();
@@ -1943,7 +2232,7 @@ fn replace_matches(s: &str, re: &Re, rep: &R<Vec<Piece>>, occ: i64) -> R<Value> 
             last = end;
         }
         out.push_str(s.get(last..).unwrap_or_default());
-        return check_len(out);
+        return text_val(out);
     }
     // An occurrence past what `usize` holds (32-bit targets) names no match: the text is returned as it was.
     let Ok(k) = usize::try_from(occ.unsigned_abs()) else { return text_val(s) };
@@ -1965,7 +2254,7 @@ fn replace_matches(s: &str, re: &Re, rep: &R<Vec<Piece>>, occ: i64) -> R<Value> 
     out.push_str(s.get(..start).unwrap_or_default());
     expand(&cap, &mut out)?;
     out.push_str(s.get(end..).unwrap_or_default());
-    check_len(out)
+    text_val(out)
 }
 
 pub(crate) fn specs() -> Vec<FnSpec> {
@@ -2122,6 +2411,7 @@ pub(crate) fn specs() -> Vec<FnSpec> {
             regexextract
         ),
         f!(
+            long_text;
             "REGEXREPLACE",
             3,
             5,
@@ -2205,6 +2495,43 @@ mod tests {
         // PCRE2 has no `\u` escape.
         assert_eq!(test("a", r"\u0061"), Value::Error(CellError::Value));
         assert_eq!(test("a", r"[\u0061]"), Value::Error(CellError::Value));
+    }
+
+    /// `\X` takes a whole grapheme cluster; a call into a group before the group consumed
+    /// anything is refused, a call after it still recurses.
+    #[test]
+    fn graphemes_and_left_recursion() {
+        let test = |s: &str, p: &str| ev("REGEXTEST", vec![t(s), t(p)]);
+        assert_eq!(test("e\u{301}", r"^\X$"), Value::Bool(true));
+        assert_eq!(test("\r\n", r"^\X$"), Value::Bool(true));
+        assert_eq!(test("ab", r"^\X$"), Value::Bool(false));
+        assert_eq!(test("\u{1F1EB}\u{1F1F7}", r"^\X$"), Value::Bool(true));
+        for p in [r"(?R)", r"a|(?R)b", r"((?1)a|b)", r"(?<n>(?:x|(?&n))y)"] {
+            assert_eq!(test("ab", p), Value::Error(CellError::Value), "{p}");
+        }
+        assert_eq!(test("(())", r"^(\((?1)*\))$"), Value::Bool(true));
+        assert_eq!(test("aab", r"^(a(?1)?b?)$"), Value::Bool(true));
+    }
+
+    /// `\u`, `\l`, `\U`, `\L` and `\E` in a replacement change the case of literal text and groups.
+    #[test]
+    fn replacement_case_conversion() {
+        let rep = |s: &str, p: &str, r: &str| ev("REGEXREPLACE", vec![t(s), t(p), t(r)]);
+        is_text(rep("ab cd", r"(\w+) (\w+)", r"\U$1\E $2"), "AB cd");
+        is_text(rep("AB CD", r"(\w+) (\w+)", r"\l$1 \L$2x\Ey"), "aB cdxy");
+        is_text(rep("ab", r"(x)?(ab)", r"\u$1$2"), "Ab");
+        is_text(rep("ab", "ab", r"\uxy\Uz"), "XyZ");
+    }
+
+    /// A replacement past the cell limit is a value a formula can measure; a far longer one is
+    /// still refused.
+    #[test]
+    fn long_replacement_is_kept() {
+        let long = "a".repeat(super::MAX_TEXT);
+        let v = ev("REGEXREPLACE", vec![t(&long), t("a"), t("bb")]);
+        assert!(matches!(&v, Value::Text(s) if s.len() > super::MAX_TEXT), "{v:?}");
+        let v = ev("REGEXREPLACE", vec![t(&long), t("a"), t(&"b".repeat(100))]);
+        assert_eq!(v, Value::Error(CellError::Value));
     }
 
     use crate::util::testutil::*;

@@ -1050,16 +1050,26 @@ trait Pipe: Sized {
 }
 impl<T> Pipe for T {}
 
-/// `v` with its subnormal numbers, and those of an array it holds, as 0.
+/// Whether `x` is text past the cell limit of 32,767 UTF-16 code units. A function may hand such
+/// a text to another (`LEN(REGEXREPLACE(..))`), but a formula's result cannot be one.
+fn over_cell_limit(x: &Value) -> bool {
+    matches!(x, Value::Text(t) if t.len() > gridcraft_core::MAX_TEXT_CHARS && t.encode_utf16().count() > gridcraft_core::MAX_TEXT_CHARS)
+}
+
+/// `v` with its subnormal numbers, and those of an array it holds, as 0, and text past the cell
+/// limit as #VALUE!.
 fn flush_finished(v: Value) -> Value {
     use gridcraft_core::arith::flush_subnormal;
     let tiny = |x: &Value| matches!(x, Value::Number(n) if flush_subnormal(*n) != *n);
     match v {
         Value::Number(n) => Value::Number(flush_subnormal(n)),
-        Value::Array(mut a) if a.data.iter().any(tiny) => {
+        ref t if over_cell_limit(t) => Value::Error(CellError::Value),
+        Value::Array(mut a) if a.data.iter().any(|x| tiny(x) || over_cell_limit(x)) => {
             for x in std::sync::Arc::make_mut(&mut a).data.iter_mut() {
                 if let Value::Number(n) = x {
                     *n = flush_subnormal(*n);
+                } else if over_cell_limit(x) {
+                    *x = Value::Error(CellError::Value);
                 }
             }
             Value::Array(a)
