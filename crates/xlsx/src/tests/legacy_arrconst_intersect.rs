@@ -164,6 +164,15 @@ fn same_as_dynamic_rows_read_without_intersection() {
             continue;
         }
         let formula = sh.cell(CellRef::new(i as u32, 1)).and_then(|c| c.formula.as_ref()).unwrap();
+        // Rows 0, 1, 2, 4 and 14 (a bare range or an operation on an array constant as IFERROR's or IFNA's
+        // value) were too: measured as legacy formulas, Excel intersects the range or takes the constant's first
+        // element (engine tests/legacy_iferror_value_arg_1202g.rs), so they read back with `@`.
+        if [0, 1, 2, 4, 14].contains(&i) {
+            if !formula.text.contains('@') {
+                bad.push(format!("{f}: read back as {}, but legacy Excel reduces IFERROR's value", formula.text));
+            }
+            continue;
+        }
         // A leading `@INDEX(` is Excel's own display of a legacy INDEX (it may return a reference) and
         // leaves the single value alone; any other `@` intersects the array.
         let inner = formula.text.strip_prefix("@INDEX(").unwrap_or(&formula.text);
