@@ -256,6 +256,9 @@ fn options_show_page_breaks_switches_the_active_sheet() {
     h.state_mut().run("view.pageBreakPreview", serde_json::json!({})).unwrap();
     h.state_mut().run("view.normal", serde_json::json!({})).unwrap();
     h.state_mut().run("file.options", serde_json::json!({})).unwrap();
+    // This branch's Options page has more sections above the worksheet display options: a tall
+    // window keeps the checkbox on screen so the pointer click lands on it.
+    h.set_size(egui::vec2(1200.0, 2000.0));
     h.run_steps(3);
     assert!(on(&h));
     h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Show page breaks").click();
