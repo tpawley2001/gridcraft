@@ -140,6 +140,7 @@ mod recently_used;
 mod regex_pcre_core;
 mod regex_pcre_followup;
 mod regexextract_array_constants;
+mod regexextract_mode2_no_match;
 mod regression_one_cell_y_excel;
 mod regression_plots;
 mod replace_keeps_formulas;

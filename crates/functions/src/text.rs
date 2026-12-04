@@ -2032,13 +2032,14 @@ impl Re {
     }
 
     /// REGEXEXTRACT mode 2: the first match's capture groups as a row (#N/A for a group that took
-    /// no part); #VALUE! when the pattern has no groups or nothing matches.
+    /// no part); #VALUE! when the pattern has no groups, matched or not, and #N/A when it has
+    /// groups but nothing matches.
     fn first_groups(&self, s: &str) -> R<Value> {
         let n = self.group_count();
         if n <= 1 {
             return Err(CellError::Value);
         }
-        let cap = self.captures_at(s, 0)?.ok_or(CellError::Value)?;
+        let cap = self.captures_at(s, 0)?.ok_or(CellError::NA)?;
         let groups: Vec<Value> = (1..n).map(|i| cap.group(i).map_or(Value::Error(CellError::NA), |m| Value::from(m.2))).collect();
         array_val(1, groups.len(), groups)
     }
