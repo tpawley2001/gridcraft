@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use gridcraft_core::{Array, CellError, Value, sort_compare};
 
-use crate::util::{A, MAX_CELLS, R, arg, array_val, as_array, has, num, opt_bool, scalar};
+use crate::util::{A, MAX_CELLS, R, arg, array_val, as_array, has, num, opt_bool, scalar, whole_i32};
 use crate::{Arg, Ctx, FnSpec, VAR};
 
 // ---------------------------------------------------------------------------------------------
@@ -375,11 +375,16 @@ fn dims(args: &[Arg], ri: usize, ci: usize) -> R<(usize, usize)> {
 
 /// SEQUENCE's dimensions, as measured in Excel: a negative or non-finite count, or more than
 /// 1,048,576 rows, is `#VALUE!`; then a count that truncates to 0 is `#CALC!` (the empty array);
-/// columns are not capped at the sheet's width, only by the total-size budget (`#NUM!`).
+/// columns are not capped at the sheet's width, only by the total-size budget (`#NUM!`), except
+/// that 2^31-1 columns or more is `#VALUE!`.
 fn sequence_dims(args: &[Arg]) -> R<(usize, usize)> {
     let r = if has(args, 0) { num(args, 0)?.trunc() } else { 1.0 };
     let c = if has(args, 1) { num(args, 1)?.trunc() } else { 1.0 };
     if r < 0.0 || c < 0.0 || !r.is_finite() || !c.is_finite() || r > 1_048_576.0 {
+        return Err(CellError::Value);
+    }
+    // Measured: a column count of 2^31-1 or more is `#VALUE!` (not the size budget's `#NUM!`).
+    if whole_i32(c + 1.0).is_none() {
         return Err(CellError::Value);
     }
     if r == 0.0 || c == 0.0 {
@@ -524,8 +529,9 @@ fn wrap(args: &[Arg], rows: bool) -> R<Value> {
     if a.rows != 1 && a.cols != 1 {
         return Err(CellError::Value);
     }
+    // The wrap count is read as a 32-bit signed integer: outside that range it is `#NUM!` (measured).
     let n = num(args, 1)?.trunc();
-    if n < 1.0 || !n.is_finite() {
+    if whole_i32(n).is_none_or(|n| n < 1) {
         return Err(CellError::Num);
     }
     let pad = pad_arg(args, 2);
@@ -636,10 +642,22 @@ fn choosecols(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     choose_lines(args, false)
 }
 
+/// An EXPAND size, read as a 32-bit signed integer: outside that range it is `#VALUE!` (measured).
+fn expand_count(args: &[Arg], i: usize) -> R<Option<i64>> {
+    if !has(args, i) {
+        return Ok(None);
+    }
+    let n = num(args, i)?;
+    if n.is_nan() {
+        return Err(CellError::Num);
+    }
+    whole_i32(n).map(|n| Some(i64::from(n))).ok_or(CellError::Value)
+}
+
 fn expand(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let a = arr_arg(args, 0)?;
-    let r = opt_count(args, 1)?.unwrap_or(a.rows as i64);
-    let c = opt_count(args, 2)?.unwrap_or(a.cols as i64);
+    let r = expand_count(args, 1)?.unwrap_or(a.rows as i64);
+    let c = expand_count(args, 2)?.unwrap_or(a.cols as i64);
     if r < a.rows as i64 || c < a.cols as i64 {
         return Err(CellError::Value);
     }

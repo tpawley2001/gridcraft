@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 use gridcraft_core::{Array, CellError, Value, col_to_letters, compare};
 
 use crate::criteria::{has_wildcards, lookup_equal};
-use crate::util::{R, arg, array_val, as_array, has, int, num, opt_bool, opt_int, opt_num, text, text_val};
+use crate::util::{R, arg, array_val, as_array, has, int, num, opt_bool, opt_int, opt_num, text, text_val, whole_i32};
 use crate::{Arg, Ctx, FnSpec};
 
 // ---------------------------------------------------------------------------------------------
@@ -222,6 +222,10 @@ fn vh_lookup(args: &[Arg], vertical: bool) -> R<Value> {
     let approx = opt_bool(args, 3, true)?;
     // Invalid index values become #REF! after the other argument errors are checked.
     let idx = num(args, 2).map_err(|_| CellError::Ref)?;
+    // The index is read as a 32-bit signed integer; outside that range it is #REF!, even below 1 (measured).
+    if !idx.is_nan() && whole_i32(idx).is_none() {
+        return Err(CellError::Ref);
+    }
     // NaN too: it would pass `idx < 1.0` and become index 0 (#2163). Excel searches before it
     // rejects an index below 1: a value that is not found gives #N/A whatever the index.
     let below_one = idx.is_nan() || idx < 1.0;
