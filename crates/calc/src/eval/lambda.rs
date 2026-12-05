@@ -192,10 +192,10 @@ impl<'h> Evaluator<'h> {
             let ev = self.eval(a);
             // A first array that is one plain error value (not an array, not a reference) is
             // the whole result: the LAMBDA is not called (MAP(1/0,f) is #DIV/0!, as Excel).
-            if arrays.is_empty() {
-                if let Ev::V(Value::Error(e)) = ev {
-                    return err(e);
-                }
+            if arrays.is_empty()
+                && let Ev::V(Value::Error(e)) = ev
+            {
+                return err(e);
             }
             let area = match &ev {
                 Ev::R(areas) => match areas.as_slice() {
