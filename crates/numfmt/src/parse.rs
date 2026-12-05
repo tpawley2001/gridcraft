@@ -160,6 +160,9 @@ pub(crate) struct Section {
     /// Excel rejects the whole code because of this section: a `B` and digit that is not a
     /// calendar prefix, or a prefix before a number format (`B20.00`).
     pub invalid: bool,
+    /// `TEXT` rejects the whole code because of this section (a fraction sharing its section with
+    /// a decimal point, exponent, `@` or date code); cell display is unchanged.
+    pub text_invalid: bool,
 }
 
 /// Splits a code into sections at unquoted, unescaped, unbracketed semicolons.
@@ -667,6 +670,7 @@ fn analyze(raw: Raw) -> Section {
         ampm: false,
         calendar,
         invalid,
+        text_invalid: false,
     };
     if is_date {
         sec.kind = SecKind::Date;
@@ -708,6 +712,8 @@ fn analyze_date(mut toks: Vec<Tok>, mut sec: Section) -> Section {
     // Observed in Excel: a section takes at most one elapsed token (`[h]:[mm]` and `[h]:mm [s]` are
     // invalid), and no plain time token of a larger unit may come before it (`h [m]`).
     sec.invalid |= !elapsed_tokens_valid(&toks);
+    // Measured: a fraction (`[h] ?/?`) cannot share a section with date or time codes.
+    sec.text_invalid |= fraction_bar(&toks).is_some();
     // Resolve minutes first, then apply each elapsed unit throughout this section.
     // Reusing elapsed tokens also keeps fractional-second rounding consistent.
     let elapsed_h = toks.iter().any(|t| matches!(t, Tok::Date(DatePart::ElapsedH(_))));
@@ -795,8 +801,50 @@ fn analyze_text(toks: Vec<Tok>, mut sec: Section) -> Section {
     sec
 }
 
+/// The first `/` that has a digit placeholder somewhere before it and a denominator after it
+/// (digit placeholders, possibly past literal text, or a fixed number), with the index just past
+/// that denominator.
+fn fraction_bar(toks: &[Tok]) -> Option<(usize, usize)> {
+    let first_digit = toks.iter().position(|t| matches!(t, Tok::Digit(_)))?;
+    let rest = toks.get(first_digit..)?;
+    rest.iter().enumerate().find_map(|(k, t)| {
+        if !matches!(t, Tok::Slash) {
+            return None;
+        }
+        let slash = first_digit + k;
+        if matches!(toks.get(slash + 1), Some(Tok::FixedDenom(_))) {
+            return Some((slash, slash + 2));
+        }
+        let mut end = slash + 1;
+        while matches!(toks.get(end), Some(Tok::Lit(_))) {
+            end += 1;
+        }
+        if !matches!(toks.get(end), Some(Tok::Digit(_))) {
+            return None;
+        }
+        while matches!(toks.get(end), Some(Tok::Digit(_))) {
+            end += 1;
+        }
+        Some((slash, end))
+    })
+}
+
+/// Measured in Excel: a fraction cannot share its section with a decimal point (before the bar, or
+/// right after the denominator), a scientific exponent or an `@`; such a code is refused.
+fn fraction_conflicts(toks: &[Tok], has_at: bool) -> bool {
+    let Some((slash, den_end)) = fraction_bar(toks) else { return false };
+    let before = toks.get(..slash).unwrap_or(&[]);
+    let mut seen_digit = false;
+    let exp_or_point_before = before.iter().any(|t| {
+        seen_digit |= matches!(t, Tok::Digit(_));
+        matches!(t, Tok::Point) || (seen_digit && matches!(t, Tok::Exp { .. }))
+    });
+    has_at || exp_or_point_before || matches!(toks.get(den_end), Some(Tok::Point | Tok::Exp { .. }))
+}
+
 fn analyze_number(mut toks: Vec<Tok>, mut sec: Section) -> Section {
     // Number section.
+    sec.text_invalid |= fraction_conflicts(&toks, sec.has_at);
     let mut seen_point = false;
     let mut seen_exp = false;
     let mut seen_digit = false;
@@ -889,6 +937,14 @@ fn analyze_number(mut toks: Vec<Tok>, mut sec: Section) -> Section {
         }
     }
     if sec.fraction {
+        // Measured: past the denominator, digit placeholders are literal text (`?/? 0.0`).
+        if let Some((_, den_end)) = fraction_bar(&toks) {
+            for t in toks.iter_mut().skip(den_end) {
+                if let Tok::Digit(c) = t {
+                    *t = Tok::Lit(c.to_string());
+                }
+            }
+        }
         // A decimal point in a fraction section is literal.
         for t in toks.iter_mut() {
             if matches!(t, Tok::Point) {
