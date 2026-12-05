@@ -1,7 +1,7 @@
 //! PROB when no (number, number) pair is left, and with a one-cell empty x reference. Measured in
 //! Microsoft 365 Excel (en-US, CalculateFull) on a synthetic probe workbook (probe 1205zz). Each row is
 //! wrapped as IFERROR(ARRAYTOTEXT(f,1)&"","E"&ERROR.TYPE(f)): "E2" #DIV/0!, "E3" #VALUE!, "E6" #NUM!,
-//! "E7" #N/A. N1 =1/0, N2 "a", N3 TRUE, N4 2, Z1 blank. Formulas and values only; no workbook bytes.
+//! "E7" #N/A. N1 =1/0, N2 "a", N3 TRUE, N4 2, Z1 blank, P2:P8 10..70 (probe 1205zzc). Formulas and values only; no workbook bytes.
 
 use gridcraft_calc::Calc;
 use gridcraft_core::{CellRef, Value};
@@ -14,6 +14,9 @@ fn eval(f: &str) -> Value {
     sheet.cells.set(CellRef::new(1, 13), Cell::value(Value::Text("a".into())));
     sheet.cells.set(CellRef::new(2, 13), Cell::value(Value::Bool(true)));
     sheet.cells.set(CellRef::new(3, 13), Cell::value(Value::Number(2.0)));
+    for (i, v) in [10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0].into_iter().enumerate() {
+        sheet.cells.set(CellRef::new(1 + i as u32, 15), Cell::value(Value::Number(v)));
+    }
     let at = CellRef::new(29, 0);
     sheet.cells.set(at, Cell::formula(Formula::new(&format!("=IFERROR(ARRAYTOTEXT({f},1)&\"\",\"E\"&ERROR.TYPE({f}))"))));
     Calc::new().recalc_all(&mut wb);
@@ -50,6 +53,11 @@ fn prob_with_no_numeric_pair_left_is_div0_like_excel() {
 #[test]
 fn prob_with_a_one_cell_empty_x_reference_is_value_like_excel() {
     check(&[("PROB(Z1,1,2)", "E3")]);
+}
+
+#[test]
+fn prob_with_a_union_as_x_is_value_like_excel() {
+    check(&[("PROB((P2:P3,P7:P8),{0.25;0.25;0.25;0.25},10,60)", "E3")]);
 }
 
 #[test]
