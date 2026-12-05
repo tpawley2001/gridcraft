@@ -77,92 +77,109 @@ pub(super) fn ddb(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     num_val(dep.max(0.0))
 }
 
-/// Per-period declining-balance depreciation with optional switch to straight line.
-fn vdb_schedule(cost: f64, salvage: f64, life: f64, factor: f64, no_switch: bool, periods: usize) -> Vec<f64> {
+/// Per-period declining-balance depreciation without the straight-line switch. Each amount is capped at
+/// the book value above salvage, which is negative when the salvage is above the cost (Excel returns that
+/// negative amount). `None` when an amount overflows.
+fn vdb_no_switch(cost: f64, salvage: f64, life: f64, factor: f64, periods: usize) -> Option<Vec<f64>> {
     let mut out = Vec::with_capacity(periods);
     let mut book = cost;
-    let mut sl: Option<f64> = None;
-    for i in 0..periods {
-        let dep = if let Some(s) = sl {
-            s.min((book - salvage).max(0.0))
-        } else {
-            let ddb = (book * factor / life).min((book - salvage).max(0.0));
-            let remaining = life - i as f64;
-            let slv = if remaining > 0.0 { (book - salvage) / remaining.max(1.0) } else { 0.0 };
-            if !no_switch && slv > ddb {
-                sl = Some(slv);
-                slv.min((book - salvage).max(0.0))
-            } else {
-                ddb
-            }
-        };
+    for _ in 0..periods {
+        let rate = book * factor / life;
+        if !rate.is_finite() {
+            return None;
+        }
+        let dep = rate.min(book - salvage);
         out.push(dep);
         book -= dep;
     }
-    out
+    Some(out)
 }
 
-/// VDB with switching allowed and a fractional start: Excel slices the schedule at `0, f, f+1, f+2, ...`
-/// (`f` the fractional part of `start`) instead of at whole periods. The first slice `[0, f]` takes `f` of a full
-/// period's depreciation; every later slice is a full period computed from the book value left before it, with
-/// the slice start as the elapsed time for the straight-line amount. Slices cut by `end` count linearly.
-/// Measured: VDB(1000,100,5,0.5,1) is 160 and VDB(1000,100,5,4.5,5) is 1.84.
-fn vdb_sliced(cost: f64, salvage: f64, life: f64, factor: f64, start: f64, end: f64, frac: f64) -> f64 {
+/// VDB with switching allowed, over time slices. A whole `start` slices at `0, 1, 2, ...` with the last slice
+/// ending at `life`; a fractional `start` slices at `0, f, f+1, ...` (`f` its fractional part), the slices after
+/// the first a full period long. Before the switch a slice takes the declining-balance amount
+/// `book * factor / life` for its length, capped at the book value above salvage (negative when salvage is
+/// above cost). The switch happens once the straight-line amount `(book - salvage) / remaining` is larger, the
+/// remaining life measured from the slice start (rounded up to one period after a fractional start); from then
+/// on depreciation runs linearly in time at that amount, still capped. Measured: VDB(1000,100,5,0.5,1) is 160,
+/// VDB(1000,100,5,4.5,5) is 1.84, VDB(10000,1000,10,9.5,10) is 169.98..., VDB(10000,1000,0.5,0,0.5) is 9000.
+/// `None` when an amount overflows.
+fn vdb_switch(cost: f64, salvage: f64, life: f64, factor: f64, start: f64, end: f64) -> Option<f64> {
+    let frac = start - start.floor();
+    // A whole start cuts the last period at `life`; a fractional start keeps whole slices after the first.
+    let whole = frac == 0.0;
     let mut book = cost;
     let mut sl: Option<f64> = None;
     let mut total = 0.0;
-    // Slice k covers [s0, s1]; slice 0 is [0, frac], slice k >= 1 is [frac + k - 1, frac + k].
-    let (mut s0, mut s1) = (0.0, frac);
+    let (mut s0, mut s1) = (0.0, if whole { 1.0_f64.min(life) } else { frac });
     while s0 < end {
-        let full = if let Some(s) = sl {
-            s.min((book - salvage).max(0.0))
-        } else {
-            let ddb = (book * factor / life).min((book - salvage).max(0.0));
-            let remaining = life - s0;
-            let slv = if remaining > 0.0 { (book - salvage) / remaining.max(1.0) } else { 0.0 };
-            if slv > ddb {
+        let len = s1 - s0;
+        let cap = book - salvage;
+        if sl.is_none() {
+            let ddb = book * factor / life;
+            let remaining = if whole { life - s0 } else { (life - s0).max(1.0) };
+            let slv = cap / remaining;
+            if !ddb.is_finite() || !slv.is_finite() {
+                return None;
+            }
+            if slv > ddb.min(cap) {
                 sl = Some(slv);
-                slv.min((book - salvage).max(0.0))
-            } else {
-                ddb
+            }
+        }
+        let overlap = (s1.min(end) - s0.max(start)).max(0.0);
+        let dep = match sl {
+            // Straight line is linear in time, capped at what is left above salvage.
+            Some(rate) => {
+                if overlap > 0.0 {
+                    total += (rate * overlap).min(cap);
+                }
+                (rate * len).min(cap)
+            }
+            None => {
+                let ddb = book * factor / life;
+                let dep = if whole { (ddb * len).min(cap) } else { ddb.min(cap) * len };
+                if overlap > 0.0 {
+                    total += if overlap < len { dep * (overlap / len) } else { dep };
+                }
+                dep
             }
         };
-        let len = s1 - s0;
-        let dep = if len < 1.0 { full * len } else { full };
-        let overlap = (s1.min(end) - s0.max(start)).max(0.0);
-        if overlap > 0.0 {
-            total += if overlap < len { dep * (overlap / len) } else { dep };
-        }
         book -= dep;
         s0 = s1;
-        s1 += 1.0;
+        s1 = if whole { (s1 + 1.0).min(life) } else { s1 + 1.0 };
     }
-    total
+    total.is_finite().then_some(total)
 }
 
 pub(super) fn vdb(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let (cost, salvage, life, start, end) = (num(a, 0)?, num(a, 1)?, num(a, 2)?, num(a, 3)?, num(a, 4)?);
+    // An empty factor argument is 0 (allowed); only an omitted one is the default 2.
     let factor = opt_num(a, 5, 2.0)?;
     let no_switch = opt_bool(a, 6, false)?;
-    if cost < 0.0 || salvage < 0.0 || life <= 0.0 || start < 0.0 || end < start || end > life || factor <= 0.0 {
+    if cost < 0.0 || salvage < 0.0 || life <= 0.0 || start < 0.0 || end < start || end > life || factor < 0.0 {
         return Err(CellError::Num);
     }
     let periods = end.ceil();
     if periods > 1e7 {
         return Err(CellError::Num);
     }
-    let frac = start - start.floor();
-    if !no_switch && frac > 0.0 {
-        return num_val(vdb_sliced(cost, salvage, life, factor, start, end, frac));
+    let total = if no_switch {
+        vdb_no_switch(cost, salvage, life, factor, periods as usize).map(|sched| {
+            let mut total = 0.0;
+            for (i, d) in sched.iter().enumerate() {
+                let (p0, p1) = (i as f64, i as f64 + 1.0);
+                let overlap = (p1.min(end) - p0.max(start)).max(0.0);
+                total += d * overlap;
+            }
+            total
+        })
+    } else {
+        vdb_switch(cost, salvage, life, factor, start, end)
+    };
+    match total {
+        Some(t) if t.is_finite() => num_val(t),
+        _ => Err(CellError::Num),
     }
-    let sched = vdb_schedule(cost, salvage, life, factor, no_switch, periods as usize);
-    let mut total = 0.0;
-    for (i, d) in sched.iter().enumerate() {
-        let (p0, p1) = (i as f64, i as f64 + 1.0);
-        let overlap = (p1.min(end) - p0.max(start)).max(0.0);
-        total += d * overlap;
-    }
-    num_val(total)
 }
 
 /// Day-count basis for AMORLINC / AMORDEGRC: Excel rejects basis 2 (actual/360) with #NUM!,
