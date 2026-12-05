@@ -51,3 +51,43 @@ fn database_functions_with_an_error_field_or_criteria_match_excel() {
     }
     assert!(bad.is_empty(), "{} of {} rows differ from Excel:\n{}", bad.len(), rows.len(), bad.join("\n"));
 }
+
+fn eval_zs2(f: &str) -> Value {
+    let mut wb = Workbook::new();
+    let sheet = wb.sheet_mut(0).unwrap();
+    sheet.cells.set(CellRef::new(0, 20), Cell::value(Value::Text("h".into())));
+    for (r, v) in [3.0, 1.0, 2.0].into_iter().enumerate() {
+        sheet.cells.set(CellRef::new(u32::try_from(r).unwrap() + 1, 20), Cell::value(Value::Number(v)));
+    }
+    sheet.cells.set(CellRef::new(0, 22), Cell::value(Value::Text("h".into())));
+    sheet.cells.set(CellRef::new(1, 22), Cell::value(Value::Text(">1".into())));
+    let at = CellRef::new(29, 0);
+    sheet.cells.set(at, Cell::formula(Formula::new(&format!("=IFERROR(ARRAYTOTEXT({f},1)&\"\",\"E\"&ERROR.TYPE({f}))"))));
+    Calc::new().recalc_all(&mut wb);
+    wb.sheet(0).unwrap().value(at)
+}
+
+/// Probe 1205zs2 (U1:U4 = h,3,1,2; criteria W1:W2 = h,">1"): a computed array as the database (an IF with an
+/// array condition gives values, not a reference) lifts over it, one #VALUE! per element; the range is the control.
+#[test]
+fn database_given_a_computed_array_lifts_with_value_errors() {
+    let rows: &[(&str, &str)] = &[
+        ("DSUM(IF(SEQUENCE(1),U1:U2),\"h\",W1:W2)", "{#VALUE!;#VALUE!}"),
+        ("DSUM(IF(SEQUENCE(4),U1:U4),\"h\",W1:W2)", "{#VALUE!;#VALUE!;#VALUE!;#VALUE!}"),
+        ("DSUM(U1:U4,\"h\",W1:W2)", "{5}"),
+        ("DCOUNT(IF(SEQUENCE(1),U1:U2),1,W1:W2)", "{#VALUE!;#VALUE!}"),
+        ("DCOUNT(IF(SEQUENCE(4),U1:U4),1,W1:W2)", "{#VALUE!;#VALUE!;#VALUE!;#VALUE!}"),
+        ("DCOUNT(U1:U4,1,W1:W2)", "{2}"),
+        ("DGET(IF(SEQUENCE(1),U1:U2),1,W1:W2)", "{#VALUE!;#VALUE!}"),
+        ("DGET(IF(SEQUENCE(4),U1:U4),1,W1:W2)", "{#VALUE!;#VALUE!;#VALUE!;#VALUE!}"),
+        ("DGET(U1:U4,1,W1:W2)", "E6"),
+    ];
+    let mut bad = Vec::new();
+    for (f, want) in rows {
+        let got = eval_zs2(f);
+        if got != Value::Text((*want).into()) {
+            bad.push(format!("{f}: want {want}, got {got:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{} of {} rows differ from Excel:\n{}", bad.len(), rows.len(), bad.join("\n"));
+}
