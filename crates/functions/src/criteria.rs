@@ -128,12 +128,9 @@ impl Criterion {
         match self.op {
             Op::Eq => blank,
             Op::Ne => !blank,
-            // "<" / ">" with nothing: Excel compares against "" for text cells, but an
-            // empty string never matches ("<=" and ">=" count it in neither).
-            _ => match v {
-                Value::Text(t) if !t.is_empty() => cmp_op(self.op, compare_text(t, "")),
-                _ => false,
-            },
+            // A bare "<", "<=", ">" or ">=" matches no cell at all, whatever it holds: text,
+            // numbers, logicals, empty strings or blanks (measured in Excel 365).
+            _ => false,
         }
     }
 
@@ -526,7 +523,12 @@ mod tests {
         assert!(!m("<>", Value::Empty));
         assert!(!m("<=", Value::from("")));
         assert!(!m(">=", Value::from("")));
-        // A bare "<=" or ">=" never matches an empty string (Excel 365: COUNTIF(="", "<=") is 0).
+        // A bare ordering operator matches nothing (Excel 365: COUNTIF(text, ">") is 0).
+        assert!(!m(">", Value::from("apple")));
+        assert!(!m(">=", Value::from("apple")));
+        assert!(!m(">", Value::Number(10.0)));
+        assert!(!m(">=", Value::Bool(true)));
+        assert!(!m("<", Value::Empty));
     }
 
     #[test]
