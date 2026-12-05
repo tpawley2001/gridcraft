@@ -344,6 +344,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-05 | minor | G0949: FILTERXML: an unprefixed name test skips prefixed elements (`//a` on `<n:a>` is `#VALUE!`); node text spelling an error stays text (measured in Excel). No score change. |
 | 2026-12-05 | minor | G0941: LAMBDA optional parameters typed as `[y]` are accepted at entry and saved as `_xlop.y`; ROWS/COLUMNS of an omitted one are `#VALUE!` (13 measured rows). No score change. |
 | 2026-12-05 | minor | G0940: §15: RRI with pv and fv of opposite signs is `#NUM!` for every nper, as Excel. 140 measured rows. No score change. |
 | 2026-12-05 | minor | G0929: §15: LOOKUP(x, lookup_vector, result_reference) reads the cell `pos` steps from the result's top-left cell (down a column of 2+ rows, else right), also past its end, and recalculates when that cell changes; INDEX area_num below 1 is `#VALUE!`. 98 measured rows. No score change. |

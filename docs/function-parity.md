@@ -72,6 +72,7 @@ Basis 0 discount securities, ACCRINTM and the AMOR first period now retain an en
 | Date and time | 25 | 25 | 25 | 100% | — (NOW and TODAY read the computer's local clock, daylight saving included, not UTC) |
 | Information | 22 | 21 | 21 | 95% | STOCKHISTORY |
 | 2026-12-05 | minor | G0941: LAMBDA optional parameters typed as `[y]` are accepted at entry (were refused as a structured reference without a table) and saved as `_xlop.y`; a required parameter after an optional one is refused. ROWS and COLUMNS of an omitted parameter are `#VALUE!` (were 1). Covered by `lambda_optional_params_entry.rs`; no score change. |
+| 2026-12-05 | minor | G0949: FILTERXML name tests compare names as written: `//a` no longer matches `<n:a>` (no match, `#VALUE!`), while `//n:a`, `local-name()` and unprefixed elements in a default namespace still match. Document text spelling an error (`#N/A`) stays text instead of becoming the error. Covered by `filterxml_prefix_errortext_measured.rs`; no score change. |
 | Logical | 19 | 19 | 19 | 100% | — |
 | Database | 12 | 12 | 12 | 100% | — |
 | Cube | 7 | 7 | 0 | 0% | (all 7 are `#N/A` stubs; a cube formula cell keeps the value it shows through recalculation, `#N/A` when it has none) |
