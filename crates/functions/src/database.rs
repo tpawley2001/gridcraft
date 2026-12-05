@@ -158,6 +158,65 @@ fn select<'a>(a: &'a [Arg], ctx: &mut dyn Ctx) -> R<Selection<'a>> {
     Ok(Selection { db, field, records })
 }
 
+/// One D-function call, shaped by how its arguments are given, as in Excel.
+///
+/// A computed array as the database (`IF(SEQUENCE(4),A1:A4)`) is values, not a range: the call
+/// lifts over it and each element, a single value, is no database, so it is `#VALUE!`. An array
+/// as the field, or a one-cell array as the criteria, lifts like any single-value argument, and
+/// the result keeps the array's shape even when that is one cell (`DSUM(db,1,{2})` is
+/// `{#VALUE!}`). A reference to one cell holding an error is no field name and no criteria
+/// range, so it is `#VALUE!`, while an error given as a value is passed on.
+fn lifted(a: &[Arg], c: &mut dyn Ctx, imp: fn(&[Arg], &mut dyn Ctx) -> R<Value>) -> R<Value> {
+    let lifts = |i: usize| -> Option<&Array> {
+        let arg = a.get(i).filter(|arg| !arg.from_ref)?;
+        let Value::Array(arr) = &arg.value else { return None };
+        match i {
+            0 => (!arg.from_literal).then_some(arr),
+            1 => Some(arr),
+            _ => (arr.rows == 1 && arr.cols == 1).then_some(arr),
+        }
+    };
+    let lifted: Vec<(usize, &Array)> = (0..3).filter_map(|i| lifts(i).map(|arr| (i, arr))).collect();
+    if lifted.is_empty() {
+        let one_cell_error = |arg: &Arg| match &arg.value {
+            Value::Error(_) => true,
+            Value::Array(arr) => arr.data.len() == 1 && matches!(arr.data.first(), Some(Value::Error(_))),
+            _ => false,
+        };
+        if a.iter().skip(1).take(2).any(|arg| arg.from_ref && one_cell_error(arg)) {
+            return Err(CellError::Value);
+        }
+        return imp(a, c);
+    }
+    let rows = lifted.iter().map(|(_, arr)| arr.rows).max().unwrap_or(1);
+    let cols = lifted.iter().map(|(_, arr)| arr.cols).max().unwrap_or(1);
+    let cells = rows.saturating_mul(cols);
+    // Every element selects from the whole database again, so all of them together are bounded
+    // as one selection is.
+    let per_call = a.iter().take(3).map(|arg| if let Value::Array(arr) = &arg.value { arr.data.len() } else { 1 }).fold(0, usize::saturating_add);
+    if cells > crate::util::MAX_CELLS || cells.saturating_mul(per_call) > SELECTION_WORK_BUDGET {
+        return Err(CellError::Num);
+    }
+    let database_lifted = lifted.iter().any(|(i, _)| *i == 0);
+    let mut element_args = a.to_vec();
+    let mut data = Vec::with_capacity(cells);
+    for r in 0..rows {
+        for col in 0..cols {
+            if database_lifted {
+                data.push(Value::Error(CellError::Value));
+                continue;
+            }
+            for (i, arr) in &lifted {
+                if let Some(slot) = element_args.get_mut(*i) {
+                    *slot = Arg::val(arr.get_broadcast(r, col));
+                }
+            }
+            data.push(imp(&element_args, c).unwrap_or_else(Value::Error));
+        }
+    }
+    Array::new(rows, cols, data).map(Value::from).ok_or(CellError::Calc)
+}
+
 /// Numbers of the field among matching records (field required). The first
 /// error in a selected record's field is returned, as in DSUM.
 fn field_numbers(a: &[Arg], c: &mut dyn Ctx) -> R<Vec<f64>> {
@@ -281,7 +340,16 @@ fn dstdevp(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
 
 pub(crate) fn specs() -> Vec<FnSpec> {
     vec![
-        f!("DSUM", 3, 3, Database, A, "DSUM(database, field, criteria)", "Adds the numbers in a field of the records that meet the criteria.", dsum),
+        f!(
+            "DSUM",
+            3,
+            3,
+            Database,
+            A,
+            "DSUM(database, field, criteria)",
+            "Adds the numbers in a field of the records that meet the criteria.",
+            |a, c| lifted(a, c, dsum)
+        ),
         f!(
             "DAVERAGE",
             3,
@@ -290,7 +358,7 @@ pub(crate) fn specs() -> Vec<FnSpec> {
             A,
             "DAVERAGE(database, field, criteria)",
             "Averages the numbers in a field of the records that meet the criteria.",
-            daverage
+            |a, c| lifted(a, c, daverage)
         ),
         f!(
             "DCOUNT",
@@ -300,7 +368,7 @@ pub(crate) fn specs() -> Vec<FnSpec> {
             A,
             "DCOUNT(database, [field], criteria)",
             "Counts numeric cells in a field of the matching records (or the matching records).",
-            dcount
+            |a, c| lifted(a, c, dcount)
         ),
         f!(
             "DCOUNTA",
@@ -310,7 +378,7 @@ pub(crate) fn specs() -> Vec<FnSpec> {
             A,
             "DCOUNTA(database, [field], criteria)",
             "Counts non-blank cells in a field of the matching records (or the matching records).",
-            dcounta
+            |a, c| lifted(a, c, dcounta)
         ),
         f!(
             "DGET",
@@ -320,10 +388,14 @@ pub(crate) fn specs() -> Vec<FnSpec> {
             A,
             "DGET(database, field, criteria)",
             "Returns the field value of the single record that meets the criteria.",
-            dget
+            |a, c| lifted(a, c, dget)
         ),
-        f!("DMAX", 3, 3, Database, A, "DMAX(database, field, criteria)", "Largest number in a field of the matching records.", dmax),
-        f!("DMIN", 3, 3, Database, A, "DMIN(database, field, criteria)", "Smallest number in a field of the matching records.", dmin),
+        f!("DMAX", 3, 3, Database, A, "DMAX(database, field, criteria)", "Largest number in a field of the matching records.", |a, c| lifted(
+            a, c, dmax
+        )),
+        f!("DMIN", 3, 3, Database, A, "DMIN(database, field, criteria)", "Smallest number in a field of the matching records.", |a, c| lifted(
+            a, c, dmin
+        )),
         f!(
             "DPRODUCT",
             3,
@@ -332,7 +404,7 @@ pub(crate) fn specs() -> Vec<FnSpec> {
             A,
             "DPRODUCT(database, field, criteria)",
             "Multiplies the numbers in a field of the matching records.",
-            dproduct
+            |a, c| lifted(a, c, dproduct)
         ),
         f!(
             "DSTDEV",
@@ -342,7 +414,7 @@ pub(crate) fn specs() -> Vec<FnSpec> {
             A,
             "DSTDEV(database, field, criteria)",
             "Sample standard deviation of a field over the matching records.",
-            dstdev
+            |a, c| lifted(a, c, dstdev)
         ),
         f!(
             "DSTDEVP",
@@ -352,10 +424,14 @@ pub(crate) fn specs() -> Vec<FnSpec> {
             A,
             "DSTDEVP(database, field, criteria)",
             "Population standard deviation of a field over the matching records.",
-            dstdevp
+            |a, c| lifted(a, c, dstdevp)
         ),
-        f!("DVAR", 3, 3, Database, A, "DVAR(database, field, criteria)", "Sample variance of a field over the matching records.", dvar),
-        f!("DVARP", 3, 3, Database, A, "DVARP(database, field, criteria)", "Population variance of a field over the matching records.", dvarp),
+        f!("DVAR", 3, 3, Database, A, "DVAR(database, field, criteria)", "Sample variance of a field over the matching records.", |a, c| lifted(
+            a, c, dvar
+        )),
+        f!("DVARP", 3, 3, Database, A, "DVARP(database, field, criteria)", "Population variance of a field over the matching records.", |a, c| {
+            lifted(a, c, dvarp)
+        }),
     ]
 }
 
@@ -464,6 +540,18 @@ mod tests {
         // Empty criteria rows test no condition: the first one matches every record, so they cost nothing.
         let empty_rows = column("Tree", 5_001, Value::Empty);
         close(ev("DCOUNTA", vec![rf(db), t("Tree"), rf(empty_rows)]), 100_000.0);
+    }
+
+    /// Security: a field lifted over an array selects from the whole database once per element,
+    /// so elements times the cells read past the selection budget is `#NUM!` before any runs.
+    #[test]
+    fn lifted_field_work_is_bounded() {
+        use gridcraft_core::Array;
+        let db = Value::from(Array::filled(1_000, 1, tv("Tree")));
+        let crit = arr(vec![vec![tv("Tree")], vec![Value::Empty]]);
+        let fields = |n: usize| av(Array::filled(n, 1, nv(1.0)).into());
+        is_err(ev("DCOUNTA", vec![rf(db.clone()), fields(600_000), rf(crit.clone())]), CellError::Num);
+        assert_eq!(rows_of(&ev("DCOUNTA", vec![rf(db), fields(3), rf(crit)])), vec![vec![nv(999.0)]; 3]);
     }
 
     #[test]
