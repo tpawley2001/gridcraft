@@ -596,9 +596,18 @@ pub(super) fn frequency(a: &[Arg], _: C) -> R<Value> {
 }
 
 pub(super) fn prob(a: &[Arg], _: C) -> R<Value> {
+    // x_range is one range: a union, or a one-cell reference to an empty cell, is #VALUE!.
+    let x = arg(a, 0)?;
+    if x.multi_area || (x.from_ref && x.value == Value::Empty) {
+        return Err(CellError::Value);
+    }
     let (xs, ps) = arg_pairs(a, 0, 1)?;
     let lo = num(a, 2)?;
     let hi = if has(a, 3) { num(a, 3)? } else { lo };
+    // With no (number, number) pair left there is nothing to weigh: #DIV/0!, before the total test.
+    if xs.is_empty() {
+        return Err(CellError::Div0);
+    }
     // Excel does not range-check each weight (negative, zero and above-1 weights are accepted); it only
     // requires the weights to total 1, compared as it compares numbers, to 15 significant digits.
     // Excel compares the total with 1 as it compares numbers, to 15 significant digits.
