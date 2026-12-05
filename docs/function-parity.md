@@ -47,6 +47,7 @@ Basis 0 discount securities, ACCRINTM and the AMOR first period now retain an en
 
 | Category | Excel | Ours | Working | % working | Missing |
 |---|---|---|---|---|---|
+| 2026-12-04 | minor | TEXT gives `#VALUE!` for a fraction section that also holds a decimal point, exponent, `@` or date/time code (any such section refuses the whole code); digit placeholders past a space after the denominator are literal, as measured in Excel (`text_fraction_mixed_tokens.rs`); no score change. |
 | 2026-12-04 | minor | TEXT: a lone elapsed code (`[h]`, `[m]`, `[s]`) has no date range and keeps the minus sign (`-0` too); `[h]:mm`-style negatives are `#VALUE!`, as measured in Excel (was a leading minus) (`text_elapsed_only.rs`); no score change. |
 | 2026-12-04 | minor | REGEXEXTRACT given an array constant as its text, pattern or return mode uses only the first element and returns one result, as Excel (was one result per element); references still lift per cell (`regexextract_array_constants.rs`); no score change. |
 | Statistical | 111 | 111 | 111 | 100% | — |
@@ -186,6 +187,7 @@ keeps fixed notation when it shows as many significant digits as scientific (`TE
 In the 1900 date system a section whose only date/time code is one elapsed code (`[h]`, `[m]`, `[s]`) has no date range and keeps the minus sign (`TEXT(-0.5,"[h]")` = `-12`, `TEXT(1E+7,"[s]")` = `864000000000`); with any other time code (`[h]:mm`, `[ss].00`) negatives are `#VALUE!`, like other date/time formats.
 Mixed elapsed-time sections treat `m`/`mm` after seconds as minutes and plain codes of the same unit as a bracketed elapsed code as elapsed totals, preserving rounding and other units' modulo values.
 A section with two elapsed codes (`[h]:[mm]`, `[h]:mm:[ss]`) or a plain time code of a larger unit before its elapsed code (`h [m]`) is invalid: TEXT returns `#VALUE!`, as Excel does.
+A TEXT fraction (`?/?`, `0/10`) whose section also holds a decimal point (before the bar or right after the denominator: `0.0 ?/?`, `?/?.0`), an exponent (`0E+0 ?/?`), an `@` or a date/time code (`[h] ?/?`) gives `#VALUE!`, and so does the whole code when any section does (`0 ?/?;0.0 ?/?`); a quoted or escaped `.` is fine, and digit placeholders past a space after the denominator are literal (`TEXT(1.5,"?/? 0.0")` = `3/2 0.0`). Cell display is unchanged.
 A fraction section with no whole-number part (`0/100`, `?/?`) gives `#VALUE!` in TEXT once the numerator passes 32,767 with a fixed denominator or reaches 2,147,483,647 with an approximated one; sections with a whole part and cell display are not limited.
 An elapsed `[h]` or `[m]` after a seconds code `s`/`ss` shows, like Excel 365, the elapsed total of half a day plus the seconds of the minute (fraction included), not of the value.
 MID, REPLACE, FIND and SEARCH count positions in UTF-16 code units, as Excel does (an emoji takes two; LEN agrees, LEFT and RIGHT keep it whole); a cut through a surrogate pair keeps the half as U+FFFD.

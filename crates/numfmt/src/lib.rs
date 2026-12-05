@@ -98,7 +98,9 @@ struct Inner {
     /// Index of the section that applies to text, if any.
     text_section: Option<usize>,
     /// A code Excel rejects (a misplaced `B1`/`B2` calendar prefix): shown as General, and
-    /// `TEXT` returns `#VALUE!`, as for a code that is too long.
+    /// `TEXT` returns `#VALUE!`, as for a code that is too long. Also set, with the sections kept
+    /// for display, when a fraction shares its section with a decimal point, exponent, `@` or date
+    /// code.
     invalid: bool,
 }
 
@@ -178,7 +180,8 @@ impl NumberFormat {
         } else {
             len
         };
-        NumberFormat { inner: Arc::new(Inner { code: code.to_string(), general: false, sections, num_sections, text_section, invalid: false }) }
+        let invalid = sections.iter().any(|s| s.text_invalid);
+        NumberFormat { inner: Arc::new(Inner { code: code.to_string(), general: false, sections, num_sections, text_section, invalid }) }
     }
 
     pub fn general() -> NumberFormat {
