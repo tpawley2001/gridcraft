@@ -690,7 +690,12 @@ pub(super) fn ispmt(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if np == 0.0 {
         return Err(CellError::Div0);
     }
-    num_val(pv * rate * (per / np - 1.0))
+    // Excel's order, left to right: -(pv * (nper - per)) * rate / nper. An overflow at any step is
+    // #NUM!, even when a later step (rate 0) would bring it back.
+    let step = |v: f64| if v.is_finite() { Ok(v) } else { Err(CellError::Num) };
+    let interest = step(-(pv * step(np - per)?))?;
+    let interest = step(interest * rate)?;
+    num_val(interest / np)
 }
 
 pub(super) fn pduration(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
