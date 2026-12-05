@@ -72,7 +72,7 @@ fn value(e: Expr, depth: usize) -> Expr {
                 .into_iter()
                 .enumerate()
                 .map(|(i, a)| {
-                    if value_param(&name, i) || (reference_param(&name, i) && !reference(&a)) {
+                    if value_param(&name, i) || (reference_param(&name, i) && !reference(&a)) || (value_of_reference(&name) && reference(&a)) {
                         value(a, depth + 1)
                     } else if array_param(&name, i) {
                         a
@@ -166,6 +166,13 @@ fn reference_param(name: &str, i: usize) -> bool {
         "N" | "T" => i == 0,
         _ => false,
     }
+}
+
+/// Whether `name` takes its argument as one value when it is a reference, which is then
+/// intersected (`TYPE(E2:E3)` outside rows 2 and 3 is TYPE of `#VALUE!`, 16), while an array that
+/// isn't a reference stays whole (`TYPE({1,2})` is 64).
+fn value_of_reference(name: &str) -> bool {
+    name == "TYPE"
 }
 
 /// Whether `e` evaluates to a reference: a reference, a name, the reference operators, or a

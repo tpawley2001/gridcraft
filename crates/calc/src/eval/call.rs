@@ -498,13 +498,14 @@ impl<'h> Evaluator<'h> {
 
     /// `T(value)`: text as it is, anything else empty text. A reference to more than one cell is
     /// read at its top-left cell, not by implicit intersection (`T(A1:C1)` in row 5 is `""` when
-    /// A1 is a number, where `@A1:C1` would be `#VALUE!`).
-    /// T of its evaluated argument.
+    /// A1 is a number, where `@A1:C1` would be `#VALUE!`). A union is read at its first area's
+    /// top-left cell, as N reads it.
     fn t_of(&mut self, ev: Ev) -> Ev {
         let value = match ev {
             Ev::R(areas) => match areas.as_slice() {
-                [area] if !area.range.is_single() => self.host.cell_value(area.sheet, area.range.start),
-                _ => self.deref(Ev::R(areas)).scalar(),
+                [area] if area.range.is_single() => self.deref(Ev::R(areas)).scalar(),
+                [area, ..] => self.host.cell_value(area.sheet, area.range.start),
+                [] => self.deref(Ev::R(areas)).scalar(),
             },
             ev => self.deref(ev).scalar(),
         };
@@ -525,7 +526,8 @@ impl<'h> Evaluator<'h> {
             Ev::V(Value::Error(error)) => return err(error),
             _ => return err(CellError::Value),
         };
-        let Some(area) = areas.first() else { return err(CellError::Ref) };
+        // A union has no one row or column.
+        let [area] = areas.as_slice() else { return err(CellError::Ref) };
         let range = self.trim_lines(area, is_row);
         if is_row {
             let values: Vec<Value> = (range.start.row..=range.end.row).map(|row| Value::number(row as f64 + 1.0)).collect();
@@ -598,6 +600,12 @@ impl<'h> Evaluator<'h> {
             } else {
                 self.eval_param(spec.name, i, a)
             };
+            if let Ev::R(areas) = &ev
+                && areas.len() > 1
+                && let Some(e) = union_error(spec.name, i)
+            {
+                return err(e);
+            }
             if let Some(refused) = self.refused_reference(spec.name, i, &ev, a) {
                 return refused;
             }
@@ -1116,6 +1124,22 @@ struct ArgState {
     criteria: Option<Area>,
     /// GROUPBY/PIVOTBY: the LAMBDA given as their function.
     lambda: Option<Arc<Lambda>>,
+}
+
+/// The error a reference of several areas (a union such as `(A1:A2,A5)`) gives as argument `i`
+/// of `name`, a parameter that takes one range or array: a lookup's array or vector is `#N/A`,
+/// FILTER's array `#REF!`, the others `#VALUE!` (as Excel). `None`: the parameter takes a
+/// reference list, or a union reaches it as values (a value parameter reads it as `#VALUE!`).
+fn union_error(name: &str, i: usize) -> Option<CellError> {
+    match name {
+        "MATCH" | "XMATCH" | "VLOOKUP" | "HLOOKUP" if i == 1 => Some(CellError::NA),
+        "XLOOKUP" if i == 1 || i == 2 => Some(CellError::NA),
+        "LOOKUP" if i >= 1 => Some(CellError::NA),
+        "FILTER" if i == 0 => Some(CellError::Ref),
+        "SORT" | "UNIQUE" | "TRANSPOSE" | "CONCAT" | "MODE" | "MODE.SNGL" | "MODE.MULT" => Some(CellError::Value),
+        "TEXTJOIN" if i >= 2 => Some(CellError::Value),
+        _ => None,
+    }
 }
 
 /// The criteria functions, with which of their arguments are ranges (references).
