@@ -199,7 +199,7 @@ impl<'h> Evaluator<'h> {
                     let ev = self.eval(a);
                     let area = match &ev {
                         Ev::R(areas) => match areas.as_slice() {
-                            [one] => Some(one.clone()),
+                            [one] => Some(*one),
                             _ => None,
                         },
                         _ => None,
