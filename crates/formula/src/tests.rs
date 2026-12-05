@@ -194,8 +194,8 @@ fn spill_operator() -> Result<(), Box<dyn std::error::Error>> {
     // Files spell it ANCHORARRAY.
     assert_eq!(rt("_xlfn.ANCHORARRAY(Sheet1!$D$1)"), "Sheet1!$D$1#");
     assert_eq!(rt("SUM(ANCHORARRAY(B2))"), "SUM(B2#)");
-    // Only a cell can spill.
-    assert!(parse("A1:B2#").is_err());
+    // Only a cell can spill: `A1:B2#` is `A1:(B2#)` (as Excel).
+    assert_eq!(rt("A1:B2#"), "A1:(B2#)");
     assert!(parse("Name#").is_err());
     // Deleting the anchor's sheet leaves #REF!.
     assert_eq!(print(&crate::adjust::delete_sheet(parse("SUM(Data!A1#)")?, "Data", &[])), "SUM(#REF!)");

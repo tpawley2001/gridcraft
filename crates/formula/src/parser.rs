@@ -632,9 +632,11 @@ impl Parser {
         };
         if let Some(a) = word_is_cell(w) {
             // Cell, possibly `A1:B2` (merged here so the sheet applies to both ends).
+            // `D1:E1#` is `D1:(E1#)`: the spill postfix binds tighter, so the range operator takes it.
             if trim.is_some()
                 && let Tok::Word(w2) = self.peek_at(1)
                 && let Some(b) = word_is_cell(w2)
+                && *self.peek_at(2) != Tok::Op("#")
             {
                 self.next();
                 self.next();

@@ -47,20 +47,20 @@ fn anchorarray_intersection_from_a_file_reparses_after_printing() {
 
 #[test]
 fn spill_ref_on_the_right_of_a_range_prints_in_parentheses() {
-    // `A1:B2#` stays an error (only a cell spills), so a file's `B1:_xlfn.ANCHORARRAY(A1)` must print
-    // as text that parses back: `B1:(A1#)`.
+    // A file's `B1:_xlfn.ANCHORARRAY(A1)` prints as `B1:(A1#)`, which parses back; typed `B1:A1#` is the
+    // same range (`#` binds tighter than `:`, as Excel).
     for (src, want) in [("B1:_xlfn.ANCHORARRAY(A1)", "B1:(A1#)"), ("SUM(B1:_xlfn.ANCHORARRAY(A1))", "SUM(B1:(A1#))")] {
         let e = parse(src).unwrap_or_else(|e| panic!("{src}: {e}"));
         let text = print(&e);
         assert_eq!(text, want, "{src}");
         assert!(parse(&text).is_ok(), "{text} doesn't parse");
     }
-    assert!(parse("A1:B2#").is_err());
+    assert_eq!(parse("A1:B2#").map(|e| print(&e)).ok().as_deref(), Some("A1:(B2#)"));
 }
 
 #[test]
 fn forms_that_must_stay_errors() {
-    for src in ["1# A2", "A1:A2# A2"] {
+    for src in ["1# A2", "A1:A2## A2"] {
         assert!(parse(src).is_err(), "{src} should not parse: {:?}", parse(src));
     }
 }
