@@ -532,9 +532,14 @@ fn index_area_number_overflow() {
         t.set("G5", &format!("=INDEX((A1:B2,D1:E2),1,1,{area})"));
         assert_eq!(t.num("G5"), expected, "area {area}");
     }
-    for area in ["3", "1E300", "-1", "-1E300"] {
+    for area in ["3", "1E300"] {
         t.set("G5", &format!("=INDEX((A1:B2,D1:E2),1,1,{area})"));
         assert_eq!(t.get("G5"), Value::Error(CellError::Ref), "area {area}");
+    }
+    // Below 1 is #VALUE! (measured in Excel), however far below.
+    for area in ["-1", "-1E300"] {
+        t.set("G5", &format!("=INDEX((A1:B2,D1:E2),1,1,{area})"));
+        assert_eq!(t.get("G5"), Value::Error(CellError::Value), "area {area}");
     }
 }
 
