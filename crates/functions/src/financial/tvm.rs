@@ -520,6 +520,9 @@ impl XirrSolver<'_> {
 }
 
 pub(super) fn xirr(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
+    // A logical given as the values or the dates (typed or by reference) is #VALUE!.
+    crate::util::reject_bool(a, 0)?;
+    crate::util::reject_bool(a, 1)?;
     let (v, d) = dated_flows(&a.first().ok_or(CellError::Value)?.value, &a.get(1).ok_or(CellError::Value)?.value, true)?;
     // A Boolean guess is #VALUE!: Excel does not read TRUE/FALSE as 1/0 here, while `opt_num`
     // would. Every other coercion (a numeric guess, numeric text, an empty literal) stays.
@@ -748,8 +751,9 @@ pub(super) fn dollarde(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 
 pub(super) fn dollarfr(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let x = num(a, 0)?;
-    let (f, p) = dollar_digits(num(a, 1)?)?;
+    // TRUE or FALSE, given directly or through a reference, is #VALUE!, as in DOLLARDE.
+    let x = crate::util::num_no_bool(a, 0)?;
+    let (f, p) = dollar_digits(crate::util::num_no_bool(a, 1)?)?;
     let int = x.trunc();
     num_val(int + (x - int) * f / p)
 }
