@@ -4,9 +4,9 @@
 //! `namespace`, name / `*` / `prefix:*` / `text()` / `node()` tests, predicates (numeric position or
 //! boolean), unions, the arithmetic, comparison and boolean operators with XPath's node-set
 //! comparison rules, and the XPath 1.0 core function library except `id` and `lang`. Namespaces
-//! are ignored, as Excel's FILTERXML ignores them: a prefixed name matches as written, and an
-//! element name test without a prefix matches the element's local name whatever its prefix or
-//! default namespace. Namespace declarations are not attributes.
+//! are ignored, as Excel's FILTERXML ignores them: a name test compares the qualified name as
+//! written, so `p:a` matches elements written `p:a` and `a` matches only unprefixed elements
+//! (whatever their default namespace). Namespace declarations are not attributes.
 //!
 //! Expressions come from cells, so nesting is capped and evaluation spends a fixed amount of work
 //! ([`FUEL`]); past it the evaluation gives up and the caller answers `#VALUE!`.
@@ -924,9 +924,7 @@ impl Eval<'_> {
                     a > 0 && node.attrs.get(a - 1).is_some_and(|(k, _)| name_ok(k))
                 } else {
                     match &node.kind {
-                        Kind::Element { name } if a == 0 => {
-                            name_ok(name) || (!prefix_only && !q.contains(':') && name.rsplit_once(':').is_some_and(|(_, local)| local == q))
-                        }
+                        Kind::Element { name } if a == 0 => name_ok(name),
                         _ => false,
                     }
                 }
@@ -1074,7 +1072,7 @@ fn cell_value(s: String) -> Value {
 ///
 /// An attribute's value is its text; an element's is the concatenation of its direct text children
 /// (not its descendants' text). Each is converted like typed cell input (numbers, dates,
-/// logicals). A node with no text, or only whitespace, and any node that is neither an element nor
+/// logicals), except that text spelling an error value stays text. A node with no text, or only whitespace, and any node that is neither an element nor
 /// an attribute (a text node, the document) gives `#VALUE!` in its place.
 pub(crate) fn select(dom: &Dom, xpath: &XPath, sys: DateSystem) -> Option<Vec<Value>> {
     let mut ev = Eval { dom, fuel: FUEL };
@@ -1098,7 +1096,11 @@ fn node_value(dom: &Dom, (i, a): Nr, sys: DateSystem) -> Value {
         None
     };
     match text {
-        Some(t) if !t.trim().is_empty() => parse_input(&t, sys).value,
+        // Document text never becomes an error value: `#N/A` stays the text "#N/A".
+        Some(t) if !t.trim().is_empty() => match parse_input(&t, sys).value {
+            Value::Error(_) => Value::from(t),
+            v => v,
+        },
         _ => Value::Error(CellError::Value),
     }
 }
@@ -1284,14 +1286,14 @@ mod tests {
     }
 
     #[test]
-    fn unprefixed_names_match_the_local_name_in_any_namespace() {
+    fn unprefixed_names_match_unprefixed_elements_in_any_default_namespace() {
         let ns = "<feed xmlns='urn:f'><entry>x</entry></feed>";
         assert_eq!(texts(ns, "//entry"), ["x"]);
         assert_eq!(texts(ns, "//*[local-name()='entry']"), ["x"]);
         assert_eq!(texts(ns, "//*"), ["x", "x"]);
         let prefixed = "<a:r xmlns:a='urn:a'><a:i>1</a:i><a:j/></a:r>";
         assert_eq!(texts(prefixed, "//a:i"), ["#1"]);
-        assert_eq!(texts(prefixed, "//i"), ["#1"]);
+        assert_eq!(texts(prefixed, "//i"), Vec::<String>::new());
         assert_eq!(texts(prefixed, "//b:i"), Vec::<String>::new());
         assert_eq!(texts(prefixed, "count(//a:*)"), ["#3"]);
         assert_eq!(texts(prefixed, "local-name(//a:i)"), ["i"]);
