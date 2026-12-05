@@ -101,7 +101,7 @@ fn one_by_one(name: &str, i: usize) -> Option<OneByOne> {
         "EXPAND" => i == 1 || i == 2,
         "UNIQUE" | "TOCOL" | "TOROW" => i == 1 || i == 2,
         "WRAPROWS" | "WRAPCOLS" => i == 1,
-        "SORTBY" => i >= 2 && i % 2 == 0,
+        "SORTBY" => i >= 2 && i.is_multiple_of(2),
         "TAKE" | "DROP" => return (i == 1 || i == 2).then_some(OneByOne::Refuse),
         _ => false,
     };
