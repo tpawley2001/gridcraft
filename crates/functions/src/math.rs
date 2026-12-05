@@ -301,7 +301,13 @@ fn ceil_floor_math(x: f64, s: f64, up: bool, away: bool) -> R<Value> {
     if s == 0.0 || x == 0.0 {
         return Ok(Value::Number(0.0));
     }
-    let q = clean(x / s);
+    let q = x / s;
+    // A quotient below the smallest normal double counts as 0 (measured: CEILING.MATH(2.3E-308,3)
+    // is 0, while CEILING.MATH(1E-300,3) is 3).
+    if q.abs() < f64::MIN_POSITIVE {
+        return Ok(Value::Number(0.0));
+    }
+    let q = clean(q);
     let r = if x >= 0.0 {
         if up { q.ceil() } else { q.floor() }
     } else if away {
@@ -581,16 +587,28 @@ fn combin_divide_first(n: f64, k: f64) -> R<f64> {
 /// (measured: 1E9 works, 2^31 - 1 is #NUM!).
 const PERMUT_N_LIMIT: f64 = 2_147_483_647.0;
 
-fn combin(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let n = num(a, 0)?;
-    if n.trunc() >= PERMUT_N_LIMIT {
+/// The two arguments of COMBIN, COMBINA and PERMUT: a negative one is #NUM! before
+/// truncation (measured: COMBIN(10,-0.5) and PERMUT(-1E-300,0) are #NUM!).
+fn non_negative_pair(a: &[Arg]) -> R<(f64, f64)> {
+    let (n, k) = (num(a, 0)?, num(a, 1)?);
+    if n < 0.0 || k < 0.0 {
         return Err(CellError::Num);
     }
-    num_val(combin_of(n, num(a, 1)?)?)
+    Ok((n.trunc(), k.trunc()))
+}
+
+fn combin(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
+    let (n, k) = non_negative_pair(a)?;
+    if n >= PERMUT_N_LIMIT {
+        return Err(CellError::Num);
+    }
+    num_val(combin_of(n, k)?)
 }
 fn combina(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let (n, k) = (num(a, 0)?.trunc(), num(a, 1)?.trunc());
-    if n < 0.0 || n >= PERMUT_N_LIMIT || k < 0.0 || n < k && n == 0.0 && k > 0.0 {
+    let (n, k) = non_negative_pair(a)?;
+    // Excel also refuses n + k above 2^31 - 1 (measured: COMBINA(10,2^31-11) is a number,
+    // COMBINA(10,2^31-10) is #NUM!).
+    if n >= PERMUT_N_LIMIT || n + k > PERMUT_N_LIMIT || n == 0.0 && k > 0.0 {
         return Err(CellError::Num);
     }
     if k == 0.0 {
@@ -599,8 +617,8 @@ fn combina(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     num_val(combin_of(n + k - 1.0, k)?)
 }
 fn permut(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let (n, k) = (num(a, 0)?.trunc(), num(a, 1)?.trunc());
-    if n < 0.0 || n >= PERMUT_N_LIMIT || k < 0.0 || k > n {
+    let (n, k) = non_negative_pair(a)?;
+    if n >= PERMUT_N_LIMIT || k > n {
         return Err(CellError::Num);
     }
     let mut r = 1.0f64;
@@ -615,8 +633,14 @@ fn permut(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     num_val(r)
 }
 fn permutationa(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let (n, k) = (num(a, 0)?.trunc(), num(a, 1)?.trunc());
-    if n < 0.0 || k < 0.0 || n >= PERMUT_N_LIMIT {
+    // Only the number is checked before truncation: PERMUTATIONA(10,-0.5) is 1 (measured).
+    let n = num(a, 0)?;
+    let k = num(a, 1)?.trunc();
+    if n < 0.0 || k < 0.0 {
+        return Err(CellError::Num);
+    }
+    let n = n.trunc();
+    if n >= PERMUT_N_LIMIT {
         return Err(CellError::Num);
     }
     num_val(n.powf(k))
@@ -711,10 +735,11 @@ fn multinomial(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let mut total = 0.0;
     let mut r = 1.0f64;
     for x in v {
-        let k = x.trunc();
-        if k < 0.0 {
+        // A negative number is #NUM! before truncation (MULTINOMIAL(-0.5) is #NUM!).
+        if x < 0.0 {
             return Err(CellError::Num);
         }
+        let k = x.trunc();
         total += k;
         // Excel forms (sum of the numbers)! first, so a sum above 170 overflows.
         if total > 170.0 {
@@ -825,7 +850,8 @@ fn radians(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 
 fn seriessum(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let (x, n, m) = (num(a, 0)?, num(a, 1)?, num(a, 2)?);
+    // A logical x, n or m (given directly or through a reference) is #VALUE!.
+    let (x, n, m) = (crate::util::num_no_bool(a, 0)?, crate::util::num_no_bool(a, 1)?, crate::util::num_no_bool(a, 2)?);
     let coeffs = as_array(&crate::util::arg(a, 3)?.value);
     let mut total = 0.0;
     for (i, c) in coeffs.iter().enumerate() {
