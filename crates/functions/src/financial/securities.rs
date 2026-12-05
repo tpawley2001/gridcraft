@@ -552,10 +552,16 @@ fn odd_first(sys: DateSystem, settle: f64, mat: f64, issue: f64, first: f64, fre
     let anchor = ymd(sys, first)?;
     let maturity = ymd(sys, mat)?;
     let step = (12.0 / freq) as i64;
-    // Validate the coupon months against maturity. Do not impose additional day-of-month
-    // restrictions beyond the measured off-schedule cases.
+    // Validate the coupon months against maturity.
     let months = i64::from(maturity.0 - anchor.0) * 12 + i64::from(maturity.1) - i64::from(anchor.1);
     if months % step != 0 {
+        return Err(CellError::Num);
+    }
+    // The first coupon must be one of the maturity's coupon dates (COUPPCD/COUPNCD stepping: a
+    // month-end maturity gives month-end dates, otherwise the day is clamped); Excel returns #NUM!
+    // for any other day, even in the right month.
+    let maturity_eom = maturity.2 == days_in_month(maturity.0, maturity.1);
+    if shift_months(sys, maturity, -months, maturity_eom)? != first {
         return Err(CellError::Num);
     }
     // Quasi-coupon dates step back from the first coupon one period at a time, each from the
