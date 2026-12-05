@@ -43,6 +43,12 @@ const S_FORECAST: &[bool] = &[true, false, false];
 const S_PROB: &[bool] = &[false, false, true, true];
 const S_TTEST: &[bool] = &[false, false, true, true];
 
+/// The variance / standard deviation family returns exactly 0 where its result would be subnormal, as Excel
+/// does (`VAR.P(1E-160,0)=0` is TRUE).
+fn spread_val(x: f64) -> R<Value> {
+    num_val(gridcraft_core::arith::flush_subnormal(x))
+}
+
 pub(crate) fn specs() -> Vec<FnSpec> {
     vec![
         f!("AVERAGE", 1, VAR, Statistical, A, "AVERAGE(number1, [number2], ...)", "Arithmetic mean of the numbers.", |a: &[Arg], _c: C| num_val(
@@ -68,16 +74,16 @@ pub(crate) fn specs() -> Vec<FnSpec> {
             num_val(mode_sngl(&mode_numbers(a)?)?)
         }),
         f!("MODE.MULT", 1, VAR, Statistical, A, "MODE.MULT(number1, [number2], ...)", "Vertical array of all the most frequent numbers.", mode_mult),
-        f!("STDEV", 1, VAR, Compatibility, A, "STDEV(number1, [number2], ...)", "Sample standard deviation.", |a: &[Arg], _c: C| num_val(
+        f!("STDEV", 1, VAR, Compatibility, A, "STDEV(number1, [number2], ...)", "Sample standard deviation.", |a: &[Arg], _c: C| spread_val(
             var_s(&numbers(a)?)?.sqrt()
         )),
-        f!("STDEV.S", 1, VAR, Statistical, A, "STDEV.S(number1, [number2], ...)", "Sample standard deviation.", |a: &[Arg], _c: C| num_val(
+        f!("STDEV.S", 1, VAR, Statistical, A, "STDEV.S(number1, [number2], ...)", "Sample standard deviation.", |a: &[Arg], _c: C| spread_val(
             var_s(&numbers(a)?)?.sqrt()
         )),
-        f!("STDEV.P", 1, VAR, Statistical, A, "STDEV.P(number1, [number2], ...)", "Population standard deviation.", |a: &[Arg], _c: C| num_val(
+        f!("STDEV.P", 1, VAR, Statistical, A, "STDEV.P(number1, [number2], ...)", "Population standard deviation.", |a: &[Arg], _c: C| spread_val(
             stdev_p(&numbers(a)?)?
         )),
-        f!("STDEVP", 1, VAR, Compatibility, A, "STDEVP(number1, [number2], ...)", "Population standard deviation.", |a: &[Arg], _c: C| num_val(
+        f!("STDEVP", 1, VAR, Compatibility, A, "STDEVP(number1, [number2], ...)", "Population standard deviation.", |a: &[Arg], _c: C| spread_val(
             stdev_p(&numbers(a)?)?
         )),
         f!(
@@ -88,7 +94,7 @@ pub(crate) fn specs() -> Vec<FnSpec> {
             A,
             "STDEVA(value1, [value2], ...)",
             "Sample standard deviation counting text as 0 and logicals as 1/0.",
-            |a: &[Arg], _c: C| { num_val(var_s(&numbers_a(a)?)?.sqrt()) }
+            |a: &[Arg], _c: C| { spread_val(var_s(&numbers_a(a)?)?.sqrt()) }
         ),
         f!(
             "STDEVPA",
@@ -98,14 +104,16 @@ pub(crate) fn specs() -> Vec<FnSpec> {
             A,
             "STDEVPA(value1, [value2], ...)",
             "Population standard deviation counting text as 0 and logicals as 1/0.",
-            |a: &[Arg], _c: C| { num_val(var_p(&numbers_a(a)?)?.sqrt()) }
+            |a: &[Arg], _c: C| { spread_val(var_p(&numbers_a(a)?)?.sqrt()) }
         ),
-        f!("VAR", 1, VAR, Compatibility, A, "VAR(number1, [number2], ...)", "Sample variance.", |a: &[Arg], _c: C| num_val(var_s(&numbers(a)?)?)),
-        f!("VAR.S", 1, VAR, Statistical, A, "VAR.S(number1, [number2], ...)", "Sample variance.", |a: &[Arg], _c: C| num_val(var_s(&numbers(a)?)?)),
-        f!("VAR.P", 1, VAR, Statistical, A, "VAR.P(number1, [number2], ...)", "Population variance.", |a: &[Arg], _c: C| num_val(var_p_sumsq(
+        f!("VAR", 1, VAR, Compatibility, A, "VAR(number1, [number2], ...)", "Sample variance.", |a: &[Arg], _c: C| spread_val(var_s(&numbers(a)?)?)),
+        f!("VAR.S", 1, VAR, Statistical, A, "VAR.S(number1, [number2], ...)", "Sample variance.", |a: &[Arg], _c: C| spread_val(var_s(&numbers(
+            a
+        )?)?)),
+        f!("VAR.P", 1, VAR, Statistical, A, "VAR.P(number1, [number2], ...)", "Population variance.", |a: &[Arg], _c: C| spread_val(var_p_sumsq(
             &numbers(a)?
         )?)),
-        f!("VARP", 1, VAR, Compatibility, A, "VARP(number1, [number2], ...)", "Population variance.", |a: &[Arg], _c: C| num_val(var_p_sumsq(
+        f!("VARP", 1, VAR, Compatibility, A, "VARP(number1, [number2], ...)", "Population variance.", |a: &[Arg], _c: C| spread_val(var_p_sumsq(
             &numbers(a)?
         )?)),
         f!(
@@ -116,7 +124,7 @@ pub(crate) fn specs() -> Vec<FnSpec> {
             A,
             "VARA(value1, [value2], ...)",
             "Sample variance counting text as 0 and logicals as 1/0.",
-            |a: &[Arg], _c: C| num_val(var_s(&numbers_a(a)?)?)
+            |a: &[Arg], _c: C| spread_val(var_s(&numbers_a(a)?)?)
         ),
         f!(
             "VARPA",
@@ -126,7 +134,7 @@ pub(crate) fn specs() -> Vec<FnSpec> {
             A,
             "VARPA(value1, [value2], ...)",
             "Population variance counting text as 0 and logicals as 1/0.",
-            |a: &[Arg], _c: C| num_val(var_p(&numbers_a(a)?)?)
+            |a: &[Arg], _c: C| spread_val(var_p(&numbers_a(a)?)?)
         ),
         f!("MIN", 0, VAR, Statistical, A, "MIN(number1, [number2], ...)", "Smallest number (0 when there are none).", |a: &[Arg], _c: C| num_val(
             min_of(&numbers(a)?)
@@ -361,7 +369,7 @@ pub(crate) fn specs() -> Vec<FnSpec> {
             if v.is_empty() {
                 return Err(CellError::Num);
             }
-            num_val(devsq(&v))
+            spread_val(devsq(&v))
         }),
         f!("AVEDEV", 1, VAR, Statistical, A, "AVEDEV(number1, [number2], ...)", "Average absolute deviation from the mean.", |a: &[Arg], _c: C| {
             num_val(avedev(&numbers(a)?)?)
