@@ -18,12 +18,12 @@ impl RefArray {
     /// the element's own error.
     pub(super) fn as_values(&self) -> Ev {
         // One reference, lifted over a 1x1 array (`OFFSET(A1,{2},0)`), is one value a cell can't
-        // hold: `#VALUE!` (or the element's own error), as Excel.
-        if let ([one], 1, 1) = (self.refs.as_slice(), self.rows, self.cols) {
-            return match one {
-                Ev::V(Value::Error(e)) => err(*e),
-                _ => err(CellError::Value),
-            };
+        // hold: `#VALUE!`. An error element stays a 1x1 array (`OFFSET(A1,SEQUENCE(1)/0,0)` is
+        // `{#DIV/0!}`), as Excel.
+        if let ([one], 1, 1) = (self.refs.as_slice(), self.rows, self.cols)
+            && !matches!(one, Ev::V(Value::Error(_)))
+        {
+            return err(CellError::Value);
         }
         let data = self
             .refs
