@@ -523,12 +523,18 @@ impl<'h> Evaluator<'h> {
                 [area, ..] => self.host.cell_value(area.sheet, area.range.start),
                 [] => self.deref(Ev::R(areas)).scalar(),
             },
-            ev => self.deref(ev).scalar(),
+            // A computed array (not a reference) is converted element by element, like N.
+            ev => match self.deref(ev) {
+                Value::Array(arr) => {
+                    let data = arr.data.iter().map(|v| t_value(v.clone())).collect();
+                    return Ev::V(Value::from(Array { rows: arr.rows, cols: arr.cols, data, blanks: None }));
+                }
+                v => v,
+            },
         };
-        match value {
-            Value::Text(t) => Ev::V(Value::Text(t)),
+        match t_value(value) {
             Value::Error(e) => err(e),
-            _ => Ev::V(Value::text("")),
+            v => Ev::V(v),
         }
     }
 
@@ -1263,4 +1269,13 @@ fn is_array_constant(a: &Expr) -> bool {
         inner = x;
     }
     matches!(inner, Expr::Array(_))
+}
+
+/// T of one value: text stays, an error stays, anything else is empty text.
+fn t_value(v: Value) -> Value {
+    match v {
+        Value::Text(t) => Value::Text(t),
+        Value::Error(e) => Value::Error(e),
+        _ => Value::text(""),
+    }
 }
