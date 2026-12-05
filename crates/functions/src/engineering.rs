@@ -242,8 +242,12 @@ fn gestep(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 fn erf_fn(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let lo = crate::util::num_no_bool(a, 0)?;
-    if has(a, 1) {
-        let hi = num(a, 1)?;
+    if a.len() > 1 {
+        // Excel: an empty upper limit (`ERF(1,)`) is #N/A and a logical one (`ERF(1,TRUE)`) is #VALUE!.
+        if !has(a, 1) {
+            return Err(CellError::NA);
+        }
+        let hi = crate::util::num_no_bool(a, 1)?;
         return num_val(erf(hi) - erf(lo));
     }
     num_val(erf(lo))
@@ -252,7 +256,8 @@ fn erf_precise(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     num_val(erf(crate::util::num_no_bool(a, 0)?))
 }
 fn erfc_fn(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    num_val(erfc(crate::util::num_no_bool(a, 0)?))
+    // Excel returns 0 where the result would be subnormal (`ERFC(27)=0` is TRUE).
+    num_val(gridcraft_core::arith::flush_subnormal(erfc(crate::util::num_no_bool(a, 0)?)))
 }
 
 macro_rules! im1 {

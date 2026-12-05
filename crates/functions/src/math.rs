@@ -121,7 +121,8 @@ fn percentof(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 
 fn sumsq(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    num_val(numbers(a)?.iter().map(|x| x * x).sum())
+    // Excel returns 0 where the sum would be subnormal (`SUMSQ(1E-160)`), as for SUMPRODUCT.
+    num_val(flush_subnormal(numbers(a)?.iter().map(|x| x * x).sum()))
 }
 
 fn product(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
@@ -158,7 +159,7 @@ fn sumproduct(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
         }
         total += p;
     }
-    num_val(total)
+    num_val(flush_subnormal(total))
 }
 
 /// SUMPRODUCT, SUMX2MY2 and SUMXMY2 are `#VALUE!` when an argument is a reference to one empty

@@ -3,6 +3,7 @@ use super::{
     Arg, C, CellError, R, Value, arg, as_array, boolean, erf, gamma, has, invert, ln_beta, ln_gamma, norm_cdf, norm_inv, norm_pdf, num, num_val,
     reg_gamma_p, reg_gamma_p_front, reg_gamma_q, reg_gamma_q_front, reg_inc_beta, reg_inc_beta_front, reg_inc_beta_split, solve_monotone,
 };
+use gridcraft_core::arith::flush_subnormal;
 use std::f64::consts::PI;
 
 // ---------------------------------------------------------------------------------------------
@@ -480,7 +481,8 @@ pub(super) fn norm_dist(a: &[Arg], _: C) -> R<Value> {
     if !cum && !(z * z).is_finite() {
         return Err(CellError::Num);
     }
-    num_val(if cum { norm_cdf(z) } else { norm_pdf(z) / sd })
+    // Excel returns 0 where the result would be subnormal (`NORM.DIST(38,0,1,FALSE)=0` is TRUE).
+    num_val(flush_subnormal(if cum { norm_cdf(z) } else { norm_pdf(z) / sd }))
 }
 
 pub(super) fn norm_inv_fn(a: &[Arg], _: C) -> R<Value> {
@@ -495,13 +497,13 @@ pub(super) fn norm_s_dist(a: &[Arg], _: C) -> R<Value> {
     let z = num(a, 0)?;
     let cum = if a.len() > 1 { boolean(a, 1)? } else { true };
     if cum {
-        return num_val(norm_cdf(z));
+        return num_val(flush_subnormal(norm_cdf(z)));
     }
     // As NORM.DIST: the density is formed through z², so a z whose square overflows is #NUM!.
     if !(z * z).is_finite() {
         return Err(CellError::Num);
     }
-    num_val(norm_pdf(z))
+    num_val(flush_subnormal(norm_pdf(z)))
 }
 
 /// PHI(x): the standard normal density, #NUM! when `x²` overflows (as NORM.S.DIST(x, FALSE)).
@@ -945,7 +947,8 @@ pub(super) fn expon_dist(a: &[Arg], _: C) -> R<Value> {
     if x < 0.0 || l <= 0.0 {
         return Err(CellError::Num);
     }
-    num_val(if cum { -(-l * x).exp_m1() } else { l * (-l * x).exp() })
+    // Excel returns 0 where the density would be subnormal (`EXPON.DIST(710,1,FALSE)=0` is TRUE).
+    num_val(flush_subnormal(if cum { -(-l * x).exp_m1() } else { l * (-l * x).exp() }))
 }
 
 pub(super) fn gamma_fn(a: &[Arg], _: C) -> R<Value> {
