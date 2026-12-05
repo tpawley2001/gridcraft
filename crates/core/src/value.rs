@@ -417,6 +417,40 @@ pub fn compare_text(a: &str, b: &str) -> Ordering {
     primary(a).cmp(primary(b)).then_with(|| secondary_weights(a).cmp(secondary_weights(b))).then_with(|| tie_breaks(a).cmp(tie_breaks(b)))
 }
 
+/// Case-insensitive equality with Excel's expanding compare (`=`, XLOOKUP, XMATCH, the COUNTIF
+/// family, UNIQUE): text equal under [`compare_text`], so `"ß"="ss"`, `"æ"="AE"`, `"ﬁ"="fi"` and
+/// `"ǆ"="dž"` hold, while `"ſ"="s"` does not. Measured in Microsoft 365 Excel.
+pub fn text_eq_expanding(a: &str, b: &str) -> bool {
+    compare_text(a, b) == Ordering::Equal
+}
+
+/// A key equal for two texts exactly when [`text_eq_expanding`] holds, for hashing (UNIQUE).
+pub fn text_key_expanding(s: &str) -> String {
+    use std::fmt::Write as _;
+    let mut k = String::new();
+    for u in units(s) {
+        if let Unit::Base(w, _, _) = u {
+            let _ = write!(k, "{w:x},");
+        }
+    }
+    k.push('|');
+    for w in secondary_weights(s) {
+        let _ = write!(k, "{w:x},");
+    }
+    k.push('|');
+    for (std::cmp::Reverse(n), w) in tie_breaks(s) {
+        let _ = write!(k, "{n}.{w:x},");
+    }
+    k
+}
+
+/// Case-insensitive equality with Excel's simple compare (MATCH 0, VLOOKUP / HLOOKUP exact): each
+/// character folded by [`fold_case_char`] and nothing more, so `"σ"` equals `"ς"` but `"ss"` is not
+/// `"ß"`, `"ae"` is not `"æ"` and `"İ"` is not `"i"` + U+0307. Measured in Microsoft 365 Excel.
+pub fn text_eq_simple(a: &str, b: &str) -> bool {
+    a.chars().map(fold_case_char).eq(b.chars().map(fold_case_char))
+}
+
 /// Case fold of one character for case-insensitive matching (SEARCH, MATCH, COUNTIF, `=`), as Excel
 /// folds each UTF-16 code unit with the one-to-one case mapping: final `ς` folds with `σ`/`Σ`, `İ`
 /// (whose lowercase is two characters) does not fold to `i`, and characters outside the BMP (a
@@ -521,6 +555,8 @@ const OGONEK: u16 = 0x10A;
 const DOT: u16 = 0x10B;
 const DOUBLE_ACUTE: u16 = 0x10C;
 const STROKE: u16 = 0x10D;
+/// The long s `ſ`: an `s` that sorts after the plain one and never equals it.
+const LONG: u16 = 0x10E;
 
 /// Base letter and accent of an accented lowercase Latin-1 or Latin Extended-A letter.
 fn latin_base(c: char) -> Option<(char, u16)> {
@@ -591,7 +627,7 @@ fn latin_base(c: char) -> Option<(char, u16)> {
         'ŝ' => ('s', CIRCUMFLEX),
         'ş' => ('s', CEDILLA),
         'š' => ('s', CARON),
-        'ſ' => ('s', 0),
+        'ſ' => ('s', LONG),
         'ţ' => ('t', CEDILLA),
         'ť' => ('t', CARON),
         'ŧ' => ('t', STROKE),
@@ -616,15 +652,34 @@ fn latin_base(c: char) -> Option<(char, u16)> {
     })
 }
 
-/// Lowercase letters that sort as two letters, with no accent: `ß` = `ss`, `æ` = `ae`.
-fn expansion(c: char) -> Option<[char; 2]> {
-    match c {
-        'ß' => Some(['s', 's']),
-        'æ' => Some(['a', 'e']),
-        'œ' => Some(['o', 'e']),
-        'ĳ' => Some(['i', 'j']),
-        _ => None,
-    }
+/// Lowercase letters and ligatures that compare as the letters they stand for, with no accent:
+/// `ß` = `ss`, `æ` = `ae`, `ﬁ` = `fi`, `ǆ` = `dž`, `ﬓ` = `մն`. Measured in Microsoft 365 Excel for all
+/// but the `lj`/`nj` digraphs and the other Armenian ligatures, included as the same kind of letter.
+/// `ſ`, `ﬅ` and `ŉ` are not expanded (Excel keeps them apart from `s`, `st` and `ʼn`).
+fn expansion(c: char) -> Option<&'static str> {
+    Some(match c {
+        'ß' => "ss",
+        'æ' => "ae",
+        'œ' => "oe",
+        'ĳ' => "ij",
+        'ǆ' => "dž",
+        'ǉ' => "lj",
+        'ǌ' => "nj",
+        'ǳ' => "dz",
+        '\u{FB00}' => "ff",
+        '\u{FB01}' => "fi",
+        '\u{FB02}' => "fl",
+        '\u{FB03}' => "ffi",
+        '\u{FB04}' => "ffl",
+        '\u{FB06}' => "st",
+        '\u{FB13}' => "\u{574}\u{576}",
+        '\u{FB14}' => "\u{574}\u{565}",
+        '\u{FB15}' => "\u{574}\u{56B}",
+        '\u{FB16}' => "\u{57E}\u{576}",
+        '\u{FB17}' => "\u{574}\u{56D}",
+        '\u{587}' => "\u{565}\u{582}",
+        _ => return None,
+    })
 }
 
 /// Accent of a combining diacritical mark (U+0300–U+036F), so `e` + U+0301 sorts as `é`.
@@ -674,6 +729,10 @@ fn symbol_weight(c: char) -> u32 {
 fn units(s: &str) -> impl Iterator<Item = Unit> + '_ {
     let letter = |c: char, accent| Unit::Base(LETTER_CLASS + u32::from(c), 0, accent);
     lowercase_chars(s)
+        .flat_map(|c| {
+            let e = expansion(c);
+            e.unwrap_or("").chars().chain(e.is_none().then_some(c))
+        })
         .flat_map(move |c| {
             let one = |u| [Some(u), None];
             if let Some(w) = tie_weight(c) {
@@ -684,8 +743,6 @@ fn units(s: &str) -> impl Iterator<Item = Unit> + '_ {
                 one(Unit::Mark(accent))
             } else if let Some((script, d)) = digit(c) {
                 one(Unit::Base(DIGIT_CLASS + u32::from(d), script, 0))
-            } else if let Some([x, y]) = expansion(c) {
-                [Some(letter(x, 0)), Some(letter(y, 0))]
             } else if let Some((base, accent)) = latin_base(c) {
                 one(letter(base, accent))
             } else if c.is_alphanumeric() {
@@ -1072,13 +1129,20 @@ mod tests {
             "σας",
             "İ",
             "i̇",
+            "ǅ",
+            "dž",
+            "ﬃ",
+            "ffi",
         ];
         // Excel reads ß as ss, so "Straße" = "STRASSE", and folds final ς with σ, so "ΣΑΣ" = "σας".
-        let lowered = |s: &str| s.chars().flat_map(char::to_lowercase).collect::<String>().replace('ß', "ss").replace('ς', "σ");
+        let lowered = |s: &str| {
+            s.chars().flat_map(char::to_lowercase).collect::<String>().replace('ß', "ss").replace('ς', "σ").replace('ǆ', "dž").replace('ﬃ', "ffi")
+        };
         for a in samples {
             for b in samples {
                 let order = compare_text(a, b);
                 assert_eq!(order.is_eq(), lowered(a) == lowered(b), "{a:?} vs {b:?}");
+                assert_eq!(order.is_eq(), text_key_expanding(a) == text_key_expanding(b), "{a:?} vs {b:?}");
                 assert_eq!(order, compare_text(b, a).reverse(), "{a:?} vs {b:?}");
                 for c in samples {
                     if order.is_le() && compare_text(b, c).is_le() {
