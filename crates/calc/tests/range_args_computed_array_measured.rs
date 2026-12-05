@@ -133,3 +133,82 @@ fn reference_parameters_lift_over_a_computed_array() {
         ("ROWS(U1:U3)", "{3}"),
     ]);
 }
+
+fn eval_zs2(f: &str) -> Value {
+    let mut wb = Workbook::new();
+    let sheet = wb.sheet_mut(0).unwrap();
+    sheet.cells.set(CellRef::new(0, 20), Cell::value(Value::Text("h".into())));
+    for (r, v) in [3.0, 1.0, 2.0].into_iter().enumerate() {
+        sheet.cells.set(CellRef::new(u32::try_from(r).unwrap() + 1, 20), Cell::value(Value::Number(v)));
+    }
+    sheet.cells.set(CellRef::new(0, 22), Cell::value(Value::Text("h".into())));
+    sheet.cells.set(CellRef::new(1, 22), Cell::value(Value::Text(">1".into())));
+    let at = CellRef::new(29, 0);
+    sheet.cells.set(at, Cell::formula(Formula::new(&format!("=IFERROR(ARRAYTOTEXT({f},1)&\"\",\"E\"&ERROR.TYPE({f}))"))));
+    Calc::new().recalc_all(&mut wb);
+    wb.sheet(0).unwrap().value(at)
+}
+
+/// Probe 1205zs2 (U1:U4 = h,3,1,2): ROW/COLUMN/CELL("contents"/"type")/SUBTOTAL(3) given a computed array, plus
+/// the plain-range controls (and unaffected functions that already match: ISBLANK/ISTEXT/N/INDEX/COUNT/AGGREGATE/lookups).
+#[test]
+fn row_column_cell_subtotal_lift_over_a_computed_array() {
+    let rows: &[(&str, &str)] = &[
+        ("ROW(IF(SEQUENCE(1),U2))", "{#VALUE!}"),
+        ("ROW(IF(SEQUENCE(3),U2:U4))", "{#VALUE!;#VALUE!;#VALUE!}"),
+        ("ROW(U2:U4)", "{2;3;4}"),
+        ("COLUMN(IF(SEQUENCE(1),U2))", "{#VALUE!}"),
+        ("COLUMN(IF(SEQUENCE(3),U2:U4))", "{#VALUE!;#VALUE!;#VALUE!}"),
+        ("COLUMN(U2:U4)", "{21}"),
+        ("TRIMRANGE(IF(SEQUENCE(1),U2))", "{3}"),
+        ("TRIMRANGE(IF(SEQUENCE(3),U2:U4))", "{3;1;2}"),
+        ("TRIMRANGE(U2:U4)", "{3;1;2}"),
+        ("ISBLANK(IF(SEQUENCE(1),U2))", "{FALSE}"),
+        ("ISBLANK(IF(SEQUENCE(3),U2:U4))", "{FALSE;FALSE;FALSE}"),
+        ("ISBLANK(U2:U4)", "{FALSE;FALSE;FALSE}"),
+        ("ISTEXT(IF(SEQUENCE(1),U2))", "{FALSE}"),
+        ("ISTEXT(IF(SEQUENCE(3),U2:U4))", "{FALSE;FALSE;FALSE}"),
+        ("ISTEXT(U2:U4)", "{FALSE;FALSE;FALSE}"),
+        ("CELL(\"contents\",IF(SEQUENCE(1),U2))", "{#VALUE!}"),
+        ("CELL(\"contents\",IF(SEQUENCE(3),U2:U4))", "{#VALUE!;#VALUE!;#VALUE!}"),
+        ("CELL(\"contents\",U2:U4)", "{3}"),
+        ("CELL(\"type\",IF(SEQUENCE(1),U2))", "{#VALUE!}"),
+        ("CELL(\"type\",IF(SEQUENCE(3),U2:U4))", "{#VALUE!;#VALUE!;#VALUE!}"),
+        ("CELL(\"type\",U2:U4)", "{\"v\"}"),
+        ("N(IF(SEQUENCE(1),U2))", "{3}"),
+        ("N(IF(SEQUENCE(3),U2:U4))", "{3;1;2}"),
+        ("N(U2:U4)", "{3}"),
+        ("INDEX(IF(SEQUENCE(1),U2),1)", "{3}"),
+        ("INDEX(IF(SEQUENCE(3),U2:U4),1)", "{3}"),
+        ("INDEX(U2:U4,1)", "{3}"),
+        ("COUNT(IF(SEQUENCE(1),U2))", "{1}"),
+        ("COUNT(IF(SEQUENCE(3),U2:U4))", "{3}"),
+        ("COUNT(U2:U4)", "{3}"),
+        ("SUBTOTAL(3,IF(SEQUENCE(1),U2))", "{#VALUE!}"),
+        ("SUBTOTAL(3,IF(SEQUENCE(3),U2:U4))", "{#VALUE!;#VALUE!;#VALUE!}"),
+        ("SUBTOTAL(3,U2:U4)", "{3}"),
+        ("AGGREGATE(14,6,IF(SEQUENCE(1),U2),1)", "{3}"),
+        ("AGGREGATE(14,6,IF(SEQUENCE(3),U2:U4),1)", "{3}"),
+        ("AGGREGATE(14,6,U2:U4,1)", "{3}"),
+        ("XLOOKUP(3,IF(SEQUENCE(1),U2),IF(SEQUENCE(1),U2))", "{3}"),
+        ("XLOOKUP(3,IF(SEQUENCE(3),U2:U4),IF(SEQUENCE(3),U2:U4))", "{3}"),
+        ("XLOOKUP(3,U2:U4,U2:U4)", "{3}"),
+        ("LOOKUP(3,IF(SEQUENCE(1),U2))", "{3}"),
+        ("LOOKUP(3,IF(SEQUENCE(3),U2:U4))", "{2}"),
+        ("LOOKUP(3,U2:U4)", "{2}"),
+        ("MATCH(3,IF(SEQUENCE(1),U2),0)", "{1}"),
+        ("MATCH(3,IF(SEQUENCE(3),U2:U4),0)", "{1}"),
+        ("MATCH(3,U2:U4,0)", "{1}"),
+        ("ISERR(IF(SEQUENCE(1),U2))", "{FALSE}"),
+        ("ISERR(IF(SEQUENCE(3),U2:U4))", "{FALSE;FALSE;FALSE}"),
+        ("ISERR(U2:U4)", "{FALSE;FALSE;FALSE}"),
+    ];
+    let mut bad = Vec::new();
+    for (f, want) in rows {
+        let got = eval_zs2(f);
+        if got != Value::Text((*want).into()) {
+            bad.push(format!("{f}: want {want}, got {got:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{} of {} rows differ from Excel:\n{}", bad.len(), rows.len(), bad.join("\n"));
+}
