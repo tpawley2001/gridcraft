@@ -1,6 +1,6 @@
 use super::array::{Acc, Agg, broadcast_dim, broadcast_len, map_unary, zip2, zip3};
 use super::format::same_kind;
-use super::reference_fns::RefArg;
+use super::reference_fns::{RefArg, RefArray, lifted_ref_errors};
 use super::special::{ev_shape, linked_parts, resized_lookup_result, resized_sum_range, resizes_lookup_result, resizes_sum_range, takes_reference};
 use super::{Area, Arg, Array, CellError, Ev, Evaluator, Expr, FnCtx, Lambda, MAX_CELLS, Pipe, Value, compare, err};
 use gridcraft_core::{CellRef, RangeRef};
@@ -537,7 +537,13 @@ impl<'h> Evaluator<'h> {
         if args.is_empty() || matches!(args.first(), Some(Expr::Missing)) {
             return Ev::V(Value::number(if is_row { self.at.row + 1 } else { self.at.col + 1 } as f64));
         }
-        let areas = match self.eval(&args[0]) {
+        let ev = match self.index_ref_arg(&args[0]) {
+            // ROW/COLUMN of an array of references: #VALUE! per element, as Excel.
+            Some((ev, Some(shape))) => return lifted_ref_errors(&ev, shape),
+            Some((ev, None)) => ev,
+            None => self.eval(&args[0]),
+        };
+        let areas = match ev {
             Ev::R(areas) => areas,
             Ev::V(Value::Error(error)) => return err(error),
             _ => return err(CellError::Value),
@@ -832,7 +838,21 @@ impl<'h> Evaluator<'h> {
         let mut evs = Vec::with_capacity(args.len());
         let (mut rows, mut cols, mut lifted) = (1, 1, false);
         for (i, a) in args.iter().enumerate() {
-            let arg = if is_range(i) { self.ref_arg(a) } else { RefArg::One(self.eval(a)) };
+            let arg = if !is_range(i) {
+                RefArg::One(self.eval(a))
+            } else {
+                match self.index_ref_arg(a) {
+                    // A lifted INDEX that isn't one reference: #VALUE! per element, as Excel.
+                    Some((ev, Some(shape))) if !matches!(ev, Ev::R(_)) => match lifted_ref_errors(&ev, shape) {
+                        Ev::V(Value::Array(arr)) => {
+                            RefArg::Many(RefArray { rows: arr.rows, cols: arr.cols, refs: arr.data.iter().cloned().map(Ev::V).collect() })
+                        }
+                        ev => RefArg::One(ev),
+                    },
+                    Some((ev, _)) => RefArg::One(ev),
+                    None => self.ref_arg(a),
+                }
+            };
             if let RefArg::Many(r) = &arg {
                 (rows, cols) = if lifted { (broadcast_dim(rows, r.rows), broadcast_dim(cols, r.cols)) } else { (r.rows, r.cols) };
                 lifted = true;
@@ -1257,7 +1277,7 @@ fn switch_matches(value: &Value, candidate: &Value) -> bool {
 
 /// Whether `a` is an array constant written in the formula (`{"a";"b"}`, possibly in
 /// parentheses), rather than an array computed by a function or operator.
-fn is_array_constant(a: &Expr) -> bool {
+pub(super) fn is_array_constant(a: &Expr) -> bool {
     let mut inner = a;
     while let Expr::Paren(x) = inner {
         inner = x;

@@ -1,4 +1,5 @@
 use super::array::{broadcast_dim, broadcast_len};
+use super::call::is_array_constant;
 use super::format::r1c1_to_a1;
 use super::{Area, Arg, Array, CellError, Ev, Evaluator, Expr, FnCtx, MAX_CELLS, Value, err, linked_parts};
 use gridcraft_formula::{RefKind, UnOp};
@@ -16,6 +17,14 @@ impl RefArray {
     /// The array read where values are needed (`+0`, `--`, a cell): `#VALUE!` per element, or
     /// the element's own error.
     pub(super) fn as_values(&self) -> Ev {
+        // One reference, lifted over a 1x1 array (`OFFSET(A1,{2},0)`), is one value a cell can't
+        // hold: `#VALUE!` (or the element's own error), as Excel.
+        if let ([one], 1, 1) = (self.refs.as_slice(), self.rows, self.cols) {
+            return match one {
+                Ev::V(Value::Error(e)) => err(*e),
+                _ => err(CellError::Value),
+            };
+        }
         let data = self
             .refs
             .iter()
@@ -119,7 +128,8 @@ impl<'h> Evaluator<'h> {
                 Some(e) => self.value(e),
             };
         }
-        let lifted = vals.iter().any(|v| matches!(v, Value::Array(a) if a.data.len() > 1));
+        // Any array lifts, a 1x1 one too (`OFFSET(A1,{2},0)` is an array of one reference).
+        let lifted = vals.iter().any(|v| matches!(v, Value::Array(_)));
         if !lifted {
             let mut n = [0i64; 4];
             for (slot, v) in n.iter_mut().zip(&vals) {
@@ -223,7 +233,7 @@ impl<'h> Evaluator<'h> {
             }
         };
         match text {
-            Value::Array(arr) if arr.data.len() > 1 => {
+            Value::Array(arr) => {
                 let refs = arr
                     .data
                     .iter()
@@ -403,12 +413,21 @@ impl<'h> Evaluator<'h> {
     }
 
     pub(super) fn index(&mut self, args: &[Expr]) -> Ev {
+        self.index_lifted(args).0
+    }
+
+    /// INDEX, with the shape it was lifted to when a row or column position is an array (`None`
+    /// otherwise). A lifted INDEX of a reference is an array of references: read as values where
+    /// a value is needed, `#VALUE!` per element where a reference is (see [`lifted_ref_errors`]).
+    /// Only a 1x1 array constant position keeps the reference itself (`ISREF(INDEX(A1:A3,{2}))`
+    /// is TRUE, `CELL("address",INDEX(A1:A3,{2}))` is `$A$2`, as Excel).
+    pub(super) fn index_lifted(&mut self, args: &[Expr]) -> (Ev, Option<(usize, usize)>) {
         if args.is_empty() || args.len() > 4 {
-            return err(CellError::Value);
+            return (err(CellError::Value), None);
         }
         let src = match self.ref_arg(&args[0]) {
             RefArg::One(ev) => ev,
-            RefArg::Many(m) => return self.index_of_refs(&m, args),
+            RefArg::Many(m) => return (self.index_of_refs(&m, args), None),
         };
         let mut arg = |i: usize| match args.get(i) {
             None | Some(Expr::Missing) => None,
@@ -417,11 +436,11 @@ impl<'h> Evaluator<'h> {
         let (rows, cols) = (arg(1), arg(2));
         let area_n = match self.arg_num(args, 3, 1.0) {
             Ok(n) => n.trunc() as i64,
-            Err(e) => return err(e),
+            Err(e) => return (err(e), None),
         };
         // An area number below 1 (0, -1, 0.5 once truncated) is #VALUE! in Excel; past the last area, #REF!.
         if area_n < 1 {
-            return err(CellError::Value);
+            return (err(CellError::Value), None);
         }
         let two = args.len() == 2;
         let num = |v: &Option<Value>| v.as_ref().map_or(Ok(0.0), |v| v.to_number()).map(|n| n.trunc() as i64);
@@ -435,7 +454,19 @@ impl<'h> Evaluator<'h> {
             let (ra, ca) = (as_array(&rows), as_array(&cols));
             let (h, w) = (ra.rows.max(ca.rows), ra.cols.max(ca.cols));
             if (h as u64).saturating_mul(w as u64) > MAX_CELLS {
-                return err(CellError::Num);
+                return (err(CellError::Num), Some((h, w)));
+            }
+            let written = |i: usize, v: &Option<Value>| !matches!(v, Some(Value::Array(_))) || args.get(i).is_some_and(is_array_constant);
+            if (h, w) == (1, 1)
+                && matches!(src, Ev::R(_))
+                && written(1, &rows)
+                && written(2, &cols)
+                && let (Ok(row), Ok(col)) = (num(&Some(ra.get_broadcast(0, 0))), num(&Some(ca.get_broadcast(0, 0))))
+            {
+                let one = self.index_one(src.clone(), row, col, area_n, two);
+                if matches!(&one, Ev::R(areas) if matches!(areas.as_slice(), [a] if a.range.is_single())) {
+                    return (one, Some((1, 1)));
+                }
             }
             let mut out = Vec::with_capacity(h * w);
             for r in 0..h {
@@ -472,13 +503,26 @@ impl<'h> Evaluator<'h> {
                     out.push(v);
                 }
             }
-            return Ev::V(Array::new(h, w, out).map(Value::from).unwrap_or(Value::Error(CellError::Value)));
+            return (Ev::V(Array::new(h, w, out).map(Value::from).unwrap_or(Value::Error(CellError::Value))), Some((h, w)));
         }
         let (row, col) = match (num(&rows), num(&cols)) {
             (Ok(r), Ok(c)) => (r, c),
-            (Err(e), _) | (_, Err(e)) => return err(e),
+            (Err(e), _) | (_, Err(e)) => return (err(e), None),
         };
-        self.index_one(src, row, col, area_n, two)
+        (self.index_one(src, row, col, area_n, two), None)
+    }
+
+    /// The argument of a parameter that takes a reference: a lifted INDEX (array positions) gives
+    /// `ev` with its lifted shape, anything else `None`, evaluated as usual by the caller.
+    pub(super) fn index_ref_arg(&mut self, e: &Expr) -> Option<(Ev, Option<(usize, usize)>)> {
+        let mut inner = e;
+        while let Expr::Paren(x) = inner {
+            inner = x;
+        }
+        match inner {
+            Expr::Call(name, args) if name.eq_ignore_ascii_case("INDEX") => Some(self.index_lifted(args)),
+            _ => None,
+        }
     }
 
     /// Cells that reading `a` gives: its own size, or for a large block the part inside the
@@ -719,7 +763,16 @@ impl<'h> Evaluator<'h> {
             Some(Err(e)) => return err(e),
             None => return err(CellError::Value),
         };
-        let area = match args.get(1).map(|a| self.eval(a)) {
+        let reference = match args.get(1) {
+            Some(a) => Some(match self.index_ref_arg(a) {
+                // An array of references that isn't kept as one: #VALUE! per element, as Excel.
+                Some((ev, Some(shape))) if !matches!(ev, Ev::R(_)) => return lifted_ref_errors(&ev, shape),
+                Some((ev, _)) => ev,
+                None => self.eval(a),
+            }),
+            None => None,
+        };
+        let area = match reference {
             Some(Ev::R(a)) => a.first().copied(),
             // Without a reference, the active sheet's active cell when the sheet calculates, as
             // Excel: what makes the "highlight the active row" rule `CELL("row")=CELL("row",A1)` work.
@@ -947,6 +1000,19 @@ impl<'h> Evaluator<'h> {
 
 /// The reference `[rows, cols, height, width]` away from `base` (OFFSET's single-reference rule):
 /// `#REF!` for a zero size or a range off the sheet.
+/// A lifted INDEX (`shape`, its value `ev`) where a reference is needed (ROW, COLUMN, CELL, the
+/// *IF(S) ranges): an array of references, which those take as `#VALUE!` per element (an element's
+/// own error where it is one), as Excel.
+pub(super) fn lifted_ref_errors(ev: &Ev, (rows, cols): (usize, usize)) -> Ev {
+    let data: Vec<Value> = match ev {
+        Ev::V(Value::Array(a)) => a.data.iter().map(|v| Value::Error(v.as_error().unwrap_or(CellError::Value))).collect(),
+        Ev::V(Value::Error(e)) => return err(*e),
+        _ => vec![Value::Error(CellError::Value); rows.saturating_mul(cols)],
+    };
+    let (rows, cols) = if let Ev::V(Value::Array(a)) = ev { (a.rows, a.cols) } else { (rows, cols) };
+    Array::new(rows, cols, data).map_or(err(CellError::Value), |a| Ev::V(Value::from(a)))
+}
+
 fn offset_area(base: Area, [rows, cols, h, w]: [i64; 4]) -> Ev {
     if h == 0 || w == 0 {
         return err(CellError::Ref);

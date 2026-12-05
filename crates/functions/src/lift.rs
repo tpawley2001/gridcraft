@@ -80,6 +80,71 @@ fn first_elements(spec: &FnSpec, args: &[Arg]) -> Option<Vec<Arg>> {
     )
 }
 
+/// How a function takes a 1x1 array (`{2}`, `SEQUENCE(1)*2`) at one of its size, count or option
+/// parameters, which otherwise read one number.
+enum OneByOne {
+    /// The call is lifted over the 1x1 array: it runs with the element and its array result is
+    /// reduced to its top-left element (`SEQUENCE({2})` is `{1}`, `UNIQUE(A1:A5,{0})` is A1).
+    Lift,
+    /// `#VALUE!` (TAKE and DROP counts).
+    Refuse,
+}
+
+/// The parameters at which a 1x1 array is taken as [`OneByOne`] says, as measured in Excel 365.
+/// A one-cell reference there is one number, as before; a larger array keeps the function's own
+/// reading (MUNIT uses its top-left element). SORT's order, CHOOSEROWS/CHOOSECOLS indexes and
+/// FILTER's include don't do this.
+fn one_by_one(name: &str, i: usize) -> Option<OneByOne> {
+    let lifts = match name {
+        "SEQUENCE" | "RANDARRAY" => i <= 1,
+        "MUNIT" => i == 0,
+        "EXPAND" => i == 1 || i == 2,
+        "UNIQUE" | "TOCOL" | "TOROW" => i == 1 || i == 2,
+        "WRAPROWS" | "WRAPCOLS" => i == 1,
+        "SORTBY" => i >= 2 && i % 2 == 0,
+        "TAKE" | "DROP" => return (i == 1 || i == 2).then_some(OneByOne::Refuse),
+        _ => false,
+    };
+    lifts.then_some(OneByOne::Lift)
+}
+
+/// A call with a 1x1 array at a [`one_by_one`] parameter; `None` when it has none.
+fn one_by_one_call(spec: &FnSpec, args: &[Arg], ctx: &mut dyn Ctx) -> Option<Value> {
+    let single = |a: &Arg| matches!(&a.value, Value::Array(arr) if arr.rows == 1 && arr.cols == 1);
+    let mut refuse = false;
+    let mut found = false;
+    for (i, a) in args.iter().enumerate() {
+        if single(a) {
+            match one_by_one(spec.name, i) {
+                Some(OneByOne::Refuse) => refuse = true,
+                Some(OneByOne::Lift) => found = true,
+                None => {}
+            }
+        }
+    }
+    if refuse {
+        return Some(Value::Error(CellError::Value));
+    }
+    if !found {
+        return None;
+    }
+    let reduced: Vec<Arg> = args
+        .iter()
+        .enumerate()
+        .map(|(i, a)| match &a.value {
+            Value::Array(arr) if single(a) && one_by_one(spec.name, i).is_some() => {
+                let first = arr.data.first().cloned().unwrap_or(Value::Empty);
+                Arg { blank_value: !a.from_ref && matches!(first, Value::Empty), value: first, ..a.clone() }
+            }
+            _ => a.clone(),
+        })
+        .collect();
+    Some(match (spec.imp)(&reduced, ctx) {
+        Value::Array(a) => a.data.first().cloned().unwrap_or(Value::Empty),
+        v => v,
+    })
+}
+
 /// Lookups whose every call searches a lookup vector from its start, so a call lifted over `n`
 /// needles does `n` x (vector length) work. Their search arguments don't lift.
 const SCANS: &[&str] = &["VLOOKUP", "HLOOKUP", "LOOKUP", "MATCH", "XLOOKUP", "XMATCH"];
@@ -172,6 +237,9 @@ fn element_args(spec: &FnSpec, args: &[Arg], r: usize, c: usize, cell_args: &mut
 fn call_lifted_within(spec: &FnSpec, args: &[Arg], ctx: &mut dyn Ctx, budget: usize) -> Value {
     let rejected = if spec.value_args.is_empty() { None } else { reject_multi_cell_refs(spec, args) };
     let args = rejected.as_deref().unwrap_or(args);
+    if let Some(v) = one_by_one_call(spec, args, ctx) {
+        return v;
+    }
     let firsts = first_elements(spec, args);
     let args = firsts.as_deref().unwrap_or(args);
     let mut rows = 0usize;
