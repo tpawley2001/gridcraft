@@ -1043,9 +1043,10 @@ fn valuetotext(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 fn arraytotext(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let strict = format_arg(a, 1)?;
     let first = arg(a, 0)?;
-    // A first argument that evaluates to one error (a failing TEXTSPLIT, FILTER or HSTACK)
-    // returns that error; errors inside an array or a reference are written as text.
-    if let (Value::Error(e), false) = (&first.value, first.from_ref) {
+    // A first argument that reaches here as one error, computed (a failing TEXTSPLIT, FILTER or
+    // HSTACK) or read from a single-cell reference, returns that error; errors inside an array
+    // value (even 1x1) or a multi-cell reference are written as text.
+    if let Value::Error(e) = &first.value {
         return Err(*e);
     }
     // A single blank cell has no array to write: #VALUE! (VALUETOTEXT gives empty text).
