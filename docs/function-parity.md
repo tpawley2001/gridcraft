@@ -215,6 +215,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-04 | minor | MDETERM, MINVERSE and MMULT follow Excel's elimination: LU with partial pivoting, singular only on an exactly zero pivot, subnormal intermediates flushed to zero, and any overflowed element makes the whole result `#NUM!` (`matrix_lu_measured.rs`, 239 measured cells); no score change. |
 | 2026-12-04 | minor | TEXT with a fraction section that has no whole-number part is `#VALUE!` when the numerator passes 32,767 (fixed denominator, `0/100`) or reaches 2,147,483,647 (`?/?`), as measured in Excel; cell display is unchanged (`text_fraction_numerator_limit.rs`); no score change. |
 | 2026-12-04 | minor | TEXT and cell display: number formats with conditions pick the section and show or drop the minus sign as Excel does (633 measured TEXT cells); `[<1]0.00;0` of -5 is `-5.00`, `[<-5]0;[<-1]0` of 3 is `#VALUE!` |
 | 2026-12-04 | minor | REGEXEXTRACT lifts element by element over an array computed by another function (`TRIM(A1:A10)`, `A1:A10&""`, `VSTACK(A1,A2)`), as Excel; only an array constant written in the formula still gives its first element (was: every non-reference array). Covered by `regexextract_computed_array.rs`; no score change. |
