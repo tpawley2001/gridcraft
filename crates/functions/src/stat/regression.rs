@@ -174,6 +174,8 @@ struct QrFit {
 fn qr_solve(mut cols: Vec<Vec<f64>>, mut y: Vec<f64>, xm: &[f64], constant: &[bool]) -> QrFit {
     let n = y.len();
     let k = cols.len();
+    // The unreflected data, for the refinement step below.
+    let (x0, y0) = (cols.clone(), y.clone());
     let mut dropped = vec![false; k];
     // Each column's own length, the reference for its collinearity tolerance.
     let lens: Vec<f64> = cols.iter().map(|c| norm2(c)).collect();
@@ -233,18 +235,53 @@ fn qr_solve(mut cols: Vec<Vec<f64>>, mut y: Vec<f64>, xm: &[f64], constant: &[bo
         apply_reflector(*at, v, &mut y);
     }
     let r = kept.len();
-    // Back substitution R c = (Q'y)[..r], then undo the column scaling.
-    let mut c = vec![0.0; r];
-    for i in (0..r).rev() {
-        let mut t = y.get(i).copied().unwrap_or(0.0);
-        for jj in i + 1..r {
-            t -= r_cols.get(jj).and_then(|rc| rc.get(i)).copied().unwrap_or(0.0) * c.get(jj).copied().unwrap_or(0.0);
+    // Back substitution R c = rhs[..r].
+    let back = |rhs: &[f64]| {
+        let mut c = vec![0.0; r];
+        for i in (0..r).rev() {
+            let mut t = rhs.get(i).copied().unwrap_or(0.0);
+            for jj in i + 1..r {
+                t -= r_cols.get(jj).and_then(|rc| rc.get(i)).copied().unwrap_or(0.0) * c.get(jj).copied().unwrap_or(0.0);
+            }
+            if let Some(ci) = c.get_mut(i) {
+                *ci = t / r_cols.get(i).and_then(|rc| rc.get(i)).copied().unwrap_or(f64::NAN);
+            }
         }
-        if let Some(ci) = c.get_mut(i) {
-            *ci = t / r_cols.get(i).and_then(|rc| rc.get(i)).copied().unwrap_or(f64::NAN);
+        c
+    };
+    // Residual y - X c computed directly on the unreflected data.
+    let resid = |c: &[f64]| {
+        let mut res = y0.clone();
+        for (i, &j) in kept.iter().enumerate() {
+            let ci = c.get(i).copied().unwrap_or(0.0);
+            if let Some(col) = x0.get(j) {
+                res.iter_mut().zip(col).for_each(|(rv, xv)| *rv -= xv * ci);
+            }
+        }
+        res
+    };
+    let mut c = back(&y);
+    let mut ssresid = y.get(r..n).unwrap_or(&[]).iter().map(|v| v * v).sum::<f64>();
+    // One step of iterative refinement: the reflections of y leave rounding noise in c and in the
+    // residual, so an exact fit would report a tiny nonzero residual. Solve the same R system for
+    // the correction from the direct residual, and keep the refined solution when its direct
+    // residual is no larger.
+    if r > 0 {
+        let res = resid(&c);
+        let mut qr = res.clone();
+        for (at, v) in &refl {
+            apply_reflector(*at, v, &mut qr);
+        }
+        let dc = back(&qr);
+        let refined: Vec<f64> = c.iter().zip(&dc).map(|(a, d)| a + d).collect();
+        let res2 = resid(&refined);
+        let ss1 = res.iter().map(|v| v * v).sum::<f64>();
+        let ss2 = res2.iter().map(|v| v * v).sum::<f64>();
+        if refined.iter().all(|v| v.is_finite()) && ss2.is_finite() && ss2 <= ss1 {
+            c = refined;
+            ssresid = ss2;
         }
     }
-    let ssresid = y.get(r..n).unwrap_or(&[]).iter().map(|v| v * v).sum::<f64>();
     // R^-1 (upper triangular), row i of the inverse at rinv[i].
     let rij = |i: usize, j: usize| r_cols.get(j).and_then(|rc| rc.get(i)).copied().unwrap_or(0.0);
     let mut rinv = vec![vec![0.0; r]; r];
@@ -391,7 +428,8 @@ fn regress(y: &[f64], x: &[Vec<f64>], k: usize, constant: bool) -> R<Fit> {
     // A constant y fitted exactly explains all of its (zero) variation.
     let r2 = if sstot == 0.0 { if ssresid == 0.0 { Ok(1.0) } else { Err(CellError::Num) } } else { Ok(ssreg / sstot) };
     let sey2 = if df > 0.0 { Ok(ssresid / df) } else { Err(CellError::Num) };
-    let sey = sey2.map(f64::sqrt);
+    // With no degrees of freedom the fit is exact and Excel reports a standard error of y of 0.
+    let sey = if df == 0.0 && ssresid == 0.0 { Ok(0.0) } else { sey2.map(f64::sqrt) };
     let v1 = if constant { nf - df - 1.0 } else { nf - df };
     let f = match sey2 {
         Ok(s2) if s2 > 0.0 && v1 > 0.0 => Ok((ssreg / v1) / s2),
