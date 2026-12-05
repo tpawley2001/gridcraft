@@ -488,3 +488,22 @@ mod tests {
         assert_eq!(numbers(&[Arg::reference("x")]).unwrap(), Vec::<f64>::new());
     }
 }
+
+/// The known values of IRR, LINEST, LOGEST, TREND and GROWTH: when they come from a reference or
+/// an array, an error element among them reads as `#VALUE!` (Excel's result), not as that error.
+/// A plain scalar error argument (`IRR(1/0)`) keeps its own error.
+pub(crate) fn known_values(a: &Arg) -> Cow<'_, Value> {
+    match &a.value {
+        Value::Array(arr) if arr.data.iter().any(|v| matches!(v, Value::Error(_))) => {
+            let mut out = (**arr).clone();
+            for v in &mut out.data {
+                if matches!(v, Value::Error(_)) {
+                    *v = Value::Error(CellError::Value);
+                }
+            }
+            Cow::Owned(Value::Array(Arc::new(out)))
+        }
+        Value::Error(_) if a.from_ref => Cow::Owned(Value::Error(CellError::Value)),
+        v => Cow::Borrowed(v),
+    }
+}

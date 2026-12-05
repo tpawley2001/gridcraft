@@ -1,4 +1,5 @@
 use super::{Arg, CellError, Ctx, R, Value, array_numbers, as_array, flatten, num, num_val, numbers, opt_num, type_arg};
+use crate::util::known_values;
 
 // ---------------------------------------------------------------------------------------------
 // Time value of money
@@ -621,7 +622,7 @@ fn irr_solve(v: &[f64], guess: f64) -> R<f64> {
 }
 
 pub(super) fn irr(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let v = array_numbers(&a.first().ok_or(CellError::Value)?.value)?;
+    let v = array_numbers(&known_values(a.first().ok_or(CellError::Value)?))?;
     let guess = opt_num(a, 1, 0.1)?;
     // Excel: a guess at or below -100% is #VALUE! for IRR (#NUM! for XIRR).
     if guess <= -1.0 {
