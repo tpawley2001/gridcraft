@@ -7,8 +7,8 @@ use gridcraft_core::{CellError, Value, number_to_text};
 
 use crate::criteria::wildcard_find;
 use crate::util::{
-    A, I32_SPAN, MAX_CELLS, MAX_TEXT, R, S, arg, array_val, as_array, boolean, excel_i32_digits, has, int, num, num_val, opt_bool, opt_int, opt_num,
-    round_half_away, scalar, text, text_val, whole_i32,
+    A, I32_SPAN, MAX_CELLS, MAX_TEXT, R, S, arg, array_val, as_array, boolean, excel_i32_digits, has, num, num_val, opt_bool, opt_int, opt_num,
+    round_half_away, scalar, text, text_val, to_int, whole_i32,
 };
 use crate::{Arg, Ctx, FnSpec, VAR};
 
@@ -805,24 +805,26 @@ fn delimiters(v: &Value) -> R<Vec<Vec<char>>> {
 const MAX_MATCH_WORK: u64 = 100_000_000;
 
 /// Non-overlapping delimiter matches (start, end) in char positions, in ascending order. Scans left
-/// to right preferring the longest delimiter starting at each position, or (`from_end`) right to
-/// left preferring the longest delimiter ending at each position. Empty delimiters are ignored unless all
-/// delimiters are empty, in which case every position matches with zero length. Repeated
-/// delimiters are tried once, and only those whose first (or, from the end, last) character is the
-/// one at hand; a search past [`MAX_MATCH_WORK`] is `#VALUE!`.
+/// to right preferring the longest delimiter starting at each position, or (`from_end`) start
+/// positions right to left taking the first delimiter of the list that matches there and ends
+/// before the match found last. Empty delimiters are ignored unless all delimiters are empty, in
+/// which case every position matches with zero length. Repeated delimiters are tried once, and only
+/// those whose first character is the one at hand; a search past [`MAX_MATCH_WORK`] is `#VALUE!`.
 fn find_matches(text: &[char], delims: &[Vec<char>], insensitive: bool, from_end: bool) -> R<Vec<(usize, usize)>> {
     let t = if insensitive { fold(text) } else { text.to_vec() };
     let mut ds: Vec<Vec<char>> = delims.iter().filter(|d| !d.is_empty()).map(|d| if insensitive { fold(d) } else { d.clone() }).collect();
     if ds.is_empty() {
         return Ok((0..=t.len()).map(|i| (i, i)).collect());
     }
+    if from_end {
+        return find_matches_from_end(&t, &ds);
+    }
     ds.sort_unstable();
     ds.dedup();
     // Delimiters by the character a match is anchored on.
     let mut by_char: HashMap<char, Vec<&[char]>> = HashMap::new();
     for d in &ds {
-        let anchor = if from_end { d.last() } else { d.first() };
-        if let Some(&c) = anchor {
+        if let Some(&c) = d.first() {
             by_char.entry(c).or_default().push(d);
         }
     }
@@ -841,21 +843,6 @@ fn find_matches(text: &[char], delims: &[Vec<char>], insensitive: bool, from_end
         Ok(best)
     };
     let mut out = Vec::new();
-    if from_end {
-        let mut j = t.len();
-        while j > 0 {
-            let at = t.get(j - 1).and_then(|c| by_char.get(c));
-            match longest(at, &|d| j.checked_sub(d.len()).and_then(|st| t.get(st..j)).is_some_and(|w| w == d))? {
-                Some(l) => {
-                    out.push((j - l, j));
-                    j -= l;
-                }
-                None => j -= 1,
-            }
-        }
-        out.reverse();
-        return Ok(out);
-    }
     let mut i = 0;
     while i < t.len() {
         let at = t.get(i).and_then(|c| by_char.get(c));
@@ -870,18 +857,65 @@ fn find_matches(text: &[char], delims: &[Vec<char>], insensitive: bool, from_end
     Ok(out)
 }
 
+/// Right-to-left half of [`find_matches`] for non-empty (already case-folded) delimiters: start
+/// positions are visited from the end, and at each the first delimiter in list order that matches
+/// and ends at or before the previous match's start counts.
+fn find_matches_from_end(t: &[char], ds: &[Vec<char>]) -> R<Vec<(usize, usize)>> {
+    // Delimiters by first character, keeping list order; a repeated delimiter is tried once.
+    let mut by_char: HashMap<char, Vec<&[char]>> = HashMap::new();
+    for d in ds {
+        if let Some(&c) = d.first() {
+            let list = by_char.entry(c).or_default();
+            if !list.contains(&d.as_slice()) {
+                list.push(d);
+            }
+        }
+    }
+    let mut work = 0u64;
+    let mut out = Vec::new();
+    let mut bound = t.len();
+    for i in (0..t.len()).rev() {
+        let Some(candidates) = t.get(i).and_then(|c| by_char.get(c)) else { continue };
+        for d in candidates {
+            work = work.saturating_add(d.len() as u64);
+            if work > MAX_MATCH_WORK {
+                return Err(CellError::Value);
+            }
+            let end = i + d.len();
+            if end <= bound && t.get(i..end).is_some_and(|w| w == *d) {
+                out.push((i, end));
+                bound = i;
+                break;
+            }
+        }
+    }
+    out.reverse();
+    Ok(out)
+}
+
 fn text_before_after(a: &[Arg], before: bool) -> R<Value> {
     let s = chars(&text(a, 0)?);
     let delims = delimiters(&arg(a, 1)?.value)?;
-    let inst = if has(a, 2) { int(a, 2)? } else { 1 };
+    // The instance number is floored (-1.9 is the second match from the end), not truncated.
+    let inst = if has(a, 2) { to_int(num(a, 2)?.floor())? } else { 1 };
     let mode = opt_int(a, 3, 0)?;
-    let match_end = opt_bool(a, 4, false)?;
+    let match_end = match opt_int(a, 4, 0)? {
+        0 => false,
+        1 => true,
+        _ => return Err(CellError::Value),
+    };
     // An instance given explicitly may not pass the text length, even for empty text; only all-empty
     // delimiters (which match at every position) and an omitted instance let empty text through.
     let all_empty = delims.iter().all(|d| d.is_empty());
     let limit = if has(a, 2) && !all_empty { s.len() } else { s.len().max(1) };
     if !(0..=1).contains(&mode) || inst == 0 || inst.unsigned_abs() as usize > limit {
         return Err(CellError::Value);
+    }
+    // An empty delimiter matches at the start of the text for every positive instance and at the
+    // end for every negative one, whatever the instance number.
+    if all_empty {
+        let at = if inst > 0 { 0 } else { s.len() };
+        return text_val(if before { s[..at].iter().collect::<String>() } else { s[at..].iter().collect::<String>() });
     }
     let mut m = find_matches(&s, &delims, mode == 1, inst < 0)?;
     if match_end {
@@ -898,6 +932,8 @@ fn text_before_after(a: &[Arg], before: bool) -> R<Value> {
     match hit {
         Some(&(st, en)) => text_val(if before { s[..st].iter().collect::<String>() } else { s[en..].iter().collect::<String>() }),
         None => match a.get(5) {
+            // A blank cell given as if_not_found returns empty text, not 0.
+            Some(x) if matches!(x.value, Value::Empty) => text_val(""),
             Some(x) => Ok(scalar(x)),
             None => Err(CellError::NA),
         },
@@ -933,8 +969,9 @@ fn textsplit(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if col_d.iter().all(|d| d.is_empty()) && row_d.iter().all(|d| d.is_empty()) {
         return Err(CellError::Value);
     }
-    // An empty string among several delimiters is an error, not a delimiter that is skipped.
-    if [&col_d, &row_d].iter().any(|ds| ds.len() > 1 && ds.iter().any(Vec::is_empty)) {
+    // An empty string given as a delimiter (alone or among several) is an error, not a delimiter
+    // that is skipped.
+    if [&col_d, &row_d].iter().any(|ds| ds.iter().any(Vec::is_empty)) {
         return Err(CellError::Value);
     }
     let ignore = opt_bool(a, 3, false)?;
@@ -942,6 +979,10 @@ fn textsplit(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if !(0..=1).contains(&mode) {
         return Err(CellError::Value);
     }
+    // A row delimiter that is also a column delimiter splits columns: the column delimiter wins.
+    let key = |d: &Vec<char>| if mode == 1 { fold(d) } else { d.clone() };
+    let col_keys: Vec<Vec<char>> = col_d.iter().map(key).collect();
+    let row_d: Vec<Vec<char>> = row_d.into_iter().filter(|d| !col_keys.contains(&key(d))).collect();
     // Empty source text has nothing to split: #VALUE!, as Excel.
     if s.is_empty() {
         return Err(CellError::Value);
@@ -1006,6 +1047,10 @@ fn arraytotext(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     // returns that error; errors inside an array or a reference are written as text.
     if let (Value::Error(e), false) = (&first.value, first.from_ref) {
         return Err(*e);
+    }
+    // A single blank cell has no array to write: #VALUE! (VALUETOTEXT gives empty text).
+    if matches!(first.value, Value::Empty) {
+        return Err(CellError::Value);
     }
     let arr = as_array(&first.value);
     let mut out = String::new();
