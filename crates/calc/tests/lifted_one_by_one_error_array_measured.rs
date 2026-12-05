@@ -1,5 +1,5 @@
 //! Element-wise functions over a 1x1 array whose element is an error return a 1x1 array (not a plain error). Measured in Microsoft 365 Excel (en-US, CalculateFull) on synthetic probe
-//! workbooks (probes 1205zj/1205zk/1205zl). Each row is wrapped as IFERROR(ARRAYTOTEXT(f,1)&"","E"&ERROR.TYPE(f));
+//! workbooks (probes 1205zj/1205zk/1205zl/1205zm). Each row is wrapped as IFERROR(ARRAYTOTEXT(f,1)&"","E"&ERROR.TYPE(f));
 //! "E2" #DIV/0!, "E3" #VALUE!, "E6" #NUM!, "E7" #N/A. N1 =1/0, N2:N4 -100/60/70, N5 =NA(), P1:P4 1..4, U1:U3 1/=1/0/3.
 //! Formulas and values only; no workbook bytes.
 
@@ -150,6 +150,16 @@ fn multi_argument_functions_keep_a_one_by_one_error_array_like_excel() {
         ("SUMIF(U1:U3,1/0)", "E2"),
         ("SWITCH(1/0,1,\"a\",\"b\")", "E2"),
         ("ROUND(1/0,0)", "E2"),
+        ("ERROR.TYPE({2})", "{#N/A}"),
+        ("ERROR.TYPE(SEQUENCE(1)*2)", "{#N/A}"),
+        ("AVERAGEIF(U1:U3,{2})", "{#DIV/0!}"),
+        ("AVERAGEIF(U1:U3,SEQUENCE(1)*2)", "{#DIV/0!}"),
+        ("FIND(\"a\",{2})", "{#VALUE!}"),
+        ("FIND(\"a\",SEQUENCE(1)*2)", "{#VALUE!}"),
+        ("SEARCH({2},\"a\")", "{#VALUE!}"),
+        ("SEARCH(SEQUENCE(1)*2,\"a\")", "{#VALUE!}"),
+        ("FIND(\"a\",N2)", "E3"),
+        ("ERROR.TYPE(N2)", "E7"),
     ];
     let mut bad = Vec::new();
     for (f, want) in rows {
