@@ -63,22 +63,19 @@ impl Cx {
         let e = self.re.exp();
         Ok(Cx::new(e * cos, e * sin))
     }
-    /// ln z. Overflow of re^2 + im^2 is #NUM! as in [`Cx::plain_abs`]. A purely real or purely
-    /// imaginary number takes the absolute value of its non-zero part as the modulus, so
-    /// |1e-300i| = 1e-300 even though the square underflows; when both parts are non-zero the
-    /// modulus comes from re^2 + im^2 and a sum below the smallest normal double is #NUM!
-    /// (1e-160+1e-160i). A modulus below the smallest normal double (0 or subnormal) is #NUM!.
-    /// Inferred from measured Excel rows rather than documented.
+    /// ln z. A purely real or purely imaginary number takes the absolute value of its non-zero
+    /// part as the modulus, so |1e-300i| = 1e-300 even though the square underflows and
+    /// |1e300| = 1e300 even though it overflows; when both parts are non-zero the modulus comes
+    /// from re^2 + im^2, and a sum that overflows (1e200+1e200i) or falls below the smallest
+    /// normal double (1e-160+1e-160i) is #NUM!. A modulus below the smallest normal double
+    /// (0 or subnormal) is #NUM!. Inferred from measured Excel rows rather than documented.
     pub(super) fn ln(self) -> R<Cx> {
         let sum = self.re * self.re + self.im * self.im;
-        if !sum.is_finite() {
-            return Err(CellError::Num);
-        }
         let r = if self.im == 0.0 {
             self.re.abs()
         } else if self.re == 0.0 {
             self.im.abs()
-        } else if sum >= f64::MIN_POSITIVE {
+        } else if sum.is_finite() && sum >= f64::MIN_POSITIVE {
             sum.sqrt()
         } else {
             return Err(CellError::Num);
@@ -111,8 +108,12 @@ impl Cx {
     /// 1 / cos z, written with t = e^-|y| so a large imaginary part decays to 0 instead of
     /// overflowing: sec z = 2t(cos x (1 + t^2) + i sgn(y) sin x (1 - t^2)) / (4t^2 cos^2 x + (1 - t^2)^2).
     pub(super) fn sec(self) -> R<Cx> {
-        let (sin, cos) = trig(self.re)?;
         let (t, m, sign) = decay(self.im);
+        if t < f64::MIN_POSITIVE {
+            // |sec z| is at most about 2e^-|y|, below the smallest normal double whatever x is.
+            return Ok(Cx::new(0.0, 0.0));
+        }
+        let (sin, cos) = trig(self.re)?;
         let d = 4.0 * t * t * cos * cos + m * m;
         if d == 0.0 {
             return Err(CellError::Num);
@@ -121,8 +122,11 @@ impl Cx {
     }
     /// 1 / sin z in the same decaying form as [`Cx::sec`].
     pub(super) fn csc(self) -> R<Cx> {
-        let (sin, cos) = trig(self.re)?;
         let (t, m, sign) = decay(self.im);
+        if t < f64::MIN_POSITIVE {
+            return Ok(Cx::new(0.0, 0.0));
+        }
+        let (sin, cos) = trig(self.re)?;
         let d = 4.0 * t * t * sin * sin + m * m;
         if d == 0.0 {
             return Err(CellError::Num);
@@ -146,12 +150,16 @@ impl Cx {
     }
     /// sin z / cos z. When cosh 2y overflows (large imaginary part) it switches to
     /// tan z = (sin 2x + i sinh 2y) / (cos 2x + cosh 2y) divided through by cosh 2y, which tends to
-    /// i sgn(y); the plain quotient keeps full precision near the poles.
+    /// i sgn(y); the plain quotient keeps full precision near the poles. With the real part past
+    /// the trig limit as well, the bounded sin 2x and cos 2x vanish against cosh 2y and the
+    /// result is i sgn(y) (measured: IMTAN("1E+200+1E+200i") = i).
     pub(super) fn tan(self) -> R<Cx> {
         if (2.0 * self.im).cosh().is_finite() {
             return self.sin()?.div(self.cos()?);
         }
-        trig(self.re)?;
+        if self.re.abs() >= TRIG_LIMIT {
+            return Ok(Cx::new(0.0, (2.0 * self.im).tanh()));
+        }
         let (sin2, cos2) = power_sin_cos(2.0 * self.re, 0.0);
         let c = 1.0 / (2.0 * self.im).cosh();
         let d = 1.0 + cos2 * c;
@@ -230,7 +238,8 @@ fn decay(y: f64) -> (f64, f64, f64) {
 
 /// Parses a real number written in a complex string (no spaces, optional exponent). A nonzero
 /// value below 1E-308 in magnitude (deep in the subnormal range) is refused, as Excel does
-/// (measured: "1E-310" refused, "1E-308" accepted).
+/// (measured: "1E-310" refused, "1E-308" accepted), and so is one above Excel's largest number,
+/// 9.99999999999999E+307 (measured: "1E+308" refused).
 fn parse_real(s: &str) -> Option<f64> {
     if s.is_empty() || s.contains(char::is_whitespace) {
         return None;
@@ -239,8 +248,11 @@ fn parse_real(s: &str) -> Option<f64> {
     if !ok {
         return None;
     }
-    truncate_digits(s).parse::<f64>().ok().filter(|v| v.is_finite() && (*v == 0.0 || v.abs() >= 1e-308))
+    truncate_digits(s).parse::<f64>().ok().filter(|v| v.abs() <= MAX_PART && (*v == 0.0 || v.abs() >= 1e-308))
 }
+
+/// Excel's largest number.
+const MAX_PART: f64 = 9.999_999_999_999_99e307;
 
 /// Like Excel's number entry, keeps only the first 15 significant digits of the mantissa and
 /// writes the rest as zeros: "1.23456789012345678" reads as 1.23456789012345.
@@ -291,6 +303,9 @@ pub(super) fn parse_complex(s: &str) -> R<(Cx, Option<char>)> {
         Some(i) => (&body[..i], &body[i..]),
         None => ("", body),
     };
+    if let Some(i) = split.filter(|&i| i >= 2 && matches!(bytes.get(i - 1), Some(b'+' | b'-'))) {
+        return double_sign(body, i).map(|z| (z, Some(sfx))).ok_or(CellError::Num);
+    }
     let re = if re_s.is_empty() { 0.0 } else { parse_real(re_s).ok_or(CellError::Num)? };
     let im = match im_s {
         "" | "+" => 1.0,
@@ -298,6 +313,26 @@ pub(super) fn parse_complex(s: &str) -> R<(Cx, Option<char>)> {
         t => parse_real(t).ok_or(CellError::Num)?,
     };
     Ok((Cx::new(re, im), Some(sfx)))
+}
+
+/// "a+-bi": a real part, then two signs (at `i - 1` and `i`) whose product signs the imaginary
+/// digits that follow, as Excel reads it ("1+-1i" = 1-i, "1--1i" = 1+i). The digits must be
+/// written ("1+-i" is refused) and the real part must be there ("+-1i" is refused). A space
+/// between the real part and the first sign, or after the second sign, is accepted
+/// (measured: "1 +-1i" and "1+- 1i").
+fn double_sign(body: &str, i: usize) -> Option<Cx> {
+    let sign = |c: Option<&str>| match c {
+        Some("-") => -1.0,
+        _ => 1.0,
+    };
+    let re_s = body.get(..i - 1)?.trim_end_matches(' ');
+    let digits = body.get(i + 1..)?.trim_start_matches(' ');
+    if re_s.is_empty() || !digits.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    let re = parse_real(re_s)?;
+    let im = parse_real(digits)? * sign(body.get(i - 1..i)) * sign(body.get(i..i + 1));
+    Some(Cx::new(re, im + 0.0))
 }
 
 fn cx_of(v: &Value) -> R<(Cx, Option<char>)> {
@@ -418,8 +453,8 @@ fn im_real_fn(a: &[Arg], f: fn(Cx) -> R<f64>) -> R<Value> {
 }
 
 pub(super) fn imabs(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    // Excel squares the parts, so |z| is #NUM! once re^2 + im^2 overflows.
-    im_real_fn(a, |z| if (z.re * z.re + z.im * z.im).is_finite() { Ok(z.abs()) } else { Err(CellError::Num) })
+    // Scaled, so a modulus up to the largest double is a value (measured: IMABS("1E+300+1E+300i")).
+    im_real_fn(a, |z| Ok(z.abs()))
 }
 
 pub(super) fn imreal(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
@@ -456,6 +491,13 @@ pub(super) fn impower(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
         return Err(CellError::Value);
     }
     let n = num(a, 1)?;
+    // Excel squares the modulus unless the number lies on the positive real or the imaginary
+    // axis: IMPOWER("-1E+300",1) and IMPOWER("1E+200+1E+200i",1) are #NUM!, while "1E+155" and
+    // "1E+300i" are values (measured).
+    let on_axis = z.re == 0.0 || (z.im == 0.0 && z.re > 0.0);
+    if !on_axis && !(z.re * z.re + z.im * z.im).is_finite() {
+        return Err(CellError::Num);
+    }
     let r = z.powf(n)?;
     fmt_complex(r, s.unwrap_or('i'))
 }
@@ -508,6 +550,17 @@ mod tests {
         let fractional = Cx::new(-1.0, 0.0).powf(0.5).unwrap();
         assert!(fractional.re > 0.0);
         assert_eq!(fractional.re * 2.0, unit.im);
+    }
+
+    #[test]
+    fn second_sign_multiplies_into_imaginary_part() {
+        let im = |t: &str| parse_complex(t).map(|(z, _)| z.im);
+        assert_eq!(im("1+-1i"), Ok(-1.0));
+        assert_eq!(im("1--2j"), Ok(2.0));
+        assert_eq!(im("1 +-1i"), Ok(-1.0));
+        for bad in ["1+-i", "1+--1i", "+-1i", "-+1i", "1+-1", "1+- i", "1+-.i", "1E+308", "1+1E+308i"] {
+            assert_eq!(parse_complex(bad), Err(CellError::Num), "{bad}");
+        }
     }
 
     #[test]
