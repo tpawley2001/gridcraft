@@ -308,7 +308,8 @@ fn proper(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let mut prev_letter = false;
     let mut chars = s.chars().peekable();
     while let Some(ch) = chars.next() {
-        if ch.is_alphabetic() {
+        // Excel reads UTF-16 units, so a character outside the BMP is never a letter.
+        if ch.is_alphabetic() && ch.len_utf16() == 1 {
             if prev_letter && ch == '\u{3A3}' {
                 out.push(lower_sigma(chars.peek().copied()));
             } else if prev_letter {
@@ -331,9 +332,8 @@ fn trim(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 
 fn clean(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    // C0 controls go, as do the five code points CHAR gives for the undefined Windows-1252
-    // positions (129, 141, 143, 144, 157); DEL and the other C1 code points stay (measured).
-    let removed = |c: char| (c as u32) < 32 || matches!(c, '\u{81}' | '\u{8d}' | '\u{8f}' | '\u{90}' | '\u{9d}');
+    // C0 and C1 controls (U+0000..U+001F, U+0080..U+009F) go; DEL and NBSP stay (measured).
+    let removed = |c: char| (c as u32) < 32 || ('\u{80}'..='\u{9f}').contains(&c);
     text_val(text(a, 0)?.chars().filter(|c| !removed(*c)).collect::<String>())
 }
 
@@ -499,7 +499,8 @@ fn code(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let s = text(a, 0)?;
     let ch = s.chars().next().ok_or(CellError::Value)?;
     let cp = ch as u32;
-    let code = if cp < 128 || (160..256).contains(&cp) {
+    // A C1 control gives its own code point, as do Latin-1 characters (measured).
+    let code = if cp < 256 && !CP1252.contains(&cp) {
         cp
     } else if let Some(i) = CP1252.iter().position(|&x| x == cp) {
         128 + i as u32
@@ -791,7 +792,7 @@ fn identity(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 
 /// Lower-cased char sequence with one char per input char (keeps positions aligned).
 fn fold(c: &[char]) -> Vec<char> {
-    c.iter().map(|ch| ch.to_lowercase().next().unwrap_or(*ch)).collect()
+    c.iter().map(|&ch| gridcraft_core::value::fold_case_char(ch)).collect()
 }
 
 /// Delimiter list from a scalar or array argument.
@@ -2797,7 +2798,8 @@ mod tests {
         close(ev("SEARCH", vec![t("b"), t("\u{130}b")]), 2.0);
         close(ev("SEARCH", vec![t("B"), t("\u{130}b")]), 2.0);
         close(ev("SEARCH", vec![t("b?"), t("a\u{130}bc")]), 3.0);
-        close(ev("SEARCH", vec![t("i"), t("a\u{130}bc")]), 2.0);
+        // İ does not fold to i (measured).
+        is_err(ev("SEARCH", vec![t("i"), t("a\u{130}bc")]), CellError::Value);
         is_err(ev("SEARCH", vec![t("b"), t("a\u{130}bc"), n(4.0)]), CellError::Value);
         for f in ["FIND", "SEARCH"] {
             close(ev(f, vec![t(""), t("abc"), n(3.0)]), 3.0);

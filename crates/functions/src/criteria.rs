@@ -320,7 +320,7 @@ fn tokenize(pattern: &str, escape_any: bool) -> Vec<Tok> {
 /// Lowercase one char to exactly one char, so positions in the lowered text match the original
 /// (U+0130 `İ` folds to `i`, like `fold` in text.rs).
 fn lower_char(c: char) -> char {
-    c.to_lowercase().next().unwrap_or(c)
+    gridcraft_core::value::fold_case_char(c)
 }
 
 fn lower_chars(s: &str) -> Vec<char> {
@@ -588,7 +588,9 @@ mod tests {
         assert_eq!(wildcard_find("a~~", "za~b", 0), Some(1));
         assert!(wildcard_match("a*~", "apple"));
         assert_eq!(wildcard_find("b", "a\u{130}bc", 0), Some(2));
-        assert!(wildcard_match("i*", "\u{130}stanbul"));
+        // İ does not fold to i (measured).
+        assert!(!wildcard_match("i*", "\u{130}stanbul"));
+        assert!(wildcard_match("\u{130}*", "\u{130}stanbul"));
         assert!(has_wildcards("a*"));
         assert!(!has_wildcards("abc"));
     }
