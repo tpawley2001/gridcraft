@@ -723,7 +723,8 @@ pub(super) fn pduration(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 
 pub(super) fn rri(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let (np, pv, fv) = (num(a, 0)?, num(a, 1)?, num(a, 2)?);
-    if np <= 0.0 || pv == 0.0 {
+    // pv and fv of opposite signs are #NUM! for every nper, even where the root is defined.
+    if np <= 0.0 || pv == 0.0 || (pv < 0.0 && fv > 0.0) || (pv > 0.0 && fv < 0.0) {
         return Err(CellError::Num);
     }
     num_val((fv / pv).powf(1.0 / np) - 1.0)
