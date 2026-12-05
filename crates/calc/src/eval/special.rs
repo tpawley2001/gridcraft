@@ -30,6 +30,29 @@ pub fn resized_sum_range(sum: RangeRef, height: u32, width: u32) -> RangeRef {
     RangeRef::new(sum.start, CellRef::new(row, col))
 }
 
+/// LOOKUP's vector form with a result reference: Excel reads the answer from the reference's
+/// top-left cell, `pos` cells down a column of two or more rows, or `pos` cells right along a row
+/// or from a single cell, also past the reference's end. The range covering as many cells as the
+/// lookup vector (`height` × `width`) has entries, cut off at the sheet's edge; `None` for a
+/// two-dimensional result or one already long enough.
+pub(super) fn resized_lookup_result(result: RangeRef, height: u32, width: u32) -> Option<RangeRef> {
+    let n = if height == 1 || width == 1 { height.saturating_mul(width) } else { height };
+    let (h, w) = (result.height(), result.width());
+    if h > 1 && w > 1 {
+        return None;
+    }
+    if h > 1 {
+        (n > h).then(|| resized_sum_range(result, n, 1))
+    } else {
+        (n > w).then(|| resized_sum_range(result, 1, n))
+    }
+}
+
+/// LOOKUP with a result vector, whose result reference may be read past its end.
+pub(super) fn resizes_lookup_result(name: &str, args: usize) -> bool {
+    args == 3 && name == "LOOKUP"
+}
+
 /// `[2]!Rates` → linked workbook 2, no sheet, `Rates`; `[2]Prices!Rates` → sheet `Prices`.
 pub(super) fn external_name(name: &str) -> Option<(usize, &str, &str)> {
     let (book, rest) = name.strip_prefix('[')?.split_once(']')?;
@@ -311,6 +334,42 @@ impl<'w> Precedents<'w> {
                 ) => {}
                 _ => self.dynamic = true,
             },
+            // LOOKUP reads its result reference along its orientation as far as the lookup vector
+            // goes (see `resized_lookup_result`); with a lookup vector of unknown size, every time.
+            Expr::Call(n, args) if resizes_lookup_result(n, args.len()) => match (args.get(1), args.get(2)) {
+                (Some(look), Some(Expr::Ref(res))) => {
+                    let shape = match look {
+                        Expr::Ref(l) => Some((l.range().height(), l.range().width())),
+                        Expr::Array(rows) => Some((
+                            u32::try_from(rows.len()).unwrap_or(u32::MAX),
+                            u32::try_from(rows.first().map_or(0, Vec::len)).unwrap_or(u32::MAX),
+                        )),
+                        _ => None,
+                    };
+                    match shape {
+                        Some((h, w)) => {
+                            if let Some(range) = resized_lookup_result(res.range(), h, w) {
+                                self.push(res, range, boxes);
+                            }
+                        }
+                        None => self.dynamic = true,
+                    }
+                }
+                (
+                    _,
+                    Some(
+                        Expr::Number(_)
+                        | Expr::Text(_)
+                        | Expr::Bool(_)
+                        | Expr::Error(_)
+                        | Expr::LinkedRefError(_)
+                        | Expr::SheetRefError(_)
+                        | Expr::Array(_)
+                        | Expr::Missing,
+                    ),
+                ) => {}
+                _ => self.dynamic = true,
+            },
             // GETPIVOTDATA reads the report cells, so it depends on the whole report its reference
             // points into (pivot commands recalculate everything). Any other reference is dynamic.
             Expr::Call(n, args) if n == "GETPIVOTDATA" => match args.get(1) {
@@ -471,6 +530,13 @@ fn collect_dynamic_reads(wb: &Workbook, sheet: usize, e: &Expr, out: &mut Dynami
         }
         Expr::Call(n, args)
             if resizes_sum_range(n, args.len()) && !matches!(args.first(), Some(Expr::Ref(_))) && matches!(args.get(2), Some(Expr::Ref(_))) =>
+        {
+            known = false;
+        }
+        Expr::Call(n, args)
+            if resizes_lookup_result(n, args.len())
+                && !matches!(args.get(1), Some(Expr::Ref(_) | Expr::Array(_)))
+                && matches!(args.get(2), Some(Expr::Ref(_))) =>
         {
             known = false;
         }

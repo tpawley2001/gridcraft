@@ -268,8 +268,11 @@ fn lookup(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
             return Err(*e);
         }
         let ra = as_array(rv);
+        let res = arg(args, 2)?;
         let v = if ra.rows == 1 || ra.cols == 1 {
-            ra.data.get(pos).cloned()
+            // A reference read only up to the used range: the cells past it are blank.
+            let trimmed = res.from_ref && (pos as u64) < (ra.data.len() as u64).saturating_add(res.trimmed_blanks);
+            ra.data.get(pos).cloned().or_else(|| trimmed.then_some(Value::Empty))
         } else if ra.rows >= keys.len() {
             ra.get(pos, 0).cloned()
         } else {
@@ -446,8 +449,15 @@ fn index(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let a = as_array(av);
     let r = if has(args, 1) { num(args, 1)? } else { 0.0 };
     let c = if has(args, 2) { num(args, 2)? } else { 0.0 };
-    if has(args, 3) && num(args, 3)?.trunc() != 1.0 {
-        return Err(CellError::Ref);
+    if has(args, 3) {
+        // Below 1 is #VALUE!; past the only area, #REF! (as Excel).
+        let area = num(args, 3)?.trunc();
+        if area.is_nan() || area < 1.0 {
+            return Err(CellError::Value);
+        }
+        if area != 1.0 {
+            return Err(CellError::Ref);
+        }
     }
     if r < 0.0 || c < 0.0 {
         return Err(CellError::Value);

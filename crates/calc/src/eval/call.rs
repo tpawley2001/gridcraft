@@ -1,7 +1,9 @@
 use super::array::{Acc, Agg, broadcast_dim, broadcast_len, map_unary, zip2, zip3};
 use super::format::same_kind;
 use super::reference_fns::RefArg;
-use super::special::{ev_shape, linked_parts, resized_sum_range, resizes_sum_range, takes_reference};
+use super::special::{
+    ev_shape, linked_parts, resized_lookup_result, resized_sum_range, resizes_lookup_result, resizes_sum_range, takes_reference,
+};
 use super::{Area, Arg, Array, CellError, Ev, Evaluator, Expr, FnCtx, Lambda, MAX_CELLS, Pipe, Value, compare, err};
 use gridcraft_core::{CellRef, RangeRef};
 use gridcraft_formula::StructRef;
@@ -709,6 +711,17 @@ impl<'h> Evaluator<'h> {
                 ev = Ev::R(vec![Area { zero_blanks: false, sheet: area.sheet, range: resized_sum_range(area.range, h, w) }]);
             }
         }
+        if resizes_lookup_result(name, n_args) {
+            if i == 1 {
+                state.criteria_shape = ev_shape(&ev);
+            } else if i == 2
+                && let (Some((h, w)), Ev::R(areas)) = (state.criteria_shape, &ev)
+                && let [area] = areas.as_slice()
+                && let Some(range) = resized_lookup_result(area.range, h, w)
+            {
+                ev = Ev::R(vec![Area { zero_blanks: area.zero_blanks, sheet: area.sheet, range }]);
+            }
+        }
         let from_ref = matches!(ev, Ev::R(_));
         let multi_area = matches!(&ev, Ev::R(areas) if areas.len() > 1);
         let trimmed_blanks = match &ev {
@@ -1077,7 +1090,8 @@ impl<'h> Evaluator<'h> {
 #[derive(Default)]
 struct ArgState {
     capped_text: bool,
-    /// SUMIF/AVERAGEIF: the size of the criteria range (argument 1), which the sum range takes.
+    /// SUMIF/AVERAGEIF: the size of the criteria range (argument 1), which the sum range takes;
+    /// LOOKUP: the size of the lookup vector, which a short result reference is read up to.
     criteria_shape: Option<(u32, u32)>,
     /// Database functions: the criteria range (argument 2), whose formulas are computed criteria.
     criteria: Option<Area>,
