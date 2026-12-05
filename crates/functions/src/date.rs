@@ -49,10 +49,13 @@ fn date(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let m = to_int(num(a, 1)?)?;
     // Excel reads a day argument outside -32768..=32767 as 32767, at any size and for
     // negative values too (measured: DATE(2024,1,2^31) and DATE(2024,1,-32769) both equal
-    // DATE(2024,1,32767)); days inside that range normalize as usual.
-    let d = num(a, 2)?.trunc();
-    let d = if (-32_768.0..=DATE_MAX_DAY as f64).contains(&d) { d as i64 } else { DATE_MAX_DAY };
-    if !(0..10000).contains(&y) || m.abs() > 1_000_000 {
+    // DATE(2024,1,32767)); days inside that range normalize as usual. The lower bound is
+    // tested before truncation, so -32768.5 is also read as 32767.
+    let d = num(a, 2)?;
+    let d = if d >= -32_768.0 && d.trunc() <= DATE_MAX_DAY as f64 { d.trunc() as i64 } else { DATE_MAX_DAY };
+    // A whole month of 32767 or more is #NUM! in Excel (DATE(2024,32766,1) is a date,
+    // DATE(2024,32767,1) is not); large negative months fail through the year bound.
+    if !(0..10000).contains(&y) || m >= 32_767 || m.abs() > 1_000_000 {
         return Err(CellError::Num);
     }
     num_val(ymd_serial(c.date_system(), y, m, d)? as f64)
