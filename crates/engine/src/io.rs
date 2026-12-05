@@ -1504,16 +1504,14 @@ pub fn resolve_destination(path: &str) -> Option<std::path::PathBuf> {
     }
 }
 
-/// Writes `bytes` into the file `path` resolves to, so a symbolic link stays a link and its
-/// target is updated. With `expected` (the resolved path recorded when the document was opened
-/// or last saved) a path that now resolves elsewhere, or not at all (a link retargeted or left
-/// dangling since, a link loop), is refused and nothing is written. Without it a path that
-/// doesn't resolve is written as it is (Save As replaces a looping link). Returns the path
-/// actually written.
+/// Writes `bytes` to `path` as [`write_file`] does. With `expected` (the resolved path recorded
+/// when the document was opened or last saved) a path that now resolves elsewhere, or not at all
+/// (a link retargeted or left dangling since, a link loop), is refused and nothing is written.
+/// Returns the path the file now resolves to.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_file_expecting(path: &str, bytes: &[u8], expected: Option<&std::path::Path>) -> Result<std::path::PathBuf> {
     script_sandbox_check(path)?;
-    let target = match (resolve_destination(path), expected) {
+    match (resolve_destination(path), expected) {
         (Some(dest), Some(exp)) if dest != exp => {
             return Err(EngineError::Other(format!(
                 "{path}: now leads to a different file than the one that was opened; use Save As to choose where to save"
@@ -1522,11 +1520,10 @@ pub fn write_file_expecting(path: &str, bytes: &[u8], expected: Option<&std::pat
         (None, Some(_)) => {
             return Err(EngineError::Other(format!("{path}: no longer leads to the file that was opened; use Save As to choose where to save")));
         }
-        (Some(dest), _) => dest,
-        (None, None) => std::path::PathBuf::from(path),
-    };
-    write_resolved(path, &target, bytes)?;
-    Ok(target)
+        _ => {}
+    }
+    write_file(path, bytes)?;
+    Ok(resolve_destination(path).unwrap_or_else(|| std::path::PathBuf::from(path)))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1537,21 +1534,14 @@ pub fn write_file_expecting(path: &str, _bytes: &[u8], _expected: Option<&std::p
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_file(path: &str, bytes: &[u8]) -> Result<()> {
-    write_file_expecting(path, bytes, None).map(|_| ())
-}
-
-/// Writes `bytes` to `target` (a resolved path; `path` names it in messages).
-#[cfg(not(target_arch = "wasm32"))]
-fn write_resolved(path: &str, target: &std::path::Path, bytes: &[u8]) -> Result<()> {
+    script_sandbox_check(path)?;
     let roots = crate::file_access::current();
-    // Under automation roots the named path itself is checked, never where a link leads.
-    let named = if roots.is_some() { std::borrow::Cow::Borrowed(path) } else { target.to_string_lossy() };
-    let (dir, name) = crate::file_access::write_parent(&named, roots.as_deref()).map_err(EngineError::Other)?;
+    let (dir, name) = crate::file_access::write_parent(path, roots.as_deref()).map_err(EngineError::Other)?;
     let metadata = dir.metadata(&name).or_else(|err| {
         // A desktop save may replace a symlink to a file outside its immediate parent.
         // Only follow that link with ambient authority when no automation roots are active.
         if roots.is_none() && dir.symlink_metadata(&name).is_ok_and(|m| m.file_type().is_symlink()) {
-            std::fs::metadata(&*named).map(cap_std::fs::Metadata::from_just_metadata)
+            std::fs::metadata(path).map(cap_std::fs::Metadata::from_just_metadata)
         } else {
             Err(err)
         }
