@@ -296,7 +296,7 @@ fn parsed_text(a: &[Arg], c: &mut dyn Ctx) -> R<(f64, &'static str)> {
 }
 
 fn datevalue(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    let (n, f) = parsed_text(a, c)?;
+    let (n, _) = parsed_text(a, c)?;
     // A time alone gives the whole days it carries: `25:00` is 1, `12:30` is 0.
     num_val(n.floor())
 }
