@@ -17,9 +17,17 @@ fn matrix(v: &Value) -> R<(usize, usize, Vec<f64>)> {
     Ok((arr.rows, arr.cols, out))
 }
 
+/// Flush a subnormal result to zero, as Excel's matrix functions do after every operation.
+fn ftz(x: f64) -> f64 {
+    if x != 0.0 && x.abs() < f64::MIN_POSITIVE { 0.0 } else { x }
+}
+
+/// The whole result is `#NUM!` when any element overflowed.
 fn to_value_array(rows: usize, cols: usize, data: Vec<f64>) -> R<Value> {
-    let vals = data.into_iter().map(|x| if x.is_finite() { Value::Number(x) } else { Value::Error(CellError::Num) }).collect();
-    array_val(rows, cols, vals)
+    if data.iter().any(|x| !x.is_finite()) {
+        return Err(CellError::Num);
+    }
+    array_val(rows, cols, data.into_iter().map(Value::Number).collect())
 }
 
 pub(super) fn mmult(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
@@ -40,7 +48,7 @@ pub(super) fn mmult(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
             }
             for j in 0..bc {
                 if let (Some(o), Some(y)) = (out.get_mut(i * bc + j), bd.get(k * bc + j)) {
-                    *o += x * y;
+                    *o = ftz(*o + ftz(x * y));
                 }
             }
         }
@@ -48,7 +56,7 @@ pub(super) fn mmult(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     to_value_array(ar, bc, out)
 }
 
-/// LU decomposition with partial pivoting; returns (lu, perm, sign) or None when singular.
+/// The square matrix argument (`#VALUE!` when not square, `#NUM!` past 2000 rows).
 fn square(a: &[Arg]) -> R<(usize, Vec<f64>)> {
     let (r, c, d) = matrix(&crate::util::arg(a, 0)?.value)?;
     if r != c {
@@ -60,7 +68,20 @@ fn square(a: &[Arg]) -> R<(usize, Vec<f64>)> {
     Ok((r, d))
 }
 
-fn determinant(n: usize, mut m: Vec<f64>) -> f64 {
+/// LU decomposition with partial pivoting (row operations, subnormals flushed to zero).
+struct Lu {
+    n: usize,
+    /// U on and above the diagonal, the multipliers of L below it.
+    m: Vec<f64>,
+    /// `perm[i]` is the original row now at row `i`.
+    perm: Vec<usize>,
+    /// Product of the pivots, sign included.
+    det: f64,
+}
+
+/// Returns `None` when a pivot is exactly zero (the only singular case).
+fn lu(n: usize, mut m: Vec<f64>) -> Option<Lu> {
+    let mut perm: Vec<usize> = (0..n).collect();
     let mut det = 1.0;
     for col in 0..n {
         let mut piv = col;
@@ -73,99 +94,84 @@ fn determinant(n: usize, mut m: Vec<f64>) -> f64 {
             }
         }
         if best == 0.0 {
-            return 0.0;
+            return None;
         }
         if piv != col {
             for k in 0..n {
                 m.swap(piv * n + k, col * n + k);
             }
+            perm.swap(piv, col);
             det = -det;
         }
         let p = m.get(col * n + col).copied().unwrap_or(0.0);
-        det *= p;
+        det = ftz(det * p);
         for row in col + 1..n {
-            let f = m.get(row * n + col).copied().unwrap_or(0.0) / p;
+            let f = ftz(m.get(row * n + col).copied().unwrap_or(0.0) / p);
+            if let Some(x) = m.get_mut(row * n + col) {
+                *x = f;
+            }
             if f == 0.0 {
                 continue;
             }
-            for k in col..n {
+            for k in col + 1..n {
                 let v = m.get(col * n + k).copied().unwrap_or(0.0);
                 if let Some(x) = m.get_mut(row * n + k) {
-                    *x -= f * v;
+                    *x = ftz(*x - ftz(f * v));
                 }
             }
         }
     }
-    det
+    Some(Lu { n, m, perm, det })
 }
 
 pub(super) fn mdeterm(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let (n, m) = square(a)?;
-    let d = determinant(n, m);
+    let d = lu(n, m).map_or(0.0, |f| f.det);
+    if !d.is_finite() {
+        return Err(CellError::Num);
+    }
     // Tidy results that should be integers (e.g. 0.9999999999999998 → 1).
     num_val(if d.abs() > 1e-300 { to_sig_digits(d, 15) } else { d })
 }
 
 pub(super) fn minverse(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let (n, mut m) = square(a)?;
+    let (n, m) = square(a)?;
+    let Some(Lu { n, m, perm, .. }) = lu(n, m) else {
+        return Err(CellError::Num);
+    };
+    let at = |i: usize, k: usize| m.get(i * n + k).copied().unwrap_or(0.0);
     let mut inv = vec![0.0; n * n];
-    for i in 0..n {
-        if let Some(x) = inv.get_mut(i * n + i) {
-            *x = 1.0;
-        }
-    }
-    let scale = m.iter().fold(0.0f64, |acc, x| acc.max(x.abs())).max(1e-300);
-    for col in 0..n {
-        let mut piv = col;
-        let mut best = 0.0;
-        for row in col..n {
-            let v = m.get(row * n + col).copied().unwrap_or(0.0).abs();
-            if v > best {
-                best = v;
-                piv = row;
+    let mut y = vec![0.0; n];
+    let mut x = vec![0.0; n];
+    for j in 0..n {
+        // Forward substitution with L (unit diagonal) on the permuted unit vector.
+        for i in 0..n {
+            let mut s = if perm.get(i) == Some(&j) { 1.0 } else { 0.0 };
+            for k in 0..i {
+                s = ftz(s - ftz(at(i, k) * y.get(k).copied().unwrap_or(0.0)));
+            }
+            if let Some(v) = y.get_mut(i) {
+                *v = s;
             }
         }
-        if best <= scale * 1e-15 {
-            return Err(CellError::Num);
-        }
-        if piv != col {
-            for k in 0..n {
-                m.swap(piv * n + k, col * n + k);
-                inv.swap(piv * n + k, col * n + k);
+        // Back substitution with U.
+        for i in (0..n).rev() {
+            let mut s = y.get(i).copied().unwrap_or(0.0);
+            for k in i + 1..n {
+                s = ftz(s - ftz(at(i, k) * x.get(k).copied().unwrap_or(0.0)));
             }
-        }
-        let p = m.get(col * n + col).copied().unwrap_or(1.0);
-        for k in 0..n {
-            if let Some(x) = m.get_mut(col * n + k) {
-                *x /= p;
+            let v = ftz(s / at(i, i));
+            if !v.is_finite() {
+                return Err(CellError::Num);
             }
-            if let Some(x) = inv.get_mut(col * n + k) {
-                *x /= p;
+            if let Some(o) = x.get_mut(i) {
+                *o = v;
             }
-        }
-        for row in 0..n {
-            if row == col {
-                continue;
-            }
-            let f = m.get(row * n + col).copied().unwrap_or(0.0);
-            if f == 0.0 {
-                continue;
-            }
-            for k in 0..n {
-                let mv = m.get(col * n + k).copied().unwrap_or(0.0);
-                let iv = inv.get(col * n + k).copied().unwrap_or(0.0);
-                if let Some(x) = m.get_mut(row * n + k) {
-                    *x -= f * mv;
-                }
-                if let Some(x) = inv.get_mut(row * n + k) {
-                    *x -= f * iv;
-                }
+            if let Some(o) = inv.get_mut(i * n + j) {
+                *o = v;
             }
         }
     }
-    // Rounding noise in the inverse scales with 1/scale of the input matrix.
-    let noise = 1e-15 / scale;
-    let inv = inv.into_iter().map(|x| if x.abs() < noise { 0.0 } else { x }).collect();
     to_value_array(n, n, inv)
 }
 
