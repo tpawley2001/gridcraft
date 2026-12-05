@@ -6,7 +6,9 @@
 use gridcraft_core::date::{datetime_from_serial, days_in_month, is_leap, serial_from_ymd};
 use gridcraft_core::{CellError, DateSystem, Value};
 
-use crate::util::{R, S, array_numbers, as_array, flatten, has, num, num_val, numbers, opt_bool, opt_num, round_half_away, text, to_sig_digits};
+use crate::util::{
+    R, S, array_numbers, as_array, flatten, has, num, num_val, numbers, opt_bool, opt_num, reject_bool, round_half_away, text, to_sig_digits,
+};
 use crate::{Arg, Ctx, FnSpec, VAR};
 
 mod day_count;

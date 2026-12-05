@@ -4,7 +4,7 @@ use gridcraft_core::date::{DateTime, datetime_from_serial, days_in_month, is_lea
 use gridcraft_core::parse::{ParseMode, parse_input_with};
 use gridcraft_core::{CellError, DateSystem, Value};
 
-use crate::util::{R, S, arg, as_array, has, num, num_val, opt_bool, opt_num, scalar, text, to_int};
+use crate::util::{R, S, arg, as_array, has, num, num_val, opt_bool, opt_num, reject_bool, scalar, text, to_int};
 use crate::{Arg, Ctx, FnSpec};
 
 const MAX_SERIAL: f64 = 2_958_465.0;
@@ -23,6 +23,14 @@ fn serial_arg(a: &[Arg], i: usize, sys: DateSystem) -> R<f64> {
 
 fn day_arg(a: &[Arg], i: usize, sys: DateSystem) -> R<i64> {
     Ok(serial_arg(a, i, sys)?.floor() as i64)
+}
+
+/// [`day_arg`] that answers `#VALUE!` for TRUE or FALSE (typed or by reference) when `strict`.
+fn day_arg_s(a: &[Arg], i: usize, sys: DateSystem, strict: bool) -> R<i64> {
+    if strict {
+        reject_bool(a, i)?;
+    }
+    day_arg(a, i, sys)
 }
 
 fn dt(sys: DateSystem, serial: f64) -> R<DateTime> {
@@ -419,10 +427,11 @@ fn count_workdays(sys: DateSystem, a: i64, b: i64, mask: &[bool; 7]) -> i64 {
     n
 }
 
-fn networkdays_core(a: &[Arg], c: &mut dyn Ctx, mask: [bool; 7], hol: Option<&Arg>) -> R<Value> {
+/// With `strict` (NETWORKDAYS), a logical start or end date is #VALUE!.
+fn networkdays_core(a: &[Arg], c: &mut dyn Ctx, mask: [bool; 7], hol: Option<&Arg>, strict: bool) -> R<Value> {
     let sys = c.date_system();
-    let s = day_arg(a, 0, sys)?;
-    let e = day_arg(a, 1, sys)?;
+    let s = day_arg_s(a, 0, sys, strict)?;
+    let e = day_arg_s(a, 1, sys, strict)?;
     let hs = holidays(hol, sys)?;
     let (lo, hi, sign) = if s <= e { (s, e, 1) } else { (e, s, -1) };
     let mut n = count_workdays(sys, lo, hi, &mask);
@@ -431,12 +440,12 @@ fn networkdays_core(a: &[Arg], c: &mut dyn Ctx, mask: [bool; 7], hol: Option<&Ar
 }
 
 fn networkdays(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    networkdays_core(a, c, weekend_mask(None)?, a.get(2))
+    networkdays_core(a, c, weekend_mask(None)?, a.get(2), true)
 }
 
 fn networkdays_intl(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let mask = weekend_mask(a.get(2))?;
-    networkdays_core(a, c, mask, a.get(3))
+    networkdays_core(a, c, mask, a.get(3), false)
 }
 
 /// Moves `n` (> 0) working days from `start` in direction `dir`, ignoring holidays.
@@ -453,9 +462,13 @@ fn advance(sys: DateSystem, start: i64, n: i64, dir: i64, mask: &[bool; 7], per_
     cur
 }
 
-fn workday_core(a: &[Arg], c: &mut dyn Ctx, mask: [bool; 7], hol: Option<&Arg>) -> R<Value> {
+/// With `strict` (WORKDAY), a logical start date or day count is #VALUE!.
+fn workday_core(a: &[Arg], c: &mut dyn Ctx, mask: [bool; 7], hol: Option<&Arg>, strict: bool) -> R<Value> {
     let sys = c.date_system();
-    let start = day_arg(a, 0, sys)?;
+    let start = day_arg_s(a, 0, sys, strict)?;
+    if strict {
+        reject_bool(a, 1)?;
+    }
     // WORKDAY offsets round down: a negative fraction moves one extra working day.
     let days = num(a, 1)?.floor();
     if days.abs() > 1e7 {
@@ -490,12 +503,12 @@ fn workday_core(a: &[Arg], c: &mut dyn Ctx, mask: [bool; 7], hol: Option<&Arg>) 
 }
 
 fn workday(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    workday_core(a, c, weekend_mask(None)?, a.get(2))
+    workday_core(a, c, weekend_mask(None)?, a.get(2), true)
 }
 
 fn workday_intl(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let mask = weekend_mask(a.get(2))?;
-    workday_core(a, c, mask, a.get(3))
+    workday_core(a, c, mask, a.get(3), false)
 }
 
 /// Excel's YEARFRAC for a basis (0–4) between two whole-day serials.
@@ -556,9 +569,11 @@ fn feb29_between(sys: DateSystem, s: i64, e: i64, d1: &DateTime, d2: &DateTime) 
 
 fn yearfrac(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let sys = c.date_system();
-    let s = day_arg(a, 0, sys)?;
-    let e = day_arg(a, 1, sys)?;
+    // TRUE or FALSE in any argument, typed or by reference, is #VALUE!.
+    let s = day_arg_s(a, 0, sys, true)?;
+    let e = day_arg_s(a, 1, sys, true)?;
     let basis = if has(a, 2) {
+        reject_bool(a, 2)?;
         let raw = num(a, 2)?;
         // Excel rejects any negative basis before truncation: -0.9 would truncate to 0 and slip through.
         if raw < 0.0 {

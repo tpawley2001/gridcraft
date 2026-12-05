@@ -214,6 +214,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-04 | minor | Analysis-toolpak functions answer `#VALUE!` for TRUE or FALSE (typed or by reference), as measured in Excel: every argument of PRICE, YEARFRAC, COUPDAYS, DISC, ACCRINT (not `calc_method`), AMORLINC, ODDLPRICE, NETWORKDAYS, DOLLARDE, TBILLPRICE, XNPV, WORKDAY and MDURATION, and the basis of YIELD, DURATION, ODDFPRICE, ODDFYIELD, ODDLYIELD and AMORDEGRC (was 1/0, `#NUM!` or `#DIV/0!`). MIRR is `#DIV/0!` when a finance rate of -1 meets a negative flow after the first. Covered by `toolpak_logical_args_measured.rs`; no score change. |
 | 2026-12-04 | minor | TEXT with a fraction section that has no whole-number part is `#VALUE!` when the numerator passes 32,767 (fixed denominator, `0/100`) or reaches 2,147,483,647 (`?/?`), as measured in Excel; cell display is unchanged (`text_fraction_numerator_limit.rs`); no score change. |
 | 2026-12-04 | minor | REGEXEXTRACT lifts element by element over an array computed by another function (`TRIM(A1:A10)`, `A1:A10&""`, `VSTACK(A1,A2)`), as Excel; only an array constant written in the formula still gives its first element (was: every non-reference array). Covered by `regexextract_computed_array.rs`; no score change. |
 | 2026-12-04 | minor | REGEXEXTRACT mode 2 gives `#N/A` when the pattern has capture groups and nothing matches, as Excel (was `#VALUE!`); a pattern with no groups is still `#VALUE!`, matched or not (`regexextract_mode2_no_match.rs`); no score change. |
