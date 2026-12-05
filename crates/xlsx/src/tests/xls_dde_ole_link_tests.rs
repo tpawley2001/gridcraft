@@ -251,3 +251,44 @@ fn a_truncated_saved_value_keeps_the_item_without_values() {
     let (_, dde) = part_with(&parts, "<ddeLink");
     assert!(dde.contains(r#"<ddeItem name="Bid" advise="1"/>"#), "{dde}");
 }
+
+/// `REUTER|IDN` whose first two items differ only in letter case (`DGATE.SON` = 5, `dgate.SON` = 7),
+/// then `Other` = 1. A1 uses item 1 and B1 item 2.
+fn case_duplicate_file() -> Vec<u8> {
+    file(
+        "REUTER\x03IDN",
+        &[
+            dde_item(ADVISE, 0, "DGATE.SON", &moper(1, 1, &[ser_num(5.0)])),
+            dde_item(ADVISE, 0, "dgate.SON", &moper(1, 1, &[ser_num(7.0)])),
+            dde_item(ADVISE, 0, "Other", &moper(1, 1, &[ser_num(1.0)])),
+        ],
+    )
+}
+
+/// Excel repairs a file whose `ddeLink` has two items with the same name ignoring case
+/// (measured): only the first of them is saved, with its own values.
+#[test]
+fn case_duplicate_dde_items_save_only_the_first() {
+    let (wb, report) = read_xls(&case_duplicate_file()).unwrap();
+    assert_eq!(ftext(&wb, "A1").as_deref(), Some("[1]!DGATE.SON"), "{:?}", report.warnings);
+    assert_eq!(ftext(&wb, "B1").as_deref(), Some("[1]!dgate.SON"));
+    let saved = write_xlsx(&wb).unwrap();
+    let parts = parts(&saved);
+    let (_, dde) = part_with(&parts, "<ddeLink");
+    assert_eq!(dde.matches("<ddeItem ").count(), 2, "{dde}");
+    assert!(dde.contains(r#"<ddeItem name="DGATE.SON" advise="1"><values><value><val>5</val></value></values></ddeItem>"#), "{dde}");
+    assert!(!dde.contains(r#"name="dgate.SON""#), "{dde}");
+    assert!(dde.contains(r#"<ddeItem name="Other" advise="1">"#), "{dde}");
+}
+
+/// Formulas keep the item name as written: Excel matches `[1]!dgate.SON` to `DGATE.SON`.
+#[test]
+fn case_duplicate_dde_formulas_keep_their_text_after_save() {
+    let (wb, _) = read_xls(&case_duplicate_file()).unwrap();
+    let (back, report) = read_xlsx(&write_xlsx(&wb).unwrap()).unwrap();
+    assert_eq!(ftext(&back, "A1").as_deref(), Some("[1]!DGATE.SON"), "{:?}", report.warnings);
+    assert_eq!(ftext(&back, "B1").as_deref(), Some("[1]!dgate.SON"));
+    assert_eq!(back.sheets[0].value(at("B1")), Value::Number(1.0));
+    assert_eq!(ftext(&back, "C1").as_deref(), Some("[2]Data!B2"));
+    assert!(back.external_books[0].opaque);
+}
