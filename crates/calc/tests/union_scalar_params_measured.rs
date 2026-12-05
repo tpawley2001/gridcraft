@@ -86,6 +86,11 @@ fn a_union_given_one_value_parameter_is_value_error_like_excel() {
         ("NOT((P2,P5))", "E3"),
         ("ISNA((P2,P5))", "{FALSE}"),
         ("IFNA((P2,P5),\"x\")", "E3"),
+        // Probe 1205zzg: text functions and a union passed through IF.
+        ("VALUE((P2,P5))", "E3"),
+        ("SEARCH(\"1\",(P2,P5))", "E3"),
+        ("TEXTSPLIT((P2,P5),\",\")", "E3"),
+        ("IF(TRUE,(P2:P3,P7:P8))", "E3"),
     ]);
 }
 
