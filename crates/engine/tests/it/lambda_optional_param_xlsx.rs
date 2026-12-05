@@ -70,3 +70,15 @@ fn optional_lambda_parameter_from_xlsx_recalculates_and_saves() {
     assert!(xml.contains("_xlop.y"), "parameter not declared with _xlop.: {xml}");
     assert!(xml.contains("ISOMITTED(_xlpm.y)"), "body use not spelled _xlpm.: {xml}");
 }
+
+#[test]
+fn typed_optional_parameter_must_follow_the_required_ones_and_brackets_elsewhere_stay_table_references() {
+    let mut s = Session::new();
+    s.execute("file.new", json!({})).unwrap();
+    // A required parameter after an optional one is refused at entry.
+    assert!(s.execute("cell.set", json!({"cell": "A1", "input": "=LAMBDA([y],x,x)(1,2)"})).is_err());
+    // `[y]` in the body, or outside a LAMBDA, is still a structured reference without a table.
+    assert!(s.execute("cell.set", json!({"cell": "A2", "input": "=LAMBDA(x,[y]+x)(1)"})).is_err());
+    assert!(s.execute("cell.set", json!({"cell": "A3", "input": "=SUM([y])"})).is_err());
+    assert!(s.execute("cell.set", json!({"cell": "A4", "input": "=LAMBDA(x,[y],x)(1)"})).is_ok());
+}

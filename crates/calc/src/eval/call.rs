@@ -42,6 +42,10 @@ impl<'h> Evaluator<'h> {
                     return err(CellError::Value);
                 }
                 let is_rows = name == "ROWS";
+                // An omitted LAMBDA parameter has no shape: #VALUE!, as Excel.
+                if self.is_omitted_param(&args[0]) {
+                    return err(CellError::Value);
+                }
                 // An array of references is one argument: its own shape, not each element's.
                 let arg = match self.ref_arg(&args[0]) {
                     RefArg::Many(m) => return Ev::V(Value::number(if is_rows { m.rows } else { m.cols } as f64)),
@@ -168,7 +172,7 @@ impl<'h> Evaluator<'h> {
                 Ev::L(Arc::new(Lambda { params, required, body: body.clone(), env: self.env.clone() }))
             }
             "ISOMITTED" => {
-                let r = matches!(args.first(), Some(Expr::Name(n)) if self.env.iter().rev().find(|(k, _)| gridcraft_formula::same_name(k, n)).is_some_and(|(_, v)| matches!(v, Ev::V(Value::Empty))));
+                let r = args.first().is_some_and(|a| self.is_omitted_param(a));
                 Ev::V(Value::Bool(r))
             }
             "MAP" | "REDUCE" | "SCAN" | "BYROW" | "BYCOL" | "MAKEARRAY" => self.higher_order(name, args),
@@ -203,6 +207,11 @@ impl<'h> Evaluator<'h> {
             }
             _ => self.builtin(name, args),
         }
+    }
+
+    /// Whether `e` names a LAMBDA parameter left out of the call (or given as an empty position).
+    fn is_omitted_param(&self, e: &Expr) -> bool {
+        matches!(e, Expr::Name(n) if self.env.iter().rev().find(|(k, _)| gridcraft_formula::same_name(k, n)).is_some_and(|(_, v)| matches!(v, Ev::V(Value::Empty))))
     }
 
     fn if_call(&mut self, args: &[Expr]) -> Ev {
