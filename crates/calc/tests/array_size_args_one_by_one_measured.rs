@@ -124,3 +124,87 @@ fn one_by_one_array_option_arguments_match_excel() {
     }
     assert!(bad.is_empty(), "{} of {} rows differ from Excel:\n{}", bad.len(), rows.len(), bad.join("\n"));
 }
+
+fn eval_zu(f: &str) -> Value {
+    let mut wb = Workbook::new();
+    let sheet = wb.sheet_mut(0).unwrap();
+    // U1:U6 = 3, 1, (blank), 2, "x", 5; V1:V6 = 10, 20, ..., 60.
+    let u =
+        [Some(Value::Number(3.0)), Some(Value::Number(1.0)), None, Some(Value::Number(2.0)), Some(Value::Text("x".into())), Some(Value::Number(5.0))];
+    for (r, v) in u.into_iter().enumerate() {
+        let row = u32::try_from(r).unwrap();
+        if let Some(v) = v {
+            sheet.cells.set(CellRef::new(row, 20), Cell::value(v));
+        }
+        sheet.cells.set(CellRef::new(row, 21), Cell::value(Value::Number(10.0 * f64::from(row + 1))));
+    }
+    let at = CellRef::new(29, 0);
+    sheet.cells.set(at, Cell::formula(Formula::new(&format!("=IFERROR(ARRAYTOTEXT({f},1)&\"\",\"E\"&ERROR.TYPE({f}))"))));
+    Calc::new().recalc_all(&mut wb);
+    wb.sheet(0).unwrap().value(at)
+}
+
+/// Probe 1205zu: INDEX with a MULTI-element array row/column (`INDEX(U1:U6,{1;2})`, `INDEX(U1:V6,{1;4},{1,2})`) is an
+/// array of VALUES, not references: SUMIF/COUNTIF ranges give one #VALUE! per element. (A 1x1 array index keeps a
+/// reference, rows above.) Every value use of the same expressions is already right and must stay so.
+#[test]
+fn index_with_a_multi_element_array_index_gives_values() {
+    let rows: &[(&str, &str)] = &[
+        ("SUM(INDEX(U1:U6,{1;2}))", "{4}"),
+        ("SUM(INDEX(U1:V6,{1;4},{1,2}))", "{55}"),
+        ("MAX(INDEX(U1:U6,{1;2}))", "{3}"),
+        ("MAX(INDEX(U1:V6,{1;4},{1,2}))", "{40}"),
+        ("AVERAGE(INDEX(U1:U6,{1;2}))", "{2}"),
+        ("AVERAGE(INDEX(U1:V6,{1;4},{1,2}))", "{13.75}"),
+        ("COUNT(INDEX(U1:U6,{1;2}))", "{2}"),
+        ("COUNT(INDEX(U1:V6,{1;4},{1,2}))", "{4}"),
+        ("COUNTA(INDEX(U1:U6,{1;2}))", "{2}"),
+        ("COUNTA(INDEX(U1:V6,{1;4},{1,2}))", "{4}"),
+        ("SUMPRODUCT(INDEX(U1:U6,{1;2}))", "{4}"),
+        ("SUMPRODUCT(INDEX(U1:V6,{1;4},{1,2}))", "{55}"),
+        ("CONCAT(INDEX(U1:U6,{1;2}))", "{\"31\"}"),
+        ("CONCAT(INDEX(U1:V6,{1;4},{1,2}))", "{\"310240\"}"),
+        ("TEXTJOIN(\",\",FALSE,INDEX(U1:U6,{1;2}))", "{\"3,1\"}"),
+        ("TEXTJOIN(\",\",FALSE,INDEX(U1:V6,{1;4},{1,2}))", "{\"3,10,2,40\"}"),
+        ("PRODUCT(INDEX(U1:U6,{1;2}))", "{3}"),
+        ("PRODUCT(INDEX(U1:V6,{1;4},{1,2}))", "{2400}"),
+        ("LARGE(INDEX(U1:U6,{1;2}),1)", "{3}"),
+        ("LARGE(INDEX(U1:V6,{1;4},{1,2}),1)", "{40}"),
+        ("ISNUMBER(INDEX(U1:U6,{1;2}))", "{TRUE;TRUE}"),
+        ("ISNUMBER(INDEX(U1:V6,{1;4},{1,2}))", "{TRUE,TRUE;TRUE,TRUE}"),
+        ("INDEX(U1:U6,{1;2})+0", "{3;1}"),
+        ("INDEX(U1:V6,{1;4},{1,2})+0", "{3,10;2,40}"),
+        ("ROWS(INDEX(U1:U6,{1;2}))", "{2}"),
+        ("ROWS(INDEX(U1:V6,{1;4},{1,2}))", "{2}"),
+        ("COLUMNS(INDEX(U1:U6,{1;2}))", "{1}"),
+        ("COLUMNS(INDEX(U1:V6,{1;4},{1,2}))", "{2}"),
+        ("IFERROR(INDEX(U1:U6,{1;2}),\"e\")", "{3;1}"),
+        ("IFERROR(INDEX(U1:V6,{1;4},{1,2}),\"e\")", "{3,10;2,40}"),
+        ("ISREF(INDEX(U1:U6,{1;2}))", "{FALSE}"),
+        ("ISREF(INDEX(U1:V6,{1;4},{1,2}))", "{FALSE}"),
+        ("SUMIF(INDEX(U1:U6,{1;2}),\">1\")", "{#VALUE!;#VALUE!}"),
+        ("SUMIF(INDEX(U1:V6,{1;4},{1,2}),\">1\")", "{#VALUE!,#VALUE!;#VALUE!,#VALUE!}"),
+        ("VLOOKUP(2,INDEX(U1:U6,{1;2}),1,FALSE)", "E7"),
+        ("VLOOKUP(2,INDEX(U1:V6,{1;4},{1,2}),1,FALSE)", "{2}"),
+        ("MATCH(2,INDEX(U1:U6,{1;2}),0)", "E7"),
+        ("MATCH(2,INDEX(U1:V6,{1;4},{1,2}),0)", "E7"),
+        ("ISBLANK(INDEX(U1:U6,{1;2}))", "{FALSE;FALSE}"),
+        ("ISBLANK(INDEX(U1:V6,{1;4},{1,2}))", "{FALSE,FALSE;FALSE,FALSE}"),
+        ("LEN(INDEX(U1:U6,{1;2}))", "{1;1}"),
+        ("LEN(INDEX(U1:V6,{1;4},{1,2}))", "{1,2;1,2}"),
+        ("TOCOL(INDEX(U1:U6,{1;2}))", "{3;1}"),
+        ("TOCOL(INDEX(U1:V6,{1;4},{1,2}))", "{3;10;2;40}"),
+        ("MEDIAN(INDEX(U1:U6,{1;2}))", "{2}"),
+        ("MEDIAN(INDEX(U1:V6,{1;4},{1,2}))", "{6.5}"),
+        ("COUNTIF(INDEX(U1:U6,{1;2}),\"x\")", "{#VALUE!;#VALUE!}"),
+        ("COUNTIF(INDEX(U1:V6,{1;4},{1,2}),\"x\")", "{#VALUE!,#VALUE!;#VALUE!,#VALUE!}"),
+    ];
+    let mut bad = Vec::new();
+    for (f, want) in rows {
+        let got = eval_zu(f);
+        if got != Value::Text((*want).into()) {
+            bad.push(format!("{f}: want {want}, got {got:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{} of {} rows differ from Excel:\n{}", bad.len(), rows.len(), bad.join("\n"));
+}
