@@ -250,6 +250,25 @@ fn int_list(v: &Value) -> R<Vec<i64>> {
         .collect()
 }
 
+/// Measured in Excel: SORT/SORTBY's sort_index and sort_order (and SEQUENCE's rows) first take a
+/// number within 1E-6 of an integer as that integer, then floor it (so -0.5 is -1 and 1.9 is 1).
+fn snap_floor(n: f64) -> f64 {
+    let r = n.round();
+    if (n - r).abs() <= 1e-6 { r } else { n.floor() }
+}
+
+/// [`int_list`] with SORT's snap-then-floor reading of each number.
+fn floor_list(v: &Value) -> R<Vec<i64>> {
+    let a = as_array(v);
+    a.data
+        .iter()
+        .map(|x| {
+            let n = x.to_number()?;
+            if !n.is_finite() || n.abs() > 1e15 { Err(CellError::Value) } else { Ok(snap_floor(n) as i64) }
+        })
+        .collect()
+}
+
 fn sort(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if let Value::Error(e) = arg(args, 0)?.value {
         return Err(e);
@@ -258,8 +277,8 @@ fn sort(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let a = Marked::of(&arg(args, 0)?.value, false);
     let by_col = opt_bool(args, 3, false)?;
     let a = if by_col { a.transpose() } else { a };
-    let idx = if has(args, 1) { int_list(&arg(args, 1)?.value)? } else { vec![1] };
-    let ord = if has(args, 2) { int_list(&arg(args, 2)?.value)? } else { vec![1] };
+    let idx = if has(args, 1) { floor_list(&arg(args, 1)?.value)? } else { vec![1] };
+    let ord = if has(args, 2) { floor_list(&arg(args, 2)?.value)? } else { vec![1] };
     if idx.is_empty() || idx.iter().any(|&i| i < 1 || i > a.cols as i64) || ord.iter().any(|&o| o != 1 && o != -1) {
         return Err(CellError::Value);
     }
@@ -292,11 +311,11 @@ fn sortby(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let mut i = 1;
     while i < args.len() {
         keys.push(arr_arg(args, i)?);
-        let o = if has(args, i + 1) { num(args, i + 1)?.trunc() as i64 } else { 1 };
-        if o != 1 && o != -1 {
+        let o = if has(args, i + 1) { snap_floor(num(args, i + 1)?) } else { 1.0 };
+        if o != 1.0 && o != -1.0 {
             return Err(CellError::Value);
         }
-        orders.push(o);
+        orders.push(o as i64);
         i += 2;
     }
     let first = keys.first().ok_or(CellError::Value)?;
@@ -375,10 +394,11 @@ fn dims(args: &[Arg], ri: usize, ci: usize) -> R<(usize, usize)> {
 
 /// SEQUENCE's dimensions, as measured in Excel: a negative or non-finite count, or more than
 /// 1,048,576 rows, is `#VALUE!`; then a count that truncates to 0 is `#CALC!` (the empty array);
+/// rows are read like SORT's sort_order (near-integers snap, then floor: -0.5 is `#VALUE!`);
 /// columns are not capped at the sheet's width, only by the total-size budget (`#NUM!`), except
 /// that 2^31-1 columns or more is `#VALUE!`.
 fn sequence_dims(args: &[Arg]) -> R<(usize, usize)> {
-    let r = if has(args, 0) { num(args, 0)?.trunc() } else { 1.0 };
+    let r = if has(args, 0) { snap_floor(num(args, 0)?) } else { 1.0 };
     let c = if has(args, 1) { num(args, 1)?.trunc() } else { 1.0 };
     if r < 0.0 || c < 0.0 || !r.is_finite() || !c.is_finite() || r > 1_048_576.0 {
         return Err(CellError::Value);
