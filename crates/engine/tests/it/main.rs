@@ -136,6 +136,7 @@ mod protected_format_unavailable;
 mod protected_legacy_array;
 mod protected_sheet_allowances;
 mod protection_delete_lines;
+mod r1c1_names_in_rules_measured_1205r;
 mod range_fill_formats;
 mod recalculate_before_save;
 mod recently_used;
