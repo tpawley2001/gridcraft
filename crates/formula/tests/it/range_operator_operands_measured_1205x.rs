@@ -78,3 +78,24 @@ fn range_operator_between_references_stays_allowed() {
         .collect();
     assert!(refused.is_empty(), "Excel opens files holding these; entry must accept them:\n{}", refused.join("\n"));
 }
+
+/// The union, intersection and trim-range operators need references on both sides too (measured the same way,
+/// one formula per file): Excel refused the first list and opened the second.
+#[test]
+fn union_intersection_and_trim_next_to_a_non_reference_call_are_refused() {
+    let refused = [
+        "SUM((CHOOSEROWS(N1:N6,2),N1))",
+        "SUM((N1,TOCOL(N2)))",
+        "SUM((MIN(N1:N2),N1))",
+        "SUM(TOCOL(N1:N6) N1:N6)",
+        "SUM(N1:N6 IFERROR(N2,0))",
+        "SUM(N1:N6 SORT(N1:N6))",
+        "ISREF(TOCOL(N1:N6).:.N6)",
+    ];
+    let missed: Vec<&str> = refused.into_iter().filter(|f| violation(f).is_none()).collect();
+    assert!(missed.is_empty(), "Excel can't open a file holding these; entry must refuse them:\n{}", missed.join("\n"));
+    let allowed =
+        ["SUM((TAKE(N1:N6,2),N1))", "SUM(TAKE(N1:N6,2) N1:N6)", "SUM((IF(TRUE,N1),N2))", "SUM(@TOCOL(N1:N6))", "SUM((A1,B2))", "SUM(A1:B3 B1:B3)"];
+    let refused: Vec<&str> = allowed.into_iter().filter(|f| violation(f).is_some()).collect();
+    assert!(refused.is_empty(), "Excel opens files holding these; entry must accept them:\n{}", refused.join("\n"));
+}
