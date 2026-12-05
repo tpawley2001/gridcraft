@@ -219,14 +219,24 @@ fn not_an_array(a: &Arg) -> bool {
     !a.from_ref && matches!(a.value, Value::Number(_) | Value::Bool(_))
 }
 
+/// The error a lookup array or table argument propagates: a plain error value does, but a
+/// reference (even to one cell) is an array of its cells, where an error is just an entry that
+/// does not match (measured in Excel: `MATCH(1,N1,0)` with N1 holding `=1/0` is #N/A).
+fn array_error(a: &Arg) -> Option<CellError> {
+    match a.value {
+        Value::Error(e) if !a.from_ref => Some(e),
+        _ => None,
+    }
+}
+
 fn vh_lookup(args: &[Arg], vertical: bool) -> R<Value> {
     let x = needle(args, 0)?;
     if not_an_array(arg(args, 1)?) {
         return Err(CellError::NA);
     }
     let table = as_array(&arg(args, 1)?.value);
-    if let Value::Error(e) = &arg(args, 1)?.value {
-        return Err(*e);
+    if let Some(e) = array_error(arg(args, 1)?) {
+        return Err(e);
     }
     let approx = opt_bool(args, 3, true)?;
     // Invalid index values become #REF! after the other argument errors are checked.
@@ -264,11 +274,10 @@ fn hlookup(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 
 fn lookup(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let x = needle(args, 0)?;
-    let lv = &arg(args, 1)?.value;
-    if let Value::Error(e) = lv {
-        return Err(*e);
+    if let Some(e) = array_error(arg(args, 1)?) {
+        return Err(e);
     }
-    let la = as_array(lv);
+    let la = as_array(&arg(args, 1)?.value);
     if args.len() >= 3 {
         let keys = if la.rows == 1 || la.cols == 1 { la.data.clone() } else { column(&la, 0) };
         let pos = bsearch_last(&x, &keys).ok_or(CellError::NA)?;
@@ -307,11 +316,10 @@ fn match_fn(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if not_an_array(arg(args, 1)?) {
         return Err(CellError::NA);
     }
-    let av = &arg(args, 1)?.value;
-    if let Value::Error(e) = av {
-        return Err(*e);
+    if let Some(e) = array_error(arg(args, 1)?) {
+        return Err(e);
     }
-    let hay = vector(&as_array(av)).ok_or(CellError::NA)?;
+    let hay = vector(&as_array(&arg(args, 1)?.value)).ok_or(CellError::NA)?;
     let mt = opt_num(args, 2, 1.0)?;
     let pos = if mt == 0.0 {
         find_exact(&x, &hay, true, false)
@@ -392,10 +400,10 @@ fn xsearch(x: &Value, hay: &[Value], match_mode: i64, search_mode: i64) -> R<Opt
 
 fn xlookup(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let x = xneedle(args, 0)?;
-    let lv = &arg(args, 1)?.value;
-    if let Value::Error(e) = lv {
-        return Err(*e);
+    if let Some(e) = array_error(arg(args, 1)?) {
+        return Err(e);
     }
+    let lv = &arg(args, 1)?.value;
     let rv = &arg(args, 2)?.value;
     if let Value::Error(e) = rv {
         return Err(*e);
@@ -438,11 +446,10 @@ fn xlookup(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 
 fn xmatch(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let x = xneedle(args, 0)?;
-    let lv = &arg(args, 1)?.value;
-    if let Value::Error(e) = lv {
-        return Err(*e);
+    if let Some(e) = array_error(arg(args, 1)?) {
+        return Err(e);
     }
-    let hay = vector(&as_array(lv)).ok_or(CellError::Value)?;
+    let hay = vector(&as_array(&arg(args, 1)?.value)).ok_or(CellError::Value)?;
     let mm = if has(args, 2) { mode(num(args, 2)?) } else { 0 };
     let sm = if has(args, 3) { mode(num(args, 3)?) } else { 1 };
     xsearch(&x, &hay, mm, sm)?.map(|p| Value::Number((p + 1) as f64)).ok_or(CellError::NA)
