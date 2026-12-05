@@ -417,14 +417,30 @@ fn month_from_name(s: &str) -> Option<u32> {
     MONTHS.iter().position(|m| m.to_ascii_lowercase().starts_with(&l)).map(|i| i as u32 + 1)
 }
 
-/// Time part: `h:mm`, `h:mm:ss`, `h:mm:ss.000`, `h AM`, with optional AM/PM.
-fn parse_time(t: &str) -> Option<(f64, bool, bool)> {
+/// Time part: `h:mm`, `h:mm:ss`, `h:mm:ss.000`, `h AM`, with optional AM/PM. Formula text needs a
+/// space before AM/PM (`10PM` is no time) and ignores one trailing colon (`1:30:` is 1:30).
+fn parse_time(t: &str, mode: ParseMode) -> Option<(f64, bool, bool)> {
     let t = t.trim();
-    let lower = t.to_ascii_lowercase();
+    let mut lower = t.to_ascii_lowercase();
+    if mode == ParseMode::Formula
+        && let Some(b) = lower.strip_suffix(':')
+        && b.contains(':')
+        && !b.ends_with(':')
+    {
+        lower.truncate(b.len());
+    }
+    let formula = mode == ParseMode::Formula;
+    let spaced = |b: &str| !formula || b.ends_with(char::is_whitespace);
     let single_suffix = |suffix| lower.strip_suffix(suffix).filter(|b| b.contains(':') || b.ends_with(char::is_whitespace));
     let (body, ampm) = if let Some(b) = lower.strip_suffix("am").or_else(|| single_suffix('a')) {
+        if !spaced(b) {
+            return None;
+        }
         (b.trim().to_string(), Some(false))
     } else if let Some(b) = lower.strip_suffix("pm").or_else(|| single_suffix('p')) {
+        if !spaced(b) {
+            return None;
+        }
         (b.trim().to_string(), Some(true))
     } else {
         (lower.clone(), None)
@@ -507,8 +523,9 @@ fn parse_date(t: &str, sys: DateSystem, mode: ParseMode) -> Option<(f64, &'stati
         }
         s.parse::<i64>().ok()
     };
-    // ISO yyyy-mm-dd or yyyy/mm/dd
-    let seps: &[char] = &['/', '-', '.'];
+    // ISO yyyy-mm-dd or yyyy/mm/dd. Dots separate a typed date only; formula text (en-US) reads
+    // `2024.1.5` as no date.
+    let seps: &[char] = if mode == ParseMode::Formula { &['/', '-'] } else { &['/', '-', '.'] };
     let parts: Vec<&str> = t.split(seps).collect();
     if parts.len() == 3 {
         let (a, b, c) = (parts.first()?.trim(), parts.get(1)?.trim(), parts.get(2)?.trim());
@@ -691,7 +708,7 @@ pub fn current_year() -> i64 {
 }
 
 fn parse_datetime(t: &str, sys: DateSystem, mode: ParseMode) -> Option<(f64, Option<&'static str>)> {
-    if let Some((tf, secs, ampm)) = parse_time(t) {
+    if let Some((tf, secs, ampm)) = parse_time(t, mode) {
         let f = match (secs, ampm) {
             // 24 hours or more: elapsed hours, so 25:00 shows as 25:00:00, not 1:00.
             _ if tf >= 1.0 => "[h]:mm:ss",
@@ -707,15 +724,43 @@ fn parse_datetime(t: &str, sys: DateSystem, mode: ParseMode) -> Option<(f64, Opt
     }
     // date + time: split at the last space(s) before a time-looking tail. Only splits where the
     // tail could be a time are tried: a long tail can't parse, so this stays linear in the text
-    // instead of reparsing every prefix for every space (one long text field quadratic).
+    // instead of reparsing every prefix for every space (one long text field quadratic). Formula
+    // text also takes an hour with AM/PM (`1/15/2024 10 PM`) but no comma before the time.
+    let formula = mode == ParseMode::Formula;
+    let ampm_tail = |b: &str| {
+        let l = b.to_ascii_lowercase();
+        l.ends_with(" am") || l.ends_with(" pm")
+    };
     for (i, _) in t.match_indices(' ') {
         let Some(b) = t.get(i + 1..) else { continue };
         let bytes = b.as_bytes();
-        if b.len() > 36 || !bytes.first().is_some_and(u8::is_ascii_digit) || !b.contains(':') {
+        if b.len() > 36 || !bytes.first().is_some_and(u8::is_ascii_digit) || !(b.contains(':') || formula && ampm_tail(b)) {
             continue;
         }
-        if let (Some((d, _)), Some((tf, _, _))) = (t.get(..i).and_then(|a| parse_date(a, sys, mode)), parse_time(b)) {
+        let Some(a) = t.get(..i) else { continue };
+        if formula && a.trim_end().ends_with(',') {
+            continue;
+        }
+        if let (Some((d, _)), Some((tf, _, _))) = (parse_date(a, sys, mode), parse_time(b, mode)) {
             return Some((d + tf, Some("m/d/yyyy h:mm")));
+        }
+    }
+    // Formula text also reads the time before the date (`10:30 2024-01-15`, `1:30 PM 1/15/2024`).
+    // Only heads short enough to be a time are tried, so this too stays linear.
+    if formula {
+        for (i, _) in t.match_indices(' ') {
+            if i > 36 {
+                break;
+            }
+            let (Some(a), Some(b)) = (t.get(..i), t.get(i + 1..)) else { continue };
+            if !a.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+                break;
+            }
+            if let Some((tf, _, _)) = parse_time(a, mode)
+                && let Some((d, _)) = parse_date(b, sys, mode)
+            {
+                return Some((d + tf, Some("m/d/yyyy h:mm")));
+            }
         }
     }
     None
@@ -830,10 +875,13 @@ mod tests {
         assert_eq!(parse_number_text("0:100:00"), parse_number_text("1:40:00"));
         assert_eq!(parse_number_text("0:0:3600"), parse_number_text("1:00:00"));
         assert_eq!(parse_number_text("25:59:60"), None);
-        for text in ["0:0:86400", "1::2", "1:2:", ":30"] {
+        for text in ["0:0:86400", "1::2", ":30"] {
             assert_eq!(parse_number_text(text), None, "{text}");
             assert_eq!(p(text).value, Value::text(text), "{text}");
         }
+        // A trailing colon stays text when typed; formula text ignores it (`1:30:` is 1:30, measured).
+        assert_eq!(p("1:2:").value, Value::text("1:2:"));
+        assert_eq!(parse_number_text("1:2:"), parse_number_text("1:2"));
     }
 
     #[test]
@@ -859,6 +907,22 @@ mod tests {
         assert_eq!(p("Mar 4, 99").value, p("Mar 4, 1999").value);
         assert_eq!(p("Mar 4, 1776").value, Value::text("Mar 4, 1776"));
         assert_eq!(p("Feb 30, 26").value, Value::text("Feb 30, 26"));
+    }
+
+    /// The formula-only date-time rules (no dotted dates, AM/PM needs a space, time before date,
+    /// no comma before the time, trailing colon) leave typed entry as it was.
+    #[test]
+    fn formula_date_time_shapes_leave_typed_entry() {
+        let sys = DateSystem::D1900;
+        let num = |s: &str, mode| matches!(parse_input_with(s, sys, mode).value, Value::Number(_));
+        for s in ["2024.1.5", "10PM", "10:30PM", "1/15/2024, 10:30"] {
+            assert!(num(s, ParseMode::Typed), "{s}");
+            assert!(!num(s, ParseMode::Formula), "{s}");
+        }
+        for s in ["10:30 2024-01-15", "1/15/2024 10 PM", "1:30:"] {
+            assert!(!num(s, ParseMode::Typed), "{s}");
+            assert!(num(s, ParseMode::Formula), "{s}");
+        }
     }
 
     /// #1342: month-name date text, touching or separated, read as Excel 365 reads it.
