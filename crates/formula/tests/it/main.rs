@@ -3,6 +3,7 @@
 mod adjust_oracle;
 mod number_literals_excel;
 mod print_number_literals_exact;
+mod range_operator_operands_measured_1205x;
 mod ref_slot_calls_measured_1201rf;
 mod shift_within;
 mod spanish_input;
