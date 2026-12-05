@@ -208,6 +208,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-04 | minor | REGEXEXTRACT lifts element by element over an array computed by another function (`TRIM(A1:A10)`, `A1:A10&""`, `VSTACK(A1,A2)`), as Excel; only an array constant written in the formula still gives its first element (was: every non-reference array). Covered by `regexextract_computed_array.rs`; no score change. |
 | 2026-12-04 | minor | REGEXEXTRACT mode 2 gives `#N/A` when the pattern has capture groups and nothing matches, as Excel (was `#VALUE!`); a pattern with no groups is still `#VALUE!`, matched or not (`regexextract_mode2_no_match.rs`); no score change. |
 | 2026-12-04 | minor | DATE gives `#NUM!` for a month argument of 32,767 or more (after truncation) and reads a fractional day below -32,768 (`-32768.5`) as 32,767 like any other out-of-range day, as measured in Excel (`date_month_cutoff.rs`); no score change. |
 | 2026-12-04 | minor | DATE reads a day argument outside -32,768..32,767 as 32,767 at any size, negative ones included, as measured in Excel; a huge day no longer gives #NUM! (`date_day_clamp.rs`) |

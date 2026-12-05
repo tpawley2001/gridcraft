@@ -53,17 +53,16 @@ fn reject_multi_cell_refs(spec: &FnSpec, args: &[Arg]) -> Option<Vec<Arg>> {
     Some(args.iter().enumerate().map(|(i, a)| if multi(i, a) { Arg::val(Value::Error(CellError::Value)) } else { a.clone() }).collect())
 }
 
-/// Functions that read only the first element (row 1, column 1) of an array value at a scalar
-/// parameter instead of lifting over it, as measured in Excel 365 for REGEXEXTRACT with an array
-/// constant as its text, pattern or return mode. References still lift per cell. A computed array
-/// (from SEQUENCE or another function) can't be told from a constant here, so it is treated the
-/// same; Excel's behaviour for those is unmeasured.
+/// Functions that read only the first element (row 1, column 1) of an array constant written in
+/// the formula at a scalar parameter instead of lifting over it, as measured in Excel 365 for
+/// REGEXEXTRACT with an array constant as its text, pattern or return mode. References and arrays
+/// computed by another function (`TRIM(A1:A2)`, `A1:A2&""`, `VSTACK(A1,A2)`) lift per element.
 const FIRST_ELEMENT: &[&str] = &["REGEXEXTRACT"];
 
-/// For [`FIRST_ELEMENT`] functions, `args` with each array value (not a reference) at a scalar
-/// parameter reduced to its first element; `None` when nothing changes.
+/// For [`FIRST_ELEMENT`] functions, `args` with each array constant at a scalar parameter reduced
+/// to its first element; `None` when nothing changes.
 fn first_elements(spec: &FnSpec, args: &[Arg]) -> Option<Vec<Arg>> {
-    let reduce = |i: usize, a: &Arg| !a.from_ref && spec.is_scalar_arg(i) && matches!(a.value, Value::Array(_));
+    let reduce = |i: usize, a: &Arg| a.from_literal && !a.from_ref && spec.is_scalar_arg(i) && matches!(a.value, Value::Array(_));
     if !FIRST_ELEMENT.contains(&spec.name) || !args.iter().enumerate().any(|(i, a)| reduce(i, a)) {
         return None;
     }
