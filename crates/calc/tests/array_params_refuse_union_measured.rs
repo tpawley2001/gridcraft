@@ -51,6 +51,20 @@ fn array_parameters_refuse_a_union_like_excel() {
     ]);
 }
 
+/// Probe 1205zzc rows 41-43: TAKE/DROP/EXPAND refuse a union as their array with #VALUE! (ours
+/// computed a flattened 1x4 row, and DROP gave #CALC!). Single-area controls keep working.
+#[test]
+fn take_drop_expand_refuse_a_union_like_excel() {
+    check(&[
+        ("TAKE((P2:P3,P7:P8),1)", "E3"),
+        ("DROP((P2:P3,P7:P8),1)", "E3"),
+        ("EXPAND((P2:P3,P7:P8),5)", "E3"),
+        ("TAKE(P2:P3,1)", "{10}"),
+        ("DROP(P2:P3,1)", "{20}"),
+        ("EXPAND(P2:P3,3)", "{10;20;#N/A}"),
+    ]);
+}
+
 /// Probe 1205zzd: Q2:Q5 = 10^2..40^2 mod 37 = 26, 30, 12, 9 (P2:P8 as above). Every paired-array
 /// statistic refuses a union in either position.
 #[test]
