@@ -66,6 +66,7 @@ mod equation_tests;
 mod errbars;
 mod extlist;
 mod filter_database_name_tests;
+mod filterxml_legacy_first_match;
 mod fit_to_stored_tests;
 mod fixtures;
 mod form_check_option_controls_tests;

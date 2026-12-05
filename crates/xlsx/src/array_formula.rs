@@ -338,6 +338,9 @@ struct Legacy<'a> {
     /// Analysing an argument that legacy Excel reduces to its first value when it is an array
     /// (see [`Legacy::call`]).
     first_of_array: bool,
+    /// Analysing a reference/value-list argument (SUM's, CONCAT's), where a FILTERXML call gives
+    /// only its first match (see [`Legacy::expr`]).
+    first_match: bool,
     /// Analysing an arithmetic operand of a value list (SUM's argument `IF(…)*1`), where an IF with
     /// one-value condition reduces an array-constant result to its first value (see [`Legacy::call`]).
     list_operand: bool,
@@ -373,6 +376,7 @@ impl<'a> Legacy<'a> {
             discarded: false,
             union_arg: false,
             first_of_array: false,
+            first_match: false,
             list_operand: false,
             criteria_range: false,
             top: Kind::Scalar,
@@ -472,6 +476,10 @@ impl<'a> Legacy<'a> {
         // The flag reaches the operand of an `@` the reader put on the argument.
         let first_of_array = std::mem::take(&mut self.first_of_array);
         self.first_of_array = first_of_array && matches!(e, Expr::Unary(UnOp::At, _));
+        // The flag reaches the FILTERXML call through parentheses and an `@` being checked as
+        // implied, and not its arguments.
+        let first_match = std::mem::take(&mut self.first_match);
+        self.first_match = first_match && (matches!(e, Expr::Paren(_)) || (self.explicit && matches!(e, Expr::Unary(UnOp::At, _))));
         // The flag reaches the INDIRECT call through parentheses, and not its arguments.
         let criteria_range = std::mem::take(&mut self.criteria_range);
         self.criteria_range = criteria_range && matches!(e, Expr::Paren(_) | Expr::Call(..));
@@ -481,10 +489,18 @@ impl<'a> Legacy<'a> {
         let (e, kind) = self.node(e, sheet, ctx, depth);
         self.union_arg = false;
         self.first_of_array = false;
+        self.first_match = false;
         self.list_operand = false;
         self.criteria_range = false;
         if first_of_array && ctx == Ctx::Value && kind == Kind::Array {
             // Legacy Excel evaluates the argument once, with its first (top-left) value.
+            self.inserted += 1;
+            return (at(e), Kind::Scalar);
+        }
+        if first_match && ctx == Ctx::Ref && kind == Kind::Array && matches!(&e, Expr::Call(n, _) if n == "FILTERXML") {
+            // Pre-dynamic FILTERXML gives one value unless its caller evaluates the argument as an
+            // array: legacy `SUM(FILTERXML(x,"//a"))` adds the first match only, where ROWS,
+            // SUMPRODUCT and INDEX's array see every match (measured in Excel).
             self.inserted += 1;
             return (at(e), Kind::Scalar);
         }
@@ -695,6 +711,8 @@ impl<'a> Legacy<'a> {
             // condition is one value.
             let if_result = list_operand && i > 0 && kinds.first() == Some(&Kind::Scalar) && matches!(operand, Expr::Array(_));
             self.first_of_array = !self.discarded && arg_ctx == Ctx::Value && (if_result || reduced_to_first(&name, i, param, ctx, operand));
+            // ARRAYTOTEXT evaluates its argument as an array.
+            self.first_match = !self.discarded && arg_ctx == Ctx::Ref && name != "ARRAYTOTEXT";
             let (arg, kind) = self.expr(arg, sheet, arg_ctx, depth);
             // A value parameter given several values evaluates the function once per value.
             lifted |= match param {

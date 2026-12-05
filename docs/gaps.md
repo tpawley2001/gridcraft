@@ -344,6 +344,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-05 | minor | G0950: legacy formulas: FILTERXML in a reference/value parameter (SUM, AVERAGE, COUNT, CONCAT, TEXTJOIN's texts, …) reads as `@FILTERXML` (first match), and such a formula typed here saves with dynamic-array metadata; ROWS, COLUMNS, SUMPRODUCT, INDEX and ARRAYTOTEXT keep every match (measured, probe 1205ze). No score change. |
 | 2026-12-05 | minor | G0949: FILTERXML: an unprefixed name test skips prefixed elements (`//a` on `<n:a>` is `#VALUE!`); node text spelling an error stays text (measured in Excel). No score change. |
 | 2026-12-05 | minor | G0942: §15: REDUCE/SCAN with initial_value omitted seed from the first element; MAP passes range elements as cell references and gives `#N/A` where arrays of different shapes do not overlap (no broadcast); `LAMBDA(x,x)()` is a catchable `#VALUE!`. 43 measured rows. No score change. |
 | 2026-12-05 | minor | G0941: LAMBDA optional parameters typed as `[y]` are accepted at entry and saved as `_xlop.y`; ROWS/COLUMNS of an omitted one are `#VALUE!` (13 measured rows). No score change. |
