@@ -267,6 +267,8 @@ impl<'h> Evaluator<'h> {
                 cv => match cv.scalar().to_bool() {
                     Ok(true) => return self.chosen_result(v),
                     Ok(false) => {}
+                    // A computed 1x1 array condition keeps its shape, as Excel (`IFS(SEQUENCE(1)/0,1)`).
+                    Err(e) if matches!(cv, Value::Array(_)) => return Ev::V(Array::filled(1, 1, Value::Error(e)).into()),
                     Err(e) => return err(e),
                 },
             }
@@ -431,6 +433,8 @@ impl<'h> Evaluator<'h> {
         }
         let value = match self.arg_val(args, 0).unwrap_or_default() {
             Value::Array(array) if array.data.len() > 1 => return self.switch_elementwise(&array, &args[1..]),
+            // A computed 1x1 array holding an error stays a 1x1 array, as Excel.
+            Value::Array(array) if matches!(array.data.first(), Some(Value::Error(_))) => return Ev::V(Value::Array(array)),
             value => value.scalar(),
         };
         if let Value::Error(error) = value {
