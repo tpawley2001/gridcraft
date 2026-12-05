@@ -518,8 +518,11 @@ fn columns_fn(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 
 fn transpose(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    match &arg(args, 0)?.value {
-        Value::Array(a) => Ok(Value::from(a.transpose())),
+    let a = arg(args, 0)?;
+    match &a.value {
+        // The empty cells of a range it lays out are blank elements (see `Array::blanks`).
+        Value::Array(x) if a.from_ref || x.blanks.is_some() => crate::dynamic::Marked::of(&a.value, a.from_ref).transpose().into_value(),
+        Value::Array(x) => Ok(Value::from(x.transpose())),
         v => Ok(v.clone()),
     }
 }

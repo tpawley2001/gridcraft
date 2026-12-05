@@ -38,15 +38,26 @@ fn stack_arg(args: &[Arg], i: usize) -> R<Marked> {
     }
 }
 
+/// Argument `i` as an owned array with its blank marks (see [`Marked`]): the empty cells of a
+/// reference, and elements an inner array function already marked. Error values propagate.
+fn marked_arg(args: &[Arg], i: usize) -> R<Marked> {
+    let a = arg(args, i)?;
+    if let Value::Error(e) = &a.value {
+        return Err(*e);
+    }
+    Ok(Marked::of(&a.value, a.from_ref))
+}
+
 /// An element and whether it is a marked blank (see [`Marked`]).
 type MarkedCell = (Value, bool);
 
-/// An array whose elements may be blanks: the empty cells of a reference that VSTACK, HSTACK,
-/// TOROW, TOCOL and WRAPROWS lay out, or elements an inner one of them already marked. Such an
+/// An array whose elements may be blanks: the empty cells of a reference that an array function
+/// (VSTACK, TOCOL, SORT, UNIQUE, FILTER, TRANSPOSE, EXPAND, CHOOSEROWS…) lays out, or elements an
+/// inner one of them already marked. Such an
 /// element stays a blank (`Value::Empty`: ISBLANK is TRUE, COUNTA counts it, TEXTJOIN joins it as
 /// empty text, SORT puts it last) and spills and computes as 0; the result carries the marks in
 /// [`Array::blanks`].
-struct Marked {
+pub(crate) struct Marked {
     rows: usize,
     cols: usize,
     /// Elements, a marked blank as `Value::Empty`.
@@ -55,7 +66,7 @@ struct Marked {
 }
 
 impl Marked {
-    fn of(v: &Value, from_ref: bool) -> Marked {
+    pub(crate) fn of(v: &Value, from_ref: bool) -> Marked {
         let a = as_array(v);
         let given = a.blanks.as_deref().unwrap_or(&[]);
         let marks: Vec<bool> = a.data.iter().enumerate().map(|(i, v)| given.get(i).copied().unwrap_or(false) || (from_ref && v.is_empty())).collect();
@@ -71,7 +82,18 @@ impl Marked {
         Some((self.data.get(i)?.clone(), self.marks.get(i).copied().unwrap_or(false)))
     }
 
-    fn transpose(self) -> Marked {
+    /// Each row as (element, marked blank) pairs.
+    fn lines(&self) -> Vec<Vec<MarkedCell>> {
+        (0..self.rows).map(|r| (0..self.cols).map(|c| self.get(r, c).unwrap_or((Value::Empty, false))).collect()).collect()
+    }
+
+    /// The array as a value, its marks in [`Array::blanks`].
+    pub(crate) fn into_value(self) -> R<Value> {
+        let cells = self.data.into_iter().zip(self.marks).collect();
+        marked_array(self.rows, self.cols, cells)
+    }
+
+    pub(crate) fn transpose(self) -> Marked {
         let mut out =
             Marked { rows: self.cols, cols: self.rows, data: Vec::with_capacity(self.data.len()), marks: Vec::with_capacity(self.data.len()) };
         for c in 0..self.cols {
@@ -113,10 +135,6 @@ fn marked_rows(rows: Vec<Vec<MarkedCell>>, pad: &Value) -> R<Value> {
         cells.extend(r);
     }
     marked_array(h, w, cells)
-}
-
-fn rows_of(a: &Array) -> Vec<Vec<Value>> {
-    (0..a.rows).map(|r| (0..a.cols).map(|c| a.get(r, c).cloned().unwrap_or(Value::Empty)).collect()).collect()
 }
 
 /// `#NUM!` when an `h` x `w` output would exceed the function cell budget.
@@ -214,7 +232,7 @@ fn truthy(v: &Value) -> R<bool> {
 // FILTER / SORT / SORTBY / UNIQUE
 
 fn filter(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let a = arr_arg(args, 0)?;
+    let a = marked_arg(args, 0)?;
     let inc = arr_arg(args, 1)?;
     let keep_rows = inc.cols == 1 && inc.rows == a.rows;
     let keep_cols = !keep_rows && inc.rows == 1 && inc.cols == a.cols;
@@ -222,8 +240,8 @@ fn filter(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
         return Err(CellError::Value);
     }
     let flags: Vec<bool> = inc.data.iter().map(truthy).collect::<R<_>>()?;
-    let grid = rows_of(&a);
-    let out: Vec<Vec<Value>> = if keep_rows {
+    let grid = a.lines();
+    let out: Vec<Vec<MarkedCell>> = if keep_rows {
         grid.into_iter().zip(flags.iter()).filter(|(_, f)| **f).map(|(r, _)| r).collect()
     } else {
         grid.into_iter().map(|r| r.into_iter().zip(flags.iter()).filter(|(_, f)| **f).map(|(v, _)| v).collect::<Vec<_>>()).collect()
@@ -234,7 +252,7 @@ fn filter(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
         }
         return Err(CellError::Calc);
     }
-    from_rows(out, &Value::Empty)
+    marked_rows(out, &Value::Empty)
 }
 
 /// Compares two key vectors with per-key orders (1 ascending, -1 descending).
@@ -290,8 +308,9 @@ fn sort(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if let Value::Error(e) = arg(args, 0)?.value {
         return Err(e);
     }
-    // Blanks a shape function marked sort as blanks (last) and keep their marks.
-    let a = Marked::of(&arg(args, 0)?.value, false);
+    // The empty cells of a range, and blanks an inner array function marked, sort as blanks
+    // (last) and keep their marks.
+    let a = marked_arg(args, 0)?;
     let by_col = opt_bool(args, 3, false)?;
     let a = if by_col { a.transpose() } else { a };
     let idx = if has(args, 1) { floor_list(&arg(args, 1)?.value)? } else { vec![1] };
@@ -322,7 +341,7 @@ fn sort(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 
 fn sortby(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let a = arr_arg(args, 0)?;
+    let a = marked_arg(args, 0)?;
     let mut keys: Vec<Array> = Vec::new();
     let mut orders: Vec<i64> = Vec::new();
     let mut i = 1;
@@ -348,30 +367,35 @@ fn sortby(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
         }
     }
     let base = if by_rows { a } else { a.transpose() };
-    let mut lines: Vec<(Vec<Value>, Vec<Value>)> = rows_of(&base)
+    let mut lines: Vec<(Vec<Value>, Vec<MarkedCell>)> = base
+        .lines()
         .into_iter()
         .enumerate()
         .map(|(r, row)| (keys.iter().map(|k| k.data.get(r).cloned().unwrap_or(Value::Empty)).collect(), row))
         .collect();
     lines.sort_by(|x, y| cmp_keys(&x.0, &y.0, &orders));
-    let out = Array::new(base.rows, base.cols, lines.into_iter().flat_map(|(_, r)| r).collect()).ok_or(CellError::Calc)?;
-    Ok(Value::from(if by_rows { out } else { out.transpose() }))
+    let out = marked_array(base.rows, base.cols, lines.into_iter().flat_map(|(_, r)| r).collect())?;
+    match out {
+        Value::Array(arr) if by_cols => Ok(Value::from(transpose_marked(&arr))),
+        v => Ok(v),
+    }
 }
 
 fn unique(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let a = arr_arg(args, 0)?;
+    let a = marked_arg(args, 0)?;
     let by_col = opt_bool(args, 1, false)?;
     let once = opt_bool(args, 2, false)?;
     let base = if by_col { a.transpose() } else { a };
-    let lines = rows_of(&base);
+    let lines = base.lines();
+    let key = |l: &[MarkedCell]| unique_row_key(&l.iter().map(|(v, _)| v.clone()).collect::<Vec<_>>());
     let mut counts: HashMap<String, usize> = HashMap::new();
     for l in &lines {
-        *counts.entry(unique_row_key(l)).or_insert(0) += 1;
+        *counts.entry(key(l)).or_insert(0) += 1;
     }
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for l in lines {
-        let k = unique_row_key(&l);
+        let k = key(&l);
         let c = counts.get(&k).copied().unwrap_or(0);
         if once && c != 1 {
             continue;
@@ -383,9 +407,9 @@ fn unique(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if out.is_empty() {
         return Err(CellError::Calc);
     }
-    let v = from_rows(out, &Value::Empty)?;
+    let v = marked_rows(out, &Value::Empty)?;
     if by_col && let Value::Array(arr) = &v {
-        return Ok(Value::from(arr.transpose()));
+        return Ok(Value::from(transpose_marked(arr)));
     }
     Ok(v)
 }
@@ -644,9 +668,9 @@ fn drop_fn(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 
 fn choose_lines(args: &[Arg], rows: bool) -> R<Value> {
-    let a = arr_arg(args, 0)?;
+    let a = marked_arg(args, 0)?;
     let base = if rows { a } else { a.transpose() };
-    let grid = rows_of(&base);
+    let grid = base.lines();
     let mut out = Vec::new();
     for i in 1..args.len() {
         for k in int_list(&arg(args, i)?.value)? {
@@ -664,9 +688,9 @@ fn choose_lines(args: &[Arg], rows: bool) -> R<Value> {
             }
         }
     }
-    let v = from_rows(out, &Value::Empty)?;
+    let v = marked_rows(out, &Value::Empty)?;
     if !rows && let Value::Array(arr) = &v {
-        return Ok(Value::from(arr.transpose()));
+        return Ok(Value::from(transpose_marked(arr)));
     }
     Ok(v)
 }
@@ -692,7 +716,7 @@ fn expand_count(args: &[Arg], i: usize) -> R<Option<i64>> {
 }
 
 fn expand(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let a = arr_arg(args, 0)?;
+    let a = marked_arg(args, 0)?;
     let r = expand_count(args, 1)?.unwrap_or(a.rows as i64);
     let c = expand_count(args, 2)?.unwrap_or(a.cols as i64);
     if r < a.rows as i64 || c < a.cols as i64 {
@@ -703,13 +727,13 @@ fn expand(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     }
     let pad = pad_arg(args, 3);
     let (r, c) = (r as usize, c as usize);
-    let mut data = Vec::with_capacity(r * c);
+    let mut cells = Vec::with_capacity(r * c);
     for i in 0..r {
         for j in 0..c {
-            data.push(a.get(i, j).cloned().unwrap_or_else(|| pad.clone()));
+            cells.push(a.get(i, j).unwrap_or_else(|| (pad.clone(), false)));
         }
     }
-    array_val(r, c, data)
+    marked_array(r, c, cells)
 }
 
 // ---------------------------------------------------------------------------------------------
