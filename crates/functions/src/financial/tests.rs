@@ -545,14 +545,14 @@ fn odd_periods() {
 fn odd_periods_survive_hostile_input() {
     // Quarterly quasi-periods across the whole date range, huge rates and yields: a value or
     // an error, never a panic or a hang.
-    let wide = |x: f64, y: f64| vec![n(2_957_000.0), n(2_958_465.0), n(400.0), n(2_957_900.0), n(x), n(y), n(1e300), n(4.0), n(1.0)];
+    let wide = |x: f64, y: f64| vec![n(2_957_000.0), n(2_958_465.0), n(400.0), n(2_957_916.0), n(x), n(y), n(1e300), n(4.0), n(1.0)];
     for (x, y) in [(0.05, 0.05), (1e300, 1e300), (0.0, 1e-300)] {
         let _ = ev("ODDFPRICE", wide(x, y));
         let _ = ev("ODDFYIELD", wide(x, y));
     }
-    // The long walk itself works: settled early in an odd first period of ~32,000 quarters,
-    // a small yield round-trips.
-    let long = |y: f64| vec![n(500.0), n(2_958_465.0), n(400.0), n(2_957_900.0), n(0.05), n(y), n(100.0), n(4.0), n(1.0)];
+    // The long walk itself works: settled early in an odd first period of ~32,000 quarters (first
+    // coupon 30 June 9998, on the 31 December 9999 maturity's schedule), a small yield round-trips.
+    let long = |y: f64| vec![n(500.0), n(2_958_465.0), n(400.0), n(2_957_916.0), n(0.05), n(y), n(100.0), n(4.0), n(1.0)];
     let p = number(ev("ODDFPRICE", long(0.0001)));
     close_tol(ev("ODDFYIELD", long(p)), 0.0001, 1e-9);
     let last = |x: f64, y: f64| vec![n(2_958_000.0), n(2_958_465.0), n(400.0), n(x), n(y), n(1e300), n(4.0), n(1.0)];
