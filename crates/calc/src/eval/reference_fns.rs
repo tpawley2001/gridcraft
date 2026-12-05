@@ -55,6 +55,20 @@ impl RefArray {
         Ev::R(areas)
     }
 
+    /// A computed array of values given where a reference is needed: no element is a reference,
+    /// so each one is `#VALUE!` (or its own error) once the function is lifted over it.
+    pub(super) fn not_references(values: &Array) -> Self {
+        let refs = values
+            .data
+            .iter()
+            .map(|v| match v {
+                Value::Error(e) => err(*e),
+                _ => err(CellError::Value),
+            })
+            .collect();
+        RefArray { rows: values.rows, cols: values.cols, refs }
+    }
+
     /// The selected element (1-based row and column), `#REF!` outside the array.
     pub(super) fn pick(&self, r: usize, c: usize) -> Ev {
         if r == 0 || c == 0 || r > self.rows || c > self.cols {
@@ -113,11 +127,16 @@ impl<'h> Evaluator<'h> {
         if args.len() < 3 || args.len() > 5 {
             return RefArg::One(err(CellError::Value));
         }
-        let base = match self.eval(&args[0]) {
+        let base = match self.ref_param(&args[0]) {
             // OFFSET needs the source workbook open: a closed linked one hands it values, not a
             // reference, which is `#VALUE!` as for the *IF(S) range parameters.
-            Ev::R(a) if a.len() == 1 && linked_parts(a[0].sheet).is_none() => a[0],
-            Ev::V(Value::Error(e)) => return RefArg::One(err(e)),
+            RefArg::One(Ev::R(a)) if a.len() == 1 && linked_parts(a[0].sheet).is_none() => a[0],
+            RefArg::One(Ev::V(Value::Error(e))) => return RefArg::One(err(e)),
+            // A computed array of values: one `#VALUE!` per element. An array of references as
+            // the base is one `#VALUE!`.
+            RefArg::Many(m) if !super::call::makes_reference_array(&args[0]) => {
+                return RefArg::Many(m);
+            }
             _ => return RefArg::One(err(CellError::Value)),
         };
         let defaults = [0.0, 0.0, base.range.height() as f64, base.range.width() as f64];
@@ -197,6 +216,34 @@ impl<'h> Evaluator<'h> {
             Expr::Call(name, args) if name.eq_ignore_ascii_case("INDIRECT") => self.indirect_refs(args),
             Expr::Call(name, args) if name.eq_ignore_ascii_case("OFFSET") => self.offset_refs(args),
             _ => RefArg::One(self.eval(e)),
+        }
+    }
+
+    /// The argument of a reference-only parameter (the *IF(S) ranges, SUBTOTAL's refs, COUNTBLANK,
+    /// RANK's ref, CELL, ROW, AREAS, FORMULATEXT, ...): as [`Self::ref_arg`], and a computed array
+    /// of values (`IF(SEQUENCE(3),A1:A3)`, CHOOSE with an array index) is lifted over too, one
+    /// `#VALUE!` per element, even when it is 1x1: a value is not a reference (as Excel). An array
+    /// constant written in the formula stays a value.
+    pub(super) fn ref_param(&mut self, e: &Expr) -> RefArg {
+        let mut inner = e;
+        while let Expr::Paren(x) = inner {
+            inner = x;
+        }
+        let arg = match inner {
+            // A lifted INDEX that isn't kept as one reference: #VALUE! per element (as Excel).
+            Expr::Call(name, _) if name.eq_ignore_ascii_case("INDEX") => match self.index_ref_arg(inner) {
+                Some((ev, Some(shape))) if !matches!(ev, Ev::R(_)) => match lifted_ref_errors(&ev, shape) {
+                    Ev::V(Value::Array(a)) => RefArg::Many(RefArray::not_references(&a)),
+                    ev => RefArg::One(ev),
+                },
+                Some((ev, _)) => RefArg::One(ev),
+                None => self.ref_arg(e),
+            },
+            _ => self.ref_arg(e),
+        };
+        match arg {
+            RefArg::One(Ev::V(Value::Array(a))) if !super::call::is_array_constant(e) => RefArg::Many(RefArray::not_references(&a)),
+            arg => arg,
         }
     }
 
@@ -759,20 +806,29 @@ impl<'h> Evaluator<'h> {
         self.builtin("XLOOKUP", args)
     }
 
+    /// CELL: lifted over an info_type array and over an array of references (or a computed
+    /// array, one #VALUE! per element) in its reference.
     pub(super) fn cell_info(&mut self, args: &[Expr]) -> Ev {
-        let kind = match self.arg_val(args, 0).map(|v| v.scalar().to_text()) {
-            Some(Ok(t)) => t.to_ascii_lowercase(),
-            Some(Err(e)) => return err(e),
+        let kind = match self.arg_val(args, 0) {
+            Some(Value::Array(a)) => RefArg::Many(RefArray { rows: a.rows, cols: a.cols, refs: a.data.iter().cloned().map(Ev::V).collect() }),
+            Some(v) => RefArg::One(Ev::V(v)),
             None => return err(CellError::Value),
         };
-        let reference = match args.get(1) {
-            Some(a) => Some(match self.index_ref_arg(a) {
-                // An array of references that isn't kept as one: #VALUE! per element, as Excel.
-                Some((ev, Some(shape))) if !matches!(ev, Ev::R(_)) => return lifted_ref_errors(&ev, shape),
-                Some((ev, _)) => ev,
-                None => self.eval(a),
-            }),
-            None => None,
+        let mut lifted = vec![kind];
+        if let Some(a) = args.get(1) {
+            lifted.push(self.ref_param(a));
+        }
+        self.lift_refs(lifted, |s, mut evs| {
+            let reference = if evs.len() > 1 { evs.pop() } else { None };
+            let kind = evs.pop().map_or(Value::Error(CellError::Value), |ev| s.deref(ev).scalar());
+            s.cell_info_of(kind, reference)
+        })
+    }
+
+    fn cell_info_of(&mut self, kind: Value, reference: Option<Ev>) -> Ev {
+        let kind = match kind.to_text() {
+            Ok(t) => t.to_ascii_lowercase(),
+            Err(e) => return err(e),
         };
         let area = match reference {
             Some(Ev::R(a)) => a.first().copied(),
@@ -901,7 +957,9 @@ impl<'h> Evaluator<'h> {
                 k = Some(v);
             }
         }
-        let refs: Vec<RefArg> = refs.iter().map(|e| self.ref_arg(e)).collect();
+        // SUBTOTAL lifts over a computed array too (one #VALUE! per element); AGGREGATE's array
+        // form (14-19) takes it as values.
+        let refs: Vec<RefArg> = refs.iter().map(|e| if name == "SUBTOTAL" { self.ref_param(e) } else { self.ref_arg(e) }).collect();
         // AGGREGATE's reference form takes references, not an array of them (SUBTOTAL lifts it).
         // Its array form (14-19) does not lift it either.
         if name == "AGGREGATE" && refs.iter().any(|r| matches!(r, RefArg::Many(_))) {

@@ -3915,8 +3915,9 @@ fn indirect_of_text_arrays_where_values_are_needed_is_value_error() {
     // SUM walks an array of references element by element: A2 + A1.
     t.set("D2", "=SUM(INDIRECT({\"A2\",\"A1\"}))");
     assert_eq!(t.num("D2"), 12.0);
+    // AREAS takes references one by one: one count per reference (measured in Excel, {1,1}).
     t.set("D3", "=AREAS(INDIRECT({\"A1\",\"A2\"}))");
-    assert_eq!(t.get("D3"), Value::Error(CellError::Value));
+    assert_eq!((t.num("D3"), t.num("E3")), (1.0, 1.0));
     // A one-element array is a single reference.
     t.set("D4", "=SUM(INDIRECT({\"A2\"}))");
     assert_eq!(t.num("D4"), 7.0);
