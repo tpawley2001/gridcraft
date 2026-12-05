@@ -1,5 +1,5 @@
 //! Database functions given an error as the field or criteria argument. Measured in Microsoft 365
-//! Excel (en-US, CalculateFull) on a synthetic probe workbook (probe 1205zl). Each row is wrapped as
+//! Excel (en-US, CalculateFull) on a synthetic probe workbook (probes 1205zl/1205zm). Each row is wrapped as
 //! IFERROR(ARRAYTOTEXT(f,1)&"","E"&ERROR.TYPE(f)); "E2" #DIV/0!, "E3" #VALUE!.
 //! Fixture: R1 "Fld", R2 =1/0, R3 3; S1 "Fld", S2 ">0"; N1 =1/0. Formulas and values only.
 
@@ -35,6 +35,12 @@ fn database_functions_with_an_error_field_or_criteria_match_excel() {
         ("DCOUNTA(R1:R3,1/0,S1:S2)", "E2"),
         ("DCOUNTA(R1:R3,SEQUENCE(1)/0,S1:S2)", "{#DIV/0!}"),
         ("DCOUNTA(R1:R3,N1,S1:S2)", "E3"),
+        ("DSUM(R1:R3,1,{2})", "{#VALUE!}"),
+        ("DSUM(R1:R3,1,SEQUENCE(1)*2)", "{#VALUE!}"),
+        ("DSUM(R1:R3,{2},S1:S2)", "{#VALUE!}"),
+        ("DSUM(R1:R3,SEQUENCE(1)*2,S1:S2)", "{#VALUE!}"),
+        ("DCOUNTA(R1:R3,{2},S1:S2)", "{#VALUE!}"),
+        ("DCOUNTA(R1:R3,SEQUENCE(1)*2,S1:S2)", "{#VALUE!}"),
     ];
     let mut bad = Vec::new();
     for (f, want) in rows {
