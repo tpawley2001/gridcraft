@@ -179,6 +179,77 @@ impl<'h> Evaluator<'h> {
         }
     }
 
+    /// MAP: one LAMBDA call per position; arrays of different shapes do not broadcast.
+    fn map_fn(&mut self, args: &[Expr]) -> Ev {
+        if args.len() < 2 {
+            return err(CellError::Value);
+        }
+        let Some(l) = self.lambda_arg(args.last(), args.len() - 1) else { return err(CellError::Value) };
+        // Each array with, for a single-area reference whose cells it holds one for one,
+        // that area: its elements are passed as references to their cells (ISREF is TRUE).
+        let mut arrays: Vec<(Arc<Array>, Option<Area>)> = Vec::with_capacity(args.len() - 1);
+        for a in &args[..args.len() - 1] {
+            let ev = self.eval(a);
+            let area = match &ev {
+                Ev::R(areas) => match areas.as_slice() {
+                    [one] => Some(*one),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let arr = map_as_array(self.deref(ev));
+            let area = area.filter(|x| x.range.height() as usize == arr.rows && x.range.width() as usize == arr.cols);
+            arrays.push((arr, area));
+        }
+        let rows = arrays.iter().map(|(a, _)| a.rows).max().unwrap_or(1);
+        let cols = arrays.iter().map(|(a, _)| a.cols).max().unwrap_or(1);
+        let Some(n) = broadcast_len(rows, cols) else { return err(CellError::Num) };
+        // The LAMBDA takes one parameter per array.
+        if l.params.len() != arrays.len() {
+            return err(CellError::Value);
+        }
+        let mut out = Vec::with_capacity(n);
+        for r in 0..rows {
+            for c in 0..cols {
+                // Arrays of different shapes do not broadcast: a position past the end of
+                // any array is #N/A, even for a single row or column (as Excel).
+                let mut bound = Vec::with_capacity(arrays.len());
+                let mut missing = false;
+                for (p, (a, area)) in l.params.iter().zip(arrays.iter()) {
+                    let v = match (a.get(r, c), area) {
+                        (None, _) => {
+                            missing = true;
+                            break;
+                        }
+                        (Some(_), Some(area)) => {
+                            let cell = CellRef { row: area.range.start.row + r as u32, col: area.range.start.col + c as u32 };
+                            Ev::R(vec![Area { zero_blanks: area.zero_blanks, sheet: area.sheet, range: RangeRef::cell(cell) }])
+                        }
+                        (Some(v), None) => Ev::V(v.clone()),
+                    };
+                    bound.push((p.clone(), v));
+                }
+                if missing {
+                    out.push(Value::Error(CellError::NA));
+                    continue;
+                }
+                let v = self.call_lambda_values(&l, bound);
+                let Some(one) = single(self.deref(v)) else { return err(CellError::Calc) };
+                out.push(one);
+            }
+        }
+        // A blank the LAMBDA hands back (an empty cell of a mapped range) is a blank
+        // element: COUNTA counts it, as for the arrays VSTACK or SORT lay out.
+        let marks: Vec<bool> = out.iter().map(|v| matches!(v, Value::Empty)).collect();
+        match Array::new(rows, cols, out) {
+            Some(mut a) => {
+                a.blanks = marks.contains(&true).then_some(marks);
+                Ev::V(Value::from(a))
+            }
+            None => err(CellError::Calc),
+        }
+    }
+
     pub(super) fn higher_order(&mut self, name: &str, args: &[Expr]) -> Ev {
         let as_array = |v: Value| -> Arc<Array> {
             match v {
@@ -187,75 +258,7 @@ impl<'h> Evaluator<'h> {
             }
         };
         match name {
-            "MAP" => {
-                if args.len() < 2 {
-                    return err(CellError::Value);
-                }
-                let Some(l) = self.lambda_arg(args.last(), args.len() - 1) else { return err(CellError::Value) };
-                // Each array with, for a single-area reference whose cells it holds one for one,
-                // that area: its elements are passed as references to their cells (ISREF is TRUE).
-                let mut arrays: Vec<(Arc<Array>, Option<Area>)> = Vec::with_capacity(args.len() - 1);
-                for a in &args[..args.len() - 1] {
-                    let ev = self.eval(a);
-                    let area = match &ev {
-                        Ev::R(areas) => match areas.as_slice() {
-                            [one] => Some(*one),
-                            _ => None,
-                        },
-                        _ => None,
-                    };
-                    let arr = as_array(self.deref(ev));
-                    let area = area.filter(|x| x.range.height() as usize == arr.rows && x.range.width() as usize == arr.cols);
-                    arrays.push((arr, area));
-                }
-                let rows = arrays.iter().map(|(a, _)| a.rows).max().unwrap_or(1);
-                let cols = arrays.iter().map(|(a, _)| a.cols).max().unwrap_or(1);
-                let Some(n) = broadcast_len(rows, cols) else { return err(CellError::Num) };
-                // The LAMBDA takes one parameter per array.
-                if l.params.len() != arrays.len() {
-                    return err(CellError::Value);
-                }
-                let mut out = Vec::with_capacity(n);
-                for r in 0..rows {
-                    for c in 0..cols {
-                        // Arrays of different shapes do not broadcast: a position past the end of
-                        // any array is #N/A, even for a single row or column (as Excel).
-                        let mut bound = Vec::with_capacity(arrays.len());
-                        let mut missing = false;
-                        for (p, (a, area)) in l.params.iter().zip(arrays.iter()) {
-                            let v = match (a.get(r, c), area) {
-                                (None, _) => {
-                                    missing = true;
-                                    break;
-                                }
-                                (Some(_), Some(area)) => {
-                                    let cell = CellRef { row: area.range.start.row + r as u32, col: area.range.start.col + c as u32 };
-                                    Ev::R(vec![Area { zero_blanks: area.zero_blanks, sheet: area.sheet, range: RangeRef::cell(cell) }])
-                                }
-                                (Some(v), None) => Ev::V(v.clone()),
-                            };
-                            bound.push((p.clone(), v));
-                        }
-                        if missing {
-                            out.push(Value::Error(CellError::NA));
-                            continue;
-                        }
-                        let v = self.call_lambda_values(&l, bound);
-                        let Some(one) = single(self.deref(v)) else { return err(CellError::Calc) };
-                        out.push(one);
-                    }
-                }
-                // A blank the LAMBDA hands back (an empty cell of a mapped range) is a blank
-                // element: COUNTA counts it, as for the arrays VSTACK or SORT lay out.
-                let marks: Vec<bool> = out.iter().map(|v| matches!(v, Value::Empty)).collect();
-                match Array::new(rows, cols, out) {
-                    Some(mut a) => {
-                        a.blanks = marks.contains(&true).then_some(marks);
-                        Ev::V(Value::from(a))
-                    }
-                    None => err(CellError::Calc),
-                }
-            }
+            "MAP" => self.map_fn(args),
             "REDUCE" | "SCAN" => {
                 let scalar = std::mem::take(&mut self.scalar_reduce);
                 if args.len() != 3 {
@@ -381,5 +384,12 @@ impl<'h> Evaluator<'h> {
             }
             _ => err(CellError::Name),
         }
+    }
+}
+
+fn map_as_array(v: Value) -> Arc<Array> {
+    match v {
+        Value::Array(a) => a,
+        other => Arc::new(Array::scalar(other)),
     }
 }
