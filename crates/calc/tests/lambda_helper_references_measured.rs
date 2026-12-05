@@ -67,6 +67,11 @@ fn lambda_helpers_keep_references_like_excel() {
         ("REDUCE(P2:P3,{1,2},LAMBDA(a,x,OFFSET(a,1,0)))", "{30;40}"),
         ("SUM(REDUCE(P2:P3,{1,2},LAMBDA(a,x,OFFSET(a,1,0))))", "{70}"),
         ("SUM(REDUCE(P2,P3:P4,LAMBDA(a,x,(a,x))))", "{60}"),
+        // Probe 1205zzk: nested helpers, INDEX/AREAS of the bound cell, optional lambda parameters.
+        ("MAP(P2:P3,LAMBDA(c,REDUCE(0,c:P4,LAMBDA(a,x,a+ROW(x)))))", "{9;7}"),
+        ("SCAN(0,P2:P3,LAMBDA(a,x,a+ROW(INDEX(x,1))))", "{2;5}"),
+        ("REDUCE(0,P2:P3,LAMBDA(a,x,a+AREAS(x)))", "{2}"),
+        ("MAP(P2:P3,LAMBDA(c,[d],ISOMITTED(d)))", "{TRUE;TRUE}"),
     ]);
 }
 
