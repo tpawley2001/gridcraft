@@ -150,7 +150,19 @@ fn scan_desc(x: &Value, hay: &[Value]) -> Option<usize> {
 /// toward the end; measured: `XMATCH(11, {1;2;3;4;;6;7;8;9;10}, -1, -2)` is 6). Unlike the legacy
 /// approximate match no entry is skipped (observed: `XLOOKUP(46523, {9700;"xyz";"xyz";160726;
 /// 204100;510300}, …, 0, 1, 2)` returns the row of the first "xyz").
+///
+/// A blank needle (an empty cell) ranks above every value and equal to a blank entry when
+/// ascending; descending, it ranks before every entry, blanks included, so the bisection ends
+/// before the first entry (measured in Excel 365: next smaller is the first entry, exact and next
+/// larger are #N/A). It is never read as numeric zero.
 fn binary_order(v: &Value, x: &Value, desc: bool) -> Ordering {
+    if matches!(x, Value::Empty) {
+        return match v {
+            _ if desc => Ordering::Greater,
+            Value::Empty => Ordering::Equal,
+            _ => Ordering::Less,
+        };
+    }
     let o = match v {
         Value::Empty => Ordering::Greater,
         _ => lookup_order(v, x),
@@ -331,18 +343,7 @@ fn xsearch(x: &Value, hay: &[Value], match_mode: i64, search_mode: i64) -> R<Opt
     if match_mode == 2 && search_mode.abs() == 2 {
         return Err(CellError::Value);
     }
-    if search_mode.abs() == 2 && matches!(x, Value::Empty) {
-        // A blank needle only matches a blank entry; the bisection would read it as numeric
-        // zero. Blanks sort last in both directions, so the first blank entry is the only
-        // possible exact match, and no entry is larger than a blank.
-        let p = hay.partition_point(|v| !matches!(v, Value::Empty));
-        if matches!(hay.get(p), Some(Value::Empty)) {
-            return Ok(Some(p));
-        }
-        if match_mode != -1 {
-            return Ok(None);
-        }
-    } else if search_mode.abs() == 2 {
+    if search_mode.abs() == 2 {
         let desc = search_mode == -2;
         let (lo, hi) = match bisect(x, hay, desc) {
             Ok(p) => return Ok(Some(p)),
@@ -908,25 +909,35 @@ mod tests {
         let keys = || rf(col(&[0.0, 1.0, 3.0]));
         let values = || av(col(&[10.0, 20.0, 30.0]));
         close(ev("XLOOKUP", vec![blank(), keys(), values(), n(999.0), n(0.0)]), 999.0);
-        // Binary exact search (search mode 2 ascending, -2 descending) does not coerce the blank
-        // needle to zero either: {0} has no blank entry, {0;blank} has one last.
+        // Binary search does not coerce the blank needle to zero either: {0} has no blank entry,
+        // {0;blank} has one last. Ascending (search mode 2), a blank ranks above every value and
+        // equal to a blank entry.
         let zero = || rf(col(&[0.0]));
         let zero_then_blank = || rf(arr(vec![vec![nv(0.0)], vec![Value::Empty]]));
         let just_blank = || rf(arr(vec![vec![Value::Empty]]));
+        is_err(ev("XMATCH", vec![blank(), zero(), n(0.0), n(2.0)]), CellError::NA);
+        close(ev("XMATCH", vec![blank(), zero_then_blank(), n(0.0), n(2.0)]), 2.0);
+        close(ev("XMATCH", vec![blank(), just_blank(), n(0.0), n(2.0)]), 1.0);
+        close(ev("XLOOKUP", vec![blank(), zero(), av(col(&[10.0])), n(999.0), n(0.0), n(2.0)]), 999.0);
+        close(ev("XLOOKUP", vec![blank(), just_blank(), av(col(&[10.0])), n(999.0), n(0.0), n(2.0)]), 10.0);
+        // The approximate modes (-1 next smaller, 1 next larger) take a present blank first.
+        for mm in [-1.0, 1.0] {
+            close(ev("XMATCH", vec![blank(), just_blank(), n(mm), n(2.0)]), 1.0);
+            close(ev("XMATCH", vec![blank(), zero_then_blank(), n(mm), n(2.0)]), 2.0);
+            close(ev("XLOOKUP", vec![blank(), just_blank(), av(col(&[10.0])), n(999.0), n(mm), n(2.0)]), 10.0);
+            close(ev("XLOOKUP", vec![blank(), zero_then_blank(), av(col(&[10.0, 20.0])), n(999.0), n(mm), n(2.0)]), 20.0);
+        }
+        // Descending (search mode -2), the reversed comparison ranks the blank needle before every
+        // entry, blanks included: exact and next larger miss, next smaller is the first entry
+        // (measured in Excel 365).
+        for keys in [zero(), zero_then_blank(), just_blank()] {
+            is_err(ev("XMATCH", vec![blank(), keys.clone(), n(0.0), n(-2.0)]), CellError::NA);
+            is_err(ev("XMATCH", vec![blank(), keys.clone(), n(1.0), n(-2.0)]), CellError::NA);
+            close(ev("XMATCH", vec![blank(), keys, n(-1.0), n(-2.0)]), 1.0);
+        }
+        close(ev("XLOOKUP", vec![blank(), just_blank(), av(col(&[10.0])), n(999.0), n(0.0), n(-2.0)]), 999.0);
+        close(ev("XLOOKUP", vec![blank(), zero_then_blank(), av(col(&[10.0, 20.0])), n(999.0), n(-1.0), n(-2.0)]), 10.0);
         for mode in [2.0, -2.0] {
-            is_err(ev("XMATCH", vec![blank(), zero(), n(0.0), n(mode)]), CellError::NA);
-            close(ev("XMATCH", vec![blank(), zero_then_blank(), n(0.0), n(mode)]), 2.0);
-            close(ev("XMATCH", vec![blank(), just_blank(), n(0.0), n(mode)]), 1.0);
-            close(ev("XLOOKUP", vec![blank(), zero(), av(col(&[10.0])), n(999.0), n(0.0), n(mode)]), 999.0);
-            close(ev("XLOOKUP", vec![blank(), just_blank(), av(col(&[10.0])), n(999.0), n(0.0), n(mode)]), 10.0);
-            // The approximate binary modes (-1 next smaller, 1 next larger) still take a present
-            // exact blank before their fallback, in both search directions.
-            for mm in [-1.0, 1.0] {
-                close(ev("XMATCH", vec![blank(), just_blank(), n(mm), n(mode)]), 1.0);
-                close(ev("XMATCH", vec![blank(), zero_then_blank(), n(mm), n(mode)]), 2.0);
-                close(ev("XLOOKUP", vec![blank(), just_blank(), av(col(&[10.0])), n(999.0), n(mm), n(mode)]), 10.0);
-                close(ev("XLOOKUP", vec![blank(), zero_then_blank(), av(col(&[10.0, 20.0])), n(999.0), n(mm), n(mode)]), 20.0);
-            }
             // Without a blank entry, next larger finds nothing: a blank ranks above every
             // non-blank entry (measured in Excel 365: XMATCH(Z1,M1:M3,1) is #N/A).
             is_err(ev("XMATCH", vec![blank(), zero(), n(1.0), n(mode)]), CellError::NA);
