@@ -210,6 +210,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 ## Revision history
 
 | Date | Change | Summary |
+| 2026-12-04 | minor | DATEVALUE, TIMEVALUE and VALUE read a time before the date (`10:30 2024-01-15`, `1:30 PM 1/15/2024`), a date with an AM/PM hour (`1/15/2024 10 PM`) and ignore one trailing colon (`1:30:`); dotted dates (`2024.1.5`), AM/PM without a space (`10PM`) and a comma before the time (`1/15/2024, 10:30`) are `#VALUE!`, as measured in Excel; typed entry unchanged (`date_text_shapes.rs`); no score change. |
 |---|---|---|
 | 2026-12-04 | minor | REGEXEXTRACT lifts element by element over an array computed by another function (`TRIM(A1:A10)`, `A1:A10&""`, `VSTACK(A1,A2)`), as Excel; only an array constant written in the formula still gives its first element (was: every non-reference array). Covered by `regexextract_computed_array.rs`; no score change. |
 | 2026-12-04 | minor | REGEXEXTRACT mode 2 gives `#N/A` when the pattern has capture groups and nothing matches, as Excel (was `#VALUE!`); a pattern with no groups is still `#VALUE!`, matched or not (`regexextract_mode2_no_match.rs`); no score change. |
