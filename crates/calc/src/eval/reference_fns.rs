@@ -691,13 +691,14 @@ impl<'h> Evaluator<'h> {
                 let fmt = gridcraft_numfmt::NumberFormat::parse(&code);
                 Ev::V(Value::number(if fmt.parentheses() { 1.0 } else { 0.0 }))
             }
-            // Text cells report their horizontal alignment; numbers and empty cells report "".
+            // Non-empty text cells report their horizontal alignment; numbers, empty cells and the
+            // empty text report "".
             "prefix" => {
-                let text = matches!(self.cell(a.sheet, c), Value::Text(_));
+                let text = matches!(self.cell(a.sheet, c), Value::Text(t) if !t.is_empty());
                 let wb = self.host.workbook();
                 let prefix = if text {
                     match wb.sheet(a.sheet).map(|s| wb.styles.get(s.style_id(c)).align.h) {
-                        Some(gridcraft_model::HAlign::Center) => "^",
+                        Some(gridcraft_model::HAlign::Center | gridcraft_model::HAlign::CenterAcross) => "^",
                         Some(gridcraft_model::HAlign::Right) => "\"",
                         Some(gridcraft_model::HAlign::Fill) => "\\",
                         _ => "'",
