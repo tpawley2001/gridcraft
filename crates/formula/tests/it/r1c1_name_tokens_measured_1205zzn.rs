@@ -1,5 +1,6 @@
 //! A name that reads as an R1C1 reference (`c`, `R`, `rc`, `R2C3`) outside a LET/LAMBDA binding: Excel
-//! won't open a workbook holding one. Measured one formula per file on Microsoft 365 Excel.
+//! won't open a workbook holding one. Measured one formula per file on Microsoft 365 Excel
+//! (probes 1205zzn, 1205zzp).
 
 use gridcraft_formula::{grammar_violation, parse};
 
@@ -27,6 +28,16 @@ fn other_names_and_bound_parameters_are_kept() {
         "MAP(P2:P3,LAMBDA(c,[d],ISOMITTED(d)))",
         "MAP(P2:P3,LAMBDA(c,MAP(c,LAMBDA(d,ROW(d)))))",
         "BYROW(P2:Q3,LAMBDA(r,COUNTA(r)))",
+        // A row number outside 1..=1048576 makes it an ordinary name (probe 1205zzp).
+        "R0C0",
+        "R1048577C1",
+        "LET(rc,1,rc)",
+        "XFE1",
+        "AAAA1",
+        "TRUE1",
+        "x1y",
+        "a.b",
+        "_x",
     ] {
         assert_eq!(violation(f), None, "{f} should be kept");
     }
