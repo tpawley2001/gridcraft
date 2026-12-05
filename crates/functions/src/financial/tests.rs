@@ -308,6 +308,7 @@ fn cash_flows() {
     close_tol(ev("PDURATION", vec![n(0.025), n(2000.0), n(2200.0)]), 3.859866163, 1e-9);
     is_err(ev("PDURATION", vec![n(0.0), n(2000.0), n(2200.0)]), CellError::Num);
     close_tol(ev("RRI", vec![n(96.0), n(10000.0), n(11000.0)]), 0.0009933, 1e-4);
+    is_err(ev("RRI", vec![n(1.0), n(-1.0), n(2.0)]), CellError::Num);
     close(ev("DOLLARDE", vec![n(1.02), n(16.0)]), 1.125);
     close(ev("DOLLARDE", vec![n(1.1), n(32.0)]), 1.3125);
     close(ev("DOLLARFR", vec![n(1.125), n(16.0)]), 1.02);
