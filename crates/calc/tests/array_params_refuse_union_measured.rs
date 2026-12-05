@@ -51,6 +51,62 @@ fn array_parameters_refuse_a_union_like_excel() {
     ]);
 }
 
+/// Probe 1205zzd: Q2:Q5 = 10^2..40^2 mod 37 = 26, 30, 12, 9 (P2:P8 as above). Every paired-array
+/// statistic refuses a union in either position.
+#[test]
+fn paired_array_statistics_refuse_a_union_like_excel() {
+    check_with_q(&[
+        ("PEARSON((P2:P3,P7:P8),Q2:Q5)", "E3"),
+        ("PEARSON(Q2:Q5,(P2:P3,P7:P8))", "E3"),
+        ("RSQ((P2:P3,P7:P8),Q2:Q5)", "E3"),
+        ("SLOPE((P2:P3,P7:P8),Q2:Q5)", "E3"),
+        ("SLOPE(Q2:Q5,(P2:P3,P7:P8))", "E3"),
+        ("INTERCEPT((P2:P3,P7:P8),Q2:Q5)", "E3"),
+        ("STEYX((P2:P3,P7:P8),Q2:Q5)", "E3"),
+        ("FORECAST.LINEAR(5,(P2:P3,P7:P8),Q2:Q5)", "E3"),
+        ("FORECAST(5,(P2:P3,P7:P8),Q2:Q5)", "E3"),
+        ("COVARIANCE.S((P2:P3,P7:P8),Q2:Q5)", "E3"),
+        ("COVAR((P2:P3,P7:P8),Q2:Q5)", "E3"),
+        ("T.TEST((P2:P3,P7:P8),Q2:Q5,2,1)", "E3"),
+        ("CHISQ.TEST((P2:P3,P7:P8),Q2:Q5)", "E3"),
+        ("F.TEST((P2:P3,P7:P8),Q2:Q5)", "E3"),
+        ("FORECAST.ETS(5,(P2:P3,P7:P8),Q2:Q5)", "E3"),
+        ("XNPV(0.1,(P2:P3,P7:P8),{1,2,3,4})", "E3"),
+        ("SERIESSUM(1,1,1,(P2:P3,P7:P8))", "E3"),
+        ("LOGEST((P2:P3,P7:P8))", "E4"),
+        // Already right; must stay.
+        ("SUMXMY2((P2:P3,P7:P8),Q2:Q5)", "E3"),
+        ("KURT((P2:P3,P7:P8))", "{-4.8905325443787}"),
+        ("DEVSQ((P2:P3,P7:P8))", "{2600}"),
+        ("TRIMMEAN((P2:P3,P7:P8),0.5)", "{40}"),
+        ("VAR.P((P2:P3,P7:P8))", "{650}"),
+        ("PERCENTILE.EXC((P2:P3,P7:P8),0.5)", "{40}"),
+        ("AGGREGATE(14,6,(P2:P3,P7:P8),1)", "{70}"),
+        ("SUBTOTAL(9,(P2:P3,P7:P8))", "{160}"),
+    ]);
+}
+
+fn check_with_q(rows: &[(&str, &str)]) {
+    let mut bad = Vec::new();
+    for (f, want) in rows {
+        let mut wb = Workbook::new();
+        let sheet = wb.sheet_mut(0).unwrap();
+        for (i, v) in [10.0_f64, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0].into_iter().enumerate() {
+            let row = 1 + i as u32;
+            sheet.cells.set(CellRef::new(row, 15), Cell::value(Value::Number(v)));
+            sheet.cells.set(CellRef::new(row, 16), Cell::value(Value::Number((v * v) % 37.0)));
+        }
+        let at = CellRef::new(29, 0);
+        sheet.cells.set(at, Cell::formula(Formula::new(&format!("=IFERROR(ARRAYTOTEXT({f},1)&\"\",\"E\"&ERROR.TYPE({f}))"))));
+        Calc::new().recalc_all(&mut wb);
+        let got = wb.sheet(0).unwrap().value(at);
+        if got != Value::Text((*want).into()) {
+            bad.push(format!("{f}: want {want}, got {got:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{} of {} rows differ from Excel:\n{}", bad.len(), rows.len(), bad.join("\n"));
+}
+
 #[test]
 fn functions_that_read_a_union_keep_reading_it_like_excel() {
     check(&[
