@@ -212,3 +212,150 @@ fn row_column_cell_subtotal_lift_over_a_computed_array() {
     }
     assert!(bad.is_empty(), "{} of {} rows differ from Excel:\n{}", bad.len(), rows.len(), bad.join("\n"));
 }
+
+fn eval_zt(f: &str) -> Value {
+    let mut wb = Workbook::new();
+    let sheet = wb.sheet_mut(0).unwrap();
+    // U1:U6 = 3, 1, (blank), 2, "x", 5; V1:V6 = 10, 20, ..., 60.
+    let u =
+        [Some(Value::Number(3.0)), Some(Value::Number(1.0)), None, Some(Value::Number(2.0)), Some(Value::Text("x".into())), Some(Value::Number(5.0))];
+    for (r, v) in u.into_iter().enumerate() {
+        if let Some(v) = v {
+            sheet.cells.set(CellRef::new(u32::try_from(r).unwrap(), 20), Cell::value(v));
+        }
+        sheet.cells.set(CellRef::new(u32::try_from(r).unwrap(), 21), Cell::value(Value::Number(10.0 * (r as f64 + 1.0))));
+    }
+    let at = CellRef::new(29, 0);
+    sheet.cells.set(at, Cell::formula(Formula::new(&format!("=IFERROR(ARRAYTOTEXT({f},1)&\"\",\"E\"&ERROR.TYPE({f}))"))));
+    Calc::new().recalc_all(&mut wb);
+    wb.sheet(0).unwrap().value(at)
+}
+
+/// Probe 1205zt: an ARRAY OF REFERENCES (OFFSET/INDIRECT with an array argument) in a reference parameter is
+/// evaluated once per reference (AREAS, CELL, ROW, FORMULATEXT lift too: FORMULATEXT of a constant cell is #N/A).
+/// CHOOSE with an array index_num gives VALUES, not references: in a reference-only parameter it is a computed
+/// array, so each element is #VALUE! (T of it maps to ""). Plain-function controls (SUM, N, COUNT...) included.
+#[test]
+fn arrays_of_references_lift_and_choose_with_an_array_index_gives_values() {
+    let rows: &[(&str, &str)] = &[
+        ("SUMIF(OFFSET(U1,{0;1;2},0),\">1\")", "{3;0;0}"),
+        ("SUMIF(OFFSET(U1:U2,{0,2},0),\">1\")", "{3,2}"),
+        ("SUMIF(INDIRECT({\"U1\",\"U2:U4\"}),\">1\")", "{3,2}"),
+        ("SUMIF(CHOOSE({1;2},U1,U3:U4),\">1\")", "{#VALUE!;#VALUE!}"),
+        ("COUNTIF(OFFSET(U1,{0;1;2},0),\">1\")", "{1;0;0}"),
+        ("COUNTIF(OFFSET(U1:U2,{0,2},0),\">1\")", "{1,1}"),
+        ("COUNTIF(INDIRECT({\"U1\",\"U2:U4\"}),\">1\")", "{1,1}"),
+        ("COUNTIF(CHOOSE({1;2},U1,U3:U4),\">1\")", "{#VALUE!;#VALUE!}"),
+        ("AVERAGEIF(OFFSET(U1,{0;1;2},0),\">0\")", "{3;1;#DIV/0!}"),
+        ("AVERAGEIF(OFFSET(U1:U2,{0,2},0),\">0\")", "{2,2}"),
+        ("AVERAGEIF(INDIRECT({\"U1\",\"U2:U4\"}),\">0\")", "{3,1.5}"),
+        ("AVERAGEIF(CHOOSE({1;2},U1,U3:U4),\">0\")", "{#VALUE!;#VALUE!}"),
+        ("SUMIFS(OFFSET(U1,{0;1;2},0),OFFSET(U1,{0;1;2},0),\">1\")", "{3;0;0}"),
+        ("SUMIFS(OFFSET(U1:U2,{0,2},0),OFFSET(U1:U2,{0,2},0),\">1\")", "{3,2}"),
+        ("SUMIFS(INDIRECT({\"U1\",\"U2:U4\"}),INDIRECT({\"U1\",\"U2:U4\"}),\">1\")", "{3,2}"),
+        ("SUMIFS(CHOOSE({1;2},U1,U3:U4),CHOOSE({1;2},U1,U3:U4),\">1\")", "{#VALUE!;#VALUE!}"),
+        ("COUNTIFS(OFFSET(U1,{0;1;2},0),\">0\")", "{1;1;0}"),
+        ("COUNTIFS(OFFSET(U1:U2,{0,2},0),\">0\")", "{2,1}"),
+        ("COUNTIFS(INDIRECT({\"U1\",\"U2:U4\"}),\">0\")", "{1,2}"),
+        ("COUNTIFS(CHOOSE({1;2},U1,U3:U4),\">0\")", "{#VALUE!;#VALUE!}"),
+        ("MAXIFS(OFFSET(U1,{0;1;2},0),OFFSET(U1,{0;1;2},0),\">0\")", "{3;1;0}"),
+        ("MAXIFS(OFFSET(U1:U2,{0,2},0),OFFSET(U1:U2,{0,2},0),\">0\")", "{3,2}"),
+        ("MAXIFS(INDIRECT({\"U1\",\"U2:U4\"}),INDIRECT({\"U1\",\"U2:U4\"}),\">0\")", "{3,2}"),
+        ("MAXIFS(CHOOSE({1;2},U1,U3:U4),CHOOSE({1;2},U1,U3:U4),\">0\")", "{#VALUE!;#VALUE!}"),
+        ("SUBTOTAL(9,OFFSET(U1,{0;1;2},0))", "{3;1;0}"),
+        ("SUBTOTAL(9,OFFSET(U1:U2,{0,2},0))", "{4,2}"),
+        ("SUBTOTAL(9,INDIRECT({\"U1\",\"U2:U4\"}))", "{3,3}"),
+        ("SUBTOTAL(9,CHOOSE({1;2},U1,U3:U4))", "{#VALUE!;#VALUE!}"),
+        ("SUBTOTAL(3,OFFSET(U1,{0;1;2},0))", "{1;1;0}"),
+        ("SUBTOTAL(3,OFFSET(U1:U2,{0,2},0))", "{2,1}"),
+        ("SUBTOTAL(3,INDIRECT({\"U1\",\"U2:U4\"}))", "{1,2}"),
+        ("SUBTOTAL(3,CHOOSE({1;2},U1,U3:U4))", "{#VALUE!;#VALUE!}"),
+        ("SUBTOTAL(103,OFFSET(U1,{0;1;2},0))", "{1;1;0}"),
+        ("SUBTOTAL(103,OFFSET(U1:U2,{0,2},0))", "{2,1}"),
+        ("SUBTOTAL(103,INDIRECT({\"U1\",\"U2:U4\"}))", "{1,2}"),
+        ("SUBTOTAL(103,CHOOSE({1;2},U1,U3:U4))", "{#VALUE!;#VALUE!}"),
+        ("COUNTBLANK(OFFSET(U1,{0;1;2},0))", "{0;0;1}"),
+        ("COUNTBLANK(OFFSET(U1:U2,{0,2},0))", "{0,1}"),
+        ("COUNTBLANK(INDIRECT({\"U1\",\"U2:U4\"}))", "{0,1}"),
+        ("COUNTBLANK(CHOOSE({1;2},U1,U3:U4))", "{#VALUE!;#VALUE!}"),
+        ("SUM(OFFSET(U1,{0;1;2},0))", "{4}"),
+        ("SUM(OFFSET(U1:U2,{0,2},0))", "{3}"),
+        ("SUM(INDIRECT({\"U1\",\"U2:U4\"}))", "{4}"),
+        ("SUM(CHOOSE({1;2},U1,U3:U4))", "{5}"),
+        ("N(OFFSET(U1,{0;1;2},0))", "{3;1;0}"),
+        ("N(OFFSET(U1:U2,{0,2},0))", "{3,0}"),
+        ("N(INDIRECT({\"U1\",\"U2:U4\"}))", "{3,1}"),
+        ("N(CHOOSE({1;2},U1,U3:U4))", "{3;2}"),
+        ("T(OFFSET(U1,{0;1;2},0))", "{\"\";\"\";\"\"}"),
+        ("T(OFFSET(U1:U2,{0,2},0))", "{\"\",\"\"}"),
+        ("T(INDIRECT({\"U1\",\"U2:U4\"}))", "{\"\",\"\"}"),
+        ("T(CHOOSE({1;2},U1,U3:U4))", "{\"\";\"\"}"),
+        ("ROWS(OFFSET(U1,{0;1;2},0))", "{3}"),
+        ("ROWS(OFFSET(U1:U2,{0,2},0))", "{1}"),
+        ("ROWS(INDIRECT({\"U1\",\"U2:U4\"}))", "{1}"),
+        ("ROWS(CHOOSE({1;2},U1,U3:U4))", "{2}"),
+        ("AREAS(OFFSET(U1,{0;1;2},0))", "{1;1;1}"),
+        ("AREAS(OFFSET(U1:U2,{0,2},0))", "{1,1}"),
+        ("AREAS(INDIRECT({\"U1\",\"U2:U4\"}))", "{1,1}"),
+        ("AREAS(CHOOSE({1;2},U1,U3:U4))", "{#VALUE!;#VALUE!}"),
+        ("ISREF(OFFSET(U1,{0;1;2},0))", "{FALSE}"),
+        ("ISREF(OFFSET(U1:U2,{0,2},0))", "{FALSE}"),
+        ("ISREF(INDIRECT({\"U1\",\"U2:U4\"}))", "{FALSE}"),
+        ("ISREF(CHOOSE({1;2},U1,U3:U4))", "{FALSE}"),
+        ("CELL(\"address\",OFFSET(U1,{0;1;2},0))", "{\"$U$1\";\"$U$2\";\"$U$3\"}"),
+        ("CELL(\"address\",OFFSET(U1:U2,{0,2},0))", "{\"$U$1\",\"$U$3\"}"),
+        ("CELL(\"address\",INDIRECT({\"U1\",\"U2:U4\"}))", "{\"$U$1\",\"$U$2\"}"),
+        ("CELL(\"address\",CHOOSE({1;2},U1,U3:U4))", "{#VALUE!;#VALUE!}"),
+        ("ROW(OFFSET(U1,{0;1;2},0))", "{1;2;3}"),
+        ("ROW(OFFSET(U1:U2,{0,2},0))", "{1,3}"),
+        ("ROW(INDIRECT({\"U1\",\"U2:U4\"}))", "{1,2}"),
+        ("ROW(CHOOSE({1;2},U1,U3:U4))", "{#VALUE!;#VALUE!}"),
+        ("COUNT(OFFSET(U1,{0;1;2},0))", "{0}"),
+        ("COUNT(OFFSET(U1:U2,{0,2},0))", "{0}"),
+        ("COUNT(INDIRECT({\"U1\",\"U2:U4\"}))", "{0}"),
+        ("COUNT(CHOOSE({1;2},U1,U3:U4))", "{2}"),
+        ("COUNTA(OFFSET(U1,{0;1;2},0))", "{3}"),
+        ("COUNTA(OFFSET(U1:U2,{0,2},0))", "{2}"),
+        ("COUNTA(INDIRECT({\"U1\",\"U2:U4\"}))", "{2}"),
+        ("COUNTA(CHOOSE({1;2},U1,U3:U4))", "{2}"),
+        ("AGGREGATE(9,6,OFFSET(U1,{0;1;2},0))", "E3"),
+        ("AGGREGATE(9,6,OFFSET(U1:U2,{0,2},0))", "E3"),
+        ("AGGREGATE(9,6,INDIRECT({\"U1\",\"U2:U4\"}))", "E3"),
+        ("AGGREGATE(9,6,CHOOSE({1;2},U1,U3:U4))", "E3"),
+        ("RANK(2,OFFSET(U1,{0;1;2},0))", "{#N/A;#N/A;#N/A}"),
+        ("RANK(2,OFFSET(U1:U2,{0,2},0))", "{#N/A,1}"),
+        ("RANK(2,INDIRECT({\"U1\",\"U2:U4\"}))", "{#N/A,1}"),
+        ("RANK(2,CHOOSE({1;2},U1,U3:U4))", "{#VALUE!;#VALUE!}"),
+        ("SUMIF(OFFSET(U1,{0;1;2},0),\">1\",V1)", "{10;0;0}"),
+        ("SUMIF(OFFSET(U1:U2,{0,2},0),\">1\",V1)", "{10,20}"),
+        ("SUMIF(INDIRECT({\"U1\",\"U2:U4\"}),\">1\",V1)", "{10,30}"),
+        ("SUMIF(CHOOSE({1;2},U1,U3:U4),\">1\",V1)", "{#VALUE!;#VALUE!}"),
+        ("ISBLANK(OFFSET(U1,{0;1;2},0))", "{FALSE;FALSE;FALSE}"),
+        ("ISBLANK(OFFSET(U1:U2,{0,2},0))", "{FALSE,FALSE}"),
+        ("ISBLANK(INDIRECT({\"U1\",\"U2:U4\"}))", "{FALSE,FALSE}"),
+        ("ISBLANK(CHOOSE({1;2},U1,U3:U4))", "{FALSE;FALSE}"),
+        ("FORMULATEXT(OFFSET(U1,{0;1;2},0))", "{#N/A;#N/A;#N/A}"),
+        ("FORMULATEXT(OFFSET(U1:U2,{0,2},0))", "{#N/A,#N/A}"),
+        ("FORMULATEXT(INDIRECT({\"U1\",\"U2:U4\"}))", "{#N/A,#N/A}"),
+        ("FORMULATEXT(CHOOSE({1;2},U1,U3:U4))", "{#VALUE!;#VALUE!}"),
+        ("INDEX(OFFSET(U1,{0;1;2},0),1,1)", "{3}"),
+        ("INDEX(OFFSET(U1:U2,{0,2},0),1,1)", "{3;1}"),
+        ("INDEX(INDIRECT({\"U1\",\"U2:U4\"}),1,1)", "{3}"),
+        ("INDEX(CHOOSE({1;2},U1,U3:U4),1,1)", "{3}"),
+        ("OFFSET(OFFSET(U1:U2,{0,2},0),0,1)", "E3"),
+        ("OFFSET(INDIRECT({\"U1\",\"U2:U4\"}),0,1)", "E3"),
+        ("OFFSET(CHOOSE({1;2},U1,U3:U4),0,1)", "{#VALUE!;#VALUE!}"),
+        ("SUMPRODUCT(SUBTOTAL(9,OFFSET(U1,{0;1;2},0)))", "{4}"),
+        ("SUMPRODUCT(SUBTOTAL(9,OFFSET(U1:U2,{0,2},0)))", "{6}"),
+        ("SUMPRODUCT(SUBTOTAL(9,INDIRECT({\"U1\",\"U2:U4\"})))", "{6}"),
+        ("SUMPRODUCT(SUBTOTAL(9,CHOOSE({1;2},U1,U3:U4)))", "E3"),
+    ];
+    let mut bad = Vec::new();
+    for (f, want) in rows {
+        let got = eval_zt(f);
+        if got != Value::Text((*want).into()) {
+            bad.push(format!("{f}: want {want}, got {got:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{} of {} rows differ from Excel:\n{}", bad.len(), rows.len(), bad.join("\n"));
+}
