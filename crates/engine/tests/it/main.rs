@@ -93,6 +93,7 @@ mod image_core;
 mod image_function;
 mod ink_roundtrip;
 mod lambda_optional_param_xlsx;
+mod lambda_optional_params_entry;
 mod lambda_value_groupby_excel;
 mod legacy_array_value_positions;
 mod legacy_groupby_filter_array;
