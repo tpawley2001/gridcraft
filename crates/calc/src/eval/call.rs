@@ -322,15 +322,36 @@ impl<'h> Evaluator<'h> {
         };
         let na_only = name == "IFNA";
         let catches = |error: CellError| !na_only || error == CellError::NA;
-        match &value {
-            Ev::V(Value::Error(error)) if catches(*error) => self.eval(&args[1]),
+        let result = match &value {
+            // A scalar error hands back the fallback as it is (`IFERROR(NA(),J1:J3)` keeps a blank).
+            Ev::V(Value::Error(error)) if catches(*error) => return self.eval(&args[1]),
             Ev::V(Value::Array(array)) if array.data.iter().any(|item| item.as_error().is_some_and(catches)) => {
                 let alternate = self.arg_val(args, 1).unwrap_or_default();
                 Ev::V(if_error_elements(array, &alternate, catches))
             }
             Ev::R(_) => self.if_error_reference(value.clone(), args, catches),
             _ => value,
+        };
+        self.no_blank_elements(result)
+    }
+
+    /// An empty element of an IFERROR/IFNA result over an array or a multi-cell range, from the
+    /// value or from the fallback, is the number 0 (as Excel). Text "" stays text. A single-cell
+    /// reference stays a reference.
+    fn no_blank_elements(&mut self, result: Ev) -> Ev {
+        let array = match result {
+            Ev::V(Value::Array(array)) => array,
+            Ev::R(_) => match self.deref(result.clone()) {
+                Value::Array(array) => array,
+                _ => return result,
+            },
+            result => return result,
+        };
+        if !array.data.iter().any(|item| matches!(item, Value::Empty)) {
+            return Ev::V(Value::Array(array));
         }
+        let data = array.data.iter().cloned().map(Value::empty_to_zero).collect();
+        Ev::V(Array::new(array.rows, array.cols, data).map(Value::from).unwrap_or(Value::Error(CellError::Value)))
     }
 
     fn if_error_reference(&mut self, value: Ev, args: &[Expr], catches: impl Fn(CellError) -> bool + Copy) -> Ev {
