@@ -190,6 +190,13 @@ impl<'h> Evaluator<'h> {
         let mut arrays: Vec<(Arc<Array>, Option<Area>)> = Vec::with_capacity(args.len() - 1);
         for a in &args[..args.len() - 1] {
             let ev = self.eval(a);
+            // A first array that is one plain error value (not an array, not a reference) is
+            // the whole result: the LAMBDA is not called (MAP(1/0,f) is #DIV/0!, as Excel).
+            if arrays.is_empty() {
+                if let Ev::V(Value::Error(e)) = ev {
+                    return err(e);
+                }
+            }
             let area = match &ev {
                 Ev::R(areas) => match areas.as_slice() {
                     [one] => Some(*one),
@@ -250,6 +257,16 @@ impl<'h> Evaluator<'h> {
         }
     }
 
+    /// The array argument of SCAN, REDUCE, BYROW or BYCOL. One plain error value (not an array,
+    /// not a reference) is the helper's whole result, without calling the LAMBDA; a 1x1 array or
+    /// a single-cell reference holding an error is an ordinary one-element array (as Excel).
+    fn helper_array(&mut self, e: &Expr) -> Result<Value, CellError> {
+        match self.eval(e) {
+            Ev::V(Value::Error(e)) => Err(e),
+            ev => Ok(self.deref(ev)),
+        }
+    }
+
     pub(super) fn higher_order(&mut self, name: &str, args: &[Expr]) -> Ev {
         let as_array = |v: Value| -> Arc<Array> {
             match v {
@@ -264,7 +281,10 @@ impl<'h> Evaluator<'h> {
                 if args.len() != 3 {
                     return err(CellError::Value);
                 }
-                let arr = as_array(self.value(&args[1]));
+                let arr = match self.helper_array(&args[1]) {
+                    Ok(v) => as_array(v),
+                    Err(e) => return err(e),
+                };
                 // An omitted initial value (`REDUCE(,array,f)`) starts from the first element, and
                 // the function runs from the second on; SCAN's first result is that element.
                 let seeded = matches!(args[0], Expr::Missing);
@@ -310,7 +330,10 @@ impl<'h> Evaluator<'h> {
                 if args.len() != 2 {
                     return err(CellError::Value);
                 }
-                let arr = as_array(self.value(&args[0]));
+                let arr = match self.helper_array(&args[0]) {
+                    Ok(v) => as_array(v),
+                    Err(e) => return err(e),
+                };
                 let Some(l) = self.lambda_arg(args.get(1), 1) else { return err(CellError::Value) };
                 let Some(p) = l.params.first().cloned() else { return err(CellError::Value) };
                 if l.params.len() != 1 {
