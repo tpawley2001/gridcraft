@@ -16,13 +16,45 @@ use gridcraft_core::{CellError, DateSystem, Value};
 
 pub use decimal::format_general_fit;
 
-use parse::{DatePart, SecKind, Section, Tok};
+use parse::{Cond, CondOp, DatePart, SecKind, Section, Tok};
 use render::Out;
 
 /// Width (in characters) of General output in a cell.
 const GENERAL_WIDTH: usize = 11;
 /// What Excel paints when a date is out of range.
 const OVERFLOW: &str = "########";
+
+/// What [`NumberFormat::select`] picks for a number.
+enum Pick<'a> {
+    /// This section, and whether the minus sign is dropped.
+    Section(&'a Section, bool),
+    /// General, and whether the minus sign is dropped.
+    General(bool),
+    /// No section can show the value (`[<-5]0;[<-1]0` of 3): TEXT gives `#VALUE!`.
+    Unshowable,
+}
+
+impl Cond {
+    /// The condition holds for negative numbers only (`[<0]`, `[<=-1]`, `[=-3]`): a section
+    /// picked by it shows the absolute value.
+    fn only_negatives(&self) -> bool {
+        match self.op {
+            CondOp::Lt => self.value <= 0.0,
+            CondOp::Le | CondOp::Eq => self.value < 0.0,
+            CondOp::Gt | CondOp::Ge | CondOp::Ne => false,
+        }
+    }
+
+    /// When this first-section condition fails and the value falls to the next section (or to
+    /// General), the minus sign is dropped unless the condition is `=` or `>`/`>=` a positive number.
+    fn fallthrough_drops_minus(&self) -> bool {
+        match self.op {
+            CondOp::Eq => false,
+            CondOp::Gt | CondOp::Ge => self.value <= 0.0,
+            CondOp::Lt | CondOp::Le | CondOp::Ne => true,
+        }
+    }
+}
 
 /// Colour from a `[Red]` or `[ColorN]` section tag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -215,7 +247,10 @@ impl NumberFormat {
     /// day) and whether it shows time parts, as `(date, time)`. `None` for any other format and for
     /// elapsed-time codes like `[h]:mm`, whose value is a duration, not a moment.
     pub fn date_shape(&self, value: f64) -> Option<(bool, bool)> {
-        let s = self.select(value).map(|(s, _)| s).filter(|s| s.kind == SecKind::Date)?;
+        let Pick::Section(s, _) = self.select(value) else { return None };
+        if s.kind != SecKind::Date {
+            return None;
+        }
         let parts = || s.toks.iter().filter_map(|t| if let Tok::Date(d) = t { Some(*d) } else { None });
         if parts().any(|d| matches!(d, DatePart::ElapsedH(_) | DatePart::ElapsedM(_) | DatePart::ElapsedS(_))) {
             return None;
@@ -271,36 +306,46 @@ impl NumberFormat {
         }
     }
 
-    /// Picks the number section for `v`. Returns the section and whether the minus sign is
-    /// dropped (the default negative section shows the absolute value). `None` = General.
-    fn select(&self, v: f64) -> Option<(&Section, bool)> {
+    /// Picks the number section for `v` and whether the minus sign is dropped (the default
+    /// negative section shows the absolute value). See [`Pick`] for the cases without a section.
+    ///
+    /// With conditions (measured in Excel through TEXT): a section picked because its own
+    /// condition holds drops the minus only when that condition admits nothing but negatives
+    /// (`[<0]`, `[<=-1]`, `[=-3]`). `[c]A;B` with `c` failing shows B, and `[c]A` shows General,
+    /// dropping the minus unless `c` is `=` or `>`/`>=` a positive number. `[c1]A;[c2]B;C` with
+    /// neither holding shows C with its minus; `[c1]A;[c2]B` cannot show the value. In
+    /// `[c]A;B;C` the unconditioned B takes the negatives as `[<0]` would, C the rest.
+    fn select(&self, v: f64) -> Pick<'_> {
         let secs = self.num_sections();
         let k = secs.len();
-        let s0 = secs.first()?;
+        let Some(s0) = secs.first() else { return Pick::General(false) };
         let c0 = s0.cond;
         let c1 = secs.get(1).and_then(|s| s.cond);
+        let section = |i: usize, drop: bool| secs.get(i).map_or(Pick::General(false), |s| Pick::Section(s, drop));
         if c0.is_some() || c1.is_some() {
-            let idx = if c0.is_some_and(|c| c.test(v)) {
-                0
-            } else if c1.is_some_and(|c| c.test(v)) {
-                1
-            } else if c0.is_some() && c1.is_some() {
-                2
-            } else if c0.is_none() {
-                0
-            } else {
-                1
+            if let Some(c) = c0.filter(|c| c.test(v)) {
+                return section(0, c.only_negatives());
+            }
+            if let Some(c) = c1.filter(|c| c.test(v)) {
+                return section(1, c.only_negatives());
+            }
+            return match (c0, c1) {
+                (Some(_), Some(_)) if k >= 3 => section(2, false),
+                (Some(_), Some(_)) => Pick::Unshowable,
+                (Some(c), None) if k == 1 => Pick::General(c.fallthrough_drops_minus()),
+                (Some(c), None) if k == 2 => section(1, c.fallthrough_drops_minus()),
+                (Some(_), None) if v < 0.0 => section(1, true),
+                (Some(_), None) => section(2, false),
+                (None, _) => section(0, false),
             };
-            // Excel never adds a minus sign in a multi-section conditional format.
-            return secs.get(idx).map(|s| (s, k >= 2));
         }
         if v < 0.0 && k >= 2 {
-            return secs.get(1).map(|s| (s, true));
+            return section(1, true);
         }
         if v == 0.0 && k >= 3 {
-            return secs.get(2).map(|s| (s, false));
+            return section(2, false);
         }
-        Some((s0, false))
+        Pick::Section(s0, false)
     }
 
     /// Formats a number. The flag is true when the value cannot be shown (date out of range).
@@ -313,7 +358,11 @@ impl NumberFormat {
         if self.is_general() {
             return (general(n), false);
         }
-        let Some((sec, drop_sign)) = self.select(n) else { return (general(n), false) };
+        let (sec, drop_sign) = match self.select(n) {
+            Pick::Section(sec, drop) => (sec, drop),
+            Pick::General(drop) => return (general(if drop { n.abs() } else { n }), false),
+            Pick::Unshowable => return (Formatted { text: OVERFLOW.into(), color: None, fill: None, numeric: true }, true),
+        };
         let minus = n < 0.0 && !drop_sign;
         let out: Option<Out> = match sec.kind {
             SecKind::Text => Some(render::render_text(sec, &general_text(n, GENERAL_WIDTH).unwrap_or_default())),
@@ -353,7 +402,7 @@ impl NumberFormat {
     ///
     /// `None` for anything else; cell display is unchanged.
     fn negative_elapsed(&self, n: f64, sys: DateSystem) -> Option<String> {
-        let (sec, drop_sign) = self.select(n)?;
+        let Pick::Section(sec, drop_sign) = self.select(n) else { return None };
         if sec.kind != SecKind::Date {
             return None;
         }
@@ -620,7 +669,7 @@ pub fn text_function(v: &Value, code: &str, sys: DateSystem) -> Result<String, C
     if let Some(text) = fmt.negative_elapsed(n, sys) {
         return Ok(text);
     }
-    if fmt.select(n).is_some_and(|(sec, _)| sec.kind == SecKind::Number && render::fraction_numerator_too_big(sec, n)) {
+    if matches!(fmt.select(n), Pick::Section(sec, _) if sec.kind == SecKind::Number && render::fraction_numerator_too_big(sec, n)) {
         return Err(CellError::Value);
     }
     let (f, overflow) = fmt.format_number(n, sys, false);
