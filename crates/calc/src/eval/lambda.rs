@@ -200,7 +200,16 @@ impl<'h> Evaluator<'h> {
                         out.push(one);
                     }
                 }
-                Ev::V(Array::new(rows, cols, out).map(Value::from).unwrap_or(Value::Error(CellError::Calc)))
+                // A blank the LAMBDA hands back (an empty cell of a mapped range) is a blank
+                // element: COUNTA counts it, as for the arrays VSTACK or SORT lay out.
+                let marks: Vec<bool> = out.iter().map(|v| matches!(v, Value::Empty)).collect();
+                match Array::new(rows, cols, out) {
+                    Some(mut a) => {
+                        a.blanks = marks.contains(&true).then_some(marks);
+                        Ev::V(Value::from(a))
+                    }
+                    None => err(CellError::Calc),
+                }
             }
             "REDUCE" | "SCAN" => {
                 let scalar = std::mem::take(&mut self.scalar_reduce);
