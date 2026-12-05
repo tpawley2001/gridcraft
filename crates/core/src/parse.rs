@@ -177,8 +177,25 @@ pub fn parse_number_text(s: &str) -> Option<f64> {
 }
 
 /// Like [`parse_number_text`], with date text read in the given workbook date system.
+/// Arabic-Indic digits (U+0660..U+0669) read as the digits 0..9, as in Excel; other digit sets
+/// (fullwidth among them) are not numbers.
 pub fn parse_number_text_in(s: &str, sys: DateSystem) -> Option<f64> {
+    let ascii;
+    let s = if s.contains(is_arabic_indic_digit) {
+        ascii = s.chars().map(arabic_indic_to_ascii).collect::<String>();
+        ascii.as_str()
+    } else {
+        s
+    };
     parse_numeric(trim_spaces(s), sys, ParseMode::Formula).map(|(n, _)| n)
+}
+
+fn is_arabic_indic_digit(c: char) -> bool {
+    ('\u{660}'..='\u{669}').contains(&c)
+}
+
+fn arabic_indic_to_ascii(c: char) -> char {
+    if is_arabic_indic_digit(c) { char::from_digit(c as u32 - 0x660, 10).unwrap_or(c) } else { c }
 }
 
 /// Drops the plain spaces around typed text. Excel keeps a no-break space, tab or line break
@@ -235,6 +252,16 @@ fn parse_unparenthesised(t: &str, sys: DateSystem, mode: ParseMode) -> Option<(f
     }
     if let Some(r) = parse_fraction(t) {
         return Some((r, Some("# ?/?")));
+    }
+    // In formula text a mixed number takes a currency sign or a percent sign, as a plain number
+    // does: `$1 1/2` is 1.5 and `1 1/2%` is 0.015 (not both, as `$5%` is not a number).
+    if mode == ParseMode::Formula {
+        if let Some(r) = t.strip_prefix('$').and_then(|r| parse_fraction(r.trim_start())) {
+            return Some((r, Some("# ?/?")));
+        }
+        if let Some(r) = t.strip_suffix('%').and_then(|r| parse_fraction(r.trim_end())) {
+            return Some((r / 100.0, Some("# ?/?")));
+        }
     }
     if let Some(r) = parse_datetime(t, sys, mode) {
         return Some(r);
@@ -360,9 +387,13 @@ fn plain_number(s: &str, frac: bool) -> Option<f64> {
     s.parse().ok().filter(|x: &f64| x.is_finite())
 }
 
-/// `1/2` (only with a whole part, else it's a date), `1 1/2`, `0 3/4`.
+/// `1/2` (only with a whole part, else it's a date), `1 1/2`, `0 3/4`. Exactly one space parts
+/// the whole number from the fraction: `1  1/2` is not a number.
 fn parse_fraction(t: &str) -> Option<f64> {
     let (whole, frac) = t.split_once(' ')?;
+    if frac.starts_with(' ') {
+        return None;
+    }
     let neg = whole.starts_with('-');
     let w = plain_number(whole.trim_start_matches('-'), false)?;
     let (a, b) = frac.trim().split_once('/')?;
