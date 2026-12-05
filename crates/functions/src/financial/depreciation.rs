@@ -1,4 +1,4 @@
-use super::day_count::{basis_arg, date, days360_us_written, year_frac, ymd};
+use super::day_count::{basis_strict, date, date_s, days360_us_written, num_s, year_frac, ymd};
 use super::{Arg, CellError, Ctx, R, Value, num, num_val, opt_bool, opt_num};
 
 // ---------------------------------------------------------------------------------------------
@@ -167,8 +167,9 @@ pub(super) fn vdb(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 
 /// Day-count basis for AMORLINC / AMORDEGRC: Excel rejects basis 2 (actual/360) with #NUM!,
 /// like any basis outside 0..=4.
+/// A logical basis is #VALUE! (AMORLINC and AMORDEGRC).
 fn amor_basis_arg(a: &[Arg], i: usize) -> R<u32> {
-    match basis_arg(a, i)? {
+    match basis_strict(a, i)? {
         2 => Err(CellError::Num),
         b => Ok(b),
     }
@@ -193,8 +194,9 @@ fn amor_first_frac(c: &dyn Ctx, purchased: f64, first: f64, basis: u32) -> R<f64
 }
 
 pub(super) fn amorlinc(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    let (cost, purchased, first, salvage) = (num(a, 0)?, date(a, 1)?, date(a, 2)?, num(a, 3)?);
-    let (raw_period, rate, basis) = (num(a, 4)?, num(a, 5)?, amor_basis_arg(a, 6)?);
+    // TRUE or FALSE in any argument is #VALUE!.
+    let (cost, purchased, first, salvage) = (num_s(a, 0, true)?, date_s(a, 1, true)?, date_s(a, 2, true)?, num_s(a, 3, true)?);
+    let (raw_period, rate, basis) = (num_s(a, 4, true)?, num_s(a, 5, true)?, amor_basis_arg(a, 6)?);
     // A negative period is rejected before truncation (measured: -0.5 is #NUM!), and a positive fraction
     // below one is a full period, not the purchase period (measured: 0.5 answers like period 1).
     let period = if raw_period > 0.0 && raw_period < 1.0 { 1.0 } else { raw_period.trunc() };

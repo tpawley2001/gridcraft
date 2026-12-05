@@ -365,12 +365,18 @@ fn xnpv_calc(rate: f64, v: &[f64], d: &[f64]) -> f64 {
 }
 
 pub(super) fn xnpv(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let rate = num(a, 0)?;
+    // TRUE or FALSE as the rate, or as a single value or date (typed or by reference), is #VALUE!.
+    let rate = crate::util::num_no_bool(a, 0)?;
     // Excel documents XNPV as #NUM! for any rate at or below zero.
     if rate <= 0.0 {
         return Err(CellError::Num);
     }
-    let (v, d) = dated_flows(&a.get(1).ok_or(CellError::Value)?.value, &a.get(2).ok_or(CellError::Value)?.value, false)?;
+    let values = &a.get(1).ok_or(CellError::Value)?.value;
+    let dates = &a.get(2).ok_or(CellError::Value)?.value;
+    if matches!(values, Value::Bool(_)) || matches!(dates, Value::Bool(_)) {
+        return Err(CellError::Value);
+    }
+    let (v, d) = dated_flows(values, dates, false)?;
     num_val(xnpv_calc(rate, &v, &d))
 }
 
@@ -631,8 +637,9 @@ pub(super) fn mirr(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if v.len() < 2 {
         return Err(CellError::Div0);
     }
-    // A reinvestment rate of -100% discounts by zero: #DIV/0! (a finance rate of -100% still gives
-    // a value, since only the first flow is discounted by 0^0).
+    // A reinvestment rate of -100% discounts by zero: #DIV/0!. A finance rate of -100% gives a value
+    // only while every negative flow is the first one (discounted by 0^0 = 1); a later negative flow
+    // makes their present value infinite, which is #DIV/0! below.
     if 1.0 + rr == 0.0 {
         return Err(CellError::Div0);
     }
@@ -645,7 +652,7 @@ pub(super) fn mirr(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
         }
     }
     // No positive flow is not an error in Excel: the formula below gives -1.
-    if neg == 0.0 {
+    if neg == 0.0 || !neg.is_finite() {
         return Err(CellError::Div0);
     }
     let r = (-pos * (1.0 + rr).powf(n - 1.0) / neg).powf(1.0 / (n - 1.0)) - 1.0;
@@ -733,8 +740,9 @@ fn dollar_digits(fraction: f64) -> R<(f64, f64)> {
 }
 
 pub(super) fn dollarde(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let x = num(a, 0)?;
-    let (f, p) = dollar_digits(num(a, 1)?)?;
+    // TRUE or FALSE, given directly or through a reference, is #VALUE!, not 1 or 0.
+    let x = crate::util::num_no_bool(a, 0)?;
+    let (f, p) = dollar_digits(crate::util::num_no_bool(a, 1)?)?;
     let int = x.trunc();
     num_val(int + (x - int) * p / f)
 }

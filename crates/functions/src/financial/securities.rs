@@ -1,6 +1,6 @@
 use super::day_count::{
-    actual_year_len, basis_arg, coup_daybs, coup_days, coupons, date, day_count, days360_us_written, freq_arg, shift_months, year_basis, year_frac,
-    ymd,
+    actual_year_len, basis_arg, basis_strict, coup_daybs, coup_days, coupons, date, date_s, day_count, days360_us_written, freq_arg, freq_s, num_s,
+    shift_months, year_basis, year_frac, ymd,
 };
 use super::{Arg, CellError, Ctx, DateSystem, R, Value, days_in_month, has, num, num_val, opt_bool};
 
@@ -10,10 +10,11 @@ use super::{Arg, CellError, Ctx, DateSystem, R, Value, days_in_month, has, num, 
 
 pub(super) fn accrint(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let sys = c.date_system();
-    let (issue, first, settle, rate) = (date(a, 0)?, date(a, 1)?, date(a, 2)?, num(a, 3)?);
-    let par = if has(a, 4) { num(a, 4)? } else { 1000.0 };
-    let freq = freq_arg(a, 5)?;
-    let basis = basis_arg(a, 6)?;
+    // A logical in the first seven arguments is #VALUE!; calc_method takes TRUE/FALSE.
+    let (issue, first, settle, rate) = (date_s(a, 0, true)?, date_s(a, 1, true)?, date_s(a, 2, true)?, num_s(a, 3, true)?);
+    let par = if has(a, 4) { num_s(a, 4, true)? } else { 1000.0 };
+    let freq = freq_s(a, 5, true)?;
+    let basis = basis_strict(a, 6)?;
     let calc_method = opt_bool(a, 7, true)?;
     // A first_interest that truncates to serial 0 is not a coupon date.
     if issue >= settle || rate <= 0.0 || par <= 0.0 || first < 1.0 {
@@ -172,17 +173,22 @@ pub(super) fn accrintm(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
 }
 
 /// DISC, INTRATE, PRICEDISC and RECEIVED answer #N/A for an omitted required argument (`DISC(,m,97,100)`),
-/// after validating a supplied basis.
-fn require_disc_args(a: &[Arg]) -> R<()> {
+/// after validating a supplied basis. With `strict` (DISC), a logical basis is #VALUE!.
+fn require_disc_args(a: &[Arg], strict: bool) -> R<()> {
     if has(a, 4) {
-        basis_arg(a, 4)?;
+        if strict {
+            basis_strict(a, 4)?
+        } else {
+            basis_arg(a, 4)?
+        };
     }
     if (0..4).all(|i| has(a, i)) { Ok(()) } else { Err(CellError::NA) }
 }
 
-/// settlement, maturity, value, value, [basis] for discount securities.
-fn disc_args(a: &[Arg]) -> R<(f64, f64, f64, f64, u32)> {
-    let (s, m, x, y, b) = (date(a, 0)?, date(a, 1)?, num(a, 2)?, num(a, 3)?, basis_arg(a, 4)?);
+/// settlement, maturity, value, value, [basis] for discount securities; with `strict` (DISC) a logical is #VALUE!.
+fn disc_args(a: &[Arg], strict: bool) -> R<(f64, f64, f64, f64, u32)> {
+    let (s, m, x, y) = (date_s(a, 0, strict)?, date_s(a, 1, strict)?, num_s(a, 2, strict)?, num_s(a, 3, strict)?);
+    let b = if strict { basis_strict(a, 4)? } else { basis_arg(a, 4)? };
     if s >= m || x <= 0.0 || y <= 0.0 {
         return Err(CellError::Num);
     }
@@ -207,31 +213,31 @@ fn disc_frac(sys: DateSystem, s: f64, m: f64, b: u32) -> R<f64> {
 }
 
 pub(super) fn disc(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    require_disc_args(a)?;
-    let (s, m, pr, red, b) = disc_args(a)?;
+    require_disc_args(a, true)?;
+    let (s, m, pr, red, b) = disc_args(a, true)?;
     num_val((1.0 - pr / red) / disc_frac(c.date_system(), s, m, b)?)
 }
 
 pub(super) fn pricedisc(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    require_disc_args(a)?;
-    let (s, m, d, red, b) = disc_args(a)?;
+    require_disc_args(a, false)?;
+    let (s, m, d, red, b) = disc_args(a, false)?;
     num_val(red - d * red * disc_frac(c.date_system(), s, m, b)?)
 }
 
 pub(super) fn yielddisc(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    let (s, m, pr, red, b) = disc_args(a)?;
+    let (s, m, pr, red, b) = disc_args(a, false)?;
     num_val((red / pr - 1.0) / disc_frac(c.date_system(), s, m, b)?)
 }
 
 pub(super) fn intrate(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    require_disc_args(a)?;
-    let (s, m, inv, red, b) = disc_args(a)?;
+    require_disc_args(a, false)?;
+    let (s, m, inv, red, b) = disc_args(a, false)?;
     num_val((red - inv) / inv / disc_frac(c.date_system(), s, m, b)?)
 }
 
 pub(super) fn received(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    require_disc_args(a)?;
-    let (s, m, inv, d, b) = disc_args(a)?;
+    require_disc_args(a, false)?;
+    let (s, m, inv, d, b) = disc_args(a, false)?;
     let (days, year) = disc_days_year(c.date_system(), s, m, b)?;
     // Multiply, divide, then subtract, in that order: a discount that exactly offsets the term
     // gives a zero denominator (#NUM!) rather than a rounding residue.
@@ -242,8 +248,9 @@ pub(super) fn received(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     num_val(inv / denom)
 }
 
-fn tbill_args(a: &[Arg], sys: DateSystem) -> R<(f64, f64)> {
-    let (s, m, x) = (date(a, 0)?, date(a, 1)?, num(a, 2)?);
+/// settlement, maturity, discount/price; with `strict` (TBILLPRICE) a logical is #VALUE!.
+fn tbill_args(a: &[Arg], sys: DateSystem, strict: bool) -> R<(f64, f64)> {
+    let (s, m, x) = (date_s(a, 0, strict)?, date_s(a, 1, strict)?, num_s(a, 2, strict)?);
     if s >= m || x <= 0.0 {
         return Err(CellError::Num);
     }
@@ -263,7 +270,7 @@ fn tbill_args(a: &[Arg], sys: DateSystem) -> R<(f64, f64)> {
 }
 
 pub(super) fn tbillprice(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    let (dsm, d) = tbill_args(a, c.date_system())?;
+    let (dsm, d) = tbill_args(a, c.date_system(), true)?;
     let p = 100.0 * (1.0 - d * dsm / 360.0);
     // Excel returns the zero price at the exact boundary (discount * DSM = 360).
     if p < 0.0 {
@@ -273,12 +280,12 @@ pub(super) fn tbillprice(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
 }
 
 pub(super) fn tbillyield(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    let (dsm, pr) = tbill_args(a, c.date_system())?;
+    let (dsm, pr) = tbill_args(a, c.date_system(), false)?;
     num_val((100.0 - pr) / pr * 360.0 / dsm)
 }
 
 pub(super) fn tbilleq(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    let (dsm, d) = tbill_args(a, c.date_system())?;
+    let (dsm, d) = tbill_args(a, c.date_system(), false)?;
     // A discount that leaves a negative price has no equivalent yield, on either branch.
     let price = 100.0 * (1.0 - d * dsm / 360.0);
     if price < 0.0 {
@@ -405,8 +412,10 @@ fn bond_price(b: &Bond, rate: f64, yld: f64, red: f64) -> f64 {
 }
 
 pub(super) fn price(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    let (s, m, rate, yld, red) = (date(a, 0)?, date(a, 1)?, num(a, 2)?, num(a, 3)?, num(a, 4)?);
-    let (f, basis) = (freq_arg(a, 5)?, basis_arg(a, 6)?);
+    // TRUE or FALSE in any argument is #VALUE!.
+    let (s, m, rate) = (date_s(a, 0, true)?, date_s(a, 1, true)?, num_s(a, 2, true)?);
+    let (yld, red) = (num_s(a, 3, true)?, num_s(a, 4, true)?);
+    let (f, basis) = (freq_s(a, 5, true)?, basis_strict(a, 6)?);
     if rate < 0.0 || yld < 0.0 || red <= 0.0 {
         return Err(CellError::Num);
     }
@@ -416,7 +425,7 @@ pub(super) fn price(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
 
 pub(super) fn yield_(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let (s, m, rate, pr, red) = (date(a, 0)?, date(a, 1)?, num(a, 2)?, num(a, 3)?, num(a, 4)?);
-    let (f, basis) = (freq_arg(a, 5)?, basis_arg(a, 6)?);
+    let (f, basis) = (freq_arg(a, 5)?, basis_strict(a, 6)?);
     if rate < 0.0 || pr <= 0.0 || red <= 0.0 {
         return Err(CellError::Num);
     }
@@ -448,9 +457,10 @@ pub(super) fn yield_(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     num_val(0.5 * (lo + hi))
 }
 
-fn duration_calc(a: &[Arg], sys: DateSystem) -> R<(f64, f64, f64)> {
-    let (s, m, coupon, yld) = (date(a, 0)?, date(a, 1)?, num(a, 2)?, num(a, 3)?);
-    let (f, basis) = (freq_arg(a, 4)?, basis_arg(a, 5)?);
+/// A logical basis is #VALUE!; with `strict` (MDURATION) so is a logical in any other argument.
+fn duration_calc(a: &[Arg], sys: DateSystem, strict: bool) -> R<(f64, f64, f64)> {
+    let (s, m, coupon, yld) = (date_s(a, 0, strict)?, date_s(a, 1, strict)?, num_s(a, 2, strict)?, num_s(a, 3, strict)?);
+    let (f, basis) = (freq_s(a, 4, strict)?, basis_strict(a, 5)?);
     if coupon < 0.0 || yld < 0.0 {
         return Err(CellError::Num);
     }
@@ -475,11 +485,11 @@ fn duration_calc(a: &[Arg], sys: DateSystem) -> R<(f64, f64, f64)> {
 }
 
 pub(super) fn duration(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    num_val(duration_calc(a, c.date_system())?.0)
+    num_val(duration_calc(a, c.date_system(), false)?.0)
 }
 
 pub(super) fn mduration(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    let (d, y, f) = duration_calc(a, c.date_system())?;
+    let (d, y, f) = duration_calc(a, c.date_system(), true)?;
     num_val(d / (1.0 + y / f))
 }
 
@@ -620,7 +630,7 @@ fn odd_first_price(t: &OddFirst, rate: f64, yld: f64, red: f64) -> f64 {
 fn odd_first_args(a: &[Arg], sys: DateSystem) -> R<(OddFirst, f64, f64, f64)> {
     let (s, m, issue, first) = (date(a, 0)?, date(a, 1)?, date(a, 2)?, date(a, 3)?);
     let (rate, x, red) = (num(a, 4)?, num(a, 5)?, num(a, 6)?);
-    let (f, basis) = (freq_arg(a, 7)?, basis_arg(a, 8)?);
+    let (f, basis) = (freq_arg(a, 7)?, basis_strict(a, 8)?);
     if rate < 0.0 || red <= 0.0 {
         return Err(CellError::Num);
     }
@@ -702,10 +712,11 @@ fn odd_last(sys: DateSystem, settle: f64, mat: f64, last: f64, freq: f64, basis:
 /// `((dc, acc, dsc), rate, yield-or-price, redemption, frequency)` of an odd-last-period call.
 type OddLastArgs = ((f64, f64, f64), f64, f64, f64, f64);
 
-fn odd_last_args(a: &[Arg], sys: DateSystem) -> R<OddLastArgs> {
-    let (s, m, last) = (date(a, 0)?, date(a, 1)?, date(a, 2)?);
-    let (rate, x, red) = (num(a, 3)?, num(a, 4)?, num(a, 5)?);
-    let (f, basis) = (freq_arg(a, 6)?, basis_arg(a, 7)?);
+/// A logical basis is #VALUE!; with `strict` (ODDLPRICE) so is a logical in any other argument.
+fn odd_last_args(a: &[Arg], sys: DateSystem, strict: bool) -> R<OddLastArgs> {
+    let (s, m, last) = (date_s(a, 0, strict)?, date_s(a, 1, strict)?, date_s(a, 2, strict)?);
+    let (rate, x, red) = (num_s(a, 3, strict)?, num_s(a, 4, strict)?, num_s(a, 5, strict)?);
+    let (f, basis) = (freq_s(a, 6, strict)?, basis_strict(a, 7)?);
     if rate < 0.0 || red <= 0.0 {
         return Err(CellError::Num);
     }
@@ -713,7 +724,7 @@ fn odd_last_args(a: &[Arg], sys: DateSystem) -> R<OddLastArgs> {
 }
 
 pub(super) fn oddlprice(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    let ((dc, acc, dsc), rate, yld, red, f) = odd_last_args(a, c.date_system())?;
+    let ((dc, acc, dsc), rate, yld, red, f) = odd_last_args(a, c.date_system(), true)?;
     if yld < 0.0 {
         return Err(CellError::Num);
     }
@@ -722,7 +733,7 @@ pub(super) fn oddlprice(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
 }
 
 pub(super) fn oddlyield(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    let ((dc, acc, dsc), rate, pr, red, f) = odd_last_args(a, c.date_system())?;
+    let ((dc, acc, dsc), rate, pr, red, f) = odd_last_args(a, c.date_system(), false)?;
     if pr <= 0.0 {
         return Err(CellError::Num);
     }

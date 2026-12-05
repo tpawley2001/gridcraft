@@ -79,6 +79,14 @@ pub(crate) fn num_no_bool(args: &[Arg], i: usize) -> R<f64> {
     }
 }
 
+/// `#VALUE!` when argument `i` is TRUE or FALSE, typed or read from a cell; a missing argument passes.
+pub(crate) fn reject_bool(args: &[Arg], i: usize) -> R<()> {
+    match args.get(i).map(scalar) {
+        Some(Value::Bool(_)) => Err(CellError::Value),
+        _ => Ok(()),
+    }
+}
+
 /// Optional number: `default` when missing, otherwise coerced (an explicit empty is 0).
 pub(crate) fn opt_num(args: &[Arg], i: usize, default: f64) -> R<f64> {
     match args.get(i) {

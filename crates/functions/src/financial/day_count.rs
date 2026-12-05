@@ -1,4 +1,6 @@
-use super::{Arg, CellError, Ctx, DateSystem, R, Value, datetime_from_serial, days_in_month, is_leap, num, num_val, opt_num, serial_from_ymd};
+use super::{
+    Arg, CellError, Ctx, DateSystem, R, Value, datetime_from_serial, days_in_month, is_leap, num, num_val, opt_num, reject_bool, serial_from_ymd,
+};
 
 // ---------------------------------------------------------------------------------------------
 // Dates and day counts
@@ -46,6 +48,36 @@ pub(super) fn freq_arg(a: &[Arg], i: usize) -> R<f64> {
         return Err(CellError::Num);
     }
     Ok(f)
+}
+
+/// The readers below with `strict` set answer `#VALUE!` for TRUE or FALSE (typed or by reference) before any
+/// other check, as Excel does for the analysis-toolpak functions measured so far; unset, a logical is 1 or 0.
+fn logical_check(a: &[Arg], i: usize, strict: bool) -> R<()> {
+    if strict { reject_bool(a, i) } else { Ok(()) }
+}
+
+/// [`date`], strict about logicals when `strict`.
+pub(super) fn date_s(a: &[Arg], i: usize, strict: bool) -> R<f64> {
+    logical_check(a, i, strict)?;
+    date(a, i)
+}
+
+/// [`num`], strict about logicals when `strict`.
+pub(super) fn num_s(a: &[Arg], i: usize, strict: bool) -> R<f64> {
+    logical_check(a, i, strict)?;
+    num(a, i)
+}
+
+/// [`freq_arg`], strict about logicals when `strict`.
+pub(super) fn freq_s(a: &[Arg], i: usize, strict: bool) -> R<f64> {
+    logical_check(a, i, strict)?;
+    freq_arg(a, i)
+}
+
+/// [`basis_arg`] that answers `#VALUE!` for a logical basis.
+pub(super) fn basis_strict(a: &[Arg], i: usize) -> R<u32> {
+    reject_bool(a, i)?;
+    basis_arg(a, i)
 }
 
 /// 30/360 day count (US/NASD when `us`, European otherwise).
@@ -298,37 +330,39 @@ pub(super) fn coup_daysnc(sys: DateSystem, c: &Coupon, settle: f64, freq: f64, b
 }
 
 /// settlement, maturity, frequency, basis at positions 0..=3 for the COUP* functions.
-fn coup_args(a: &[Arg], sys: DateSystem) -> R<(f64, f64, f64, u32, Coupon)> {
-    let (s, m, f, b) = (date(a, 0)?, date(a, 1)?, freq_arg(a, 2)?, basis_arg(a, 3)?);
+/// With `strict`, a logical argument is `#VALUE!` (COUPDAYS).
+fn coup_args(a: &[Arg], sys: DateSystem, strict: bool) -> R<(f64, f64, f64, u32, Coupon)> {
+    let (s, m, f) = (date_s(a, 0, strict)?, date_s(a, 1, strict)?, freq_s(a, 2, strict)?);
+    let b = if strict { basis_strict(a, 3)? } else { basis_arg(a, 3)? };
     let c = coupons(sys, s, m, f)?;
     Ok((s, m, f, b, c))
 }
 
 pub(super) fn coupdaybs(a: &[Arg], cx: &mut dyn Ctx) -> R<Value> {
-    let (s, _, _, b, c) = coup_args(a, cx.date_system())?;
+    let (s, _, _, b, c) = coup_args(a, cx.date_system(), false)?;
     num_val(coup_daybs(cx.date_system(), &c, s, b)?)
 }
 
 pub(super) fn coupdays(a: &[Arg], cx: &mut dyn Ctx) -> R<Value> {
-    let (_, _, f, b, c) = coup_args(a, cx.date_system())?;
+    let (_, _, f, b, c) = coup_args(a, cx.date_system(), true)?;
     num_val(coup_days(&c, f, b))
 }
 
 pub(super) fn coupdaysnc(a: &[Arg], cx: &mut dyn Ctx) -> R<Value> {
-    let (s, _, f, b, c) = coup_args(a, cx.date_system())?;
+    let (s, _, f, b, c) = coup_args(a, cx.date_system(), false)?;
     num_val(coup_daysnc(cx.date_system(), &c, s, f, b)?)
 }
 
 pub(super) fn coupncd(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    num_val(coup_args(a, c.date_system())?.4.ncd)
+    num_val(coup_args(a, c.date_system(), false)?.4.ncd)
 }
 
 pub(super) fn couppcd(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    num_val(coup_args(a, c.date_system())?.4.pcd)
+    num_val(coup_args(a, c.date_system(), false)?.4.pcd)
 }
 
 pub(super) fn coupnum(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    let coupon = coup_args(a, c.date_system())?.4;
+    let coupon = coup_args(a, c.date_system(), false)?.4;
     // Excel's COUPNUM refuses a schedule whose previous coupon date is serial 0, though the other COUP* accept it.
     if coupon.pcd < 1.0 {
         return Err(CellError::Num);
