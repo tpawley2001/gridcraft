@@ -599,6 +599,59 @@ impl<'h> Evaluator<'h> {
         self.builtin("DROP", args)
     }
 
+    /// TAKE of a single-area reference returns the kept cells as a reference, as Excel does, so it
+    /// can feed ISREF, CELL or the range operator. The same inputs as [`Self::drop_ref`] go to
+    /// the library function.
+    pub(super) fn take_ref(&mut self, args: &[Expr]) -> Ev {
+        if (2..=3).contains(&args.len())
+            && let Ev::R(areas) = self.eval(&args[0])
+            && let [a] = areas.as_slice()
+            && !a.zero_blanks
+            && !a.range.is_full_rows()
+            && !a.range.is_full_cols()
+        {
+            let a = *a;
+            let mut count = |i: usize| -> Option<Option<i64>> {
+                match args.get(i) {
+                    None | Some(Expr::Missing) => Some(None),
+                    Some(e) => match self.value(e) {
+                        Value::Number(n) if n.is_finite() && n.abs() <= 1e15 => Some(Some(n.trunc() as i64)),
+                        _ => None,
+                    },
+                }
+            };
+            if let (Some(tr), Some(tc)) = (count(1), count(2)) {
+                let r = a.range;
+                let rows = take_span(r.start.row, r.height(), tr);
+                let cols = take_span(r.start.col, r.width(), tc);
+                return match (rows, cols) {
+                    (Some((r0, r1)), Some((c0, c1))) => {
+                        Ev::R(vec![Area { zero_blanks: false, sheet: a.sheet, range: RangeRef::new(CellRef::new(r0, c0), CellRef::new(r1, c1)) }])
+                    }
+                    _ => err(CellError::Calc),
+                };
+            }
+        }
+        self.builtin("TAKE", args)
+    }
+
+    /// TRANSPOSE, WRAPROWS and WRAPCOLS of a reference to one empty cell: TRANSPOSE gives the
+    /// number 0 and the wrapping functions `#VALUE!`, as in Excel. Everything else (including a
+    /// blank inside a larger range or a 1x1 array) goes to the library function.
+    pub(super) fn single_blank_shape(&mut self, name: &str, args: &[Expr]) -> Ev {
+        let arity = if name == "TRANSPOSE" { args.len() == 1 } else { (2..=3).contains(&args.len()) };
+        if arity
+            && let Some(first) = args.first()
+            && let Ev::R(areas) = self.eval(first)
+            && let [a] = areas.as_slice()
+            && a.range.is_single()
+            && self.area_value(a) == Value::Empty
+        {
+            return if name == "TRANSPOSE" { Ev::V(Value::number(0.0)) } else { err(CellError::Value) };
+        }
+        self.builtin(name, args)
+    }
+
     /// XLOOKUP whose result range is a reference returns a reference, as in Excel, so that it can
     /// end a range (`SUM(XLOOKUP(a,…):XLOOKUP(b,…))`) or feed CELL. Everything else (arrays of
     /// lookup values, array arguments, errors) goes to the library function.
@@ -1097,6 +1150,17 @@ mod tests {
         let (v, _) = eval("=INDEX({1,2,3;4,5,6;7,8,9},{1,3},2)");
         assert!(matches!(&v, Value::Array(a) if a.data == vec![Value::number(2.0), Value::number(8.0)]), "{v:?}");
     }
+}
+
+/// The first and last index TAKE keeps along an axis starting at `start` with `len` cells:
+/// `n` > 0 keeps the first `n`, `n` < 0 the last, none keeps all. `None` when `n` is 0.
+fn take_span(start: u32, len: u32, n: Option<i64>) -> Option<(u32, u32)> {
+    let Some(n) = n else { return (len > 0).then(|| (start, start + len - 1)) };
+    let k = u32::try_from(n.unsigned_abs()).unwrap_or(u32::MAX).min(len);
+    if k == 0 {
+        return None;
+    }
+    Some(if n > 0 { (start, start + k - 1) } else { (start + len - k, start + len - 1) })
 }
 
 /// The first and last index DROP keeps along an axis starting at `start` with `len` cells:

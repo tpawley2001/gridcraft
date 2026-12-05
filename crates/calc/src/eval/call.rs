@@ -115,6 +115,8 @@ impl<'h> Evaluator<'h> {
             }
             "INDEX" => self.index(args),
             "DROP" => self.drop_ref(args),
+            "TAKE" => self.take_ref(args),
+            "TRANSPOSE" | "WRAPROWS" | "WRAPCOLS" => self.single_blank_shape(name, args),
             "XLOOKUP" => self.xlookup(args),
             "CELL" => self.cell_info(args),
             "TRIMRANGE" => self.trimrange(args),
