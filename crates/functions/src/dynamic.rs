@@ -137,11 +137,6 @@ fn marked_rows(rows: Vec<Vec<MarkedCell>>, pad: &Value) -> R<Value> {
     marked_array(h, w, cells)
 }
 
-#[cfg(test)]
-fn rows_of(a: &Array) -> Vec<Vec<Value>> {
-    (0..a.rows).map(|r| (0..a.cols).map(|c| a.get(r, c).cloned().unwrap_or(Value::Empty)).collect()).collect()
-}
-
 /// `#NUM!` when an `h` x `w` output would exceed the function cell budget.
 fn check_output_size(h: usize, w: usize) -> R<()> {
     if h.saturating_mul(w) > MAX_CELLS { Err(CellError::Num) } else { Ok(()) }
