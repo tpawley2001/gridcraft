@@ -818,6 +818,12 @@ impl<'h> Evaluator<'h> {
                     // Unqualified references in a name refer to the scope sheet.
                     self.sheet = scope;
                     let r = self.eval_root(&expr);
+                    // A name whose formula is an IFERROR/IFNA call gives a value, not a reference
+                    // (as Excel): `ISREF(Name)` is FALSE and `Name:A1` is #VALUE!.
+                    let r = match r {
+                        Ev::R(_) if is_if_error_call(&expr) => Ev::V(self.deref(r)),
+                        r => r,
+                    };
                     self.sheet = saved;
                     r
                 }
@@ -1090,6 +1096,15 @@ fn bang_on(expr: Expr, using: &str) -> Expr {
         Expr::SheetRefError(SheetSel::Bang) => Expr::Error(CellError::Ref),
         other => other,
     })
+}
+
+/// An IFERROR or IFNA call, through parentheses: it gives a value, never a reference (as Excel).
+fn is_if_error_call(e: &Expr) -> bool {
+    let mut inner = e;
+    while let Expr::Paren(x) = inner {
+        inner = x;
+    }
+    matches!(inner, Expr::Call(name, _) if name.eq_ignore_ascii_case("IFERROR") || name.eq_ignore_ascii_case("IFNA"))
 }
 
 #[cfg(test)]

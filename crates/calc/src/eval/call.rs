@@ -77,6 +77,11 @@ impl<'h> Evaluator<'h> {
             },
             "ISREF" => {
                 let Some(a) = args.first() else { return Ev::V(Value::Bool(false)) };
+                // IFERROR and IFNA give a value, never a reference (as Excel), though the
+                // single-cell reference they keep internally preserves a blank.
+                if super::is_if_error_call(a) {
+                    return Ev::V(Value::Bool(false));
+                }
                 match self.ref_arg(a) {
                     RefArg::One(ev) => Ev::V(Value::Bool(matches!(ev, Ev::R(_)))),
                     // An array of references is an array, not a reference.
