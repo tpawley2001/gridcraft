@@ -178,8 +178,9 @@ fn step_keep_month_end(sys: DateSystem, d: (i32, u32, u32), months: i64) -> R<f6
 ///
 /// Measured in Excel: here the coupon dates are stepped back from maturity one period at a time, each step clamping
 /// the day to the shorter month (so 31 Aug steps to 28 Feb and then 28 Aug). The period whose start is on or before
-/// settlement ends at `n`, and its length runs from one period before `n` (on the month end when `n` is one) to `n`.
-/// These stepped dates differ from the month-end dates COUPPCD/COUPNCD report only in the day of the month, so the
+/// settlement ends at `n`, and its length runs from one period before `n` (on the month end when `n` is one) to `n`;
+/// when settlement falls between a stepped date and the later month-end coupon date, the period starts on the stepped
+/// date instead (settling 30 Aug 2023 on a 29 Feb 2024 maturity: 29 Aug 2023 to 29 Feb 2024). These stepped dates differ from the month-end dates COUPPCD/COUPNCD report only in the day of the month, so the
 /// period is the one at index `k` (that of COUPPCD) or the next one.
 fn month_end_actual_days(sys: DateSystem, settle: f64, anchor: (i32, u32, u32), step: i64, k: i64) -> R<f64> {
     // Smallest day the stepped dates can clamp to: 28 when February is on the cycle, else the shortest month's length.
@@ -218,8 +219,14 @@ fn month_end_actual_days(sys: DateSystem, settle: f64, anchor: (i32, u32, u32), 
         Ok(out)
     };
     let to_serial = |d: (i32, u32, u32)| serial(sys, d.0, d.1, d.2);
-    let end_index = if k > 1 && to_serial(stepped(k - 1)?)? <= settle { k - 2 } else { k - 1 };
-    let end = stepped(end_index)?;
+    if k > 1 {
+        // Settlement on or after the stepped date but before COUPPCD's month-end date: the stepped period itself.
+        let start = to_serial(stepped(k - 1)?)?;
+        if start <= settle {
+            return Ok(to_serial(stepped(k - 2)?)? - start);
+        }
+    }
+    let end = stepped(k - 1)?;
     Ok(to_serial(end)? - step_keep_month_end(sys, end, -step)?)
 }
 
@@ -268,7 +275,15 @@ pub(super) fn coupons(sys: DateSystem, settle: f64, mat: f64, freq: f64) -> R<Co
     let pcd = coupon_date(sys, anchor, -k * step, eom)?;
     let ncd = coupon_date(sys, anchor, -(k - 1) * step, eom)?;
     // A period starting on serial 0 has no earlier stepped dates to measure: count its days directly.
-    let actual_days = if eom && pcd > 0.0 { month_end_actual_days(sys, settle, anchor, step, k)? } else { ncd - pcd };
+    let actual_days = if pcd <= 0.0 {
+        ncd - pcd
+    } else if eom {
+        month_end_actual_days(sys, settle, anchor, step, k)?
+    } else {
+        // A next coupon date on a month end measures back to the month end one period earlier (Excel), e.g. a
+        // 30 March maturity's 30 September coupon period runs from 31 March.
+        ncd - step_keep_month_end(sys, ymd(sys, ncd)?, -step)?
+    };
     Ok(Coupon { pcd, ncd, num: k as f64, actual_days })
 }
 
