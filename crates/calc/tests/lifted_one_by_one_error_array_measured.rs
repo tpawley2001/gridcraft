@@ -1,6 +1,6 @@
 //! Element-wise functions over a 1x1 array whose element is an error return a 1x1 array (not a plain error). Measured in Microsoft 365 Excel (en-US, CalculateFull) on synthetic probe
-//! workbooks (probes 1205zj/1205zk). Each row is wrapped as IFERROR(ARRAYTOTEXT(f,1)&"","E"&ERROR.TYPE(f));
-//! "E2" #DIV/0!, "E3" #VALUE!, "E6" #NUM!, "E7" #N/A. N1 =1/0, N2:N4 -100/60/70, N5 =NA(), P1:P4 1..4.
+//! workbooks (probes 1205zj/1205zk/1205zl). Each row is wrapped as IFERROR(ARRAYTOTEXT(f,1)&"","E"&ERROR.TYPE(f));
+//! "E2" #DIV/0!, "E3" #VALUE!, "E6" #NUM!, "E7" #N/A. N1 =1/0, N2:N4 -100/60/70, N5 =NA(), P1:P4 1..4, U1:U3 1/=1/0/3.
 //! Formulas and values only; no workbook bytes.
 
 use gridcraft_calc::Calc;
@@ -18,6 +18,10 @@ fn eval(f: &str) -> Value {
     for r in 0..4 {
         sheet.cells.set(CellRef::new(r, 15), Cell::value(Value::Number(f64::from(r + 1))));
     }
+    // U1:U3 = 1, =1/0, 3 (criteria ranges for SUMIF/AVERAGEIF/MAXIFS, OFFSET base).
+    sheet.cells.set(CellRef::new(0, 20), Cell::value(Value::Number(1.0)));
+    sheet.cells.set(CellRef::new(1, 20), Cell::formula(Formula::new("=1/0")));
+    sheet.cells.set(CellRef::new(2, 20), Cell::value(Value::Number(3.0)));
     let at = CellRef::new(29, 0);
     sheet.cells.set(at, Cell::formula(Formula::new(&format!("=IFERROR(ARRAYTOTEXT({f},1)&\"\",\"E\"&ERROR.TYPE({f}))"))));
     Calc::new().recalc_all(&mut wb);
@@ -88,6 +92,64 @@ fn lifted_functions_keep_a_one_by_one_error_array_like_excel() {
         ("INTERCEPT(N1,{1})", "E2"),
         ("FISHER(1/0)", "E2"),
         ("FISHER(SEQUENCE(1)/0)", "{#DIV/0!}"),
+    ];
+    let mut bad = Vec::new();
+    for (f, want) in rows {
+        let got = eval(f);
+        if got != Value::Text((*want).into()) {
+            bad.push(format!("{f}: want {want}, got {got:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{} of {} rows differ from Excel:\n{}", bad.len(), rows.len(), bad.join("\n"));
+}
+
+/// The same rule for functions with more than one argument (financial, date, text, criteria,
+/// SWITCH/IFS, OFFSET): a 1x1 error array in any argument position gives a 1x1 array result.
+/// The plain-error and one-cell-reference rows stay plain errors. Probe 1205zl.
+#[test]
+fn multi_argument_functions_keep_a_one_by_one_error_array_like_excel() {
+    let rows: &[(&str, &str)] = &[
+        ("PMT(0.1,3,SEQUENCE(1)/0)", "{#DIV/0!}"),
+        ("FV(0.1,3,-1,SEQUENCE(1)/0)", "{#DIV/0!}"),
+        ("NPER(0.1,-1,SEQUENCE(1)/0)", "{#DIV/0!}"),
+        ("SLN(SEQUENCE(1)/0,1,3)", "{#DIV/0!}"),
+        ("DB(100,10,5,SEQUENCE(1)/0)", "{#DIV/0!}"),
+        ("PV(0.1,3,-1,0,SEQUENCE(1)/0)", "{#DIV/0!}"),
+        ("RATE(3,-1,SEQUENCE(1)/0)", "{#DIV/0!}"),
+        ("CONCATENATE(\"a\",SEQUENCE(1)/0)", "{#DIV/0!}"),
+        ("DATEDIF(1,SEQUENCE(1)/0,\"d\")", "{#DIV/0!}"),
+        ("DAYS(SEQUENCE(1)/0,1)", "{#DIV/0!}"),
+        ("YEARFRAC(1,SEQUENCE(1)/0)", "{#DIV/0!}"),
+        ("DAYS360(1,SEQUENCE(1)/0)", "{#DIV/0!}"),
+        ("SUMIF(U1:U3,SEQUENCE(1)/0)", "{#DIV/0!}"),
+        ("AVERAGEIF(U1:U3,SEQUENCE(1)/0)", "{#DIV/0!}"),
+        ("MAXIFS(U1:U3,U1:U3,SEQUENCE(1)/0)", "{#DIV/0!}"),
+        ("OFFSET(U1,SEQUENCE(1)/0,0)", "{#DIV/0!}"),
+        ("SWITCH(SEQUENCE(1)/0,1,\"a\",\"b\")", "{#DIV/0!}"),
+        ("IFS(SEQUENCE(1)/0,1,TRUE,2)", "{#DIV/0!}"),
+        ("FIXED(SEQUENCE(1)/0)", "{#DIV/0!}"),
+        ("HYPERLINK(SEQUENCE(1)/0)", "{#DIV/0!}"),
+        ("EXACT(SEQUENCE(1)/0,\"a\")", "{#DIV/0!}"),
+        ("FIND(\"a\",SEQUENCE(1)/0)", "{#DIV/0!}"),
+        ("SEARCH(SEQUENCE(1)/0,\"a\")", "{#DIV/0!}"),
+        ("SUBSTITUTE(SEQUENCE(1)/0,\"a\",\"b\")", "{#DIV/0!}"),
+        ("REPLACE(\"abc\",SEQUENCE(1)/0,1,\"x\")", "{#DIV/0!}"),
+        ("MID(\"abc\",SEQUENCE(1)/0,1)", "{#DIV/0!}"),
+        ("ROUND(SEQUENCE(1)/0,0)", "{#DIV/0!}"),
+        ("MOD(SEQUENCE(1)/0,2)", "{#DIV/0!}"),
+        ("POWER(SEQUENCE(1)/0,2)", "{#DIV/0!}"),
+        ("ATAN2(SEQUENCE(1)/0,1)", "{#DIV/0!}"),
+        ("COMPLEX(SEQUENCE(1)/0,1)", "{#DIV/0!}"),
+        ("CONVERT(SEQUENCE(1)/0,\"m\",\"ft\")", "{#DIV/0!}"),
+        ("BASE(SEQUENCE(1)/0,2)", "{#DIV/0!}"),
+        ("DATE(SEQUENCE(1)/0,1,1)", "{#DIV/0!}"),
+        ("TIME(SEQUENCE(1)/0,0,0)", "{#DIV/0!}"),
+        ("PMT(0.1,3,1/0)", "E2"),
+        ("PMT(0.1,3,N1)", "E2"),
+        ("CONCATENATE(\"a\",1/0)", "E2"),
+        ("SUMIF(U1:U3,1/0)", "E2"),
+        ("SWITCH(1/0,1,\"a\",\"b\")", "E2"),
+        ("ROUND(1/0,0)", "E2"),
     ];
     let mut bad = Vec::new();
     for (f, want) in rows {
