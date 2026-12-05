@@ -97,9 +97,10 @@ fn conditions() {
     assert_eq!(f(c, 50.0), "small");
     assert_eq!(f("[<1]0.00;0", 0.5), "0.50");
     assert_eq!(f("[<1]0.00;0", 5.0), "5");
-    // Like Excel, a multi-section format never adds the minus sign itself.
-    assert_eq!(f("[<1]0.00;0", -5.0), "5.00");
-    assert_eq!(f("[>=1000]0,\"K\";0", -5.0), "5");
+    // Like Excel, the minus sign stays where the picking condition also admits non-negatives
+    // (`[<1]`), and where a failed `>=` a positive number passes the value on.
+    assert_eq!(f("[<1]0.00;0", -5.0), "-5.00");
+    assert_eq!(f("[>=1000]0,\"K\";0", -5.0), "-5");
     assert_eq!(f("[>=1000]0,\"K\"", -5.0), "-5");
     let phone = "[<=9999999]###-####;(###) ###-####";
     assert_eq!(f(phone, 5551234.0), "555-1234");
@@ -687,7 +688,7 @@ fn text_uncached(v: &Value, code: &str, sys: DateSystem) -> Result<String, CellE
     if let Some(text) = fmt.negative_elapsed(n, sys) {
         return Ok(text);
     }
-    if fmt.select(n).is_some_and(|(sec, _)| sec.kind == SecKind::Number && crate::render::fraction_numerator_too_big(sec, n)) {
+    if matches!(fmt.select(n), crate::Pick::Section(sec, _) if sec.kind == SecKind::Number && crate::render::fraction_numerator_too_big(sec, n)) {
         return Err(CellError::Value);
     }
     let (f, overflow) = fmt.format_number(n, sys, false);
