@@ -347,10 +347,14 @@ impl Program {
     }
 
     /// The `externalLink` part holding it and the part's relationships (the linked file of an
-    /// OLE link). Items without a name are left out.
+    /// OLE link). Items without a name are left out, and so is an item whose name repeats an
+    /// earlier item's name ignoring case: Excel matches item names ignoring case and repairs a
+    /// file whose link holds two such items. The first one in record order is kept; formulas
+    /// that name a later one still resolve to it.
     fn part_xml(&self) -> (String, Vec<PreservedRel>) {
         let mut xml = format!("{XML_DECL}<externalLink xmlns=\"{NS_MAIN}\" xmlns:r=\"{NS_REL}\">");
-        let items = self.items.iter().filter(|i| !i.name.is_empty());
+        let mut seen = std::collections::HashSet::new();
+        let items = self.items.iter().filter(|i| !i.name.is_empty() && seen.insert(i.name.to_lowercase()));
         let flag = |xml: &mut String, i: &Item, bit: u16, attr: &str| {
             if i.flags & bit != 0 {
                 let _ = write!(xml, " {attr}=\"1\"");
