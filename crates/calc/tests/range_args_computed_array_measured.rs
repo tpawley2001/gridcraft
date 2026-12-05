@@ -359,3 +359,26 @@ fn arrays_of_references_lift_and_choose_with_an_array_index_gives_values() {
     }
     assert!(bad.is_empty(), "{} of {} rows differ from Excel:\n{}", bad.len(), rows.len(), bad.join("\n"));
 }
+
+/// Probe 1205zv (same fixture as 1205zt): CELL's info_type given an array lifts over it; arrays of references from
+/// INDIRECT lift in ROW/COLUMN/CELL; ISFORMULA of a computed array is #VALUE! per element. Controls already match.
+#[test]
+fn cell_info_type_arrays_and_indirect_reference_arrays_lift() {
+    let rows: &[(&str, &str)] = &[
+        ("CELL({\"address\",\"row\"},U1)", "{\"$U$1\",1}"),
+        ("CELL(IF(SEQUENCE(2),\"type\"),U5)", "{\"l\";\"l\"}"),
+        ("CELL({\"contents\"},U4)", "{2}"),
+        ("ISFORMULA(IF(SEQUENCE(2),U1))", "{#VALUE!;#VALUE!}"),
+        ("ROW(INDIRECT(ADDRESS({1;2},21)))", "{1;2}"),
+        ("CELL(\"row\",INDIRECT({\"U1\",\"U2\"}))", "{1,2}"),
+        ("COLUMN(INDIRECT({\"U1\",\"U2:V2\"}))", "{21,21}"),
+    ];
+    let mut bad = Vec::new();
+    for (f, want) in rows {
+        let got = eval_zt(f);
+        if got != Value::Text((*want).into()) {
+            bad.push(format!("{f}: want {want}, got {got:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{} of {} rows differ from Excel:\n{}", bad.len(), rows.len(), bad.join("\n"));
+}
