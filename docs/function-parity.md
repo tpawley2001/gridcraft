@@ -223,6 +223,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-04 | minor | FIXED and DOLLAR: a rounded value too large to write out is `#VALUE!` for DOLLAR too (was `#NUM!`); FIXED with its decimals argument written but empty (`FIXED(1234.5,,TRUE)`) uses the default 2 (was 0). Measured in Microsoft 365 Excel; covered by `fixed_dollar_edges.rs`; no score change. |
 | 2026-12-04 | minor | Text read as a number, as Excel: one space only in a mixed number, `$`/`%` around a mixed number in VALUE and coercion, NUMBERVALUE refuses no-break/en spaces and AM/PM times, Arabic-Indic digits read as digits, DATEVALUE of a time past 24 h gives its whole days (`text_number_coercion_edges.rs`); no score change. |
 | 2026-12-04 | minor | TEXT with a fraction section that has no whole-number part is `#VALUE!` when the numerator passes 32,767 (fixed denominator, `0/100`) or reaches 2,147,483,647 (`?/?`), as measured in Excel; cell display is unchanged (`text_fraction_numerator_limit.rs`); no score change. |
 | 2026-12-04 | minor | TEXT and cell display: number formats with conditions pick the section and show or drop the minus sign as Excel does (633 measured TEXT cells); `[<1]0.00;0` of -5 is `-5.00`, `[<-5]0;[<-1]0` of 3 is `#VALUE!` |

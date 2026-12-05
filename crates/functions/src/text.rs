@@ -640,10 +640,10 @@ fn format_fixed(x: f64, decimals: i64, commas: bool) -> String {
     out
 }
 
-/// `too_big` is the error for a rounded value too large to write out (FIXED says `#VALUE!`, DOLLAR `#NUM!`).
-fn rounded(a: &[Arg], default_dec: f64, too_big: CellError) -> R<(f64, i64)> {
-    let x = num(a, 0)?;
-    let raw = opt_num(a, 1, default_dec)?.trunc();
+/// `x` rounded to `decimals` (FIXED's and DOLLAR's arguments, already read) and the digit count used; a
+/// rounded value too large to write out is `#VALUE!` for both.
+fn rounded(x: f64, decimals: f64) -> R<(f64, i64)> {
+    let raw = decimals.trunc();
     if raw > 127.0 {
         return Err(CellError::Value);
     }
@@ -656,13 +656,16 @@ fn rounded(a: &[Arg], default_dec: f64, too_big: CellError) -> R<(f64, i64)> {
     let d = d.max(-308.0) as i64;
     let r = round_half_away(x, d as i32);
     if !r.is_finite() || r.abs() >= 1e300 {
-        return Err(too_big);
+        return Err(CellError::Value);
     }
     Ok((r, d))
 }
 
 fn fixed(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let (r, d) = rounded(a, 2.0, CellError::Value)?;
+    // A decimals argument written but left empty (`FIXED(x,,TRUE)`) is the default 2, as Excel.
+    let x = num(a, 0)?;
+    let decimals = if has(a, 1) { num(a, 1)? } else { 2.0 };
+    let (r, d) = rounded(x, decimals)?;
     let no_commas = opt_bool(a, 2, false)?;
     let body = format_fixed(r, d, !no_commas);
     if body.len() + if r < 0.0 { 1 } else { 0 } > 255 {
@@ -672,8 +675,9 @@ fn fixed(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 
 fn dollar(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let (r, d) = rounded(a, 2.0, CellError::Num)?;
-    let negative = r < 0.0 || (r == 0.0 && d >= 0 && num(a, 0)? < 0.0);
+    let x = num(a, 0)?;
+    let (r, d) = rounded(x, opt_num(a, 1, 2.0)?)?;
+    let negative = r < 0.0 || (r == 0.0 && d >= 0 && x < 0.0);
     let body = format_fixed(r, d, true);
     let out = if negative { format!("(${body})") } else { format!("${body}") };
     if out.len() > 254 {
