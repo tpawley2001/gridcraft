@@ -73,5 +73,11 @@ fn flattening_a_union_scans_each_area_like_excel() {
 
 #[test]
 fn wraprows_and_choosecols_refuse_a_union_like_excel() {
-    check(&[("WRAPROWS((P2:P3,P7:P8),2)", "E3"), ("CHOOSECOLS((P2:Q3,P7:Q8),1)", "E4"), ("SORT((P2:P3,P7:P8))", "E3"), ("UNIQUE((P2,P3))", "E3")]);
+    check(&[
+        ("WRAPROWS((P2:P3,P7:P8),2)", "E3"),
+        ("WRAPCOLS((P2:P3,P7:P8),2)", "E3"),
+        ("CHOOSECOLS((P2:Q3,P7:Q8),1)", "E4"),
+        ("SORT((P2:P3,P7:P8))", "E3"),
+        ("UNIQUE((P2,P3))", "E3"),
+    ]);
 }
