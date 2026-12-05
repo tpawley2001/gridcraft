@@ -1092,6 +1092,10 @@ pub(super) fn weibull_dist(a: &[Arg], _: C) -> R<Value> {
         return num_val(0.0);
     }
     let t = (x / be).powf(al);
+    // (x/beta)^alpha that overflows is #NUM!, even where the result would round to 0 or 1 (as Excel).
+    if !t.is_finite() {
+        return Err(CellError::Num);
+    }
     num_val(if cum { -(-t).exp_m1() } else { al / be.powf(al) * x.powf(al - 1.0) * (-t).exp() })
 }
 
@@ -1148,7 +1152,7 @@ pub(super) fn confidence_norm(a: &[Arg], _: C) -> R<Value> {
     if !(al > 0.0 && al < 1.0) || sd <= 0.0 || n < 1.0 {
         return Err(CellError::Num);
     }
-    num_val(norm_inv(1.0 - al / 2.0) * sd / n.sqrt())
+    num_val(norm_inv(1.0 - al / 2.0) * (sd / n.sqrt()))
 }
 
 pub(super) fn confidence_t(a: &[Arg], _: C) -> R<Value> {
@@ -1159,7 +1163,7 @@ pub(super) fn confidence_t(a: &[Arg], _: C) -> R<Value> {
     if n == 1.0 {
         return Err(CellError::Div0);
     }
-    num_val(t_inv_upper(al / 2.0, n - 1.0) * sd / n.sqrt())
+    num_val(t_inv_upper(al / 2.0, n - 1.0) * (sd / n.sqrt()))
 }
 
 pub(super) fn z_test(a: &[Arg], _: C) -> R<Value> {
