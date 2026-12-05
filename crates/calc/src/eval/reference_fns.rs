@@ -125,6 +125,8 @@ impl<'h> Evaluator<'h> {
             for (slot, v) in n.iter_mut().zip(&vals) {
                 match v.scalar().to_number() {
                     Ok(x) => *slot = x.trunc() as i64,
+                    // A computed 1x1 array argument keeps its shape, as Excel (`OFFSET(A1,SEQUENCE(1)/0,0)`).
+                    Err(e) if matches!(v, Value::Array(_)) => return RefArg::One(Ev::V(Array::filled(1, 1, Value::Error(e)).into())),
                     Err(e) => return RefArg::One(err(e)),
                 }
             }

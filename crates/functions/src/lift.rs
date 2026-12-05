@@ -230,10 +230,16 @@ fn call_lifted_within(spec: &FnSpec, args: &[Arg], ctx: &mut dyn Ctx, budget: us
             });
         }
     }
-    // TEXTSPLIT lifted over a 1x1 array holding an error keeps that 1x1 array (measured in Excel).
-    let keep_one = spec.name == "TEXTSPLIT" && matches!(data.first(), Some(Value::Error(_)));
-    if rows == 1 && cols == 1 && !keep_one {
-        return data.pop().unwrap_or(Value::Empty);
+    if rows == 1 && cols == 1 {
+        // A one-cell reference gives a plain value; a computed 1x1 array whose result is an
+        // error stays the 1x1 array (`ABS(SEQUENCE(1)/0)` is `{#DIV/0!}`, as Excel). TEXTSPLIT
+        // lifted over a 1x1 array holding an error keeps that 1x1 array too (measured in Excel).
+        let first_is_error = matches!(data.first(), Some(Value::Error(_)));
+        let computed = args.iter().enumerate().any(|(i, a)| spec.is_scalar_arg(i) && !a.from_ref && matches!(a.value, Value::Array(_)));
+        let keep_one = first_is_error && (spec.name == "TEXTSPLIT" || computed);
+        if !keep_one {
+            return data.pop().unwrap_or(Value::Empty);
+        }
     }
     Array::new(rows, cols, data).map(Value::from).unwrap_or(Value::Error(CellError::Calc))
 }
