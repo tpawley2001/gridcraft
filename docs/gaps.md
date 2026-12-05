@@ -342,6 +342,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-05 | minor | G0941: LAMBDA optional parameters typed as `[y]` are accepted at entry and saved as `_xlop.y`; ROWS/COLUMNS of an omitted one are `#VALUE!` (13 measured rows). No score change. |
 | 2026-12-05 | minor | G0929: §15: LOOKUP(x, lookup_vector, result_reference) reads the cell `pos` steps from the result's top-left cell (down a column of 2+ rows, else right), also past its end, and recalculates when that cell changes; INDEX area_num below 1 is `#VALUE!`. 98 measured rows. No score change. |
 | 2026-12-05 | minor | G0927: §15: IFERROR/IFNA turn each blank element of an array or multi-cell range result into 0, as Excel (103 measured rows). No score change. |
 | 2026-12-05 | minor | G0926: MATCH -1 walks the vector from the first entry (skipping other types; an equal entry, or the entry before the first smaller one, is the answer); XMATCH/XLOOKUP match_mode 2 with search_mode ±2 is `#VALUE!` even with if_not_found; match_mode and search_mode are floored. 210 measured rows; no score change. |

@@ -317,8 +317,29 @@ pub(crate) fn check_struct_refs(expr: &gridcraft_formula::Expr, wb: &gridcraft_m
     // table takes it in first, as Excel's calculated-column entry does.
     let in_table = wb.sheet(sheet).is_some_and(|sh| sh.table_at(at).is_some() || crate::tables::growth_table_at(sh, at).is_some());
     let mut why = None;
+    // A LAMBDA's optional parameter `[y]` parses as a structured reference without a table; it
+    // declares a parameter and names no table. A required parameter after an optional one is
+    // refused, as Excel does.
+    let mut optional: Vec<&gridcraft_formula::Expr> = Vec::new();
+    expr.walk(&mut |e| {
+        if let gridcraft_formula::Expr::Call(name, args) = e
+            && name == "LAMBDA"
+            && let Some((_, decls)) = args.split_last()
+        {
+            let mut seen_optional = false;
+            for d in decls {
+                if is_optional_param(d) {
+                    seen_optional = true;
+                    optional.push(d);
+                } else if seen_optional && why.is_none() {
+                    why = Some("A required LAMBDA parameter can't follow an optional one".to_string());
+                }
+            }
+        }
+    });
     expr.walk(&mut |e| {
         if why.is_none()
+            && !optional.iter().any(|o| std::ptr::eq(*o, e))
             && let gridcraft_formula::Expr::Struct(st) = e
         {
             if st.table.is_empty() {
@@ -334,6 +355,15 @@ pub(crate) fn check_struct_refs(expr: &gridcraft_formula::Expr, wb: &gridcraft_m
         Some(why) => Err(EngineError::Other(format!("There's a problem with this formula. {why}."))),
         None => Ok(()),
     }
+}
+
+/// `[y]` in a LAMBDA parameter slot: a structured reference with only a column name.
+fn is_optional_param(e: &gridcraft_formula::Expr) -> bool {
+    matches!(
+        e,
+        gridcraft_formula::Expr::Struct(gridcraft_formula::StructRef { table, specifiers, col_start: Some(_), col_end: None })
+            if table.is_empty() && specifiers.is_empty()
+    )
 }
 
 pub(super) fn cell_set(s: &mut Session, p: &Json) -> Result<Json> {
