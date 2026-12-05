@@ -39,6 +39,7 @@ fn one_by_one_array_size_arguments_match_excel() {
         ("ROW(INDEX(U1:U3,{2}))", "{#VALUE!}"),
         ("ROW(INDEX(U1:U3,SEQUENCE(1)*2))", "{#VALUE!}"),
         ("CELL(\"address\",INDEX(U1:U3,{2}))", "{\"$U$2\"}"),
+        ("AREAS(INDEX(U1:U3,{1}))", "{1}"),
         ("CELL(\"address\",INDEX(U1:U3,SEQUENCE(1)*2))", "{#VALUE!}"),
         ("INDIRECT(\"U\"&{2})", "E3"),
         ("INDIRECT(\"U\"&SEQUENCE(1)*2)", "E3"),
