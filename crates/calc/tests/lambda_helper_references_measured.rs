@@ -53,6 +53,20 @@ fn lambda_helpers_keep_references_like_excel() {
         ("MAKEARRAY(1,1,LAMBDA(r,c,(P2,P5)))", "E14"),
         // Probe 1205zzi: a LET name bound to a range is still a range for REDUCE.
         ("LET(a,P2:P4,REDUCE(0,a,LAMBDA(s,c,s+ISREF(c))))", "{3}"),
+        // Probe 1205zzj: helpers given an array of references take each element as a reference;
+        // a range or union accumulator stays a reference.
+        ("MAP(OFFSET(P2,{0;1},0),LAMBDA(c,ROW(c)))", "{2;3}"),
+        ("MAP(OFFSET(P2,{0;1},0),LAMBDA(c,c+1))", "{11;21}"),
+        ("MAP(OFFSET(P2,{0;1},0,2),LAMBDA(c,SUM(c)))", "{30;50}"),
+        ("MAP(INDIRECT({\"P2\";\"P4\"}),LAMBDA(c,ISREF(c)))", "{TRUE;TRUE}"),
+        ("BYROW(OFFSET(P2,{0;1},0),LAMBDA(r,SUM(r)))", "{10;20}"),
+        ("SCAN(0,OFFSET(P2,{0;1},0),LAMBDA(a,x,a+x))", "{10;30}"),
+        ("REDUCE(0,OFFSET(P2,{0;1},0,2),LAMBDA(a,x,a+SUM(x)))", "{80}"),
+        ("REDUCE(0,INDIRECT({\"P2\";\"P4\"}),LAMBDA(a,x,a+ROW(x)))", "{6}"),
+        ("SCAN(0,P2:P3,LAMBDA(a,x,a+COUNTIF(OFFSET(x,0,0,3),\">25\")))", "{1;3}"),
+        ("REDUCE(P2:P3,{1,2},LAMBDA(a,x,OFFSET(a,1,0)))", "{30;40}"),
+        ("SUM(REDUCE(P2:P3,{1,2},LAMBDA(a,x,OFFSET(a,1,0))))", "{70}"),
+        ("SUM(REDUCE(P2,P3:P4,LAMBDA(a,x,(a,x))))", "{60}"),
     ]);
 }
 
@@ -79,6 +93,18 @@ fn lambda_helper_rows_that_already_agree_with_excel() {
         ("MAP(P2:P3,LAMBDA(c,SUM(c:P5)))", "{100;90}"),
         ("MAP(P2:P4,LAMBDA(c,COUNTIF(c,\">15\")))", "{0;1;1}"),
         ("MAP(P2:P3,LAMBDA(c,c:P5))", "E14"),
+        ("MAKEARRAY(1,1,LAMBDA(r,c,P2:P3))", "E14"),
+        ("MAKEARRAY(2,1,LAMBDA(r,c,OFFSET(P2,0,0,r)))", "E14"),
+        ("SUM(LAMBDA(x,OFFSET(x,0,0,2))(P2))", "{30}"),
+        ("ROWS(LAMBDA(x,OFFSET(x,0,0,3))(P2))", "{3}"),
+        ("LAMBDA(x,OFFSET(x,0,0,2))(P2)", "{10;20}"),
+        ("COUNTIF(LAMBDA(x,OFFSET(x,0,0,3))(P2),\">15\")", "{2}"),
+        ("MAP(P2:P3,LAMBDA(c,SUM(OFFSET(c,0,0,2))))", "{30;50}"),
+        ("MAP(P2:P3,LAMBDA(c,COUNTIF(OFFSET(c,0,0,3),\">25\")))", "{1;2}"),
+        ("SCAN(P2:P3,{1},LAMBDA(a,x,SUM(a)))", "{30}"),
+        ("REDUCE(P2,P3:P4,LAMBDA(a,x,(a,x)))", "E3"),
+        ("BYCOL(P2:P4,LAMBDA(c,ROWS(c)))", "{3}"),
+        ("MAP(P2:P4,LAMBDA(c,CELL(\"row\",c)+ISREF(c)))", "{3;4;5}"),
         ("REDUCE(0,P2:P4,LAMBDA(a,x,a+COUNTIF(x,\">15\")))", "{2}"),
         ("SCAN(0,P2:P3,LAMBDA(a,x,a+SUMIF(x,\">0\")))", "{10;30}"),
     ]);
