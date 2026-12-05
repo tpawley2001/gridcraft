@@ -330,39 +330,39 @@ pub(super) fn coup_daysnc(sys: DateSystem, c: &Coupon, settle: f64, freq: f64, b
 }
 
 /// settlement, maturity, frequency, basis at positions 0..=3 for the COUP* functions.
-/// With `strict`, a logical argument is `#VALUE!` (COUPDAYS).
-fn coup_args(a: &[Arg], sys: DateSystem, strict: bool) -> R<(f64, f64, f64, u32, Coupon)> {
-    let (s, m, f) = (date_s(a, 0, strict)?, date_s(a, 1, strict)?, freq_s(a, 2, strict)?);
-    let b = if strict { basis_strict(a, 3)? } else { basis_arg(a, 3)? };
+/// A logical argument is `#VALUE!`.
+fn coup_args(a: &[Arg], sys: DateSystem) -> R<(f64, f64, f64, u32, Coupon)> {
+    let (s, m, f) = (date_s(a, 0, true)?, date_s(a, 1, true)?, freq_s(a, 2, true)?);
+    let b = basis_strict(a, 3)?;
     let c = coupons(sys, s, m, f)?;
     Ok((s, m, f, b, c))
 }
 
 pub(super) fn coupdaybs(a: &[Arg], cx: &mut dyn Ctx) -> R<Value> {
-    let (s, _, _, b, c) = coup_args(a, cx.date_system(), false)?;
+    let (s, _, _, b, c) = coup_args(a, cx.date_system())?;
     num_val(coup_daybs(cx.date_system(), &c, s, b)?)
 }
 
 pub(super) fn coupdays(a: &[Arg], cx: &mut dyn Ctx) -> R<Value> {
-    let (_, _, f, b, c) = coup_args(a, cx.date_system(), true)?;
+    let (_, _, f, b, c) = coup_args(a, cx.date_system())?;
     num_val(coup_days(&c, f, b))
 }
 
 pub(super) fn coupdaysnc(a: &[Arg], cx: &mut dyn Ctx) -> R<Value> {
-    let (s, _, f, b, c) = coup_args(a, cx.date_system(), false)?;
+    let (s, _, f, b, c) = coup_args(a, cx.date_system())?;
     num_val(coup_daysnc(cx.date_system(), &c, s, f, b)?)
 }
 
 pub(super) fn coupncd(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    num_val(coup_args(a, c.date_system(), false)?.4.ncd)
+    num_val(coup_args(a, c.date_system())?.4.ncd)
 }
 
 pub(super) fn couppcd(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    num_val(coup_args(a, c.date_system(), false)?.4.pcd)
+    num_val(coup_args(a, c.date_system())?.4.pcd)
 }
 
 pub(super) fn coupnum(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    let coupon = coup_args(a, c.date_system(), false)?.4;
+    let coupon = coup_args(a, c.date_system())?.4;
     // Excel's COUPNUM refuses a schedule whose previous coupon date is serial 0, though the other COUP* accept it.
     if coupon.pcd < 1.0 {
         return Err(CellError::Num);
