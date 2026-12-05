@@ -213,7 +213,12 @@ fn filter(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     };
     if out.is_empty() || out.iter().all(Vec::is_empty) {
         if has(args, 2) {
-            return Ok(arg(args, 2)?.value.clone());
+            // FILTER's result is an array even when it is the if_empty value: a 1x1 dynamic array
+            // (its anchor answers `A1#`).
+            return match &arg(args, 2)?.value {
+                v @ (Value::Array(_) | Value::Error(_)) => Ok(v.clone()),
+                v => from_rows(vec![vec![v.clone()]], &Value::Empty),
+            };
         }
         return Err(CellError::Calc);
     }
@@ -1429,7 +1434,10 @@ mod tests {
         let r = ev("FILTER", vec![rf(grid()), av(row(&[1.0, 0.0, 1.0]))]);
         assert_eq!(rows_of(&r).first().unwrap(), &vec![tv("b"), nv(20.0)]);
         is_err(ev("FILTER", vec![rf(grid()), av(col(&[0.0, 0.0, 0.0]))]), CellError::Calc);
-        is_text(ev("FILTER", vec![rf(grid()), av(col(&[0.0, 0.0, 0.0])), t("none")]), "none");
+        // The if_empty value comes back as a 1x1 array: FILTER's result is always an array.
+        let r = ev("FILTER", vec![rf(grid()), av(col(&[0.0, 0.0, 0.0])), t("none")]);
+        assert!(matches!(r, Value::Array(_)), "{r:?}");
+        assert_eq!(rows_of(&r), vec![vec![tv("none")]]);
         is_err(ev("FILTER", vec![rf(grid()), av(col(&[1.0, 0.0]))]), CellError::Value);
         let errinc = arr(vec![vec![nv(1.0)], vec![Value::Error(CellError::Div0)], vec![nv(1.0)]]);
         is_err(ev("FILTER", vec![rf(grid()), av(errinc)]), CellError::Div0);

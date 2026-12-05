@@ -1,6 +1,7 @@
 use super::array::{broadcast_dim, broadcast_len};
 use super::format::r1c1_to_a1;
 use super::{Area, Arg, Array, CellError, Ev, Evaluator, Expr, FnCtx, MAX_CELLS, Value, err, linked_parts};
+use gridcraft_formula::{RefKind, UnOp};
 
 /// OFFSET or INDIRECT with array arguments: one reference (or an error) per element, in the
 /// arguments' broadcast shape. Only parameters that take references one by one take it apart (one
@@ -308,8 +309,13 @@ impl<'h> Evaluator<'h> {
                 Err(e) => return err(e),
             }
         };
+        // Spaces may come before a spill reference's `#` (`D1 #`).
+        let text = match text.trim_end().strip_suffix('#') {
+            Some(head) => format!("{}#", head.trim_end()),
+            None => text,
+        };
         let mut parsed = gridcraft_formula::parse(&text);
-        if !matches!(&parsed, Ok(Expr::Ref(_) | Expr::Name(_) | Expr::Struct(_))) {
+        if !matches!(&parsed, Ok(e) if spill_cell(e).is_some() || matches!(e, Expr::Ref(_) | Expr::Name(_) | Expr::Struct(_))) {
             // INDIRECT text accepts existing sheet names that cell formulas require quoted.
             // Keep quoted and external workbook prefixes on their usual parsing path.
             if let Some((sheet, reference)) = text.rsplit_once('!')
@@ -322,6 +328,23 @@ impl<'h> Evaluator<'h> {
         }
         match parsed {
             Ok(Expr::Ref(_)) if !a1_ok => err(CellError::Ref),
+            Ok(ref e) if let Some(x) = spill_cell(e) => {
+                if !a1_ok {
+                    return err(CellError::Ref);
+                }
+                // Only a dynamic array's anchor: a formula holding one value or an error is #REF!,
+                // though typed `N1#` is that cell.
+                match self.eval(x) {
+                    Ev::R(a) => match a.as_slice() {
+                        [a] if linked_parts(a.sheet).is_none() => match self.host.spill_range(a.sheet, a.range.start) {
+                            Some(range) => Ev::R(vec![Area { zero_blanks: false, sheet: a.sheet, range }]),
+                            None => err(CellError::Ref),
+                        },
+                        _ => err(CellError::Ref),
+                    },
+                    _ => err(CellError::Ref),
+                }
+            }
             Ok(e @ (Expr::Ref(_) | Expr::Name(_) | Expr::Struct(_))) => match self.eval(&e) {
                 // INDIRECT reads another workbook only while it is open (Microsoft's INDIRECT
                 // documentation): `#REF!` for a linked one.
@@ -1081,4 +1104,12 @@ fn drop_span(start: u32, len: u32, n: Option<i64>) -> Option<(u32, u32)> {
     let k = n.map_or(0, |n| u32::try_from(n.unsigned_abs()).unwrap_or(u32::MAX).min(len));
     let (lo, hi) = if n.is_some_and(|n| n >= 0) { (k, len) } else { (0, len - k) };
     (lo < hi).then(|| (start + lo, start + hi - 1))
+}
+
+/// The anchor of `A1#` or `Sheet1!A1#` (a spill reference to one cell, not inside a range).
+fn spill_cell(e: &Expr) -> Option<&Expr> {
+    match e {
+        Expr::Unary(UnOp::Spill, x) if matches!(x.as_ref(), Expr::Ref(r) if matches!(r.kind, RefKind::Cell(_))) => Some(x),
+        _ => None,
+    }
 }

@@ -13,6 +13,14 @@ pub fn r1c1_to_a1(s: &str, at: CellRef) -> Result<Option<String>, CellError> {
         Some((sh, b)) => (format!("{sh}!"), b),
         None => (String::new(), s),
     };
+    // A spill reference `R1C4#` (spaces may come before `#`): an absolute cell only.
+    if let Some(cell) = body.trim_end().strip_suffix('#') {
+        return match r1c1_part(cell.trim_end(), at)? {
+            Some(R1c1Part::Cell(x)) if x.matches('$').count() == 2 => Ok(Some(format!("{sheet}{x}#"))),
+            Some(_) => Err(CellError::Ref),
+            None => Ok(None),
+        };
+    }
     let out = match body.split_once(':') {
         Some((a, b)) => match (r1c1_part(a, at)?, r1c1_part(b, at)?) {
             (Some(R1c1Part::Cell(a)), Some(R1c1Part::Cell(b)))
