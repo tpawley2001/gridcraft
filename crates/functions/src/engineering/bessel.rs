@@ -1,4 +1,4 @@
-use super::{Arg, CellError, Ctx, PI, R, Value, num, num_val};
+use super::{Arg, CellError, Ctx, PI, R, Value, num_val};
 
 // ---------------------------------------------------------------------------------------------
 // Bessel functions
@@ -346,8 +346,12 @@ fn bessel_k(n: u32, x: f64) -> Option<f64> {
     if b.is_finite() { Some(b) } else { None }
 }
 
+/// BESSELJ and BESSELY refuse |x| >= 2^27 with #NUM! (as Excel).
+const JY_X_LIMIT: f64 = 134_217_728.0;
+
 fn bessel_args(a: &[Arg]) -> R<(f64, u32)> {
-    let x = num(a, 0)?;
+    // A logical x is #VALUE!, given directly or through a reference.
+    let x = crate::util::num_no_bool(a, 0)?;
     // The order refuses a logical (BESSELI(x, TRUE) is #VALUE!).
     let n = super::num_no_logical(a, 1)?.trunc();
     if n < 0.0 {
@@ -360,15 +364,16 @@ fn bessel_args(a: &[Arg]) -> R<(f64, u32)> {
 }
 
 pub(super) fn besselj(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    // A logical x is #VALUE!, given directly or through a reference.
-    crate::util::num_no_bool(a, 0)?;
     let (x, n) = bessel_args(a)?;
+    if x.abs() >= JY_X_LIMIT {
+        return Err(CellError::Num);
+    }
     num_val(excel_bessel_j(n, x).ok_or(CellError::Num)?)
 }
 
 pub(super) fn bessely(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let (x, n) = bessel_args(a)?;
-    if x <= 0.0 {
+    if x <= 0.0 || x >= JY_X_LIMIT {
         return Err(CellError::Num);
     }
     num_val(bessel_y(n, x).ok_or(CellError::Num)?)
