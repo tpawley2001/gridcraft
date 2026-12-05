@@ -139,11 +139,8 @@ pub(crate) struct Section {
     pub exp: bool,
     pub fraction: bool,
     pub currency: bool,
-    /// A currency sign written bare (`$#,##0`), not escaped (`\$`) or quoted: what CELL("format")
-    /// reports as a currency format.
-    pub bare_currency: bool,
     /// A quoted literal that is exactly `"$"` (`"$"#,##0.00`, the Accounting `_("$"* ...`):
-    /// CELL("format") counts it as currency too.
+    /// what CELL("format") reports as currency (a bare `$` reads as a literal, like `\$`).
     pub quoted_dollar: bool,
     /// The locale tag is the Windows system long date or system time LCID (`[$-F800]`,
     /// `[$-F400]`): CELL("format") reports such a section as G.
@@ -343,7 +340,6 @@ struct Raw {
     color: Option<FormatColor>,
     cond: Option<Cond>,
     currency: bool,
-    bare_currency: bool,
     quoted_dollar: bool,
     calendar: Calendar,
     /// The section's calendar prefix as written, `'1'` or `'2'` (whether or not a locale tag
@@ -378,7 +374,6 @@ fn tokenize(src: &str) -> Raw {
         color: None,
         cond: None,
         currency: false,
-        bare_currency: false,
         quoted_dollar: false,
         calendar: Calendar::Gregorian,
         prefix: None,
@@ -534,7 +529,6 @@ fn tokenize(src: &str) -> Raw {
             _ => {
                 if is_currency_char(c) {
                     raw.currency = true;
-                    raw.bare_currency = true;
                 }
                 push_lit(toks, c.encode_utf8(&mut [0; 4]));
             }
@@ -639,7 +633,7 @@ fn date_part(t: &Tok) -> Option<DatePart> {
 }
 
 fn analyze(raw: Raw) -> Section {
-    let Raw { mut toks, color, cond, currency, bare_currency, quoted_dollar, calendar, prefix, invalid, locale } = raw;
+    let Raw { mut toks, color, cond, currency, quoted_dollar, calendar, prefix, invalid, locale } = raw;
     // A system long date or time tag replaces the section's own tokens, except in a text section.
     if let Some(sys) = locale.system
         && !toks.iter().any(|t| matches!(t, Tok::At))
@@ -661,7 +655,6 @@ fn analyze(raw: Raw) -> Section {
         exp: false,
         fraction: false,
         currency,
-        bare_currency,
         quoted_dollar,
         system_lcid: locale.system_lcid,
         fill: toks.iter().any(|t| matches!(t, Tok::Fill(_))),
