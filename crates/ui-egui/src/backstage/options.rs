@@ -59,6 +59,8 @@ pub(super) fn options(app: &mut SheetApp, ui: &mut Ui) {
     ui.add_space(18.0);
     section(ui, lang, "Custom Lists");
     custom_lists(app, ui, lang);
+    #[cfg(not(target_arch = "wasm32"))]
+    agents_options(app, ui, lang);
     workbook_options(app, ui, lang);
     // Last on the page so the per-workbook sections above keep their place.
     ui.add_space(18.0);
@@ -103,6 +105,34 @@ fn workbook_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
     if ui.checkbox(&mut generate, lang.tr("Use GetPivotData functions for PivotTable references")).changed() {
         app.run_or_alert("options.generateGetPivotData", json!({"on": generate}));
     }
+}
+
+/// The Agents section: the shared Agents page over the saved agent settings, with the suite's
+/// `AI-MCP` flag (the ArtCraft Launcher's switch decides; the page has no switch of its own).
+/// A change runs `options.agents`, which saves it where `gridcraft-cli mcp` reads it.
+#[cfg(not(target_arch = "wasm32"))]
+fn agents_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
+    use craft_automation::agents::AgentSettings;
+    use craft_automation::ui::agents::AgentsPage;
+    use craft_ui::patterns::preferences::SettingsDraft;
+    const PAGE: &str = "integrations";
+    let Some(agents) = app.agents.as_ref().filter(|a| a.mcp_flag()) else { return };
+    let (settings, status) = (agents.settings().clone(), agents.status().clone());
+    ui.add_space(18.0);
+    section(ui, lang, "Agents");
+    let mut draft = SettingsDraft::default();
+    if draft.replace(&json!({ PAGE: &settings })).is_err() {
+        return;
+    }
+    let out = AgentsPage::new(PAGE, &mut draft, &status).mcp_flag(true).show(ui);
+    if !out.changed {
+        return;
+    }
+    let Some(next) = draft.get::<AgentSettings>(PAGE).filter(|next| *next != settings) else { return };
+    app.run_or_alert(
+        "options.agents",
+        json!({"controlPort": next.control_port, "readRoot": next.read_root, "writeRoot": next.write_root, "whenAppClosed": next.when_app_closed}),
+    );
 }
 
 /// The display theme and interface language controls of the General section.
