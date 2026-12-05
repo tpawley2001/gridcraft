@@ -2200,6 +2200,24 @@ fn recalc_all_after_load() {
     assert_eq!(t.num("A3"), 12.0);
 }
 
+/// LOOKUP reads a short result reference past its end; editing that cell recalculates it.
+#[test]
+fn lookup_result_read_past_its_end_follows_edits() {
+    let mut t = T::new();
+    for r in 1..=3 {
+        t.set(&format!("A{r}"), &r.to_string());
+    }
+    t.set("B1", "10");
+    t.set("D1", "1");
+    t.set("E1", "=LOOKUP(3,A1:A3,B1)");
+    assert_eq!(t.num("E1"), 1.0); // B1 -> C1 -> D1
+    t.set("D1", "7");
+    assert_eq!(t.num("E1"), 7.0);
+    t.set("C5", "=LOOKUP(3,A1:A3,B1:B2)");
+    t.set("B3", "5");
+    assert_eq!(t.num("C5"), 5.0);
+}
+
 #[test]
 fn sumif_sum_range_takes_the_criteria_size() {
     // Excel adds up the range that starts at sum_range's top-left cell with the criteria range's

@@ -1,9 +1,7 @@
 use super::array::{Acc, Agg, broadcast_dim, broadcast_len, map_unary, zip2, zip3};
 use super::format::same_kind;
 use super::reference_fns::RefArg;
-use super::special::{
-    ev_shape, linked_parts, resized_lookup_result, resized_sum_range, resizes_lookup_result, resizes_sum_range, takes_reference,
-};
+use super::special::{ev_shape, linked_parts, resized_lookup_result, resized_sum_range, resizes_lookup_result, resizes_sum_range, takes_reference};
 use super::{Area, Arg, Array, CellError, Ev, Evaluator, Expr, FnCtx, Lambda, MAX_CELLS, Pipe, Value, compare, err};
 use gridcraft_core::{CellRef, RangeRef};
 use gridcraft_formula::StructRef;

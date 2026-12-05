@@ -41,11 +41,7 @@ pub(super) fn resized_lookup_result(result: RangeRef, height: u32, width: u32) -
     if h > 1 && w > 1 {
         return None;
     }
-    if h > 1 {
-        (n > h).then(|| resized_sum_range(result, n, 1))
-    } else {
-        (n > w).then(|| resized_sum_range(result, 1, n))
-    }
+    if h > 1 { (n > h).then(|| resized_sum_range(result, n, 1)) } else { (n > w).then(|| resized_sum_range(result, 1, n)) }
 }
 
 /// LOOKUP with a result vector, whose result reference may be read past its end.
@@ -340,10 +336,9 @@ impl<'w> Precedents<'w> {
                 (Some(look), Some(Expr::Ref(res))) => {
                     let shape = match look {
                         Expr::Ref(l) => Some((l.range().height(), l.range().width())),
-                        Expr::Array(rows) => Some((
-                            u32::try_from(rows.len()).unwrap_or(u32::MAX),
-                            u32::try_from(rows.first().map_or(0, Vec::len)).unwrap_or(u32::MAX),
-                        )),
+                        Expr::Array(rows) => {
+                            Some((u32::try_from(rows.len()).unwrap_or(u32::MAX), u32::try_from(rows.first().map_or(0, Vec::len)).unwrap_or(u32::MAX)))
+                        }
                         _ => None,
                     };
                     match shape {
