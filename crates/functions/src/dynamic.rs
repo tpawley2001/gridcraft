@@ -173,9 +173,26 @@ fn key_of(v: &Value) -> String {
 }
 
 fn row_key(r: &[Value]) -> String {
+    keyed_row(r, key_of)
+}
+
+/// UNIQUE's row key: text compares as `=` does, with the expanding compare (`"ß"` and `"ss"` are
+/// one value, measured in Excel 365).
+fn unique_row_key(r: &[Value]) -> String {
+    keyed_row(r, |v| match v {
+        Value::Text(t) => format!("t{}", gridcraft_core::text_key_expanding(t)),
+        Value::Array(a) => match a.data.first() {
+            Some(Value::Text(t)) => format!("t{}", gridcraft_core::text_key_expanding(t)),
+            other => key_of(other.unwrap_or(&Value::Empty)),
+        },
+        other => key_of(other),
+    })
+}
+
+fn keyed_row(r: &[Value], key: impl Fn(&Value) -> String) -> String {
     let mut s = String::new();
     for v in r {
-        let k = key_of(v);
+        let k = key(v);
         // Length prefix keeps the encoding unambiguous even when a text value contains the separator.
         s.push_str(&k.len().to_string());
         s.push(':');
@@ -349,12 +366,12 @@ fn unique(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let lines = rows_of(&base);
     let mut counts: HashMap<String, usize> = HashMap::new();
     for l in &lines {
-        *counts.entry(row_key(l)).or_insert(0) += 1;
+        *counts.entry(unique_row_key(l)).or_insert(0) += 1;
     }
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for l in lines {
-        let k = row_key(&l);
+        let k = unique_row_key(&l);
         let c = counts.get(&k).copied().unwrap_or(0);
         if once && c != 1 {
             continue;

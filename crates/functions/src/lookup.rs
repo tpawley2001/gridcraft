@@ -63,10 +63,14 @@ fn same_type(a: &Value, b: &Value) -> bool {
     matches!((a, b), (Value::Number(_), Value::Number(_)) | (Value::Text(_), Value::Text(_)) | (Value::Bool(_), Value::Bool(_)))
 }
 
-/// Exact search (first match, or last when `reverse`). Text needles match wildcards when `wild`.
+/// Exact search (first match, or last when `reverse`). With `wild`, text needles match wildcards
+/// and plain text compares with the simple fold (MATCH 0, VLOOKUP / HLOOKUP FALSE, XMATCH /
+/// XLOOKUP wildcard mode); without it, with the expanding compare of `=`.
 fn find_exact(x: &Value, hay: &[Value], wild: bool, reverse: bool) -> Option<usize> {
+    let simple = wild;
     let wild = wild && matches!(x, Value::Text(t) if has_wildcards(t));
-    if reverse { hay.iter().rposition(|v| lookup_equal(x, v, wild)) } else { hay.iter().position(|v| lookup_equal(x, v, wild)) }
+    let eq = |v: &Value| lookup_equal(x, v, wild, simple);
+    if reverse { hay.iter().rposition(eq) } else { hay.iter().position(eq) }
 }
 
 /// Approximate match of VLOOKUP, HLOOKUP, LOOKUP and MATCH 1: the position of the largest entry

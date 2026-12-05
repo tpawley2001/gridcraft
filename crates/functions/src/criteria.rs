@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 
 use gridcraft_core::parse::parse_number_text;
-use gridcraft_core::{CellError, Value, compare_numbers, compare_text};
+use gridcraft_core::{CellError, Value, compare_numbers, compare_text, text_eq_expanding, text_eq_simple};
 
 /// Longest text criterion COUNTIF and its relatives accept, in UTF-16 code units as Excel
 /// counts them (😀 is two units); a longer one is `#VALUE!`.
@@ -159,8 +159,9 @@ impl Criterion {
                 // Text with a `*` or `?` anywhere is a pattern with the lookup rules (`~` makes the
                 // next character literal, a trailing `~` is dropped); text with neither compares
                 // literally, tildes included: "a~~b" matches only "a~~b" (measured).
+                // Plain text compares with the expanding compare, as `=` does ("ss" counts "ß").
                 let wild = pat.contains(['*', '?']);
-                let m = cell_text.is_some_and(|t| wildcard_match_with_escapes(pat, &t, wild));
+                let m = cell_text.is_some_and(|t| if wild { wildcard_match_with_escapes(pat, &t, true) } else { text_eq_expanding(&t, pat) });
                 if self.op == Op::Eq { m } else { !m }
             }
             _ => match v {
@@ -433,16 +434,21 @@ fn find_from(p: &[Tok], t: &[char], start: usize) -> Option<usize> {
 }
 
 /// Exact-or-wildcard equality used by MATCH/VLOOKUP/XLOOKUP exact modes: text with wildcards
-/// matches by pattern (only when `wild`), otherwise values compare case-insensitively. Numbers
+/// matches by pattern (only when `wild`), otherwise values compare case-insensitively: with the
+/// simple per-character fold when `simple` (MATCH 0, VLOOKUP / HLOOKUP FALSE, XMATCH / XLOOKUP
+/// wildcard mode: `"ss"` does not find `"ß"`), else with the expanding compare of `=` (XMATCH /
+/// XLOOKUP exact: it does). Measured in Excel 365. Numbers
 /// compare exactly, not at the 15 digits of `=` and the criteria functions (Excel 365:
 /// `MATCH(0.1+0.2,{0.3},0)` is #N/A while `0.1+0.2=0.3` is TRUE).
-pub(crate) fn lookup_equal(needle: &Value, hay: &Value, wild: bool) -> bool {
+pub(crate) fn lookup_equal(needle: &Value, hay: &Value, wild: bool, simple: bool) -> bool {
     match (needle, hay) {
         (Value::Text(p), Value::Text(t)) => {
             if wild {
                 wildcard_match(p, t)
+            } else if simple {
+                text_eq_simple(p, t)
             } else {
-                compare_text(p, t) == Ordering::Equal
+                text_eq_expanding(p, t)
             }
         }
         (Value::Number(a), Value::Number(b)) => a == b,
@@ -539,8 +545,8 @@ mod tests {
         assert!(m("#N/A", Value::Error(CellError::NA)));
         assert!(Criterion::parse(&Value::Number(3.0)).matches(&Value::Number(3.0)));
         assert!(Criterion::parse(&Value::Number(0.3)).matches(&Value::Number(0.1 + 0.2)));
-        assert!(!lookup_equal(&Value::Number(0.3), &Value::Number(0.1 + 0.2), false));
-        assert!(lookup_equal(&Value::Number(0.0), &Value::Number(-0.0), false));
+        assert!(!lookup_equal(&Value::Number(0.3), &Value::Number(0.1 + 0.2), false, false));
+        assert!(lookup_equal(&Value::Number(0.0), &Value::Number(-0.0), false, false));
         assert!(m("<>a*", Value::from("bcd")));
         assert!(m(">1/1/2020", Value::Number(44000.0)));
         // Text patterns never match blank cells, but an empty string is text.
