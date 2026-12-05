@@ -417,8 +417,32 @@ pub fn compare_text(a: &str, b: &str) -> Ordering {
     primary(a).cmp(primary(b)).then_with(|| secondary_weights(a).cmp(secondary_weights(b))).then_with(|| tie_breaks(a).cmp(tie_breaks(b)))
 }
 
+/// Case fold of one character for case-insensitive matching (SEARCH, MATCH, COUNTIF, `=`), as Excel
+/// folds each UTF-16 code unit with the one-to-one case mapping: final `ς` folds with `σ`/`Σ`, `İ`
+/// (whose lowercase is two characters) does not fold to `i`, and characters outside the BMP (a
+/// surrogate pair in Excel) are not folded at all. Measured in Microsoft 365 Excel.
+pub fn fold_case_char(c: char) -> char {
+    if c == '\u{3C2}' {
+        return '\u{3C3}';
+    }
+    if u32::from(c) > 0xFFFF {
+        return c;
+    }
+    let mut lower = c.to_lowercase();
+    match (lower.next(), lower.next()) {
+        (Some(l), None) => l,
+        _ => c,
+    }
+}
+
+/// Characters of `s` lowercased for collation. `İ` still expands to `i` + combining dot, so it sorts
+/// beside `i` but never equals it; otherwise case folds as `fold_case_char`.
 fn lowercase_chars(s: &str) -> impl Iterator<Item = char> + '_ {
-    s.chars().flat_map(char::to_lowercase)
+    s.chars().flat_map(|c| {
+        let full = (c == '\u{130}').then(|| c.to_lowercase());
+        let simple = full.is_none().then(|| fold_case_char(c));
+        full.into_iter().flatten().chain(simple)
+    })
 }
 
 /// Characters Excel's text order skips entirely: tatweel and invisible format characters (soft
@@ -1049,8 +1073,8 @@ mod tests {
             "İ",
             "i̇",
         ];
-        // Excel reads ß as ss, so "Straße" = "STRASSE".
-        let lowered = |s: &str| s.chars().flat_map(char::to_lowercase).collect::<String>().replace('ß', "ss");
+        // Excel reads ß as ss, so "Straße" = "STRASSE", and folds final ς with σ, so "ΣΑΣ" = "σας".
+        let lowered = |s: &str| s.chars().flat_map(char::to_lowercase).collect::<String>().replace('ß', "ss").replace('ς', "σ");
         for a in samples {
             for b in samples {
                 let order = compare_text(a, b);
