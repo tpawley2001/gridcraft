@@ -183,6 +183,7 @@ keeps fixed notation when it shows as many significant digits as scientific (`TE
 Negative values with elapsed-only time formats get a leading minus (`TEXT(-7384/86400,"[h]:m:s.000")` = `-2:3:4.000`); other date/time formats stay `#VALUE!`.
 Mixed elapsed-time sections treat `m`/`mm` after seconds as minutes and plain codes of the same unit as a bracketed elapsed code as elapsed totals, preserving rounding and other units' modulo values.
 A section with two elapsed codes (`[h]:[mm]`, `[h]:mm:[ss]`) or a plain time code of a larger unit before its elapsed code (`h [m]`) is invalid: TEXT returns `#VALUE!`, as Excel does.
+A fraction section with no whole-number part (`0/100`, `?/?`) gives `#VALUE!` in TEXT once the numerator passes 32,767 with a fixed denominator or reaches 2,147,483,647 with an approximated one; sections with a whole part and cell display are not limited.
 An elapsed `[h]` or `[m]` after a seconds code `s`/`ss` shows, like Excel 365, the elapsed total of half a day plus the seconds of the minute (fraction included), not of the value.
 MID, REPLACE, FIND and SEARCH count positions in UTF-16 code units, as Excel does (an emoji takes two; LEN agrees, LEFT and RIGHT keep it whole); a cut through a surrogate pair keeps the half as U+FFFD.
 Text is capped at Excel's 32,767-character cell limit (UTF-16 code units, a surrogate pair is never split): `&` and CONCATENATE cut to it, CONCAT and TEXTJOIN give `#CALC!` past it, and typed or CSV text is cut on entry; REPT, SUBSTITUTE and the others keep `#VALUE!`.
@@ -208,6 +209,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-04 | minor | TEXT with a fraction section that has no whole-number part is `#VALUE!` when the numerator passes 32,767 (fixed denominator, `0/100`) or reaches 2,147,483,647 (`?/?`), as measured in Excel; cell display is unchanged (`text_fraction_numerator_limit.rs`); no score change. |
 | 2026-12-04 | minor | REGEXEXTRACT lifts element by element over an array computed by another function (`TRIM(A1:A10)`, `A1:A10&""`, `VSTACK(A1,A2)`), as Excel; only an array constant written in the formula still gives its first element (was: every non-reference array). Covered by `regexextract_computed_array.rs`; no score change. |
 | 2026-12-04 | minor | REGEXEXTRACT mode 2 gives `#N/A` when the pattern has capture groups and nothing matches, as Excel (was `#VALUE!`); a pattern with no groups is still `#VALUE!`, matched or not (`regexextract_mode2_no_match.rs`); no score change. |
 | 2026-12-04 | minor | DATE gives `#NUM!` for a month argument of 32,767 or more (after truncation) and reads a fractional day below -32,768 (`-32768.5`) as 32,767 like any other out-of-range day, as measured in Excel (`date_month_cutoff.rs`); no score change. |

@@ -694,6 +694,26 @@ fn fraction_parts(lay: &FractionLayout, x: f64) -> (f64, f64, u64) {
     (whole, num, den)
 }
 
+/// Whether `TEXT` of `v` through fraction section `sec` is `#VALUE!` because the section has no
+/// whole part and its numerator is too big. Measured in Excel: with a fixed denominator the
+/// numerator may be at most 32767; with an approximated one (`?/?`) it must stay below
+/// 2147483647. Sections with a whole part are not limited. Cell display is unaffected.
+pub(crate) fn fraction_numerator_too_big(sec: &Section, v: f64) -> bool {
+    if !sec.fraction {
+        return false;
+    }
+    let Some(lay) = fraction_layout(&sec.toks) else { return false };
+    if !lay.whole_idx.is_empty() {
+        return false;
+    }
+    let x = scaled(sec, v.abs());
+    if !x.is_finite() {
+        return true;
+    }
+    let (_, num, _) = fraction_parts(&lay, x);
+    if lay.fixed_den.is_some() { num > 32_767.0 } else { num >= 2_147_483_647.0 }
+}
+
 /// A fraction section is `[whole] [sep] num [lit] / [lit] den`: the numerator is the run of
 /// placeholders ending at the last one before the bar, the whole part is every placeholder
 /// before it (literals between them stay), `sep` the literals between the two parts.
