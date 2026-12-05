@@ -3,11 +3,18 @@
 //! stays that of the cell. Formulas and values only; no workbook bytes.
 
 use gridcraft_calc::Calc;
-use gridcraft_core::{CellRef, Value};
-use gridcraft_model::{Cell, Formula, Workbook};
+use gridcraft_core::{CellError, CellRef, Value};
+use gridcraft_model::{Cell, DefinedName, Formula, Workbook};
 
 fn eval(formula: &str) -> Value {
     let mut wb = Workbook::new();
+    // Workbook-scope names (measured 1205zc): Ife = IFERROR(Sheet1!$N$2,0), Ix = INDEX(Sheet1!$N$1:$N$6,2),
+    // Fn = CHOOSEROWS(Sheet1!$N$1:$N$6,1), Lam = LAMBDA(x,x).
+    for (name, formula) in
+        [("Ife", "IFERROR(Sheet1!$N$2,0)"), ("Ix", "INDEX(Sheet1!$N$1:$N$6,2)"), ("Fn", "CHOOSEROWS(Sheet1!$N$1:$N$6,1)"), ("Lam", "LAMBDA(x,x)")]
+    {
+        wb.names.push(DefinedName { name: name.into(), scope: None, formula: formula.into(), comment: String::new(), hidden: false });
+    }
     let sheet = wb.sheet_mut(0).unwrap();
     // N1 =1/0, N2 = 2, N3 empty, N4 "ab", N6 = 7 (column N = index 13).
     sheet.cells.set(CellRef::new(0, 13), Cell::formula(Formula::new("=1/0")));
@@ -43,6 +50,15 @@ fn isref_of_iferror_and_ifna_matches_excel() {
         ("=IFERROR(N1,N3)&\"|\"", Value::text("|")),
         ("=COUNTA(IFERROR(N2:N4,0))", Value::number(3.0)),
         ("=SUM(IFERROR(N1:N6,0))", Value::number(9.0)),
+        // Through a defined name: an IFERROR name is a value, so it is no range-operator operand.
+        ("=ISREF(Ife)", Value::Bool(false)),
+        ("=ROWS(Ife:N6)", Value::Error(CellError::Value)),
+        ("=ISREF(Ix)", Value::Bool(true)),
+        ("=ROWS(Ix:N6)", Value::number(5.0)),
+        ("=ISREF(Fn)", Value::Bool(false)),
+        ("=ROWS(Fn:N6)", Value::Error(CellError::Value)),
+        ("=ROWS(Lam(N2):N6)", Value::number(5.0)),
+        ("=ISREF(Lam(N2))", Value::Bool(true)),
     ];
     let mut bad = Vec::new();
     for (f, want) in rows {
