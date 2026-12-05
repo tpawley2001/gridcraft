@@ -45,6 +45,7 @@ Basis 0 discount securities, ACCRINTM and the AMOR first period now retain an en
 
 | Category | Excel | Ours | Working | % working | Missing |
 |---|---|---|---|---|---|
+| 2026-12-04 | minor | TEXT: a lone elapsed code (`[h]`, `[m]`, `[s]`) has no date range and keeps the minus sign (`-0` too); `[h]:mm`-style negatives are `#VALUE!`, as measured in Excel (was a leading minus) (`text_elapsed_only.rs`); no score change. |
 | 2026-12-04 | minor | REGEXEXTRACT given an array constant as its text, pattern or return mode uses only the first element and returns one result, as Excel (was one result per element); references still lift per cell (`regexextract_array_constants.rs`); no score change. |
 | Statistical | 111 | 111 | 111 | 100% | — |
 | Math and trigonometry | 80 | 80 | 80 | 100% | — |
@@ -180,7 +181,7 @@ section (`TEXT(TRUE,";;;\@@\@")` = `@TRUE@`).
 `TEXT(n,"General")` uses 11 characters for the unsigned number (the minus sign is extra) and
 keeps fixed notation when it shows as many significant digits as scientific (`TEXT(1E-9,"General")`
 = `0.000000001`, `TEXT(-1.234567891,"General")` = `-1.234567891`); cell display is unchanged.
-Negative values with elapsed-only time formats get a leading minus (`TEXT(-7384/86400,"[h]:m:s.000")` = `-2:3:4.000`); other date/time formats stay `#VALUE!`.
+In the 1900 date system a section whose only date/time code is one elapsed code (`[h]`, `[m]`, `[s]`) has no date range and keeps the minus sign (`TEXT(-0.5,"[h]")` = `-12`, `TEXT(1E+7,"[s]")` = `864000000000`); with any other time code (`[h]:mm`, `[ss].00`) negatives are `#VALUE!`, like other date/time formats.
 Mixed elapsed-time sections treat `m`/`mm` after seconds as minutes and plain codes of the same unit as a bracketed elapsed code as elapsed totals, preserving rounding and other units' modulo values.
 A section with two elapsed codes (`[h]:[mm]`, `[h]:mm:[ss]`) or a plain time code of a larger unit before its elapsed code (`h [m]`) is invalid: TEXT returns `#VALUE!`, as Excel does.
 An elapsed `[h]` or `[m]` after a seconds code `s`/`ss` shows, like Excel 365, the elapsed total of half a day plus the seconds of the minute (fraction included), not of the value.

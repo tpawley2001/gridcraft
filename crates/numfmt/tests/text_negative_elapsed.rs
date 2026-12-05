@@ -1,5 +1,6 @@
-//! `TEXT()` of negative values with elapsed-time formats, against Microsoft 365 Excel's answers:
-//! Excel formats the absolute value and puts a minus sign in front.
+//! `TEXT()` of negative values with elapsed-time formats in the 1900 date system, against
+//! Microsoft 365 Excel's answers: a section with an elapsed code plus other time codes is
+//! `#VALUE!` for a negative value (only a lone elapsed code, as in `[h]`, keeps the minus sign).
 
 use gridcraft_core::{DateSystem, Value};
 use gridcraft_numfmt::text_function;
@@ -11,26 +12,26 @@ const LONG: f64 = -314_159.0 / 100_000.0;
 
 /// (value, format, Excel's result).
 const CASES: &[(f64, &str, &str)] = &[
-    (SHORT, "[h]:m:s.000", "-2:3:4.000"),
-    (SHORT, "[m]:s.000", "-123:4.000"),
-    (SHORT, "[s].000", "-7384.000"),
-    (SHORT, "[hh]:mm:ss.0", "-02:03:04.0"),
-    (SHORT, "[mm]:ss.0", "-123:04.0"),
-    (SHORT, "[ss].000", "-7384.000"),
-    (LONG, "[h]:m:s.000", "-75:23:53.376"),
-    (LONG, "[m]:s.000", "-4523:53.376"),
-    (LONG, "[s].000", "-271433.376"),
-    (LONG, "[hh]:mm:ss.0", "-75:23:53.4"),
-    (LONG, "[mm]:ss.0", "-4523:53.4"),
-    (LONG, "[ss].000", "-271433.376"),
+    (SHORT, "[h]:m:s.000", "#VALUE!"),
+    (SHORT, "[m]:s.000", "#VALUE!"),
+    (SHORT, "[s].000", "#VALUE!"),
+    (SHORT, "[hh]:mm:ss.0", "#VALUE!"),
+    (SHORT, "[mm]:ss.0", "#VALUE!"),
+    (SHORT, "[ss].000", "#VALUE!"),
+    (LONG, "[h]:m:s.000", "#VALUE!"),
+    (LONG, "[m]:s.000", "#VALUE!"),
+    (LONG, "[s].000", "#VALUE!"),
+    (LONG, "[hh]:mm:ss.0", "#VALUE!"),
+    (LONG, "[mm]:ss.0", "#VALUE!"),
+    (LONG, "[ss].000", "#VALUE!"),
 ];
 
 #[test]
-fn negative_elapsed_times_get_a_leading_minus() {
+fn negative_elapsed_times_with_other_time_codes_are_value_errors() {
     let mut bad = Vec::new();
     for &(v, code, want) in CASES {
-        let got = text_function(&Value::Number(v), code, DateSystem::D1900);
-        if got.as_deref() != Ok(want) {
+        let got = text_function(&Value::Number(v), code, DateSystem::D1900).map_err(|e| e.to_string());
+        if got.as_deref().unwrap_or_else(|e| e) != want {
             bad.push(format!("TEXT({v}, {code:?}): got {got:?}, Excel {want:?}"));
         }
     }

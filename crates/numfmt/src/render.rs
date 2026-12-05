@@ -198,6 +198,57 @@ pub(crate) fn render_date(sec: &Section, v: f64, sys: DateSystem) -> Option<Out>
     Some(out)
 }
 
+/// A section whose only date/time code is one elapsed count (`[h]`, `[m]` or `[s]`), for any
+/// non-negative `v`: no calendar range applies. The count is rounded to whole seconds as
+/// [`render_date`] does. `None` when the count is too large to compute.
+pub(crate) fn render_elapsed_only(sec: &Section, v: f64) -> Option<Out> {
+    if !v.is_finite() || v < 0.0 || v >= 1e30 {
+        return None;
+    }
+    let mut day = v.floor() as i128;
+    let mut secs = ((v - v.floor()) * 86_400.0).round() as i128;
+    if secs >= 86_400 {
+        secs -= 86_400;
+        day += 1;
+    }
+    let total = day.checked_mul(86_400)?.checked_add(secs)?;
+    let mut out = Out::default();
+    for t in &sec.toks {
+        match t {
+            Tok::Date(d) => {
+                let (count, w) = match *d {
+                    DatePart::ElapsedH(w) => (total / 3_600, w),
+                    DatePart::ElapsedM(w) => (total / 60, w),
+                    DatePart::ElapsedS(w) => (total, w),
+                    _ => return None,
+                };
+                let digits = significant_15(count);
+                let pad = usize::from(w.min(20)).saturating_sub(digits.len());
+                out.text.extend(std::iter::repeat_n('0', if w >= 2 { pad } else { 0 }));
+                out.text.push_str(&digits);
+            }
+            Tok::Fill(c) => out.fill(*c),
+            other => out.push_tok(other),
+        }
+    }
+    Some(out)
+}
+
+/// The digits of a non-negative count, kept to 15 significant digits with zeros after them, as
+/// Excel shows any number.
+fn significant_15(count: i128) -> String {
+    let exact = count.to_string();
+    if exact.len() <= 15 {
+        return exact;
+    }
+    let sci = format!("{:.14e}", count as f64);
+    let Some((mant, exp)) = sci.split_once('e') else { return exact };
+    let Ok(exp) = exp.parse::<usize>() else { return exact };
+    let mut digits: String = mant.chars().filter(char::is_ascii_digit).collect();
+    digits.extend(std::iter::repeat_n('0', exp.saturating_sub(14)));
+    digits
+}
+
 /// Appends `n`, zero padded to `w` digits (at most 20) when `w` is 2 or more.
 fn push_padded(out: &mut String, n: i64, w: u8) {
     let _ = if w >= 2 { write!(out, "{:0w$}", n, w = w.min(20) as usize) } else { write!(out, "{n}") };

@@ -11,6 +11,7 @@ mod render;
 
 use std::sync::Arc;
 
+use gridcraft_core::date::max_serial;
 use gridcraft_core::{CellError, DateSystem, Value};
 
 pub use decimal::format_general_fit;
@@ -337,19 +338,39 @@ impl NumberFormat {
         (Formatted { text: out.text, color: sec.color, fill: out.fill, numeric: true }, false)
     }
 
-    /// `TEXT` of a negative value whose section shows only an elapsed time (`[h]`, `[m]`, `[s]`
-    /// with minutes, seconds and fractions, no date or AM/PM codes): Excel formats the absolute
-    /// value and puts a minus in front. `None` for anything else; cell display is unchanged.
+    /// `TEXT` of a section that shows only an elapsed time.
+    ///
+    /// In the 1900 date system, a section whose only date/time code is one elapsed count (`[h]`,
+    /// `[m]`, `[s]`, with any literals) has no calendar range, and a negative value shows its
+    /// magnitude after a minus, even when the count is 0 (`-0`). Every other negative time is
+    /// `#VALUE!` there (`None` here, left to [`NumberFormat::format_number`]).
+    ///
+    /// In the 1904 date system, a negative value whose section shows `[h]`, `[m]` or `[s]` with
+    /// minutes, seconds and fractions (no date or AM/PM codes) shows its magnitude after a minus.
+    ///
+    /// `None` for anything else; cell display is unchanged.
     fn negative_elapsed(&self, n: f64, sys: DateSystem) -> Option<String> {
-        if n >= 0.0 {
-            return None;
-        }
         let (sec, drop_sign) = self.select(n)?;
-        if drop_sign || sec.kind != SecKind::Date {
+        if sec.kind != SecKind::Date {
             return None;
         }
         let parts = || sec.toks.iter().filter_map(|t| if let Tok::Date(d) = t { Some(*d) } else { None });
         let elapsed = |d: DatePart| matches!(d, DatePart::ElapsedH(_) | DatePart::ElapsedM(_) | DatePart::ElapsedS(_));
+        if sys == DateSystem::D1900 {
+            let elapsed_only = parts().count() == 1 && parts().all(elapsed);
+            let in_range = (0.0..max_serial(sys) as f64 + 1.0).contains(&n);
+            if !elapsed_only || in_range {
+                return None;
+            }
+            let mut out = render::render_elapsed_only(sec, n.abs())?;
+            if n < 0.0 && !drop_sign {
+                out.prepend("-");
+            }
+            return Some(out.text);
+        }
+        if n >= 0.0 || drop_sign {
+            return None;
+        }
         let allowed = |d: DatePart| elapsed(d) || matches!(d, DatePart::Minute(_) | DatePart::Second(_) | DatePart::SubSec(_));
         if !parts().any(elapsed) || !parts().all(allowed) {
             return None;
