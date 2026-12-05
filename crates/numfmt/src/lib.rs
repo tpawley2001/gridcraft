@@ -617,6 +617,9 @@ pub fn text_function(v: &Value, code: &str, sys: DateSystem) -> Result<String, C
     if let Some(text) = fmt.negative_elapsed(n, sys) {
         return Ok(text);
     }
+    if fmt.select(n).is_some_and(|(sec, _)| sec.kind == SecKind::Number && render::fraction_numerator_too_big(sec, n)) {
+        return Err(CellError::Value);
+    }
     let (f, overflow) = fmt.format_number(n, sys, false);
     if overflow { Err(CellError::Value) } else { Ok(f.text) }
 }
