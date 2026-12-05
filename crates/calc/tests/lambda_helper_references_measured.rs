@@ -51,6 +51,8 @@ fn lambda_helpers_keep_references_like_excel() {
         ("LET(r,OFFSET(P2,{0,1},0),ROW(r))", "{2,3}"),
         ("LAMBDA(x,AREAS(x))(OFFSET(P2,{0,1},0))", "{1,1}"),
         ("MAKEARRAY(1,1,LAMBDA(r,c,(P2,P5)))", "E14"),
+        // Probe 1205zzi: a LET name bound to a range is still a range for REDUCE.
+        ("LET(a,P2:P4,REDUCE(0,a,LAMBDA(s,c,s+ISREF(c))))", "{3}"),
     ]);
 }
 
