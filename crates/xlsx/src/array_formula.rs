@@ -1069,6 +1069,10 @@ fn param(name: &str, i: usize, functions: FunctionInfo) -> Param {
         {
             Param::Uncertain
         }
+        // A database function's field takes one value: an array there lifts the call.
+        "DAVERAGE" | "DCOUNT" | "DCOUNTA" | "DGET" | "DMAX" | "DMIN" | "DPRODUCT" | "DSTDEV" | "DSTDEVP" | "DSUM" | "DVAR" | "DVARP" if i == 1 => {
+            Param::Value
+        }
         n if user_function(n, functions) => Param::Ref,
         n if scalar_arg(n, i) && (host_function(n) || (functions.is_scalar_arg)(n, i)) => Param::Value,
         _ => Param::Ref,
