@@ -500,11 +500,23 @@ fn randarray(args: &[Arg], ctx: &mut dyn Ctx) -> R<Value> {
 // ---------------------------------------------------------------------------------------------
 // VSTACK / HSTACK / TOROW / TOCOL / WRAPROWS / WRAPCOLS
 
+/// The arrays VSTACK/HSTACK stack, in order: each argument, except that each area of a
+/// multi-area reference (a union) is stacked as its own array.
+fn stack_inputs(args: &[Arg]) -> R<Vec<Marked>> {
+    let mut out = Vec::with_capacity(args.len());
+    for i in 0..args.len() {
+        match args.get(i) {
+            Some(a) if a.multi_area => out.extend(a.areas.iter().map(|v| Marked::of(v, true))),
+            _ => out.push(element_arg(args, i)?),
+        }
+    }
+    Ok(out)
+}
+
 fn vstack(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let mut rows = Vec::new();
     let mut total = 0usize;
-    for i in 0..args.len() {
-        let a = element_arg(args, i)?;
+    for a in stack_inputs(args)? {
         total = total.saturating_add(a.data.len());
         if total > MAX_CELLS {
             return Err(CellError::Num);
@@ -521,8 +533,7 @@ fn hstack(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let mut h = 0usize;
     let mut w = 0usize;
     let mut total = 0usize;
-    for i in 0..args.len() {
-        let a = element_arg(args, i)?;
+    for a in stack_inputs(args)? {
         h = h.max(a.rows);
         w = w.saturating_add(a.cols);
         total = total.saturating_add(a.data.len());
@@ -547,16 +558,22 @@ fn hstack(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 /// Flattened (element, marked blank) pairs for TOROW/TOCOL with the ignore filter applied; a
 /// kept empty cell of a reference stays a blank element.
 fn flat_filtered(args: &[Arg]) -> R<Vec<MarkedCell>> {
-    let a = element_arg(args, 0)?;
+    // The areas of a multi-area reference (a union) follow one another, each scanned on its own.
+    let parts = match args.first() {
+        Some(a) if a.multi_area => a.areas.iter().map(|v| Marked::of(v, true)).collect(),
+        _ => vec![element_arg(args, 0)?],
+    };
     let ignore = if has(args, 1) { num(args, 1)?.trunc() as i64 } else { 0 };
     if !(0..=3).contains(&ignore) {
         return Err(CellError::Value);
     }
     let by_col = opt_bool(args, 2, false)?;
-    let a = if by_col { a.transpose() } else { a };
-    Ok(a.data
+    Ok(parts
         .into_iter()
-        .zip(a.marks)
+        .flat_map(|a| {
+            let a = if by_col { a.transpose() } else { a };
+            a.data.into_iter().zip(a.marks)
+        })
         .filter(|(v, _)| match v {
             Value::Empty => ignore & 1 == 0,
             Value::Error(_) => ignore & 2 == 0,
@@ -585,6 +602,10 @@ fn tocol(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 
 fn wrap(args: &[Arg], rows: bool) -> R<Value> {
     let a = arg(args, 0)?;
+    // A multi-area reference (a union) is not one vector: `#VALUE!` (measured).
+    if a.multi_area {
+        return Err(CellError::Value);
+    }
     if let Value::Error(e) = a.value {
         return Err(e);
     }
@@ -670,6 +691,10 @@ fn drop_fn(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 
 fn choose_lines(args: &[Arg], rows: bool) -> R<Value> {
+    // CHOOSECOLS of a multi-area reference (a union) is `#REF!` (measured).
+    if !rows && args.first().is_some_and(|a| a.multi_area) {
+        return Err(CellError::Ref);
+    }
     let a = element_arg(args, 0)?;
     let base = if rows { a } else { a.transpose() };
     let grid = base.lines();
