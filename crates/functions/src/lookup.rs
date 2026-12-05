@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 use gridcraft_core::{Array, CellError, Value, col_to_letters, compare};
 
 use crate::criteria::{has_wildcards, lookup_equal};
-use crate::util::{R, arg, array_val, as_array, has, int, num, opt_bool, opt_int, opt_num, text, text_val, whole_i32};
+use crate::util::{R, arg, array_val, as_array, has, int, num, opt_bool, opt_num, text, text_val, whole_i32};
 use crate::{Arg, Ctx, FnSpec};
 
 // ---------------------------------------------------------------------------------------------
@@ -69,10 +69,9 @@ fn find_exact(x: &Value, hay: &[Value], wild: bool, reverse: bool) -> Option<usi
     if reverse { hay.iter().rposition(|v| lookup_equal(x, v, wild)) } else { hay.iter().position(|v| lookup_equal(x, v, wild)) }
 }
 
-/// Approximate match of VLOOKUP, HLOOKUP, LOOKUP and MATCH: the position of the largest entry
-/// `<= x` in data sorted ascending (`desc = false`), or of the smallest entry `>= x` in data
-/// sorted descending. Like Excel this is a bisection over the whole vector, so on unsorted data
-/// it answers what Excel answers rather than a linear "best" entry:
+/// Approximate match of VLOOKUP, HLOOKUP, LOOKUP and MATCH 1: the position of the largest entry
+/// `<= x` in data sorted ascending. Like Excel this is a bisection over the whole vector, so on
+/// unsorted data it answers what Excel answers rather than a linear "best" entry:
 /// - the probe is the middle entry of the remaining window; a probe whose type differs from the
 ///   needle (text vs number vs logical, blanks, errors) is replaced by the nearest entry of the
 ///   needle's type after it in the window; when there is none the search keeps the left half, so
@@ -84,16 +83,7 @@ fn find_exact(x: &Value, hay: &[Value], wild: bool, reverse: bool) -> Option<usi
 /// `HLOOKUP("STRING", {"INTEGRAL","DOUBLE","BLANK","STRING","REF","AREA (rows)",<blank>}, …)`
 /// finds "STRING" and `LOOKUP("DOUBLE", {"DOUBLE","BLANK","STRING","REF","AREA (rows)"}, …)`
 /// finds "DOUBLE". Work is linear in the vector length at worst.
-///
-/// Descending searches (MATCH -1) first probe the first entry of the needle's type, as the
-/// largest one: when it is smaller than the needle the answer is #N/A, when it is equal the
-/// search ends there. On sorted data this changes nothing; on other data it is what Excel
-/// answers (observed: `MATCH(1, {1..10}, -1)` is 1, `MATCH(5, {1..10}, -1)` and
-/// `MATCH(6, {5;1;9;3;7;2;8;4;10;6}, -1)` are #N/A).
-///
-/// On an entry equal to the needle, ascending searches answer the last entry of the equal run
-/// and descending ones the first (Excel: `MATCH(1, {2,1,1}, -1)` is 2).
-fn bsearch_last(x: &Value, hay: &[Value], desc: bool) -> Option<usize> {
+fn bsearch_last(x: &Value, hay: &[Value]) -> Option<usize> {
     let mut hi = hay.len().checked_sub(1)?;
     let mut lo = 0usize;
     let mut best = None;
@@ -104,24 +94,6 @@ fn bsearch_last(x: &Value, hay: &[Value], desc: bool) -> Option<usize> {
         }
         k
     };
-    let start_of_run = |j: usize| {
-        let mut k = j;
-        while let Some(prev) = k.checked_sub(1)
-            && hay.get(prev).is_some_and(|w| same_type(x, w) && lookup_order(w, x) == Ordering::Equal)
-        {
-            k = prev;
-        }
-        k
-    };
-    let run = |j: usize| if desc { start_of_run(j) } else { end_of_run(j) };
-    if desc {
-        let j = hay.iter().position(|v| same_type(x, v))?;
-        match hay.get(j).map(|v| lookup_order(v, x))? {
-            Ordering::Less => return None,
-            Ordering::Equal => return Some(start_of_run(j)),
-            Ordering::Greater => {}
-        }
-    }
     while lo <= hi {
         let mid = lo + (hi - lo) / 2;
         let Some(j) = (mid..=hi).find(|&j| hay.get(j).is_some_and(|v| same_type(x, v))) else {
@@ -132,10 +104,9 @@ fn bsearch_last(x: &Value, hay: &[Value], desc: bool) -> Option<usize> {
         let v = hay.get(j)?;
         let o = lookup_order(v, x);
         if o == Ordering::Equal {
-            return Some(run(j));
+            return Some(end_of_run(j));
         }
-        let before = if desc { o == Ordering::Greater } else { o == Ordering::Less };
-        if before {
+        if o == Ordering::Less {
             best = Some(j);
             lo = j + 1;
         } else if mid == 0 {
@@ -145,6 +116,28 @@ fn bsearch_last(x: &Value, hay: &[Value], desc: bool) -> Option<usize> {
         }
     }
     best
+}
+
+/// MATCH with match_type -1 (data sorted descending): a forward scan, as Excel answers it on any
+/// data. Entries of another type than the needle (blanks and errors included) are skipped; an
+/// entry equal to the needle (text without wildcards, case-insensitive) is the answer; an entry
+/// smaller than the needle ends the scan with the previous entry of the needle's type; reaching
+/// the end answers the last one. Measured in Excel 365: with F = 8,3,21,1,55,2,13,5,34,8,2,8,
+/// `MATCH(2,F,-1)` is 3, `MATCH(9,F,-1)` is #N/A and `MATCH(0,F,-1)` is 12; `MATCH(1,{2,1,1},-1)`
+/// is 2.
+fn scan_desc(x: &Value, hay: &[Value]) -> Option<usize> {
+    let mut prev = None;
+    for (i, v) in hay.iter().enumerate() {
+        if !same_type(x, v) {
+            continue;
+        }
+        match lookup_order(v, x) {
+            Ordering::Equal => return Some(i),
+            Ordering::Less => return prev,
+            Ordering::Greater => prev = Some(i),
+        }
+    }
+    prev
 }
 
 /// Order of an entry relative to the needle for XLOOKUP / XMATCH binary search (search mode ±2):
@@ -234,7 +227,7 @@ fn vh_lookup(args: &[Arg], vertical: bool) -> R<Value> {
     if !below_one && idx >= len {
         return Err(CellError::Ref);
     }
-    let pos = if approx { bsearch_last(&x, &keys, false) } else { find_exact(&x, &keys, true, false) };
+    let pos = if approx { bsearch_last(&x, &keys) } else { find_exact(&x, &keys, true, false) };
     let pos = pos.ok_or(CellError::NA)?;
     if below_one {
         return Err(CellError::Value);
@@ -262,7 +255,7 @@ fn lookup(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let la = as_array(lv);
     if args.len() >= 3 {
         let keys = if la.rows == 1 || la.cols == 1 { la.data.clone() } else { column(&la, 0) };
-        let pos = bsearch_last(&x, &keys, false).ok_or(CellError::NA)?;
+        let pos = bsearch_last(&x, &keys).ok_or(CellError::NA)?;
         let rv = &arg(args, 2)?.value;
         if let Value::Error(e) = rv {
             return Err(*e);
@@ -281,11 +274,11 @@ fn lookup(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     // matching entry from the last row / column.
     if la.cols > la.rows {
         let keys = row(&la, 0);
-        let pos = bsearch_last(&x, &keys, false).ok_or(CellError::NA)?;
+        let pos = bsearch_last(&x, &keys).ok_or(CellError::NA)?;
         Ok(la.get(la.rows - 1, pos).cloned().unwrap_or(Value::Empty))
     } else {
         let keys = column(&la, 0);
-        let pos = bsearch_last(&x, &keys, false).ok_or(CellError::NA)?;
+        let pos = bsearch_last(&x, &keys).ok_or(CellError::NA)?;
         Ok(la.get(pos, la.cols - 1).cloned().unwrap_or(Value::Empty))
     }
 }
@@ -304,9 +297,9 @@ fn match_fn(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let pos = if mt == 0.0 {
         find_exact(&x, &hay, true, false)
     } else if mt > 0.0 {
-        bsearch_last(&x, &hay, false)
+        bsearch_last(&x, &hay)
     } else {
-        bsearch_last(&x, &hay, true)
+        scan_desc(&x, &hay)
     };
     pos.map(|p| Value::Number((p + 1) as f64)).ok_or(CellError::NA)
 }
@@ -314,9 +307,21 @@ fn match_fn(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 // ---------------------------------------------------------------------------------------------
 // XLOOKUP / XMATCH
 
+/// An XLOOKUP / XMATCH match_mode or search_mode argument: floored toward minus infinity, as Excel
+/// reads it (measured: search_mode -1.5 acts as -2, 1.5 and 2.9 as 1 and 2, match_mode 1.9 as 1).
+/// Out-of-range values saturate and are then rejected by [`xsearch`].
+fn mode(v: f64) -> i64 {
+    v.floor() as i64
+}
+
 /// Core XMATCH search: 0-based position in `hay`.
 fn xsearch(x: &Value, hay: &[Value], match_mode: i64, search_mode: i64) -> R<Option<usize>> {
     if !matches!(match_mode, -1..=2) || !matches!(search_mode, -2 | -1 | 1 | 2) {
+        return Err(CellError::Value);
+    }
+    // Wildcards with a binary search is an argument error in Excel, whatever the needle and
+    // data (measured in Excel 365; XLOOKUP's if_not_found does not replace it).
+    if match_mode == 2 && search_mode.abs() == 2 {
         return Err(CellError::Value);
     }
     if search_mode.abs() == 2 && matches!(x, Value::Empty) {
@@ -336,7 +341,7 @@ fn xsearch(x: &Value, hay: &[Value], match_mode: i64, search_mode: i64) -> R<Opt
             Ok(p) => return Ok(Some(p)),
             Err(bounds) => bounds,
         };
-        // Exact (and wildcard, which falls back to exact with binary search) finds nothing more;
+        // Exact finds nothing more;
         // otherwise the final bound in the search direction is the next smaller / larger entry.
         let pos = match (match_mode, desc) {
             (-1, false) | (1, true) => hi,
@@ -395,8 +400,8 @@ fn xlookup(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if vertical && ra.rows != la.rows || !vertical && ra.cols != la.cols {
         return Err(CellError::Value);
     }
-    let mm = if has(args, 4) { opt_int(args, 4, 0)? } else { 0 };
-    let sm = if has(args, 5) { opt_int(args, 5, 1)? } else { 1 };
+    let mm = if has(args, 4) { mode(opt_num(args, 4, 0.0)?) } else { 0 };
+    let sm = if has(args, 5) { mode(opt_num(args, 5, 1.0)?) } else { 1 };
     match xsearch(&x, &hay, mm, sm)? {
         Some(p) => {
             if vertical {
@@ -430,8 +435,8 @@ fn xmatch(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
         return Err(*e);
     }
     let hay = vector(&as_array(lv)).ok_or(CellError::Value)?;
-    let mm = if has(args, 2) { int(args, 2)? } else { 0 };
-    let sm = if has(args, 3) { int(args, 3)? } else { 1 };
+    let mm = if has(args, 2) { mode(num(args, 2)?) } else { 0 };
+    let sm = if has(args, 3) { mode(num(args, 3)?) } else { 1 };
     xsearch(&x, &hay, mm, sm)?.map(|p| Value::Number((p + 1) as f64)).ok_or(CellError::NA)
 }
 
