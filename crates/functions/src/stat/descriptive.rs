@@ -569,12 +569,23 @@ pub(super) fn avedev(v: &[f64]) -> R<f64> {
 }
 
 pub(super) fn frequency(a: &[Arg], _: C) -> R<Value> {
-    let data = arg_nums(a, 0)?;
-    // An error among the bins is skipped like text and blanks; with no numeric bin at all, the
-    // data is counted against a single bin 0.
-    let mut bins = match &arg(a, 1)?.value {
+    // A single text or logical value is ignored like such an element of an array (never coerced),
+    // leaving that argument with no numbers; a direct error value still propagates.
+    let data = match &arg(a, 0)?.value {
+        Value::Array(_) => arg_nums(a, 0)?,
+        Value::Number(n) => vec![*n],
+        Value::Error(e) => return Err(*e),
+        _ => Vec::new(),
+    };
+    // An error among the bins is skipped like text and blanks, and so is a one-cell reference to
+    // an error; with no numeric bin at all, the data is counted against a single bin 0.
+    let bins_arg = arg(a, 1)?;
+    let mut bins = match &bins_arg.value {
         Value::Array(arr) => arr.iter().filter_map(|v| if let Value::Number(n) = v { Some(*n) } else { None }).collect(),
-        _ => arg_nums(a, 1)?,
+        Value::Number(n) => vec![*n],
+        Value::Error(_) if bins_arg.from_ref => Vec::new(),
+        Value::Error(e) => return Err(*e),
+        _ => Vec::new(),
     };
     if bins.is_empty() {
         bins.push(0.0);
