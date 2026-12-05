@@ -230,7 +230,9 @@ fn call_lifted_within(spec: &FnSpec, args: &[Arg], ctx: &mut dyn Ctx, budget: us
             });
         }
     }
-    if rows == 1 && cols == 1 {
+    // TEXTSPLIT lifted over a 1x1 array holding an error keeps that 1x1 array (measured in Excel).
+    let keep_one = spec.name == "TEXTSPLIT" && matches!(data.first(), Some(Value::Error(_)));
+    if rows == 1 && cols == 1 && !keep_one {
         return data.pop().unwrap_or(Value::Empty);
     }
     Array::new(rows, cols, data).map(Value::from).unwrap_or(Value::Error(CellError::Calc))

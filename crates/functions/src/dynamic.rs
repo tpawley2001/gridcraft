@@ -27,17 +27,6 @@ fn arr_arg(args: &[Arg], i: usize) -> R<Array> {
     Ok(as_array(v).into_owned())
 }
 
-/// Argument `i` of VSTACK/HSTACK as an owned array with its blank marks (see [`Marked`]). A
-/// reference contributes its cells as they are, an error cell as one element; only an argument
-/// whose own value is a single error (`NA()`, `1/0`) makes the whole result that error.
-fn stack_arg(args: &[Arg], i: usize) -> R<Marked> {
-    let a = arg(args, i)?;
-    match &a.value {
-        Value::Error(e) if !a.from_ref => Err(*e),
-        v => Ok(Marked::of(v, a.from_ref)),
-    }
-}
-
 /// Argument `i` as an owned array with its blank marks (see [`Marked`]): the empty cells of a
 /// reference, and elements an inner array function already marked. Error values propagate.
 fn marked_arg(args: &[Arg], i: usize) -> R<Marked> {
@@ -46,6 +35,18 @@ fn marked_arg(args: &[Arg], i: usize) -> R<Marked> {
         return Err(*e);
     }
     Ok(Marked::of(&a.value, a.from_ref))
+}
+
+/// [`marked_arg`] for VSTACK/HSTACK, FILTER, TOROW/TOCOL and CHOOSEROWS/CHOOSECOLS: a reference
+/// contributes its cells as they are, so one cell that holds an error is a 1x1 array whose element
+/// is that error (measured in Excel); only an argument whose own value is a single error (`1/0`,
+/// `NA()`) makes the whole result that error.
+fn element_arg(args: &[Arg], i: usize) -> R<Marked> {
+    let a = arg(args, i)?;
+    match &a.value {
+        Value::Error(e) if !a.from_ref => Err(*e),
+        v => Ok(Marked::of(v, a.from_ref)),
+    }
 }
 
 /// An element and whether it is a marked blank (see [`Marked`]).
@@ -232,7 +233,7 @@ fn truthy(v: &Value) -> R<bool> {
 // FILTER / SORT / SORTBY / UNIQUE
 
 fn filter(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let a = marked_arg(args, 0)?;
+    let a = element_arg(args, 0)?;
     let inc = arr_arg(args, 1)?;
     let keep_rows = inc.cols == 1 && inc.rows == a.rows;
     let keep_cols = !keep_rows && inc.rows == 1 && inc.cols == a.cols;
@@ -498,7 +499,7 @@ fn vstack(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let mut rows = Vec::new();
     let mut total = 0usize;
     for i in 0..args.len() {
-        let a = stack_arg(args, i)?;
+        let a = element_arg(args, i)?;
         total = total.saturating_add(a.data.len());
         if total > MAX_CELLS {
             return Err(CellError::Num);
@@ -516,7 +517,7 @@ fn hstack(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let mut w = 0usize;
     let mut total = 0usize;
     for i in 0..args.len() {
-        let a = stack_arg(args, i)?;
+        let a = element_arg(args, i)?;
         h = h.max(a.rows);
         w = w.saturating_add(a.cols);
         total = total.saturating_add(a.data.len());
@@ -541,11 +542,7 @@ fn hstack(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 /// Flattened (element, marked blank) pairs for TOROW/TOCOL with the ignore filter applied; a
 /// kept empty cell of a reference stays a blank element.
 fn flat_filtered(args: &[Arg]) -> R<Vec<MarkedCell>> {
-    let a = arg(args, 0)?;
-    if let Value::Error(e) = a.value {
-        return Err(e);
-    }
-    let a = Marked::of(&a.value, a.from_ref);
+    let a = element_arg(args, 0)?;
     let ignore = if has(args, 1) { num(args, 1)?.trunc() as i64 } else { 0 };
     if !(0..=3).contains(&ignore) {
         return Err(CellError::Value);
@@ -668,7 +665,7 @@ fn drop_fn(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 
 fn choose_lines(args: &[Arg], rows: bool) -> R<Value> {
-    let a = marked_arg(args, 0)?;
+    let a = element_arg(args, 0)?;
     let base = if rows { a } else { a.transpose() };
     let grid = base.lines();
     let mut out = Vec::new();
