@@ -110,7 +110,8 @@ pub(super) fn decimal(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     }
     let radix = radix as u32;
     let mut total = 0f64;
-    for ch in s.trim().chars() {
+    // Only a leading run of spaces and tabs is skipped; any other whitespace is not a digit.
+    for ch in s.trim_start_matches([' ', '\t']).chars() {
         let Some(d) = ch.to_digit(radix) else { return Err(CellError::Num) };
         total = total * radix as f64 + d as f64;
     }

@@ -494,7 +494,23 @@ pub(super) fn norm_inv_fn(a: &[Arg], _: C) -> R<Value> {
 pub(super) fn norm_s_dist(a: &[Arg], _: C) -> R<Value> {
     let z = num(a, 0)?;
     let cum = if a.len() > 1 { boolean(a, 1)? } else { true };
-    num_val(if cum { norm_cdf(z) } else { norm_pdf(z) })
+    if cum {
+        return num_val(norm_cdf(z));
+    }
+    // As NORM.DIST: the density is formed through z², so a z whose square overflows is #NUM!.
+    if !(z * z).is_finite() {
+        return Err(CellError::Num);
+    }
+    num_val(norm_pdf(z))
+}
+
+/// PHI(x): the standard normal density, #NUM! when `x²` overflows (as NORM.S.DIST(x, FALSE)).
+pub(super) fn phi(a: &[Arg], _: C) -> R<Value> {
+    let x = num(a, 0)?;
+    if !(x * x).is_finite() {
+        return Err(CellError::Num);
+    }
+    num_val(norm_pdf(x))
 }
 
 pub(super) fn norm_s_inv(a: &[Arg], _: C) -> R<Value> {

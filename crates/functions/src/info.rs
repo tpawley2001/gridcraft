@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 
 use gridcraft_core::{Array, CellError, Value, compare_text};
 
-use crate::util::{A, MAX_CELLS, R, S, has, scalar, text};
+use crate::util::{A, MAX_CELLS, R, S, has, num, scalar, text};
 use crate::{Arg, Ctx, FnSpec, VAR};
 
 // ---------------------------------------------------------------------------------------------
@@ -328,6 +328,13 @@ fn encodeurl(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     Ok(Value::from(out))
 }
 
+/// DATESTRING is not available (#N/A), but its argument is read as a number first: text that is not
+/// a number is #VALUE! and an error argument passes through.
+fn datestring(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
+    num(a, 0)?;
+    Err(CellError::NA)
+}
+
 /// Functions Excel knows but that cannot produce a value here (no real-time data server; East
 /// Asian-only text): `#N/A` whatever the arguments are.
 fn na_err(_a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
@@ -468,7 +475,7 @@ pub(crate) fn specs() -> Vec<FnSpec> {
             "Gets a value from a real-time data server (not available; returns #N/A).",
             na_err
         ),
-        f!("DATESTRING", 1, 1, DateTime, A, "DATESTRING(date)", "Converts a date to East Asian date text (not available; returns #N/A).", na_err),
+        f!("DATESTRING", 1, 1, DateTime, A, "DATESTRING(date)", "Converts a date to East Asian date text (not available; returns #N/A).", datestring),
         f!(
             "NUMBERSTRING",
             2,
