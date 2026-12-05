@@ -55,7 +55,6 @@ Basis 0 discount securities, ACCRINTM and the AMOR first period now retain an en
 
 | Category | Excel | Ours | Working | % working | Missing |
 |---|---|---|---|---|---|
-| 2026-12-04 | minor | COMBIN, COMBINA, PERMUT, PERMUTATIONA (number) and MULTINOMIAL give `#NUM!` for a negative argument before truncation; COMBINA is `#NUM!` when n + k exceeds 2^31 - 1; CEILING.MATH, FLOOR.MATH, *.PRECISE and ISO.CEILING give 0 for a subnormal quotient; a logical x, n or m in SERIESSUM is `#VALUE!`, as measured in Excel (`combin_ceiling_seriessum_edges.rs`); no score change. |
 | 2026-12-04 | minor | TEXT gives `#VALUE!` for a fraction section that also holds a decimal point, exponent, `@` or date/time code (any such section refuses the whole code); digit placeholders past a space after the denominator are literal, as measured in Excel (`text_fraction_mixed_tokens.rs`); no score change. |
 | 2026-12-04 | minor | TEXT: a lone elapsed code (`[h]`, `[m]`, `[s]`) has no date range and keeps the minus sign (`-0` too); `[h]:mm`-style negatives are `#VALUE!`, as measured in Excel (was a leading minus) (`text_elapsed_only.rs`); no score change. |
 | 2026-12-04 | minor | REGEXEXTRACT given an array constant as its text, pattern or return mode uses only the first element and returns one result, as Excel (was one result per element); references still lift per cell (`regexextract_array_constants.rs`); no score change. |
@@ -224,6 +223,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 | 2026-12-04 | minor | DATEVALUE, TIMEVALUE and VALUE read a time before the date (`10:30 2024-01-15`, `1:30 PM 1/15/2024`), a date with an AM/PM hour (`1/15/2024 10 PM`) and ignore one trailing colon (`1:30:`); dotted dates (`2024.1.5`), AM/PM without a space (`10PM`) and a comma before the time (`1/15/2024, 10:30`) are `#VALUE!`, as measured in Excel; typed entry unchanged (`date_text_shapes.rs`); no score change. |
+| 2026-12-04 | minor | COMBIN, COMBINA, PERMUT, PERMUTATIONA (number) and MULTINOMIAL give `#NUM!` for a negative argument before truncation; COMBINA is `#NUM!` when n + k exceeds 2^31 - 1; CEILING.MATH, FLOOR.MATH, *.PRECISE and ISO.CEILING give 0 for a subnormal quotient; a logical x, n or m in SERIESSUM is `#VALUE!`, as measured in Excel (`combin_ceiling_seriessum_edges.rs`); no score change. |
 |---|---|---|
 | 2026-12-04 | minor | FIXED and DOLLAR: a rounded value too large to write out is `#VALUE!` for DOLLAR too (was `#NUM!`); FIXED with its decimals argument written but empty (`FIXED(1234.5,,TRUE)`) uses the default 2 (was 0). Measured in Microsoft 365 Excel; covered by `fixed_dollar_edges.rs`; no score change. |
 | 2026-12-04 | minor | Text read as a number, as Excel: one space only in a mixed number, `$`/`%` around a mixed number in VALUE and coercion, NUMBERVALUE refuses no-break/en spaces and AM/PM times, Arabic-Indic digits read as digits, DATEVALUE of a time past 24 h gives its whole days (`text_number_coercion_edges.rs`); no score change. |
