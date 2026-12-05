@@ -34,6 +34,19 @@ pub fn grammar_violation(expr: &Expr) -> Option<String> {
                     bad = Some(format!("{name} needs a name for argument {}", i + 1));
                 }
             }
+            // `ref-expression ref-infix-operator ref-expression`: a reference operator needs a
+            // reference on both sides (`CHOOSEROWS(A1:B6,2):B6`, `(MIN(A1:A2),A1)` are refused).
+            Expr::Binary(op @ (BinOp::Range | BinOp::Union | BinOp::Intersect), a, b) if !is_reference_expr(a) || !is_reference_expr(b) => {
+                let what = match op {
+                    BinOp::Range => "range",
+                    BinOp::Union => "union",
+                    _ => "intersection",
+                };
+                bad = Some(format!("the {what} operator needs a reference on both sides"));
+            }
+            Expr::Unary(UnOp::Trim(_), inner) if !is_reference_expr(inner) => {
+                bad = Some("the trim range operator needs a reference on both sides".to_string());
+            }
             _ => {}
         }
     });
@@ -165,7 +178,9 @@ fn name_slot_violation(name: &str, args: &[Expr]) -> Option<usize> {
 /// add-in calls, an unknown name), since a call that can't be classified is never refused.
 /// Measured: Excel won't open a file with TOROW, TOCOL, SORT, UNIQUE, FILTER, VSTACK, CHOOSECOLS,
 /// SEQUENCE, IFERROR or ABS there, and opens one with TAKE, DROP, XLOOKUP, LET, TRIMRANGE or
-/// ANCHORARRAY. IFS, SWITCH and LAMBDA are unmeasured and kept allowed.
+/// ANCHORARRAY. As an operand of `:` it also refuses CHOOSEROWS, EXPAND, SORTBY, TRANSPOSE, WRAPROWS,
+/// IFNA, LOOKUP, VLOOKUP, HLOOKUP and MAP, and opens IFS, SWITCH, IF, CHOOSE, SINGLE and a LAMBDA
+/// invocation.
 fn call_may_return_reference(name: &str) -> bool {
     let name = crate::normalize_function_name(name);
     matches!(
