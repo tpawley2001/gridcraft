@@ -532,9 +532,14 @@ fn index_area_number_overflow() {
         t.set("G5", &format!("=INDEX((A1:B2,D1:E2),1,1,{area})"));
         assert_eq!(t.num("G5"), expected, "area {area}");
     }
-    for area in ["3", "1E300", "-1", "-1E300"] {
+    for area in ["3", "1E300"] {
         t.set("G5", &format!("=INDEX((A1:B2,D1:E2),1,1,{area})"));
         assert_eq!(t.get("G5"), Value::Error(CellError::Ref), "area {area}");
+    }
+    // Below 1 is #VALUE! (measured in Excel), however far below.
+    for area in ["-1", "-1E300"] {
+        t.set("G5", &format!("=INDEX((A1:B2,D1:E2),1,1,{area})"));
+        assert_eq!(t.get("G5"), Value::Error(CellError::Value), "area {area}");
     }
 }
 
@@ -2198,6 +2203,24 @@ fn recalc_all_after_load() {
     s.cells.set(c("A3"), Cell::formula(Formula::new("=A2+A1")));
     t.calc.recalc_all(&mut t.wb);
     assert_eq!(t.num("A3"), 12.0);
+}
+
+/// LOOKUP reads a short result reference past its end; editing that cell recalculates it.
+#[test]
+fn lookup_result_read_past_its_end_follows_edits() {
+    let mut t = T::new();
+    for r in 1..=3 {
+        t.set(&format!("A{r}"), &r.to_string());
+    }
+    t.set("B1", "10");
+    t.set("D1", "1");
+    t.set("E1", "=LOOKUP(3,A1:A3,B1)");
+    assert_eq!(t.num("E1"), 1.0); // B1 -> C1 -> D1
+    t.set("D1", "7");
+    assert_eq!(t.num("E1"), 7.0);
+    t.set("C5", "=LOOKUP(3,A1:A3,B1:B2)");
+    t.set("B3", "5");
+    assert_eq!(t.num("C5"), 5.0);
 }
 
 #[test]

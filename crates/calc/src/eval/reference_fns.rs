@@ -383,6 +383,10 @@ impl<'h> Evaluator<'h> {
             Ok(n) => n.trunc() as i64,
             Err(e) => return err(e),
         };
+        // An area number below 1 (0, -1, 0.5 once truncated) is #VALUE! in Excel; past the last area, #REF!.
+        if area_n < 1 {
+            return err(CellError::Value);
+        }
         let two = args.len() == 2;
         let num = |v: &Option<Value>| v.as_ref().map_or(Ok(0.0), |v| v.to_number()).map(|n| n.trunc() as i64);
         // Arrays of positions pick a value for each: INDEX(A1:C10,{1;2},{1,3}) is 2×2.
