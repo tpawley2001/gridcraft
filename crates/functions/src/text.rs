@@ -564,9 +564,15 @@ fn numbervalue(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     } else {
         Some(',').filter(|&g| g != dec)
     };
-    let mut body: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+    // Only ordinary spaces are removed: a no-break or en space inside the number is #VALUE!.
+    let mut body: String = s.chars().filter(|c| *c != ' ').collect();
     if body.is_empty() {
         return num_val(0.0);
+    }
+    // A time is read, but not one with AM/PM (`1:30 PM` is #VALUE!).
+    let lower = body.to_ascii_lowercase();
+    if lower.contains(':') && (lower.ends_with("am") || lower.ends_with("pm") || lower.ends_with(['a', 'p'])) {
+        return Err(CellError::Value);
     }
     // Count the trailing percent signs and cut them off in place: copying the rest once per sign
     // made a long run of them quadratic.

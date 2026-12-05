@@ -7,6 +7,14 @@ Excel's worksheet functions, category by category, against GridCraft's function 
 
 WORKDAY floors fractional day offsets: from 2024-03-01, +1.9 returns serial 45355 and -1.9 returns 45350. WORKDAY.INTL with zero days and `"1111111"` returns the start; a nonzero offset with that mask returns `#VALUE!`. Invalid numeric weekend codes still return `#NUM!`. These calculation regressions are covered by original synthetic formulas specified from saved probes (P02-145/P02-146); function counts and parity scores are unchanged.
 
+Text read as a number (`text_number_coercion_edges.rs`, measured in Excel):
+- VALUE and arithmetic coercion: a mixed number takes exactly one space before its fraction (`1  1/2` is `#VALUE!`).
+- VALUE and arithmetic coercion: a mixed number may carry a leading `$` or a trailing `%` (`$1 1/2` = 1.5, `1 1/2%` = 0.015); NUMBERVALUE still refuses both.
+- NUMBERVALUE removes ordinary spaces only: a no-break space (U+00A0) or en space (U+2002) inside the number is `#VALUE!`.
+- VALUE, NUMBERVALUE and arithmetic coercion read Arabic-Indic digits U+0660..U+0669 as 0..9; fullwidth digits stay `#VALUE!`.
+- NUMBERVALUE reads a time (`12:30`) but not one with AM/PM (`1:30 PM` is `#VALUE!`).
+- DATEVALUE of a time alone gives the whole days it carries (`25:00` = 1, `12:30` = 0).
+
 DSUM returns the first error in the selected records' field cells and rejects criteria with fewer than two rows with `#VALUE!`. Numeric sums still skip text and empty cells. The operator-supplied synthetic measurements in `dsum_error_record_measured.rs` cover these cases (G0758); criteria matching, function counts and parity scores are unchanged. DAVERAGE, DMAX, DMIN, DPRODUCT, DSTDEV, DSTDEVP, DVAR and DVARP also return the first error in a selected record's field (`dfunc_error_record_measured.rs`, G0770); DCOUNT, DCOUNTA and DGET are unchanged. Every D* function now compares criteria headers to field names exactly apart from letter case (no trimming, so `"Sales "` matches no field), and returns `#VALUE!` for header-only criteria or a database without records (`database_functions_measured.rs`, G0831).
 
 A criterion that is only an ordering operator (`">"`, `">="`, `"<"`, `"<="`) matches no cell in COUNTIF, SUMIF, AVERAGEIF, the *IFS functions and the D* criteria ranges, whatever the cells hold (was: `">"` and `">="` counted every non-empty text cell); `"="` and `"<>"` are unchanged (`criteria_bare_operator.rs`, G0907).
@@ -215,6 +223,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-04 | minor | Text read as a number, as Excel: one space only in a mixed number, `$`/`%` around a mixed number in VALUE and coercion, NUMBERVALUE refuses no-break/en spaces and AM/PM times, Arabic-Indic digits read as digits, DATEVALUE of a time past 24 h gives its whole days (`text_number_coercion_edges.rs`); no score change. |
 | 2026-12-04 | minor | TEXT with a fraction section that has no whole-number part is `#VALUE!` when the numerator passes 32,767 (fixed denominator, `0/100`) or reaches 2,147,483,647 (`?/?`), as measured in Excel; cell display is unchanged (`text_fraction_numerator_limit.rs`); no score change. |
 | 2026-12-04 | minor | TEXT and cell display: number formats with conditions pick the section and show or drop the minus sign as Excel does (633 measured TEXT cells); `[<1]0.00;0` of -5 is `-5.00`, `[<-5]0;[<-1]0` of 3 is `#VALUE!` |
 | 2026-12-04 | minor | REGEXEXTRACT lifts element by element over an array computed by another function (`TRIM(A1:A10)`, `A1:A10&""`, `VSTACK(A1,A2)`), as Excel; only an array constant written in the formula still gives its first element (was: every non-reference array). Covered by `regexextract_computed_array.rs`; no score change. |
