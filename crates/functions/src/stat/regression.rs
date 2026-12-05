@@ -1,5 +1,6 @@
 use super::descriptive::{arg_pairs, intercept, moments, slope};
 use super::{Arg, C, CellError, R, Value, arg, array_val, as_array, boolean, has, num, num_val};
+use crate::util::known_values;
 
 pub(super) fn forecast(a: &[Arg], _: C) -> R<Value> {
     let x = num(a, 0)?;
@@ -446,16 +447,36 @@ fn const_arg(a: &[Arg], i: usize) -> R<bool> {
     if has(a, i) { boolean(a, i) } else { Ok(true) }
 }
 
+/// Parses known_y's and known_x's (an error element of a reference or an array is `#VALUE!`). For
+/// LOGEST and GROWTH (`log`) the y elements are checked in order: a non-positive y before any
+/// error is `#NUM!`.
+fn known_xy(a: &[Arg], log: bool) -> R<Xy> {
+    let y = known_values(arg(a, 0)?);
+    if log {
+        let ya = as_array(&y);
+        for v in &ya.data {
+            match v {
+                Value::Number(n) if *n <= 0.0 => return Err(CellError::Num),
+                Value::Number(_) => {}
+                _ => break,
+            }
+        }
+    }
+    let x = if has(a, 1) { a.get(1).map(known_values) } else { None };
+    let xy = parse_xy(&y, x.as_deref())?;
+    if log && xy.y.iter().any(|&v| v <= 0.0) {
+        return Err(CellError::Num);
+    }
+    Ok(xy)
+}
+
 fn opt_value(a: &[Arg], i: usize) -> Option<&Value> {
     if has(a, i) { a.get(i).map(|x| &x.value) } else { None }
 }
 
 pub(super) fn linest_impl(a: &[Arg], log: bool) -> R<Value> {
-    let mut xy = parse_xy(&arg(a, 0)?.value, opt_value(a, 1))?;
+    let mut xy = known_xy(a, log)?;
     if log {
-        if xy.y.iter().any(|&v| v <= 0.0) {
-            return Err(CellError::Num);
-        }
         xy.y.iter_mut().for_each(|v| *v = v.ln());
     }
     let constant = const_arg(a, 2)?;
@@ -492,11 +513,8 @@ pub(super) fn linest_impl(a: &[Arg], log: bool) -> R<Value> {
 }
 
 pub(super) fn trend_impl(a: &[Arg], log: bool) -> R<Value> {
-    let mut xy = parse_xy(&arg(a, 0)?.value, opt_value(a, 1))?;
+    let mut xy = known_xy(a, log)?;
     if log {
-        if xy.y.iter().any(|&v| v <= 0.0) {
-            return Err(CellError::Num);
-        }
         xy.y.iter_mut().for_each(|v| *v = v.ln());
     }
     let constant = const_arg(a, 3)?;
