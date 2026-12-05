@@ -55,6 +55,7 @@ Basis 0 discount securities, ACCRINTM and the AMOR first period now retain an en
 
 | Category | Excel | Ours | Working | % working | Missing |
 |---|---|---|---|---|---|
+| 2026-12-05 | minor | A union reference (`(E2:E3,E7:E8)`) where one range or value is needed, as measured in Excel: the lookup array or vector of MATCH, XMATCH, XLOOKUP, VLOOKUP, HLOOKUP and LOOKUP is `#N/A`, ROW, COLUMN and FILTER's array `#REF!`, SORT, UNIQUE, TRANSPOSE, TEXTJOIN, CONCAT and MODE `#VALUE!` (was the first area or all cells); T reads the first area's top-left cell, as N; a legacy formula's TYPE intersects a reference (`TYPE(E2:E3)` outside rows 2-3 is 16) (`multi_area_reference_arguments.rs`); no score change. |
 | 2026-12-04 | minor | TEXT gives `#VALUE!` for a fraction section that also holds a decimal point, exponent, `@` or date/time code (any such section refuses the whole code); digit placeholders past a space after the denominator are literal, as measured in Excel (`text_fraction_mixed_tokens.rs`); no score change. |
 | 2026-12-04 | minor | TEXT: a lone elapsed code (`[h]`, `[m]`, `[s]`) has no date range and keeps the minus sign (`-0` too); `[h]:mm`-style negatives are `#VALUE!`, as measured in Excel (was a leading minus) (`text_elapsed_only.rs`); no score change. |
 | 2026-12-04 | minor | REGEXEXTRACT given an array constant as its text, pattern or return mode uses only the first element and returns one result, as Excel (was one result per element); references still lift per cell (`regexextract_array_constants.rs`); no score change. |
