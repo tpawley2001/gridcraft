@@ -1390,6 +1390,21 @@ fn indirect_r1c1_valid_references() {
 }
 
 #[test]
+fn indirect_r1c1_whole_rows_and_columns() {
+    let mut t = T::new();
+    t.set("A2", "1");
+    t.set("B3", "2");
+    t.set("E1", "4");
+    for (reference, expected) in [("R2", 1.0), ("R2:R3", 3.0), ("C2", 2.0), ("C1:C2", 3.0), ("C[1]", 4.0), ("R[-2]", 2.0)] {
+        t.set("D5", &format!("=SUM(INDIRECT(\"{reference}\",FALSE))"));
+        assert_eq!(t.num("D5"), expected, "{reference}");
+    }
+    // A whole row cannot pair with a whole column.
+    t.set("D5", "=SUM(INDIRECT(\"R2:C2\",FALSE))");
+    assert_eq!(t.get("D5"), Value::Error(CellError::Ref));
+}
+
+#[test]
 fn relative_names() {
     let mut t = T::new();
     // As files store them: relative to A1. `Left` is the cell to the left, `Above3` the three

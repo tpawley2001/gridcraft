@@ -208,8 +208,17 @@ impl<'h> Evaluator<'h> {
         let a1 = match args.get(1) {
             None | Some(Expr::Missing) => true,
             Some(e) => {
-                let v = self.value(e);
-                v.scalar().to_bool().unwrap_or(true)
+                let v = self.value(e).scalar();
+                // A text flag counts when it is a number or a logical; any other text is #VALUE!.
+                let flag = match &v {
+                    Value::Text(_) => v.to_bool().or_else(|_| v.to_number().map(|n| n != 0.0)),
+                    Value::Error(e) => Err(*e),
+                    v => Ok(v.to_bool().unwrap_or(true)),
+                };
+                match flag {
+                    Ok(b) => b,
+                    Err(e) => return RefArg::One(err(e)),
+                }
             }
         };
         match text {
@@ -285,6 +294,10 @@ impl<'h> Evaluator<'h> {
     }
 
     fn indirect_text(&mut self, text: String, a1: bool) -> Ev {
+        // A leading space makes the text no reference (a trailing one is ignored by the parser).
+        if text.starts_with(' ') {
+            return err(CellError::Ref);
+        }
         // With a1 = FALSE, text that isn't R1C1 can still be a name, but never an A1 reference.
         let (text, a1_ok) = if a1 {
             (text, true)
