@@ -228,12 +228,13 @@ A character egui has no key for (`č`, `ö`, `<`) falls back to the key's positi
 | F4, Ctrl+Y with nothing to redo | Cmd+Y | Repeat (`edit.repeat`): the last menu command that changed the workbook runs again on the selection as its own undo step; steps aimed at a named range, cell or object, and typing, are not repeated | **added** |
 | F1, F3, F6 / Shift+F6, F11 | same | help, Paste Name, pane cycling, chart sheet | missing (no such feature yet) |
 | Ctrl+Q | Control+Q (Cmd+Q stays Quit) | Quick Analysis | **added** (#791) |
-| Ctrl+A after a function name, Ctrl+Alt+P | same | Function Arguments, tooltips | missing |
+| Ctrl+Alt+P | same | tooltips | missing |
 | Ctrl+Shift+A after a function name | Control+Shift+A | argument names: `=SUMIF(` becomes `=SUMIF(range,criteria,sum_range)`, the `(` added when missing; one Undo takes them back | **added** |
 | Ctrl+Shift+U | Control+Shift+U | expand or collapse the formula bar (`view.expandFormulaBar`), on the grid and while editing; on Windows and Linux it no longer underlines | **added** |
 | Alt+F8, Ctrl+Shift+letter | Option+F8, Cmd+Shift+letter | Macros dialog, a macro's own shortcut (letters GridCraft uses keep their meaning) | **added** |
 | Ctrl+F6 / Ctrl+Shift+F6 | — (Mac has no binding) | next / previous workbook window (`window.next`), in the window list order, wrapping and skipping hidden windows | **added** |
-| Ctrl+Shift+Page Up / Down, Ctrl+Alt+5, Ctrl+Shift+F1, Ctrl+F5, Ctrl+F7–F10, Alt+F11 / F12 | same | group sheets, shape cycling, full screen, window keys, VBA, Power Query | missing |
+| Ctrl+Alt+5, then Tab / Shift+Tab | same | select the first floating object (bottom of the Selection pane order); with an object selected, Tab / Shift+Tab select the next / previous one, wrapping; the active cell stays | **added** |
+| Ctrl+Shift+Page Up / Down, Ctrl+Shift+F1, Ctrl+F5, Ctrl+F7–F10, Alt+F11 / F12 | same | group sheets, full screen, window keys, VBA, Power Query | missing |
 | — | Cmd+= (calculate), Cmd+T (references while editing; F4 works), Shift+F7, Cmd+Shift+L | Mac-only extras | missing (Cmd+= is egui's zoom key; no thesaurus or Modify Cell Style) |
 
 On Windows, AltGr arrives as Ctrl+Alt: a Ctrl+Alt key that also types a character is treated as
@@ -368,6 +369,7 @@ scrollbar bugs 2–4 · pixel/feel pass against observed Excel 7–12.
 | 2026-12-06 | minor | Ctrl+F6 / Ctrl+Shift+F6 switch to the next / previous workbook window (`window.next`), wrapping and skipping hidden windows, as in Excel (Windows and Linux) |
 | 2026-12-06 | minor | End mode: End, then an arrow, Shift+arrow or Home jumps, extends or goes to the last used cell as its Ctrl form, once; "End Mode" on the status bar, as Excel (from storytold/gridcraft#2521 by Harrison-Booth) |
 | 2026-12-06 | minor | F4 repeats the last action (`edit.repeat`): the last menu command that changed the workbook on the selection runs again on the current selection, as its own undo step. Ctrl+Y (Cmd+Y) repeats too when there is nothing to redo, as in Excel (from storytold/gridcraft#2087 by dantebertuzzi) |
+| 2026-12-06 | minor | Ctrl+Alt+5 selects the first floating object; with an object selected, Tab / Shift+Tab select the next / previous one in stacking order, wrapping. Dropped the stale "Ctrl+A after a function name" missing row |
 | 2026-10-24 | minor | Show page breaks (`view.showPageBreaks`, File › Options): Normal view draws a dashed line after each page's last column and last row, from the print pagination (paper, orientation, margins, scaling, print area, manual breaks). Page Break Preview turns it on for its sheet, and Normal view keeps the lines, as in Excel; a display option, not an edit (undo and redo leave it as it is) and not saved with the file. Lines are cut to the visible cells. Page Setup and Size take A2, A1 and A0 (A2 is `paperSize` 66 in XLSX; A1 and A0 have no id there) (#2474) |
 | 2026-11-30 | minor | High contrast display theme (`view.theme {mode: "highContrast"}`, View › Display theme, Options): black chrome, white text at 7:1, a cyan accent; it does not follow the operating system's contrast setting yet |
 | 2026-11-25 | minor | A protected sheet refuses what its Protect Sheet allowances do not tick, as Excel: conditional formatting (new rule, Manage Rules delete/move, Clear Rules) needs Format cells, adding or editing a note or comment needs Edit objects, and a new hyperlink needs Insert hyperlinks, even on an unlocked cell. `review.protectSheet` takes `editObjects`, `editScenarios`, `insertHyperlinks` and `usePivotTables` (default off); the dialog does not show these four yet (from storytold/gridcraft#4119, #4118, #4117 by jayzed80) |

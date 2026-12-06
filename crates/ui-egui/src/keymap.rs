@@ -46,6 +46,8 @@ pub enum Shortcut {
     PasteValues,
     /// Ctrl+F2 (Cmd+F2 on macOS): File > Print, the print preview.
     PrintPreview,
+    /// Ctrl+Alt+5: select the first floating object, from which Tab cycles through the others.
+    FirstObject,
     /// Excel for Mac Control+Q: Quick Analysis (Windows Ctrl+Q is in `ribbon::shortcut`).
     QuickAnalysis,
 }
@@ -281,6 +283,7 @@ fn lookup_control_alt_shortcuts(ctx: LookupContext) -> Option<Shortcut> {
         Equals | Plus if ctrl_alt => Shortcut::Zoom(10),
         Minus if ctrl_alt && !mac => Shortcut::Zoom(-10),
         F9 if ctrl_alt => run("formulas.calculateNow"),
+        Num5 if ctrl_alt && !s => Shortcut::FirstObject,
         // Python in cells (Cmd+Option on macOS too).
         P if ctrl_alt && s => Shortcut::PythonMode,
         R if ctrl_alt && mac => run("view.collapseRibbon"),
@@ -418,6 +421,7 @@ pub(crate) fn dispatch(app: &mut SheetApp, ctx: &egui::Context, key: Key, physic
         }
         Shortcut::PrintPreview => app.open_backstage(crate::backstage::Page::Print),
         Shortcut::QuickAnalysis => crate::ribbon::quick_analysis(app),
+        Shortcut::FirstObject => app.select_first_object(),
         Shortcut::ContextMenu => app.grid.context_menu = Some(geo.cell_rect(sh, active).center()),
         Shortcut::DropDown => {
             if sh.validations.iter().any(|d| d.in_cell_dropdown && d.ranges.iter().any(|r| r.contains(active))) {
