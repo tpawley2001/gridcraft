@@ -482,6 +482,8 @@ pub struct SheetApp {
     /// close, and the window resizes from its edges (`ribbon::window_frame`).
     pub window_controls: bool,
     viewport_commands: Vec<egui::ViewportCommand>,
+    /// The window was maximized when this frame began (`ui.window.maximize {toggle}` reads it).
+    window_maximized: bool,
     /// A quit question is waiting in the active window: [`doc_windows`] brings its native window
     /// to the front, also when the app is hidden or the window minimized (a Dock quit).
     pub bring_forward: bool,
@@ -544,5 +546,23 @@ mod viewport_command_tests {
             assert!(a.viewport_commands.contains(&expected), "{id} queues {expected:?}");
         }
         assert!(a.run("ui.window.beginResize", serde_json::json!({"direction": "diagonal"})).is_err());
+    }
+
+    #[test]
+    fn maximize_toggle_flips_the_recorded_state_and_on_wins() {
+        use egui::ViewportCommand;
+        let mut a = crate::SheetApp::new(gridcraft_engine::Session::new(), crate::Services::default());
+        for (maximized, params, expected) in [
+            (false, serde_json::json!({"toggle": true}), ViewportCommand::Maximized(true)),
+            (true, serde_json::json!({"toggle": true}), ViewportCommand::Maximized(false)),
+            (true, serde_json::json!({"on": false}), ViewportCommand::Maximized(false)),
+            (false, serde_json::json!({"on": false}), ViewportCommand::Maximized(false)),
+            (false, serde_json::json!({"on": true, "toggle": true}), ViewportCommand::Maximized(true)),
+        ] {
+            a.viewport_commands.clear();
+            a.window_maximized = maximized;
+            assert!(a.run("ui.window.maximize", params.clone()).is_ok());
+            assert_eq!(a.viewport_commands, vec![expected], "{params} with maximized = {maximized}");
+        }
     }
 }
