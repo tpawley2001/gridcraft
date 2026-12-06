@@ -88,6 +88,17 @@ pub fn text_to_file(text: &str) -> String {
     }
 }
 
+/// A defined name's formula for a file: a reference without a sheet gets one (`sheet`, the scope
+/// sheet's name, or the bang form `!A1` for a workbook-scoped name), as Excel refuses a file
+/// holding a sheet-less reference in a name. Anything else is written as [`text_to_file`] does.
+pub fn name_to_file(text: &str, sheet: Option<&str>) -> String {
+    let body = text.strip_prefix('=').unwrap_or(text);
+    match gridcraft_formula::parse_name(body) {
+        Ok(e) if gridcraft_formula::adjust::has_sheetless_refs(&e) => expr_to_file(gridcraft_formula::adjust::qualify_sheetless_refs(e, sheet)),
+        _ => text_to_file(text),
+    }
+}
+
 const PARAM_PREFIX: &str = "_xlpm.";
 /// File prefix of an optional LAMBDA parameter's declaration ([MS-XLSX] 2.2.2 `lambda-parameter-name`);
 /// the model writes it `[y]`. Uses in the body take [`PARAM_PREFIX`].

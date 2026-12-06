@@ -839,7 +839,8 @@ fn write_defined_names(wb: &Workbook, kept: &crate::passthrough::WorkbookKept, c
         if !n.comment.is_empty() {
             let _ = write!(names, " comment=\"{}\"", esc_attr(&n.comment));
         }
-        let _ = write!(names, ">{}</definedName>", esc(&crate::fmla::text_to_file(&n.formula)));
+        let scope_sheet = n.scope.and_then(|sc| wb.sheets.get(sc)).map(|sh| sh.name.as_str());
+        let _ = write!(names, ">{}</definedName>", esc(&crate::fmla::name_to_file(&n.formula, scope_sheet)));
     }
     for (i, f) in chart_names.iter().enumerate() {
         let _ = write!(
