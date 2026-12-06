@@ -1049,8 +1049,9 @@ fn arraytotext(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if let Value::Error(e) = &first.value {
         return Err(*e);
     }
-    // A single blank cell has no array to write: #VALUE! (VALUETOTEXT gives empty text).
-    if matches!(first.value, Value::Empty) {
+    // A single blank cell has no array to write, nor has a union (`IF(TRUE,(A1:A2,B5))`): #VALUE!
+    // (VALUETOTEXT gives empty text for a blank).
+    if matches!(first.value, Value::Empty) || first.multi_area {
         return Err(CellError::Value);
     }
     let arr = as_array(&first.value);

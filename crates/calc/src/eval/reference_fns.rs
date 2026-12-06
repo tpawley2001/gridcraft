@@ -913,8 +913,12 @@ impl<'h> Evaluator<'h> {
             Ok(t) => t.to_ascii_lowercase(),
             Err(e) => return err(e),
         };
+        let mut later: Vec<Area> = Vec::new();
         let area = match reference {
-            Some(Ev::R(a)) => a.first().copied(),
+            Some(Ev::R(a)) => {
+                later = a.iter().skip(1).copied().collect();
+                a.first().copied()
+            }
             // Without a reference, the active sheet's active cell when the sheet calculates, as
             // Excel: what makes the "highlight the active row" rule `CELL("row")=CELL("row",A1)` work.
             None => {
@@ -929,7 +933,21 @@ impl<'h> Evaluator<'h> {
         let wb = self.host.workbook();
         let sheet = wb.sheet(a.sheet);
         match kind.as_str() {
-            "address" => Ev::V(Value::text(format!("${}${}", gridcraft_core::col_to_letters(c.col), c.row + 1))),
+            // A union lists every area in written order, the first as its top-left cell and the
+            // others in full (`$P$2,$P$7:$P$8`), as Excel.
+            "address" => {
+                let cell = |c: CellRef| format!("${}${}", gridcraft_core::col_to_letters(c.col), c.row + 1);
+                let mut text = cell(c);
+                for x in &later {
+                    text.push(',');
+                    text.push_str(&cell(x.range.start));
+                    if !x.range.is_single() {
+                        text.push(':');
+                        text.push_str(&cell(x.range.end));
+                    }
+                }
+                Ev::V(Value::text(text))
+            }
             "row" => Ev::V(Value::number(c.row as f64 + 1.0)),
             "col" => Ev::V(Value::number(c.col as f64 + 1.0)),
             "contents" => Ev::V(self.cell(a.sheet, c)),
