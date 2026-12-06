@@ -187,7 +187,36 @@ pub fn parse_number_text_in(s: &str, sys: DateSystem) -> Option<f64> {
     } else {
         s
     };
-    parse_numeric(trim_spaces(s), sys, ParseMode::Formula).map(|(n, _)| n)
+    let t = trim_spaces(s);
+    let n = parse_numeric(t, sys, ParseMode::Formula)?.0;
+    // As typed entry does, only the first 15 significant digits count (cut, not rounded).
+    let n = parse_numeric(&keep_15_digits(t), sys, ParseMode::Formula).map_or(n, |(cut, _)| cut);
+    if n == 0.0 && underflows(t) {
+        return None;
+    }
+    in_text_number_range(n)
+}
+
+/// Exponent number text with a nonzero digit that still reads as 0: too small for any number (`1E-400`).
+fn underflows(t: &str) -> bool {
+    let Some((mantissa, _)) = t.split_once(['e', 'E']) else {
+        return false;
+    };
+    t.chars().filter(char::is_ascii_alphabetic).count() == 1 && mantissa.bytes().any(|b| (b'1'..=b'9').contains(&b))
+}
+
+/// Text past Excel's number range is not a number: a magnitude from 1E+308 up (9.99999999999999E+307 is
+/// the largest), or one below 1E-309 (measured: "1E-310" and "1E-400" refused). From 1E-309 up to the
+/// smallest normal number (a subnormal) the text reads as 0 (measured: "1E-309"), as a formula literal does.
+fn in_text_number_range(n: f64) -> Option<f64> {
+    let m = n.abs();
+    if !m.is_finite() || m >= 1E+308 || (m > 0.0 && m < 1E-309) {
+        None
+    } else if m < f64::MIN_POSITIVE {
+        Some(0.0)
+    } else {
+        Some(n)
+    }
 }
 
 fn is_arabic_indic_digit(c: char) -> bool {
@@ -833,6 +862,22 @@ mod tests {
         assert_eq!(keep_15_digits("1234567890123456.7%"), "1234567890123450%");
         assert_eq!(keep_15_digits("0.0000999999999999999999E-5"), "0.0000999999999999999E-5");
         assert_eq!(keep_15_digits("12.5"), "12.5");
+    }
+
+    /// Coerced text keeps 15 significant digits with its sign, currency and percent, and a subnormal from
+    /// 1E-309 up reads as 0 while one that underflows is not a number.
+    #[test]
+    fn coerced_text_keeps_15_digits_within_range() {
+        assert_eq!(parse_number_text("0.12345678901234567"), Some(0.123456789012345));
+        assert_eq!(parse_number_text("-$1234567890123456"), Some(-1234567890123450.0));
+        assert_eq!(parse_number_text("1,234,567,890,123,456"), Some(1234567890123450.0));
+        assert_eq!(parse_number_text("-1E-309"), Some(0.0));
+        assert_eq!(parse_number_text("0E-400"), Some(0.0));
+        assert_eq!(parse_number_text("-1E-400"), None);
+        assert_eq!(parse_number_text("9.99999999999999E+307"), Some(9.99999999999999e307));
+        assert_eq!(parse_number_text("9.999999999999999E+307"), Some(9.99999999999999e307));
+        assert_eq!(parse_number_text("-1E+308"), None);
+        assert_eq!(parse_number_text("12:00 AM"), Some(0.0));
     }
 
     /// #2163: digits too many for a finite number don't make one (∞/∞ was NaN).
