@@ -251,6 +251,7 @@ mod symbol_at_caret;
 mod text_collation_excel;
 mod three_d_sheet_move;
 mod unhide_sheets;
+mod union_across_sheets_measured_1206zk;
 mod web_page_entities_spaces;
 mod whole_axis_pivot_sources;
 mod wmf_render;
