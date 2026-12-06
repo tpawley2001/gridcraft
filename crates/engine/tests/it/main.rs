@@ -155,6 +155,7 @@ mod row_autofit_rotated;
 mod scenario_cells_follow_structure;
 mod scenario_sheet_field;
 mod scenario_stash_limits;
+mod shape_fill_outline;
 mod shape_flip_rotation_print;
 mod shape_gallery;
 mod shape_gallery_excel_entries;
