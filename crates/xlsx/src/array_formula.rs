@@ -772,22 +772,7 @@ impl<'a> Legacy<'a> {
             "CELL" if !lifted && cell_width(&out) => Kind::Array,
             "OFFSET" => offset_kind(&out, first, lifted),
             "INDEX" => index_kind(&out, &kinds, first, lifted),
-            "XLOOKUP" if !lifted => match (out.get(1), out.get(2)) {
-                (Some(Expr::Ref(lookup)), Some(Expr::Ref(result))) => {
-                    // A one-cell lookup range runs along the result's one-row or one-column side,
-                    // so the whole result range (a column, or a row) is returned.
-                    let (l, r) = (lookup.range(), result.range());
-                    let multi = if l.width() == 1 && l.height() == 1 {
-                        (r.height() == 1 && r.width() > 1) || (r.width() == 1 && r.height() > 1)
-                    } else if l.width() == 1 {
-                        r.width() > 1
-                    } else {
-                        r.height() > 1
-                    };
-                    if multi { Kind::Ref } else { Kind::Scalar }
-                }
-                _ => Kind::Ref,
-            },
+            "XLOOKUP" if !lifted => xlookup_kind(out.get(1), out.get(2)),
             "ANCHORARRAY" | "TRIMRANGE" => Kind::Ref,
             "FILTER" | "SORT" | "SORTBY" | "UNIQUE" | "SEQUENCE" | "RANDARRAY" | "VSTACK" | "HSTACK" | "TOROW" | "TOCOL" | "WRAPROWS"
             | "WRAPCOLS" | "TAKE" | "DROP" | "CHOOSEROWS" | "CHOOSECOLS" | "EXPAND" | "GROUPBY" | "PIVOTBY" | "TRANSPOSE" | "MMULT" | "MINVERSE"
@@ -1183,3 +1168,21 @@ fn scalar_arg(name: &str, i: usize) -> bool {
 #[cfg(test)]
 #[path = "tests/legacy_lift_under_array_parent_read.rs"]
 mod legacy_lift_under_array_parent_read;
+
+/// Kind of a legacy `XLOOKUP(key, lookup, result)`: a reference when it returns a whole row or column of
+/// `result`. A one-cell lookup range runs along the result's one-row or one-column side, so the whole
+/// result range (a column, or a row) is returned.
+fn xlookup_kind(lookup: Option<&Expr>, result: Option<&Expr>) -> Kind {
+    let (Some(Expr::Ref(lookup)), Some(Expr::Ref(result))) = (lookup, result) else {
+        return Kind::Ref;
+    };
+    let (l, r) = (lookup.range(), result.range());
+    let multi = if l.width() == 1 && l.height() == 1 {
+        (r.height() == 1 && r.width() > 1) || (r.width() == 1 && r.height() > 1)
+    } else if l.width() == 1 {
+        r.width() > 1
+    } else {
+        r.height() > 1
+    };
+    if multi { Kind::Ref } else { Kind::Scalar }
+}
