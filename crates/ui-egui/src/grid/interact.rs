@@ -1483,6 +1483,11 @@ const NUDGE: f32 = 6.0;
 pub(super) fn object_key(app: &mut SheetApp, sh: &Sheet, key: egui::Key, m: egui::Modifiers) -> bool {
     use egui::Key;
     let Some(o) = app.selected_object else { return false };
+    // Tab / Shift+Tab: the next / previous object in stacking order (Excel).
+    if key == Key::Tab && !m.ctrl && !m.command && !m.alt && !m.mac_cmd {
+        app.cycle_object(!m.shift);
+        return true;
+    }
     let step = if m.ctrl || m.alt { 1.0 } else { NUDGE };
     // Arrows follow the screen: a right-to-left sheet is mirrored.
     let sx = if sh.right_to_left { -step } else { step };
