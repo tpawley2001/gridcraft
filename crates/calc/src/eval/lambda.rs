@@ -4,6 +4,7 @@ use super::reference_fns::{RefArg, RefArray};
 use super::special::is_special;
 use super::{Area, Array, CellError, Ev, Evaluator, Expr, Lambda, MAX_CELLS, MAX_TAIL_CALLS, Tail, Value, err};
 use gridcraft_core::{CellRef, RangeRef};
+use gridcraft_formula::{BinOp, UnOp};
 use std::sync::Arc;
 
 impl<'h> Evaluator<'h> {
@@ -376,6 +377,19 @@ impl<'h> Evaluator<'h> {
                     return err(CellError::Value);
                 }
                 let by_row = name == "BYROW";
+                // Arithmetic straight on a range's row (column), passed as a reference, fails
+                // within that row (column) as #VALUE!; any other result of more than one
+                // element, returned or computed, fails the whole helper as #CALC! (as Excel).
+                let mut body = &l.body;
+                while let Expr::Paren(inner) = body {
+                    body = inner;
+                }
+                let arithmetic_on_range = matches!(items.source, Source::Cells(_))
+                    && matches!(
+                        body,
+                        Expr::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Pow, _, _)
+                            | Expr::Unary(UnOp::Neg | UnOp::Plus | UnOp::Percent, _)
+                    );
                 let n = if by_row { arr.rows } else { arr.cols };
                 let mut out = Vec::with_capacity(n);
                 for i in 0..n {
@@ -412,9 +426,11 @@ impl<'h> Evaluator<'h> {
                         None => Ev::V(if by_row { Array::row(slice) } else { Array::column(slice) }.into()),
                     };
                     let r = self.call_lambda_values(&l, bind_helper(&l, vec![given]));
-                    // A result of more than one element, whether returned or computed, fails
-                    // the whole helper (as Excel).
-                    let Some(one) = single(self.deref(r)) else { return err(CellError::Calc) };
+                    let one = match single(self.deref(r)) {
+                        Some(one) => one,
+                        None if arithmetic_on_range => Value::Error(CellError::Value),
+                        None => return err(CellError::Calc),
+                    };
                     out.push(one);
                 }
                 let a = if by_row { Array::column(out) } else { Array::row(out) };
