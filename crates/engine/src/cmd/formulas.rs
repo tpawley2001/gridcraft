@@ -413,6 +413,10 @@ fn define_name(s: &mut Session, p: &Json) -> Result<Json> {
         }
     };
     let parsed = gridcraft_formula::parse_name(&refers).map_err(|_| EngineError::Other("There's a problem with this formula.".into()))?;
+    // Excel drops a name whose formula uses a name reserved for R1C1 notation (`c+1`, `SUM(rc)`).
+    if let Some(why) = gridcraft_formula::r1c1_name_violation(&parsed) {
+        return Err(EngineError::Other(format!("There's a problem with this formula: {why}.")));
+    }
     // A workbook prefix is stored as the parser reads it: `[0]Sheet1!$C$1` as `Sheet1!$C$1`, so
     // it follows the sheet when it's renamed.
     if refers.contains('[') {

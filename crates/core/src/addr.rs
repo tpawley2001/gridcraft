@@ -281,18 +281,38 @@ impl fmt::Display for RangeRef {
 /// Whether `name` reads as an R1C1 reference: `R`, `C`, `RC`, `R1`, `C1`, `R1C`, `RC1`, `R1C1`
 /// in any case.
 fn is_r1c1_token(name: &str) -> bool {
-    let mut chars = name.chars().peekable();
+    r1c1_token_row_digits(name).is_some()
+}
+
+/// When `name` reads as an R1C1 reference ([`is_r1c1_token`]), the digits after its `R` (empty
+/// when there are none); `None` otherwise.
+fn r1c1_token_row_digits(name: &str) -> Option<&str> {
+    let mut rest = name;
     let mut letters = 0;
+    let mut row = "";
     for letter in ['r', 'c'] {
-        if chars.peek().is_some_and(|c| c.to_ascii_lowercase() == letter) {
-            chars.next();
+        if let Some(after) = rest.strip_prefix(|c: char| c.to_ascii_lowercase() == letter) {
             letters += 1;
-            while chars.peek().is_some_and(char::is_ascii_digit) {
-                chars.next();
+            let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+            if letter == 'r' {
+                row = after.get(..digits).unwrap_or("");
             }
+            rest = after.get(digits..).unwrap_or("");
         }
     }
-    letters > 0 && chars.next().is_none()
+    (letters > 0 && rest.is_empty()).then_some(row)
+}
+
+/// Whether Excel reserves `name` for R1C1 notation, so it can never be a defined name or an
+/// unbound name in a formula: `R`, `C`, `RC`, `R1C`, `R2C3`, `rc`, `r1c1` (any case). Row digits
+/// outside 1..=1048576 make it an ordinary name (`R0C0`, `R1048577C1`); column digits aren't
+/// range-checked (`R1C99999` is reserved).
+pub fn is_r1c1_reserved_name(name: &str) -> bool {
+    match r1c1_token_row_digits(name) {
+        None => false,
+        Some("") => true,
+        Some(row) => row.parse::<u32>().is_ok_and(|r| (1..=MAX_ROWS).contains(&r)),
+    }
 }
 
 /// Whether Excel quotes a sheet name in a reference (`'My Sheet'!A1`): it starts with a digit or
