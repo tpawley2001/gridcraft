@@ -739,7 +739,14 @@ fn multinomial(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
             return Err(CellError::Value);
         }
     }
-    let v = numbers(a)?;
+    let mut v = Vec::new();
+    for x in a {
+        match &x.value {
+            // A lone cell holding text converts like a number typed as an argument ("5" is 5, "" is #VALUE!).
+            Value::Text(t) if x.from_ref => v.push(Value::Text(t.clone()).to_number()?),
+            _ => v.extend(numbers(std::slice::from_ref(x))?),
+        }
+    }
     let mut total = 0.0;
     let mut r = 1.0f64;
     for x in v {
