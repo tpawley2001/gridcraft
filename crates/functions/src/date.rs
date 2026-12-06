@@ -68,9 +68,10 @@ fn date(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
 }
 
 fn time(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let h = num(a, 0)?.trunc();
-    let m = num(a, 1)?.trunc();
-    let s = num(a, 2)?.trunc();
+    // Each part rounds down (TIME(1,-0.5,0) is 0:59), as Excel does.
+    let h = num(a, 0)?.floor();
+    let m = num(a, 1)?.floor();
+    let s = num(a, 2)?.floor();
     if h > 32767.0 || m > 32767.0 || s > 32767.0 {
         return Err(CellError::Num);
     }
@@ -78,7 +79,10 @@ fn time(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     if total < 0.0 {
         return Err(CellError::Num);
     }
-    num_val(total.rem_euclid(86400.0) / 86400.0)
+    // Excel divides first and drops the whole days, so the result carries the division's
+    // rounding (TIME(32767,0,0) is 0.29166666666674246, not 7/24).
+    let x = total / 86400.0;
+    num_val(x - x.floor())
 }
 
 /// A serial rounded to the nearest second, as (whole day, seconds into that day). A serial that
