@@ -774,7 +774,16 @@ impl<'a> Legacy<'a> {
             "INDEX" => index_kind(&out, &kinds, first, lifted),
             "XLOOKUP" if !lifted => match (out.get(1), out.get(2)) {
                 (Some(Expr::Ref(lookup)), Some(Expr::Ref(result))) => {
-                    let multi = if lookup.range().width() == 1 { result.range().width() > 1 } else { result.range().height() > 1 };
+                    // A one-cell lookup range runs along the result's one-row or one-column side,
+                    // so the whole result range (a column, or a row) is returned.
+                    let (l, r) = (lookup.range(), result.range());
+                    let multi = if l.width() == 1 && l.height() == 1 {
+                        (r.height() == 1 && r.width() > 1) || (r.width() == 1 && r.height() > 1)
+                    } else if l.width() == 1 {
+                        r.width() > 1
+                    } else {
+                        r.height() > 1
+                    };
                     if multi { Kind::Ref } else { Kind::Scalar }
                 }
                 _ => Kind::Ref,

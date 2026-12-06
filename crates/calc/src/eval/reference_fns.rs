@@ -837,8 +837,11 @@ impl<'h> Evaluator<'h> {
                 key => key,
             };
             let (l, r) = (*l, *r);
-            let vertical = l.range.width() == 1 && l.range.height() > 1;
-            let horizontal = l.range.height() == 1 && l.range.width() > 1;
+            // A one-cell lookup range is a vector of length 1 either way: it runs along the return
+            // range's one-row (vertical) or one-column (horizontal) side.
+            let one = l.range.is_single();
+            let vertical = l.range.width() == 1 && (l.range.height() > 1 || (one && r.range.height() == 1));
+            let horizontal = l.range.height() == 1 && (l.range.width() > 1 || (one && !vertical && r.range.width() == 1));
             let same_len = if vertical { r.range.height() == l.range.height() } else { r.range.width() == l.range.width() };
             if !matches!(key, Value::Array(_)) && (vertical || horizontal) && same_len {
                 let mut xargs = vec![Arg::val(key), Arg::reference(self.area_value(&l))];
