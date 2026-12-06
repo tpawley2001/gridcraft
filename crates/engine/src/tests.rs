@@ -9685,6 +9685,7 @@ mod form_list;
 mod gridline_color;
 mod ink_resize;
 mod json_golden;
+mod legacy_xlookup_intersection_1205y;
 mod macros;
 mod objects;
 mod picture_aspect_lock;
