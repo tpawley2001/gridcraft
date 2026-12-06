@@ -131,7 +131,7 @@ impl Evaluator<'_> {
             Ev::V(Value::Empty) if !none => Err(empty),
             Ev::V(v) => Ok(Ev::V(v)),
             Ev::CappedText(t) => Ok(Ev::V(Value::Text(t))),
-            Ev::L(_) => Err(CellError::Value),
+            Ev::L(_) | Ev::Refs(_) => Err(CellError::Value),
         }
     }
 }

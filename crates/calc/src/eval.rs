@@ -109,6 +109,9 @@ pub enum Ev {
     CappedText(Arc<str>),
     R(Vec<Area>),
     L(Arc<Lambda>),
+    /// A LET name or LAMBDA parameter bound to an array of references (OFFSET or INDIRECT with
+    /// array arguments). Only `ref_arg` reads it as references; anywhere else it is its values.
+    Refs(Arc<reference_fns::RefArray>),
 }
 
 impl From<Value> for Ev {
@@ -627,6 +630,7 @@ impl<'h> Evaluator<'h> {
             Ev::V(v) => v,
             Ev::CappedText(t) => Value::Text(t),
             Ev::L(_) => Value::Error(CellError::Calc),
+            Ev::Refs(m) => self.deref(m.as_values()),
             Ev::R(areas) => match areas.as_slice() {
                 [a] => self.area_value(a),
                 _ => Value::Error(CellError::Value),
@@ -777,6 +781,9 @@ impl<'h> Evaluator<'h> {
 
     fn name(&mut self, n: &str) -> Ev {
         if let Some((_, v)) = self.env.iter().rev().find(|(k, _)| gridcraft_formula::same_name(k, n)) {
+            if let Ev::Refs(m) = v {
+                return m.as_values();
+            }
             return v.clone();
         }
         if let Some((book, sheet, bare)) = external_name(n) {

@@ -59,7 +59,7 @@ impl<'h> Evaluator<'h> {
                     Some(Ev::V(Value::Array(arr))) => Ev::V(Value::number(if is_rows { arr.rows } else { arr.cols } as f64)),
                     Some(Ev::V(Value::Error(e))) => err(e),
                     Some(Ev::V(_) | Ev::CappedText(_)) => Ev::V(Value::Number(1.0)),
-                    Some(Ev::L(_)) | None => err(CellError::Value),
+                    Some(Ev::L(_) | Ev::Refs(_)) | None => err(CellError::Value),
                 })
             }
             // N of OFFSET/INDIRECT with array arguments: one result per reference.
@@ -94,7 +94,9 @@ impl<'h> Evaluator<'h> {
             }
             "AREAS" => {
                 let Some(a) = args.first() else { return err(CellError::Value) };
-                let arg = self.ref_param(a);
+                // A LET name or LAMBDA parameter bound to an array of references: one count per
+                // element (`LAMBDA(x,AREAS(x))(OFFSET(A1,{0,1},0))` is {1,1}, as Excel).
+                let arg = if self.is_bound_refs(a) { self.ref_arg(a) } else { self.ref_param(a) };
                 self.lift_refs(vec![arg], |_, mut evs| match evs.pop() {
                     Some(Ev::R(a)) => Ev::V(Value::number(a.len() as f64)),
                     Some(Ev::V(Value::Error(e))) => err(e),
@@ -647,11 +649,17 @@ impl<'h> Evaluator<'h> {
         // ROW/COLUMN of a lifted INDEX, even one kept as a reference (`ROW(INDEX(A1:A3,{2}))`),
         // is #VALUE! per element; an array of references gives one result per reference (its
         // first row or column), a computed array one #VALUE! per element (as Excel).
-        let arg = match self.index_ref_arg(&args[0]) {
-            Some((ev, Some(shape))) => return lifted_ref_errors(&ev, shape),
-            Some((Ev::V(Value::Array(a)), None)) => RefArg::Many(RefArray::not_references(&a)),
-            Some((ev, None)) => RefArg::One(ev),
-            None => self.ref_param(&args[0]),
+        // A LET name or LAMBDA parameter bound to an array of references: one row (column)
+        // number per element.
+        let arg = if self.is_bound_refs(&args[0]) {
+            self.ref_arg(&args[0])
+        } else {
+            match self.index_ref_arg(&args[0]) {
+                Some((ev, Some(shape))) => return lifted_ref_errors(&ev, shape),
+                Some((Ev::V(Value::Array(a)), None)) => RefArg::Many(RefArray::not_references(&a)),
+                Some((ev, None)) => RefArg::One(ev),
+                None => self.ref_param(&args[0]),
+            }
         };
         self.lift_refs(vec![arg], |s, mut evs| match evs.pop() {
             Some(ev) => s.row_column_of(is_row, ev),
