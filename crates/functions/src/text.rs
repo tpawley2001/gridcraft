@@ -345,6 +345,10 @@ fn substitute(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
         return text_val(s);
     }
     if has(a, 3) {
+        // A logical instance number read from a cell is refused (measured); a typed one is not.
+        if a.get(3).is_some_and(|x| x.from_ref && matches!(x.value, Value::Bool(_))) {
+            return Err(CellError::Value);
+        }
         let inst = num(a, 3)?;
         // Excel refuses instances from 2^31-1 up (measured), as well as those below 1.
         if inst.is_nan() || inst < 1.0 || inst >= I32_SPAN - 1.0 {

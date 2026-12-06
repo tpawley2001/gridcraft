@@ -397,6 +397,8 @@ fn holidays(v: Option<&Arg>, sys: DateSystem) -> R<Vec<i64>> {
             match x {
                 Value::Empty => {}
                 Value::Error(e) => return Err(*e),
+                // A logical holiday is refused, not read as serial 0 or 1 (measured).
+                Value::Bool(_) => return Err(CellError::Value),
                 other => {
                     let n = other.to_number_in(sys)?;
                     if !(0.0..MAX_SERIAL + 1.0).contains(&n) {
