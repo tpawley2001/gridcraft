@@ -158,6 +158,7 @@ mod shape_gallery;
 mod shape_gallery_excel_entries;
 mod shape_outline_print;
 mod sheet_copy_spill;
+mod sheet_group_keys;
 mod sheet_name_quoting;
 mod sheet_transfer;
 mod side_by_side;
