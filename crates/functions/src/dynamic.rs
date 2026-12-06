@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use gridcraft_core::{Array, CellError, Value, sort_compare};
 
-use crate::util::{A, MAX_CELLS, R, arg, array_val, as_array, has, num, opt_bool, scalar, whole_i32};
+use crate::util::{A, MAX_CELLS, R, S, arg, array_val, as_array, has, num, opt_bool, scalar, whole_i32};
 use crate::{Arg, Ctx, FnSpec, VAR};
 
 // ---------------------------------------------------------------------------------------------
@@ -423,7 +423,8 @@ fn unique(args: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 // ---------------------------------------------------------------------------------------------
 // SEQUENCE / RANDARRAY
 
-/// Result dimensions for RANDARRAY: blank means 1; 0 → `#CALC!`; negative → `#VALUE!`.
+/// Result dimensions for RANDARRAY: blank means 1; 0 → `#CALC!`; negative or past the sheet's
+/// size → `#VALUE!`.
 fn dims(args: &[Arg], ri: usize, ci: usize) -> R<(usize, usize)> {
     let r = if has(args, ri) { num(args, ri)?.trunc() } else { 1.0 };
     let c = if has(args, ci) { num(args, ci)?.trunc() } else { 1.0 };
@@ -433,7 +434,11 @@ fn dims(args: &[Arg], ri: usize, ci: usize) -> R<(usize, usize)> {
     if r == 0.0 || c == 0.0 {
         return Err(CellError::Calc);
     }
-    if r > 1_048_576.0 || c > 16_384.0 || r * c > MAX_CELLS as f64 {
+    // Measured: more rows or columns than the sheet has is `#VALUE!`.
+    if r > 1_048_576.0 || c > 16_384.0 {
+        return Err(CellError::Value);
+    }
+    if r * c > MAX_CELLS as f64 {
         return Err(CellError::Num);
     }
     Ok((r as usize, c as usize))
@@ -1375,7 +1380,7 @@ pub(crate) fn specs() -> Vec<FnSpec> {
             0,
             5,
             MathTrig,
-            A,
+            S,
             "RANDARRAY([rows], [columns], [min], [max], [whole_number])",
             "Builds an array of random numbers in a range.",
             randarray

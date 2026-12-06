@@ -8,8 +8,8 @@ use gridcraft_core::{Array, CellError, Value};
 
 use crate::criteria::Criterion;
 use crate::util::{
-    A, I32_SPAN, MAX_CELLS, R, S, array_val, as_array, check_size, excel_i32_digits, has, num, num_val, numbers, opt_num, round_half_away, text,
-    text_val, to_sig_digits,
+    A, I32_SPAN, MAX_CELLS, R, S, array_val, as_array, check_size, excel_i32_digits, has, num, num_no_bool, num_val, numbers, opt_num,
+    round_half_away, text, text_val, to_sig_digits,
 };
 use crate::{Arg, Ctx, FnSpec, VAR};
 
@@ -483,12 +483,17 @@ fn pi(_a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 fn rand(_a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     num_val(c.random())
 }
+/// RANDBETWEEN, as measured in Excel: an omitted bound is `#N/A`, a logical `#VALUE!`; a bottom
+/// above the top is `#NUM!`, and when no whole number lies between fractional bounds the result
+/// is the bottom rounded up (`RANDBETWEEN(1.5,1.6)` is 2).
 fn randbetween(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
-    let lo = num(a, 0)?.ceil();
-    let hi = num(a, 1)?.floor();
-    if lo > hi {
+    let bound = |i: usize| if has(a, i) { num_no_bool(a, i) } else { Err(CellError::NA) };
+    let (bottom, top) = (bound(0)?, bound(1)?);
+    if bottom > top {
         return Err(CellError::Num);
     }
+    let lo = bottom.ceil();
+    let hi = top.floor().max(lo);
     let r = c.random().clamp(0.0, 1.0);
     let v = (lo + (r * (hi - lo + 1.0)).floor()).min(hi);
     num_val(v)
