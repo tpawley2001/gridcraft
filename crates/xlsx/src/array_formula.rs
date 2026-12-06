@@ -345,6 +345,9 @@ struct Legacy<'a> {
     /// Analysing an argument that legacy Excel reduces to its first value when it is an array
     /// (see [`Legacy::call`]).
     first_of_array: bool,
+    /// Analysing a one-item array constant that is INDEX's, OFFSET's or INDIRECT's single-value
+    /// argument, which legacy Excel reduces to its element as it does a larger array.
+    reference_position: bool,
     /// Analysing a reference/value-list argument (SUM's, CONCAT's), where a FILTERXML call gives
     /// only its first match (see [`Legacy::expr`]).
     first_match: bool,
@@ -383,6 +386,7 @@ impl<'a> Legacy<'a> {
             discarded: false,
             union_arg: false,
             first_of_array: false,
+            reference_position: false,
             first_match: false,
             list_operand: false,
             criteria_range: false,
@@ -483,6 +487,11 @@ impl<'a> Legacy<'a> {
         // The flag reaches the operand of an `@` the reader put on the argument.
         let first_of_array = std::mem::take(&mut self.first_of_array);
         self.first_of_array = first_of_array && matches!(e, Expr::Unary(UnOp::At, _));
+        // The flag reaches the array constant through an `@` the reader put on it, which then
+        // analyses it, and not its elements.
+        let reference_position = std::mem::take(&mut self.reference_position);
+        self.reference_position = reference_position && matches!(e, Expr::Unary(UnOp::At, _));
+        let reference_position = reference_position && matches!(e, Expr::Array(_));
         // The flag reaches the FILTERXML call through parentheses and an `@` being checked as
         // implied, and not its arguments.
         let first_match = std::mem::take(&mut self.first_match);
@@ -496,10 +505,14 @@ impl<'a> Legacy<'a> {
         let (e, kind) = self.node(e, sheet, ctx, depth);
         self.union_arg = false;
         self.first_of_array = false;
+        self.reference_position = false;
         self.first_match = false;
         self.list_operand = false;
         self.criteria_range = false;
-        if first_of_array && ctx == Ctx::Value && kind == Kind::Array {
+        // A one-item array constant as INDEX's, OFFSET's or INDIRECT's position, size or address is
+        // its element, and the call still gives a reference: legacy `ISREF(OFFSET(U1,{2},0))` is
+        // TRUE where the dynamic-array reading lifts OFFSET over the array (measured in Excel).
+        if first_of_array && ctx == Ctx::Value && (kind == Kind::Array || reference_position) {
             // Legacy Excel evaluates the argument once, with its first (top-left) value.
             self.inserted += 1;
             return (at(e), Kind::Scalar);
@@ -725,15 +738,16 @@ impl<'a> Legacy<'a> {
             // condition is one value.
             let if_result = list_operand && i > 0 && kinds.first() == Some(&Kind::Scalar) && matches!(operand, Expr::Array(_));
             self.first_of_array = !self.discarded && arg_ctx == Ctx::Value && (if_result || reduced_to_first(&name, i, param, ctx, operand));
+            self.reference_position = self.first_of_array && param == Param::Single && one_item_array(&name, operand);
             // ARRAYTOTEXT evaluates its argument as an array.
             self.first_match = !self.discarded && arg_ctx == Ctx::Ref && name != "ARRAYTOTEXT";
-            let union_operand = matches!(operand, Expr::Binary(BinOp::Union, ..));
+            let type_intersects = name == "TYPE" && arg_ctx == Ctx::Ref && type_intersected(operand);
             let (arg, kind) = self.expr(arg, sheet, arg_ctx, depth);
             // TYPE intersects a multi-cell reference but keeps an array constant or a computed
             // array whole: a legacy `TYPE(P2:P5)` is TYPE of the cell in the formula's row (#VALUE!,
             // 16, outside the range), while `TYPE(P2:P5+0)` and `TYPE({1,2})` are 64 (measured in
             // Excel).
-            let (arg, kind) = if name == "TYPE" && arg_ctx == Ctx::Ref && kind == Kind::Ref && !union_operand {
+            let (arg, kind) = if type_intersects && kind == Kind::Ref {
                 self.inserted += 1;
                 (at(arg), Kind::Scalar)
             } else {
@@ -752,6 +766,14 @@ impl<'a> Legacy<'a> {
         let kind = match name.as_str() {
             "IF" | "CHOOSE" if !lifted => kinds.iter().skip(1).fold(Kind::Scalar, |k, x| k.join(*x)),
             "SWITCH" | "IFS" if !lifted => results_kind(&name, &kinds, whole_results),
+            // FORMULATEXT and ISFORMULA of a multi-cell reference read its top-left cell, not the
+            // cell intersected with the formula's row: legacy `FORMULATEXT(L1:L3)` in row 162 is
+            // L1's formula (measured in Excel). The dynamic-array reading lifts over the cells, so
+            // its first value is the top-left one.
+            "FORMULATEXT" | "ISFORMULA" if first != Kind::Scalar && !ctx.arrays() => {
+                self.inserted += 1;
+                return (at(Expr::Call(name, out)), Kind::Scalar);
+            }
             "ROW" | "COLUMN" => {
                 if first == Kind::Scalar {
                     Kind::Scalar
@@ -887,6 +909,18 @@ fn reduced_to_first(name: &str, i: usize, param: Param, ctx: Ctx, operand: &Expr
         "TEXTSPLIT" => i == 0,
         _ => false,
     }
+}
+
+/// Whether a legacy TYPE intersects `operand` when it is a multi-cell reference: not a union, and not
+/// a spill reference (`TYPE(D1#)`, read from `TYPE(_xlfn.ANCHORARRAY(D1))`, is 64, measured in Excel).
+fn type_intersected(operand: &Expr) -> bool {
+    !matches!(operand, Expr::Binary(BinOp::Union, ..) | Expr::Unary(UnOp::Spill, _)) && !matches!(operand, Expr::Call(n, _) if n == "ANCHORARRAY")
+}
+
+/// A one-item array constant (`{2}`) as an argument of a function that returns a reference.
+fn one_item_array(name: &str, operand: &Expr) -> bool {
+    matches!(name, "INDEX" | "OFFSET" | "INDIRECT")
+        && matches!(operand, Expr::Array(rows) if rows.len() == 1 && rows.first().is_some_and(|r| r.len() == 1))
 }
 
 /// `CELL("width", …)`, whose result is the column width and whether it is the default width.
@@ -1179,6 +1213,10 @@ fn scalar_arg(name: &str, i: usize) -> bool {
 #[cfg(test)]
 #[path = "tests/legacy_lift_under_array_parent_read.rs"]
 mod legacy_lift_under_array_parent_read;
+
+#[cfg(test)]
+#[path = "tests/legacy_ref_params_read.rs"]
+mod legacy_ref_params_read;
 
 /// Kind of a legacy `XLOOKUP(key, lookup, result)`: a reference when it returns a whole row or column of
 /// `result`. A one-cell lookup range runs along the result's one-row or one-column side, so the whole

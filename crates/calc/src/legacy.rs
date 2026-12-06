@@ -102,7 +102,7 @@ fn kept(e: Expr, depth: usize) -> Expr {
                 .into_iter()
                 .enumerate()
                 .map(|(i, a)| {
-                    if reference_param(&name, i) && !reference(&a) {
+                    if (reference_param(&name, i) && !reference(&a)) || position_param(&name, i) {
                         value(a, depth + 1)
                     } else if array_param(&name, i) {
                         a
@@ -130,6 +130,17 @@ fn kept(e: Expr, depth: usize) -> Expr {
             acc
         }
         other => other,
+    }
+}
+
+/// Whether argument `i` of `name` is a position, size or address of a function that returns a
+/// reference: one value wherever the call stands, so `ISREF(OFFSET(U1,{2},0))` is TRUE (the array
+/// constant is its element and OFFSET still gives a reference) and `SHEET(INDIRECT({"U2"}))` is 1.
+fn position_param(name: &str, i: usize) -> bool {
+    match name {
+        "INDEX" | "OFFSET" => i != 0,
+        "INDIRECT" => true,
+        _ => false,
     }
 }
 
@@ -239,6 +250,9 @@ mod tests {
         assert_eq!(rewritten("MATCH(1,INDEX(A1:B5,0,1),0)"), "@MATCH(1,INDEX(A1:B5,0,1),0)");
         assert_eq!(rewritten("SUM(N(E1:E40+0))"), "@SUM(N(@E1:E40+0))");
         assert_eq!(rewritten("SUMPRODUCT(N(E1:E40+0))"), "@SUMPRODUCT(N(E1:E40+0))");
+        // The positions and sizes of a reference function are one value wherever the call stands.
+        assert_eq!(rewritten("ISREF(OFFSET(U1,{2},0))"), "@ISREF(OFFSET(U1,@{2},0))");
+        assert_eq!(rewritten("SUM(INDEX(A1:B5,{1,2},1))"), "@SUM(INDEX(A1:B5,@{1,2},1))");
         // The intersection operator builds a reference, which is then intersected as a whole.
         let e = gridcraft_formula::parse("A:A B:B").map(|e| legacy_expr(&e));
         assert!(matches!(e, Ok(Expr::Unary(UnOp::At, x)) if matches!(*x, Expr::Binary(BinOp::Intersect, _, _))));
