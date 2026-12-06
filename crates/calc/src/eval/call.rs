@@ -62,19 +62,45 @@ impl<'h> Evaluator<'h> {
                     Some(Ev::L(_)) | None => err(CellError::Value),
                 })
             }
-            // N and COUNTBLANK of OFFSET/INDIRECT with array arguments: one result per reference.
-            "N" | "COUNTBLANK" if args.len() == 1 && makes_reference_array(&args[0]) => {
+            // N of OFFSET/INDIRECT with array arguments: one result per reference.
+            "N" if args.len() == 1 && makes_reference_array(&args[0]) => {
                 let arg = self.ref_arg(&args[0]);
                 self.lift_refs(vec![arg], |s, mut evs| match evs.pop() {
                     Some(ev) => s.builtin_evaluated(name, args, ev),
                     None => err(CellError::Value),
                 })
             }
-            "AREAS" => match args.first().map(|a| self.eval(a)) {
-                Some(Ev::R(a)) => Ev::V(Value::number(a.len() as f64)),
-                Some(Ev::V(Value::Error(e))) => err(e),
-                _ => err(CellError::Value),
-            },
+            // COUNTBLANK and PHONETIC take a reference: one result per reference of an array of
+            // them, one #VALUE! per element of a computed array.
+            "COUNTBLANK" | "PHONETIC" if args.len() == 1 => {
+                let arg = self.ref_param(&args[0]);
+                self.lift_refs(vec![arg], |s, mut evs| match evs.pop() {
+                    Some(ev) => {
+                        if let Some(refused) = s.refused_reference(name, 0, &ev, &args[0]) {
+                            return refused;
+                        }
+                        // PHONETIC of a range reads its top-left cell.
+                        let ev = match ev {
+                            Ev::R(areas) if name == "PHONETIC" => match areas.first() {
+                                Some(a) => Ev::R(vec![Area { range: RangeRef::cell(a.range.start), ..*a }]),
+                                None => err(CellError::Ref),
+                            },
+                            ev => ev,
+                        };
+                        s.builtin_evaluated(name, args, ev)
+                    }
+                    None => err(CellError::Value),
+                })
+            }
+            "AREAS" => {
+                let Some(a) = args.first() else { return err(CellError::Value) };
+                let arg = self.ref_param(a);
+                self.lift_refs(vec![arg], |_, mut evs| match evs.pop() {
+                    Some(Ev::R(a)) => Ev::V(Value::number(a.len() as f64)),
+                    Some(Ev::V(Value::Error(e))) => err(e),
+                    _ => err(CellError::Value),
+                })
+            }
             "ISREF" => {
                 let Some(a) = args.first() else { return Ev::V(Value::Bool(false)) };
                 // IFERROR and IFNA give a value, never a reference (as Excel), though the
@@ -89,20 +115,16 @@ impl<'h> Evaluator<'h> {
                 }
             }
             "ISFORMULA" | "FORMULATEXT" => {
-                let Some(Ev::R(a)) = args.first().map(|a| self.eval(a)) else { return err(CellError::NA) };
-                let Some(a) = a.first() else { return err(CellError::NA) };
-                let wb = self.host.workbook();
-                let f = wb.sheet(a.sheet).and_then(|s| s.cell(a.range.start)).and_then(|c| c.formula.clone());
-                // A formula formatted Hidden on a protected sheet stays hidden from FORMULATEXT too.
-                let hidden = wb.sheet(a.sheet).is_some_and(|s| s.is_protected() && wb.styles.get(s.style_id(a.range.start)).protection.hidden);
-                if name == "ISFORMULA" {
-                    Ev::V(Value::Bool(f.is_some()))
-                } else {
-                    match f {
-                        Some(f) if !hidden => Ev::V(Value::text(format!("={}", f.text))),
-                        _ => err(CellError::NA),
-                    }
-                }
+                let Some(a) = args.first() else { return err(CellError::NA) };
+                let arg = self.ref_param(a);
+                self.lift_refs(vec![arg], |s, mut evs| match evs.pop() {
+                    Some(Ev::R(a)) => match a.first() {
+                        Some(a) => s.formula_info(name, a),
+                        None => err(CellError::NA),
+                    },
+                    Some(Ev::V(Value::Error(e))) if !matches!(e, CellError::NA) => err(e),
+                    _ => err(CellError::NA),
+                })
             }
             "SHEET" | "SHEETS" => self.sheet_call(name, args),
             "OFFSET" => self.offset(args),
@@ -542,17 +564,59 @@ impl<'h> Evaluator<'h> {
         }
     }
 
+    /// ISFORMULA or FORMULATEXT of one reference: one result per cell of a multi-cell range.
+    fn formula_info(&mut self, name: &str, a: &Area) -> Ev {
+        let cells = a.range.count();
+        if cells > MAX_CELLS {
+            return err(CellError::Num);
+        }
+        if cells > 1 && !self.spend(cells) {
+            return err(CellError::Calc);
+        }
+        let wb = self.host.workbook();
+        let sheet = wb.sheet(a.sheet);
+        let one = |c: CellRef| {
+            let f = sheet.and_then(|s| s.cell(c)).and_then(|cell| cell.formula.as_ref());
+            // A formula formatted Hidden on a protected sheet stays hidden from FORMULATEXT too.
+            let hidden = sheet.is_some_and(|s| s.is_protected() && wb.styles.get(s.style_id(c)).protection.hidden);
+            if name == "ISFORMULA" {
+                Value::Bool(f.is_some())
+            } else {
+                match f {
+                    Some(f) if !hidden => Value::text(format!("={}", f.text)),
+                    _ => Value::Error(CellError::NA),
+                }
+            }
+        };
+        if cells == 1 {
+            return Ev::V(one(a.range.start));
+        }
+        let r = a.range;
+        let data = (r.start.row..=r.end.row).flat_map(|row| (r.start.col..=r.end.col).map(move |col| CellRef::new(row, col))).map(one).collect();
+        Array::new(r.height() as usize, r.width() as usize, data).map_or(err(CellError::Value), |x| Ev::V(Value::from(x)))
+    }
+
     fn row_column_call(&mut self, name: &str, args: &[Expr]) -> Ev {
         let is_row = name == "ROW";
         if args.is_empty() || matches!(args.first(), Some(Expr::Missing)) {
             return Ev::V(Value::number(if is_row { self.at.row + 1 } else { self.at.col + 1 } as f64));
         }
-        let ev = match self.index_ref_arg(&args[0]) {
-            // ROW/COLUMN of an array of references: #VALUE! per element, as Excel.
+        // ROW/COLUMN of a lifted INDEX, even one kept as a reference (`ROW(INDEX(A1:A3,{2}))`),
+        // is #VALUE! per element; an array of references gives one result per reference (its
+        // first row or column), a computed array one #VALUE! per element (as Excel).
+        let arg = match self.index_ref_arg(&args[0]) {
             Some((ev, Some(shape))) => return lifted_ref_errors(&ev, shape),
-            Some((ev, None)) => ev,
-            None => self.eval(&args[0]),
+            Some((Ev::V(Value::Array(a)), None)) => RefArg::Many(RefArray::not_references(&a)),
+            Some((ev, None)) => RefArg::One(ev),
+            None => self.ref_param(&args[0]),
         };
+        self.lift_refs(vec![arg], |s, mut evs| match evs.pop() {
+            Some(ev) => s.row_column_of(is_row, ev),
+            None => err(CellError::Value),
+        })
+    }
+
+    fn row_column_of(&mut self, is_row: bool, ev: Ev) -> Ev {
         let areas = match ev {
             Ev::R(areas) => areas,
             Ev::V(Value::Error(error)) => return err(error),
@@ -613,7 +677,7 @@ impl<'h> Evaluator<'h> {
         if let Some(is_range) = criteria_ranges(spec.name) {
             return self.criteria_call(spec, args, is_range);
         }
-        if matches!(spec.name, "RANK" | "RANK.EQ" | "RANK.AVG") && args.get(1).is_some_and(makes_reference_array) {
+        if matches!(spec.name, "RANK" | "RANK.EQ" | "RANK.AVG") && args.get(1).is_some_and(|a| !is_array_constant(a)) {
             return self.rank_of_refs(spec, args);
         }
         let mut state = ArgState::default();
@@ -662,7 +726,7 @@ impl<'h> Evaluator<'h> {
     /// the references' shape. The number and order are evaluated once.
     fn rank_of_refs(&mut self, spec: &gridcraft_functions::FnSpec, args: &[Expr]) -> Ev {
         let refs =
-            args.iter().enumerate().map(|(i, a)| if i == 1 { self.ref_arg(a) } else { RefArg::One(self.eval_param(spec.name, i, a)) }).collect();
+            args.iter().enumerate().map(|(i, a)| if i == 1 { self.ref_param(a) } else { RefArg::One(self.eval_param(spec.name, i, a)) }).collect();
         let missing: Vec<bool> = args.iter().map(|a| matches!(a, Expr::Missing)).collect();
         self.lift_refs(refs, |s, evs| {
             let mut state = ArgState::default();
@@ -848,21 +912,7 @@ impl<'h> Evaluator<'h> {
         let mut evs = Vec::with_capacity(args.len());
         let (mut rows, mut cols, mut lifted) = (1, 1, false);
         for (i, a) in args.iter().enumerate() {
-            let arg = if !is_range(i) {
-                RefArg::One(self.eval(a))
-            } else {
-                match self.index_ref_arg(a) {
-                    // A lifted INDEX that isn't one reference: #VALUE! per element, as Excel.
-                    Some((ev, Some(shape))) if !matches!(ev, Ev::R(_)) => match lifted_ref_errors(&ev, shape) {
-                        Ev::V(Value::Array(arr)) => {
-                            RefArg::Many(RefArray { rows: arr.rows, cols: arr.cols, refs: arr.data.iter().cloned().map(Ev::V).collect() })
-                        }
-                        ev => RefArg::One(ev),
-                    },
-                    Some((ev, _)) => RefArg::One(ev),
-                    None => self.ref_arg(a),
-                }
-            };
+            let arg = if is_range(i) { self.ref_param(a) } else { RefArg::One(self.eval(a)) };
             if let RefArg::Many(r) = &arg {
                 (rows, cols) = if lifted { (broadcast_dim(rows, r.rows), broadcast_dim(cols, r.cols)) } else { (r.rows, r.cols) };
                 lifted = true;
@@ -1217,7 +1267,7 @@ fn walks_reference_arrays(name: &str) -> bool {
     )
 }
 
-fn makes_reference_array(e: &Expr) -> bool {
+pub(super) fn makes_reference_array(e: &Expr) -> bool {
     let mut inner = e;
     while let Expr::Paren(x) = inner {
         inner = x;

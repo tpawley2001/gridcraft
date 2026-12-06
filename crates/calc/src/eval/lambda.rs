@@ -330,10 +330,22 @@ impl<'h> Evaluator<'h> {
                 if args.len() != 2 {
                     return err(CellError::Value);
                 }
-                let arr = match self.helper_array(&args[0]) {
-                    Ok(v) => as_array(v),
-                    Err(e) => return err(e),
+                // One plain error value is the whole result (see `helper_array`). A single-area
+                // reference whose cells the array holds one for one: each row (column) is passed
+                // as a reference to it, as MAP passes cells.
+                let source = match self.eval(&args[0]) {
+                    Ev::V(Value::Error(e)) => return err(e),
+                    ev => ev,
                 };
+                let area = match &source {
+                    Ev::R(areas) => match areas.as_slice() {
+                        [one] => Some(*one),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let arr = as_array(self.deref(source));
+                let area = area.filter(|x| x.range.height() as usize == arr.rows && x.range.width() as usize == arr.cols);
                 let Some(l) = self.lambda_arg(args.get(1), 1) else { return err(CellError::Value) };
                 let Some(p) = l.params.first().cloned() else { return err(CellError::Value) };
                 if l.params.len() != 1 {
@@ -357,8 +369,20 @@ impl<'h> Evaluator<'h> {
                     } else {
                         (0..arr.rows).map(|r| arr.get(r, i).cloned().unwrap_or_default()).collect()
                     };
-                    let a = if by_row { Array::row(slice) } else { Array::column(slice) };
-                    let r = self.call_lambda_values(&l, vec![(p.clone(), Ev::V(a.into()))]);
+                    let bound = match area {
+                        Some(x) => {
+                            let range = if by_row {
+                                let row = x.range.start.row.saturating_add(i as u32);
+                                RangeRef::new(CellRef::new(row, x.range.start.col), CellRef::new(row, x.range.end.col))
+                            } else {
+                                let col = x.range.start.col.saturating_add(i as u32);
+                                RangeRef::new(CellRef::new(x.range.start.row, col), CellRef::new(x.range.end.row, col))
+                            };
+                            Ev::R(vec![Area { range, ..x }])
+                        }
+                        None => Ev::V((if by_row { Array::row(slice) } else { Array::column(slice) }).into()),
+                    };
+                    let r = self.call_lambda_values(&l, vec![(p.clone(), bound)]);
                     let one = match single(self.deref(r)) {
                         Some(one) => one,
                         // A multi-value arithmetic result fails within this row/column;
