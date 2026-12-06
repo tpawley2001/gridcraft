@@ -566,3 +566,25 @@ pub fn move_sheet_ends(e: Expr, moved: &str, before: &[String], after: &[String]
         other => other,
     })
 }
+
+/// Gives every reference without a sheet one: `sheet` (a sheet-scoped name's own sheet) or, with
+/// `None`, the bang form `!A1` ([MS-XLSX] 2.2.2.5: the sheet of the cell using the name). File
+/// formats refuse a defined name whose reference has no sheet. Qualified, 3-D and linked
+/// references and everything else in the formula are kept.
+pub fn qualify_sheetless_refs(e: Expr, sheet: Option<&str>) -> Expr {
+    let sel = || match sheet {
+        Some(s) => SheetSel::Named(s.to_string()),
+        None => SheetSel::Bang,
+    };
+    e.map(&mut |x| match x {
+        Expr::Ref(Reference { sheet: SheetSel::Current, kind }) => Expr::Ref(Reference { sheet: sel(), kind }),
+        other => other,
+    })
+}
+
+/// Whether `e` holds a reference without a sheet (see [`qualify_sheetless_refs`]).
+pub fn has_sheetless_refs(e: &Expr) -> bool {
+    let mut found = false;
+    e.walk(&mut |x| found |= matches!(x, Expr::Ref(Reference { sheet: SheetSel::Current, .. })));
+    found
+}
