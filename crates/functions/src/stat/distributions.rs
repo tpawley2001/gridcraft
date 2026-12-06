@@ -477,8 +477,9 @@ pub(super) fn norm_dist(a: &[Arg], _: C) -> R<Value> {
         return Err(CellError::Num);
     }
     let z = (x - m) / sd;
-    // Excel's density squares z: a square that overflows is #NUM!, not a zero density.
-    if !cum && !(z * z).is_finite() {
+    // Excel forms z first: a difference or quotient that overflows is #NUM!, even where the
+    // cumulative would be 0 or 1. Its density squares z: a square that overflows is #NUM! too.
+    if !z.is_finite() || (!cum && !(z * z).is_finite()) {
         return Err(CellError::Num);
     }
     // Excel returns 0 where the result would be subnormal (`NORM.DIST(38,0,1,FALSE)=0` is TRUE).
@@ -1091,7 +1092,23 @@ pub(super) fn lognorm_dist(a: &[Arg], _: C) -> R<Value> {
         return Err(CellError::Div0);
     }
     let z = (x.ln() - m) / sd;
-    num_val(if cum { norm_cdf(z) } else { norm_pdf(z) / (x * sd) })
+    if cum {
+        return num_val(norm_cdf(z));
+    }
+    // Excel's density divides by 2 sd^2 and squares z: a 2 sd^2 that overflows is #DIV/0!, a z^2
+    // that overflows is #NUM!.
+    if !(2.0 * sd * sd).is_finite() {
+        return Err(CellError::Div0);
+    }
+    if !(z * z).is_finite() {
+        return Err(CellError::Num);
+    }
+    // A vanishing exponential is a zero density, even where x * sd underflows to zero.
+    let pdf = norm_pdf(z);
+    if pdf == 0.0 {
+        return num_val(0.0);
+    }
+    num_val(pdf / (x * sd))
 }
 
 pub(super) fn lognorm_inv(a: &[Arg], _: C) -> R<Value> {

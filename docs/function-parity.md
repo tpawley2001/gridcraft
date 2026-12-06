@@ -218,6 +218,10 @@ under the documented median rule, not an extreme-value comparison against deskto
 `IF` with an omitted result argument (`IF(c,,"x")`, `IF(c,"x",)`) returns an empty value, as in
 Excel: a cell showing it shows 0, while CONCATENATE joins it as "".
 
+NORM.DIST/NORMDIST cumulative is `#NUM!` when `x - mean` or `z = (x - mean) / standard_dev` overflows, even where the result would round to 0 or 1 (as Excel).
+
+LOGNORM.DIST density is `#DIV/0!` when `2·sd²` overflows (sd above about 9.48E153), `#NUM!` when `z²` overflows, and 0 when `exp(-z²/2)` vanishes, even where `x·sd` underflows (as Excel).
+
 Work to close (15–25 h in total): the in-scope missing functions (10–16 h with the table above),
 an oracle corpus of Excel-computed results per function (owner runs Excel on generated
 workbooks; results checked in as data, not Excel files) and fixing what it finds (6–10 h).
@@ -232,6 +236,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 | Date | Change | Summary |
 | 2026-12-04 | minor | DATEVALUE, TIMEVALUE and VALUE read a time before the date (`10:30 2024-01-15`, `1:30 PM 1/15/2024`), a date with an AM/PM hour (`1/15/2024 10 PM`) and ignore one trailing colon (`1:30:`); dotted dates (`2024.1.5`), AM/PM without a space (`10PM`) and a comma before the time (`1/15/2024, 10:30`) are `#VALUE!`, as measured in Excel; typed entry unchanged (`date_text_shapes.rs`); no score change. |
 |---|---|---|
+| 2026-12-05 | minor | G0975: NORM.DIST/NORMDIST cumulative is `#NUM!` when z or x - mean overflows; LOGNORM.DIST density is `#DIV/0!` when 2·sd² overflows, `#NUM!` when z² overflows and 0 when its exponential vanishes, as measured in Excel (`norm_lognorm_overflow_measured.rs`); no score change. |
 | 2026-12-05 | minor | G0963: a union (`(P2:P3,P7:P8)`) given where a function takes one value is `#VALUE!`, as measured in Excel: ABS, LEN, NOT, VALUE, SEARCH, IFNA, TEXTSPLIT are `#VALUE!`, ISERROR/ISERR TRUE, ERROR.TYPE 3, TYPE 16, other IS* test the error (was one result per cell); ARRAYTOTEXT of a union is `#VALUE!`; CELL("address") joins the areas with commas; FORMULATEXT/ISFORMULA are an array shaped like the first area (`union_scalar_params_measured.rs`) |
 | 2026-12-05 | minor | G0960: PROB with no (number, number) pair left is #DIV/0! (checked before the weights total), and an x_range that is a one-cell reference to an empty cell or a union is #VALUE!, as measured in Excel |
 | 2026-12-05 | minor | Database functions: a reference to one cell holding an error as the field or criteria is `#VALUE!` (an error value still propagates); an array field or one-cell array criteria lifts and keeps its shape (`DSUM(db,1,{2})` is `{#VALUE!}`); a computed array as the database lifts to one `#VALUE!` per element, as measured in Excel (`dfunc_error_field_criteria_measured.rs`); no score change. |
