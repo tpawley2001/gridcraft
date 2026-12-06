@@ -542,6 +542,8 @@ fn validate_xlsx_workbook(wb: &Workbook) -> Result<(), IoError> {
 
 pub fn write_xlsx_named_with(wb: &Workbook, kind: XlsxKind, book_name: Option<&str>, functions: FunctionInfo) -> Result<Vec<u8>, IoError> {
     validate_xlsx_workbook(wb)?;
+    // Every formula written below spells a bare table name `T` as `T[]`.
+    let _tables = crate::fmla::TableNames::of(wb);
     let mut out = Out {
         parts: vec![],
         overrides: vec![],
