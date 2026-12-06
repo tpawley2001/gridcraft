@@ -686,7 +686,8 @@ impl<'a> Legacy<'a> {
         let list_operand = operand_of_list && name == "IF";
         // SWITCH's and IFS's results as an arithmetic operand of a value list keep the whole
         // reference: legacy Excel gives `SUM(SWITCH(1,1,P2:P5)*1)` the sum of the range (measured).
-        let whole_results = operand_of_list && matches!(name.as_str(), "SWITCH" | "IFS");
+        // (Only SWITCH and IFS have a result at position 1 of two arguments.)
+        let whole_results = operand_of_list && result_arg(&name, 1, 2);
         let lambda_name = !(self.functions.is_builtin)(&name) && !host_function(&name) && self.wb.name(&name, sheet).is_some();
         if args.len() > 255
             || lambda_name
@@ -717,7 +718,7 @@ impl<'a> Legacy<'a> {
                 operand = x;
             }
             let arg_ctx = array_arg_ctx(&name, param, ctx, arg_ctx, self.discarded);
-            let arg_ctx = if whole_results && result_arg(&name, i, count) { Ctx::Ref } else { arg_ctx };
+            let arg_ctx = if whole_results { whole_result_ctx(&name, i, count, arg_ctx) } else { arg_ctx };
             self.union_arg = arg_ctx == Ctx::Value && matches!(operand, Expr::Binary(BinOp::Union, ..));
             self.criteria_range = arg_ctx == Ctx::Array && criteria_range_param(&name, i);
             // IF's array-constant result, when IF is an arithmetic operand of a value list and its
@@ -739,12 +740,7 @@ impl<'a> Legacy<'a> {
         let first = kinds.first().copied().unwrap_or(Kind::Scalar);
         let kind = match name.as_str() {
             "IF" | "CHOOSE" if !lifted => kinds.iter().skip(1).fold(Kind::Scalar, |k, x| k.join(*x)),
-            "SWITCH" | "IFS" if !lifted => kinds
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| result_arg(&name, *i, count))
-                .fold(Kind::Scalar, |k, (_, x)| k.join(*x))
-                .max_array(whole_results),
+            "SWITCH" | "IFS" if !lifted => results_kind(&name, &kinds, whole_results),
             "ROW" | "COLUMN" => {
                 if first == Kind::Scalar {
                     Kind::Scalar
@@ -820,10 +816,23 @@ fn call_param(name: &str, i: usize, count: usize, functions: FunctionInfo) -> Pa
 /// Whether argument `i` of a SWITCH or IFS call with `count` arguments is one of its results.
 fn result_arg(name: &str, i: usize, count: usize) -> bool {
     match name {
-        "SWITCH" => i > 0 && (i % 2 == 0 || i + 1 == count),
-        "IFS" => i % 2 == 1,
+        "SWITCH" => i > 0 && (i.is_multiple_of(2) || i + 1 == count),
+        "IFS" => !i.is_multiple_of(2),
         _ => false,
     }
+}
+
+/// The context of argument `i` of a SWITCH or IFS call that is an arithmetic operand of a value
+/// list: its results keep a reference whole.
+fn whole_result_ctx(name: &str, i: usize, count: usize, ctx: Ctx) -> Ctx {
+    if result_arg(name, i, count) { Ctx::Ref } else { ctx }
+}
+
+/// What a SWITCH or IFS call that is not lifted produces: the join of its results, a reference
+/// taken as an array when `whole` (an arithmetic operand of a value list).
+fn results_kind(name: &str, kinds: &[Kind], whole: bool) -> Kind {
+    let count = kinds.len();
+    kinds.iter().enumerate().filter(|(i, _)| result_arg(name, *i, count)).fold(Kind::Scalar, |k, (_, x)| k.join(*x)).max_array(whole)
 }
 
 /// The context of an argument evaluated in `ctx` when the call is under array evaluation, given
@@ -1089,8 +1098,8 @@ fn param(name: &str, i: usize, count: usize, functions: FunctionInfo) -> Param {
         // SWITCH's match values and IFS's conditions are one value, like IF's condition; their
         // results (and SWITCH's trailing default) pass through like IF's: legacy Excel gives
         // `SUM(SWITCH(1,1,P2:P5))` and `AREAS(IFS(TRUE,(P2,P5)))` the whole reference (measured).
-        "SWITCH" if i % 2 == 1 && i + 1 < count => Param::Single,
-        "IFS" if i % 2 == 0 => Param::Single,
+        "SWITCH" if !i.is_multiple_of(2) && i + 1 < count => Param::Single,
+        "IFS" if i.is_multiple_of(2) => Param::Single,
         "IF" | "CHOOSE" | "SWITCH" | "IFS" => Param::Pass,
         "SUMPRODUCT" | "MMULT" | "MINVERSE" | "MDETERM" | "TRANSPOSE" | "FREQUENCY" | "LINEST" | "LOGEST" | "TREND" | "GROWTH" => Param::Array,
         "INDEX" if i == 0 => Param::Array,
