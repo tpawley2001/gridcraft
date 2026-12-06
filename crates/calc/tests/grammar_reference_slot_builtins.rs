@@ -3,8 +3,24 @@
 
 use gridcraft_formula::{grammar_violation, parse};
 
-const REFERENCE_RETURNING: &[&str] =
-    &["CHOOSE", "IF", "IFS", "SWITCH", "INDEX", "INDIRECT", "OFFSET", "TAKE", "DROP", "XLOOKUP", "LET", "LAMBDA", "TRIMRANGE", "ANCHORARRAY"];
+const REFERENCE_RETURNING: &[&str] = &[
+    "CHOOSE",
+    "IF",
+    "IFS",
+    "SWITCH",
+    "INDEX",
+    "INDIRECT",
+    "OFFSET",
+    "TAKE",
+    "DROP",
+    "XLOOKUP",
+    "LET",
+    "LAMBDA",
+    "TRIMRANGE",
+    "ANCHORARRAY",
+    "REDUCE",
+    "SINGLE",
+];
 
 #[test]
 fn every_builtin_is_classified() {
