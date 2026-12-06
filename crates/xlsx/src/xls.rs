@@ -1807,35 +1807,9 @@ fn sheet_record(rec: &Record<'_>, st: &mut SheetState<'_>, budget: &mut Budget, 
                 st.put(budget, r, col, x, v)?;
             }
         }
-        0x00FD => {
-            let (r, col, x) = (c.u16()?, c.u16()?, c.u16()?);
-            let i = c.u32()? as usize;
-            match st.g.sst.get(i) {
-                Some(s) => {
-                    let pos = st.put_text(budget, r, col, x, Value::Text(s.clone()))?;
-                    if let (Some(pos), Some(raw)) = (pos, st.g.sst_runs.get(&i)) {
-                        st.attach_runs(budget, pos, s, raw);
-                    }
-                }
-                None => report.warn("Some cells refer to missing shared strings and were left empty."),
-            }
-        }
+        0x00FD => label_sst(&mut c, st, budget, report)?,
         // Label, and RString (a label with formatting runs; BIFF5's runs are skipped).
-        0x0204 | 0x00D6 => {
-            let (r, col, x) = (c.u16()?, c.u16()?, c.u16()?);
-            let s = text(&mut c, st.g)?;
-            budget.text(s.len())?;
-            let raw = if rec.id == 0x00D6 && st.g.biff5.is_none() && c.remaining() >= 2 {
-                let n = usize::from(c.u16()?);
-                c.format_runs(n).unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-            let pos = st.put_text(budget, r, col, x, Value::from(s.as_str()))?;
-            if let Some(pos) = pos.filter(|_| !raw.is_empty()) {
-                st.attach_runs(budget, pos, &s, &raw);
-            }
-        }
+        0x0204 | 0x00D6 => label_cell(&mut c, st, budget, rec.id == 0x00D6)?,
         0x0205 => {
             let (r, col, x) = (c.u16()?, c.u16()?, c.u16()?);
             let (v, is_err) = (c.u8()?, c.u8()?);
@@ -2060,6 +2034,41 @@ fn sheet_record(rec: &Record<'_>, st: &mut SheetState<'_>, budget: &mut Budget, 
 }
 
 /// A cell's text: an XLUnicodeString, or in BIFF5 a 2-byte count and 8-bit characters.
+/// A LabelSst cell ([MS-XLS] 2.4.149) with its shared string's rich-text runs.
+fn label_sst(c: &mut Cursor<'_, '_>, st: &mut SheetState<'_>, budget: &mut Budget, report: &mut ReadReport) -> Result<(), IoError> {
+    let (r, col, x) = (c.u16()?, c.u16()?, c.u16()?);
+    let i = c.u32()? as usize;
+    let g = st.g;
+    match g.sst.get(i) {
+        Some(s) => {
+            let pos = st.put_text(budget, r, col, x, Value::Text(s.clone()))?;
+            if let (Some(pos), Some(raw)) = (pos, g.sst_runs.get(&i)) {
+                st.attach_runs(budget, pos, s, raw);
+            }
+        }
+        None => report.warn("Some cells refer to missing shared strings and were left empty."),
+    }
+    Ok(())
+}
+
+/// A Label cell, or an RString cell ([MS-XLS] 2.4.218) with its BIFF8 rich-text runs.
+fn label_cell(c: &mut Cursor<'_, '_>, st: &mut SheetState<'_>, budget: &mut Budget, rstring: bool) -> Result<(), IoError> {
+    let (r, col, x) = (c.u16()?, c.u16()?, c.u16()?);
+    let s = text(c, st.g)?;
+    budget.text(s.len())?;
+    let raw = if rstring && st.g.biff5.is_none() && c.remaining() >= 2 {
+        let n = usize::from(c.u16()?);
+        c.format_runs(n).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let pos = st.put_text(budget, r, col, x, Value::from(s.as_str()))?;
+    if let Some(pos) = pos.filter(|_| !raw.is_empty()) {
+        st.attach_runs(budget, pos, &s, &raw);
+    }
+    Ok(())
+}
+
 fn text(c: &mut Cursor<'_, '_>, g: &Globals) -> Result<String, IoError> {
     match &g.biff5 {
         Some(b5) => {

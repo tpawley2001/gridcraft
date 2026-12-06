@@ -186,11 +186,6 @@ impl<'a, 'b> Cursor<'a, 'b> {
         self.chars(cch, high)
     }
 
-    /// XLUnicodeRichExtendedString: the text; formatting runs and phonetic data are skipped.
-    pub fn rich_string(&mut self) -> Result<String, IoError> {
-        Ok(self.rich_string_runs()?.0)
-    }
-
     /// XLUnicodeRichExtendedString ([MS-XLS] 2.5.293): the text and its FormatRun entries
     /// (`ich`, `ifnt`) as the file has them; phonetic data is skipped. A string with more runs
     /// than one cell keeps has none.
@@ -238,7 +233,7 @@ mod tests {
         let second: &[u8] = &[1, 0xE7, 0, b'd', 0];
         let parts = [first, second];
         let mut c = Cursor::new(&parts);
-        assert_eq!(c.rich_string().unwrap(), "abçd");
+        assert_eq!(c.rich_string_runs().unwrap().0, "abçd");
         assert_eq!(c.remaining(), 0);
         // The same text with two FormatRuns, the second split across a Continue record.
         let first: &[u8] = &[2, 0, 0x08, 2, 0, b'a', b'b', 0, 0, 5, 0, 1];
