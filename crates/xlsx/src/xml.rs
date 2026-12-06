@@ -1560,3 +1560,34 @@ mod shared_xstring_parity {
         assert_eq!(encode_xstring("\r\n\t\0"), "_x000D_\n\t_x0000_");
     }
 }
+
+/// The error text to save in a plain-text error cache: a linked-workbook cache cell
+/// (`<cell t="e"><v>`), a DDE/OLE `<value t="e"><val>`, a macro-sheet `<c t="e"><v>` or a
+/// PivotTable cache item `<e v>`. Excel refuses a whole file whose plain-text error is one of
+/// the newer errors, so those save as `#VALUE!`, the error Excel itself stores in the value of
+/// a rich error. Formulas, display and ERROR.TYPE keep the real error.
+pub(crate) fn plain_error_text(e: gridcraft_core::CellError) -> &'static str {
+    use gridcraft_core::CellError as E;
+    match e {
+        E::Null | E::Div0 | E::Value | E::Ref | E::Name | E::Num | E::NA | E::GettingData | E::Busy => e.as_str(),
+        E::Spill | E::Calc | E::Blocked | E::Connect | E::Circ | E::Python | E::Timeout => E::Value.as_str(),
+    }
+}
+
+#[cfg(test)]
+mod plain_error_text_tests {
+    use super::plain_error_text;
+    use gridcraft_core::CellError;
+
+    #[test]
+    fn only_errors_excel_accepts_as_plain_text_survive() {
+        let accepted = ["#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#GETTING_DATA", "#BUSY!"];
+        for e in CellError::ALL {
+            let text = plain_error_text(e);
+            assert!(accepted.contains(&text), "{e:?} saved as {text}");
+            if accepted.contains(&e.as_str()) {
+                assert_eq!(text, e.as_str(), "{e:?} changed");
+            }
+        }
+    }
+}

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use gridcraft_core::{CellError, CellRef, Value};
+use gridcraft_core::{CellRef, Value};
 use gridcraft_model::{Cell, LineInfo, MacroSheetPrint, PreservedPart, PreservedRel, PreservedSheet, Sheet, Visibility, Workbook};
 
 use crate::tables::{px_to_col_width, px_to_pt};
@@ -146,7 +146,6 @@ fn write_cell(s: &mut String, at: CellRef, cell: &Cell) {
     }
     let value = match cell.value.scalar() {
         Value::Array(_) => Value::Empty,
-        Value::Error(CellError::Spill | CellError::Calc | CellError::Circ) => Value::Error(CellError::Value),
         v => v,
     };
     let formula = cell.formula.as_deref();
@@ -188,7 +187,7 @@ fn write_cell(s: &mut String, at: CellRef, cell: &Cell) {
             let _ = write!(s, "<v>{}</v>", u8::from(*b));
         }
         Value::Error(e) => {
-            let _ = write!(s, "<v>{}</v>", e.as_str());
+            let _ = write!(s, "<v>{}</v>", crate::xml::plain_error_text(*e));
         }
         Value::Empty | Value::Array(_) => {}
     }
