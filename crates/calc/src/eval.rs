@@ -147,8 +147,10 @@ pub fn resolve_struct(wb: &Workbook, sheet: usize, at: CellRef, s: &StructRef) -
             None => return Err(CellError::Ref),
         }
     } else if items.contains(&StructItem::ThisRow) {
-        if at.row < t.range.start.row || at.row > t.range.end.row {
-            return Err(CellError::Value);
+        // "This row" only intersects the data rows: the header and total rows are #VALUE! (as Excel).
+        match data {
+            Some(d) if at.row >= d.start.row && at.row <= d.end.row => {}
+            _ => return Err(CellError::Value),
         }
         r0 = at.row;
         r1 = at.row;
