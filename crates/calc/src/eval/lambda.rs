@@ -194,7 +194,7 @@ impl<'h> Evaluator<'h> {
         match self.ref_arg(e) {
             RefArg::Many(m) => {
                 let values = map_as_array(self.deref(m.as_values()));
-                Ok(HelperItems { values, source: Source::Refs(m) })
+                Ok(HelperItems { values, source: Source::Refs(m), plain: false })
             }
             RefArg::One(Ev::V(Value::Error(e))) => Err(Some(e)),
             RefArg::One(Ev::R(areas)) if areas.len() > 1 => Err(None),
@@ -206,12 +206,14 @@ impl<'h> Evaluator<'h> {
                     },
                     _ => None,
                 };
+                // A number, text or logical that is neither a reference nor an array.
+                let plain = matches!(&ev, Ev::V(Value::Number(_) | Value::Text(_) | Value::Bool(_)));
                 let values = map_as_array(self.deref(ev));
                 let source = match area {
                     Some(a) if a.range.height() as usize == values.rows && a.range.width() as usize == values.cols => Source::Cells(a),
                     _ => Source::Values,
                 };
-                Ok(HelperItems { values, source })
+                Ok(HelperItems { values, source, plain })
             }
         }
     }
@@ -243,12 +245,16 @@ impl<'h> Evaluator<'h> {
             // A reference of several areas (a union) is not one array: the whole result is
             // #VALUE! (as Excel).
             match self.helper_items(a) {
+                // A second or later array that is a plain scalar (a number, text, logical or
+                // error value that is neither a reference nor an array) makes the whole result
+                // #VALUE!; a plain scalar first array is a 1x1 array (as Excel).
+                Ok(items) if items.plain && !arrays.is_empty() => return err(CellError::Value),
                 Ok(items) => arrays.push(items),
                 Err(None) => return err(CellError::Value),
                 // A first array that is one plain error value (not an array, not a reference) is
                 // the whole result: the LAMBDA is not called (MAP(1/0,f) is #DIV/0!, as Excel).
                 Err(Some(e)) if arrays.is_empty() => return err(e),
-                Err(Some(e)) => arrays.push(HelperItems { values: Arc::new(Array::scalar(Value::Error(e))), source: Source::Values }),
+                Err(Some(_)) => return err(CellError::Value),
             }
         }
         let rows = arrays.iter().map(|a| a.values.rows).max().unwrap_or(1);
@@ -371,15 +377,19 @@ impl<'h> Evaluator<'h> {
                     return err(CellError::Value);
                 }
                 let by_row = name == "BYROW";
+                // Arithmetic straight on a range's row (column), passed as a reference, fails
+                // within that row (column) as #VALUE!; any other result of more than one
+                // element, returned or computed, fails the whole helper as #CALC! (as Excel).
                 let mut body = &l.body;
                 while let Expr::Paren(inner) = body {
                     body = inner;
                 }
-                let arithmetic = matches!(
-                    body,
-                    Expr::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Pow, _, _)
-                        | Expr::Unary(UnOp::Neg | UnOp::Plus | UnOp::Percent, _)
-                );
+                let arithmetic_on_range = matches!(items.source, Source::Cells(_))
+                    && matches!(
+                        body,
+                        Expr::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Pow, _, _)
+                            | Expr::Unary(UnOp::Neg | UnOp::Plus | UnOp::Percent, _)
+                    );
                 let n = if by_row { arr.rows } else { arr.cols };
                 let mut out = Vec::with_capacity(n);
                 for i in 0..n {
@@ -418,9 +428,7 @@ impl<'h> Evaluator<'h> {
                     let r = self.call_lambda_values(&l, bind_helper(&l, vec![given]));
                     let one = match single(self.deref(r)) {
                         Some(one) => one,
-                        // A multi-value arithmetic result fails within this row/column;
-                        // a directly returned array or reference still fails the whole helper.
-                        None if arithmetic => Value::Error(CellError::Value),
+                        None if arithmetic_on_range => Value::Error(CellError::Value),
                         None => return err(CellError::Calc),
                     };
                     out.push(one);
@@ -489,6 +497,8 @@ enum Source {
 struct HelperItems {
     values: Arc<Array>,
     source: Source,
+    /// The argument was a plain scalar: neither a reference nor an array.
+    plain: bool,
 }
 
 impl HelperItems {
