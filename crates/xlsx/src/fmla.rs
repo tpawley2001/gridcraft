@@ -12,6 +12,47 @@ impl gridcraft_formula::printer::Dialect for Xlsx {
     }
 }
 
+thread_local! {
+    /// Names of the tables in the workbook being written (see [`TableNames`]).
+    static TABLE_NAMES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// While alive, formulas written on this thread spell a bare table name `T` as `T[]`: in the file
+/// format a table name alone is not a reference ([MS-XLSX] 2.2.2 `structure-reference`, whose
+/// empty `intra-table-reference` is `[]`), and Excel reads it as an undefined name (#NAME?).
+/// A defined name of the same name wins over the table, as in calculation, so it is not listed.
+/// Dropping it restores the previous list (writers may nest).
+pub(crate) struct TableNames(Vec<String>);
+
+impl TableNames {
+    pub(crate) fn of(wb: &gridcraft_model::Workbook) -> TableNames {
+        let names = wb
+            .sheets
+            .iter()
+            .flat_map(|s| s.tables.iter().map(|t| t.name.clone()))
+            .filter(|t| !t.is_empty() && !wb.names.iter().any(|n| n.name.eq_ignore_ascii_case(t)))
+            .collect();
+        TableNames(TABLE_NAMES.with(|c| c.replace(names)))
+    }
+}
+
+impl Drop for TableNames {
+    fn drop(&mut self) {
+        let prev = std::mem::take(&mut self.0);
+        TABLE_NAMES.with(|c| *c.borrow_mut() = prev);
+    }
+}
+
+/// The table a name (bare `T` or sheet-qualified `Sheet1!T`) names, when it is one of
+/// [`TableNames`]; `None` for external (`[1]!T`) names.
+fn table_of_name(n: &str) -> Option<String> {
+    if n.starts_with('[') {
+        return None;
+    }
+    let bare = n.rsplit_once('!').map_or(n, |(_, b)| b);
+    TABLE_NAMES.with(|c| c.borrow().iter().find(|t| t.eq_ignore_ascii_case(bare)).cloned())
+}
+
 /// Formula text for a file.
 pub fn to_file(f: &Formula) -> String {
     match f.expr_arc() {
@@ -31,6 +72,7 @@ fn needs_file_spelling(e: &Expr) -> bool {
             Expr::Call(name, _) => name == "LET" || name == "LAMBDA" || crate::tables::file_function_name(name).is_some(),
             Expr::Unary(gridcraft_formula::UnOp::Spill | gridcraft_formula::UnOp::At | gridcraft_formula::UnOp::Trim(_), _) => true,
             Expr::Struct(_) => true,
+            Expr::Name(n) => table_of_name(n).is_some(),
             _ => false,
         }
     });
@@ -150,6 +192,11 @@ fn expr_to_file(e: Expr) -> String {
         // Nor the `[@Col]` shorthand: files spell it `[[#This Row],[Col]]`, or Excel repairs
         // the file and drops the table. Carried as a name, which prints verbatim.
         Expr::Struct(st) => Expr::Name(gridcraft_formula::printer::struct_ref_file(&st)),
+        // A table name alone is the whole table, which files spell `T[]` (see [`TableNames`]).
+        Expr::Name(n) => match table_of_name(&n) {
+            Some(t) => Expr::Name(format!("{t}[]")),
+            None => Expr::Name(n),
+        },
         // Nor trim-reference operators: written as the equivalent `TRIMRANGE(range,n,n)`, which
         // every Excel with trim references reads. (Excel's own file spelling of `A1:.E10` is
         // not publicly documented; the `_xlfn._TRO_*` call forms are accepted on read.)

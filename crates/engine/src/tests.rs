@@ -9669,6 +9669,7 @@ fn xls_formulas_into_a_linked_workbook_recalculate_from_its_cached_cells() {
     assert_eq!(values(&mut back), [Value::number(84.0), Value::number(50.0)]);
 }
 
+mod bare_table_name_file_form_1205du;
 mod calculate_sheet_tests;
 mod chart_data;
 mod clipboard_html_runs;
