@@ -173,4 +173,5 @@ mod validation_list_search;
 mod wheel_zoom;
 mod whole_line_shortcuts;
 mod widgets;
+mod window_next_keys;
 mod zoom_dialog;
