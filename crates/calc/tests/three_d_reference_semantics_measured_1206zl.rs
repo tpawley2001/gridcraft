@@ -207,7 +207,7 @@ fn three_d_reference_in_names_and_value_arguments() {
 /// Probe 1206zm rows that already match Excel: keep them.
 #[test]
 fn guards_three_d_reference_functions_that_accept_it() {
-    use CellError::{Ref, Value as V};
+    use CellError::Value as V;
     check(&[
         ("=SUM(Td)", X::N(1110.0)),
         ("=SUM(TdR)", X::N(6660.0)),
