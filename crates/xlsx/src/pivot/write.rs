@@ -704,7 +704,7 @@ fn item_xml(v: &Value, sys: DateSystem, date: bool) -> String {
         }
         Value::Text(t) => format!("<s v=\"{}\"/>", esc_attr(t)),
         Value::Bool(b) => format!("<b v=\"{}\"/>", u8::from(*b)),
-        Value::Error(e) => format!("<e v=\"{}\"/>", esc_attr(e.as_str())),
+        Value::Error(e) => format!("<e v=\"{}\"/>", esc_attr(crate::xml::plain_error_text(*e))),
         Value::Array(_) => item_xml(&v.scalar(), sys, date),
     }
 }

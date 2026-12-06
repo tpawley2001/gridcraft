@@ -420,7 +420,7 @@ fn push_dde_value(xml: &mut String, v: &Cached) {
             let _ = write!(xml, "<value t=\"b\"><val>{}</val></value>", u8::from(*b));
         }
         Cached::Error(e) => {
-            let _ = write!(xml, "<value t=\"e\"><val>{}</val></value>", e.as_str());
+            let _ = write!(xml, "<value t=\"e\"><val>{}</val></value>", crate::xml::plain_error_text(*e));
         }
         Cached::Text(t) => {
             xml.push_str("<value t=\"str\"><val>");
@@ -605,7 +605,18 @@ fn virtual_path(raw: &str) -> String {
 mod tests {
     use gridcraft_core::CellRef;
 
-    use super::{Reader, virtual_path};
+    use super::{Reader, push_dde_value, virtual_path};
+    use crate::external_link::Cached;
+    use gridcraft_core::CellError;
+
+    #[test]
+    fn a_dde_value_excel_refuses_as_plain_text_is_saved_as_value() {
+        let mut xml = String::new();
+        push_dde_value(&mut xml, &Cached::Error(CellError::Connect));
+        push_dde_value(&mut xml, &Cached::Error(CellError::Div0));
+        assert!(!xml.contains("#CONNECT!") && xml.contains("<val>#VALUE!</val>"), "{xml}");
+        assert!(xml.contains("<val>#DIV/0!</val>"), "{xml}");
+    }
     use crate::ReadReport;
     use crate::xls::formula::{Links, Mode, SupBook, Xti, decode};
     use crate::xls::records::Cursor;

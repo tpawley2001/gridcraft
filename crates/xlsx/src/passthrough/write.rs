@@ -286,7 +286,12 @@ fn write_parts_with_media(out: &mut Out, parts: &[PreservedPart], theme_media: b
             continue;
         }
         out.kept.written.insert(key);
-        out.part(&new, Some(&p.content_type), p.data.to_vec());
+        let data = if p.content_type.eq_ignore_ascii_case(crate::external_link::CT_XML) {
+            crate::external_link::plain_cache_errors(&p.data).unwrap_or_else(|| p.data.to_vec())
+        } else {
+            p.data.to_vec()
+        };
+        out.part(&new, Some(&p.content_type), data);
         keep_style_ids(out, &new, p);
         if !p.rels.is_empty() {
             out.part(&rels_part_name(&new), None, part_rels_xml(&p.rels, &names, &new).into_bytes());

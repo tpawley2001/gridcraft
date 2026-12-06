@@ -47,7 +47,7 @@ pub(crate) fn push_cell(out: &mut String, at: CellRef, value: &Cached) {
             let _ = write!(out, " t=\"b\"><v>{}</v></cell>", u8::from(*b));
         }
         Cached::Error(e) => {
-            let _ = write!(out, " t=\"e\"><v>{}</v></cell>", e.as_str());
+            let _ = write!(out, " t=\"e\"><v>{}</v></cell>", crate::xml::plain_error_text(*e));
         }
         Cached::Text(s) => {
             out.push_str(" t=\"str\"><v>");
@@ -56,6 +56,62 @@ pub(crate) fn push_cell(out: &mut String, at: CellRef, value: &Cached) {
         }
         Cached::Blank => out.push_str("/>"),
     }
+}
+
+/// A kept link part (`externalLink`) with each error cache value Excel refuses as plain text
+/// (`<cell t="e"><v>`, ECMA-376 Part 1 §18.14.6; a DDE/OLE `<value t="e"><val>`, §18.14.24)
+/// saved as [`crate::xml::plain_error_text`] gives. `None` when nothing changes or the part
+/// can't be read, so it is written as it was.
+pub(crate) fn plain_cache_errors(data: &[u8]) -> Option<Vec<u8>> {
+    use quick_xml::Reader;
+    use quick_xml::events::Event;
+    let x = std::str::from_utf8(data).ok()?;
+    let mut reader = Reader::from_str(x);
+    let mut spans: Vec<(usize, usize, &'static str)> = vec![];
+    // Whether the open `cell`/`value` is an error, and whether its `v`/`val` is open.
+    let (mut error, mut in_v) = (false, false);
+    loop {
+        let start = usize::try_from(reader.buffer_position()).ok()?;
+        match reader.read_event().ok()? {
+            Event::Eof => break,
+            Event::Start(e) => match e.local_name().as_ref() {
+                "cell" | "value" => {
+                    error = e.attributes().with_checks(false).flatten().any(|a| a.key.local_name().as_ref() == "t" && a.value.as_ref() == "e");
+                    in_v = false;
+                }
+                "v" | "val" => in_v = error,
+                _ => {}
+            },
+            Event::End(e) => match e.local_name().as_ref() {
+                "cell" | "value" => (error, in_v) = (false, false),
+                "v" | "val" => in_v = false,
+                _ => {}
+            },
+            Event::Text(_) if in_v => {
+                let end = usize::try_from(reader.buffer_position()).ok()?;
+                let text = x.get(start..end)?.trim();
+                if let Some(e) = CellError::parse(text) {
+                    let saved = crate::xml::plain_error_text(e);
+                    if !saved.eq_ignore_ascii_case(text) {
+                        spans.push((start, end, saved));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if spans.is_empty() {
+        return None;
+    }
+    let mut out = String::with_capacity(x.len());
+    let mut last = 0;
+    for (start, end, saved) in spans {
+        out.push_str(x.get(last..start)?);
+        out.push_str(saved);
+        last = end;
+    }
+    out.push_str(x.get(last..)?);
+    Some(out.into_bytes())
 }
 
 /// A defined name of a linked workbook (ECMA-376 Part 1 §18.14.5 `definedName`).
@@ -186,7 +242,34 @@ pub(crate) fn keep(kept: Vec<Kept>, links: &mut Links, wb: &mut Workbook, report
 
 #[cfg(test)]
 mod tests {
-    use super::sheet_stand_ins;
+    use super::{Cached, plain_cache_errors, push_cell, sheet_stand_ins};
+    use gridcraft_core::{CellError, CellRef};
+
+    #[test]
+    fn a_new_error_in_a_written_link_cache_cell_is_saved_as_value() {
+        let mut out = String::new();
+        push_cell(&mut out, CellRef::new(0, 0), &Cached::Error(CellError::Spill));
+        push_cell(&mut out, CellRef::new(0, 1), &Cached::Error(CellError::NA));
+        assert!(!out.contains("#SPILL!") && out.contains("<v>#VALUE!</v>"), "{out}");
+        assert!(out.contains("<v>#N/A</v>"), "{out}");
+    }
+
+    #[test]
+    fn kept_link_part_rewrites_only_refused_error_values() {
+        let xml = concat!(
+            r#"<externalLink xmlns:x="m"><x:externalBook><x:sheetDataSet><x:sheetData sheetId="0"><x:row r="1">"#,
+            r#"<x:cell r="A1" t="e"><x:v>#CALC!</x:v></x:cell><x:cell r="B1" t="str"><x:v>#CALC!</x:v></x:cell>"#,
+            r#"<x:cell r="C1" t="e"><x:v>#BUSY!</x:v></x:cell></x:row></x:sheetData></x:sheetDataSet></x:externalBook>"#,
+            r#"<x:ddeLink><x:ddeItems><x:ddeItem name="a"><x:values><x:value t="e"><x:val>#TIMEOUT!</x:val></x:value></x:values></x:ddeItem></x:ddeItems></x:ddeLink></externalLink>"#
+        );
+        let saved = String::from_utf8(plain_cache_errors(xml.as_bytes()).unwrap_or_default()).unwrap_or_default();
+        assert!(saved.contains(r#"t="e"><x:v>#VALUE!</x:v>"#), "{saved}");
+        assert!(saved.contains(r#"t="str"><x:v>#CALC!</x:v>"#), "text cache is not an error: {saved}");
+        assert!(saved.contains("#BUSY!"), "{saved}");
+        assert!(!saved.contains("#TIMEOUT!") && saved.contains("<x:val>#VALUE!</x:val>"), "{saved}");
+        let accepted = r#"<externalLink><externalBook><sheetDataSet><sheetData sheetId="0"><row r="1"><cell r="A1" t="e"><v>#N/A</v></cell></row></sheetData></sheetDataSet></externalBook></externalLink>"#;
+        assert!(plain_cache_errors(accepted.as_bytes()).is_none(), "an accepted part is kept as it was");
+    }
 
     fn v(names: &[&str]) -> Vec<String> {
         names.iter().map(|s| (*s).to_string()).collect()
