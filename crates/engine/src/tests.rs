@@ -9708,6 +9708,7 @@ fn text_to_columns_keeps_a_mid_field_quote() {
 mod define_name_r1c1_prefix;
 mod html_import_tables;
 mod legacy_iferror_value_arg_1202g;
+mod legacy_switch_ifs_reference_results_1205w;
 mod page_setup_letter_stated;
 mod seams;
 mod shape_text_links;
