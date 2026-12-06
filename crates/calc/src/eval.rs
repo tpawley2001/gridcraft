@@ -549,7 +549,9 @@ impl<'h> Evaluator<'h> {
 
     pub fn reference_areas(&self, r: &Reference) -> Result<Vec<Area>, CellError> {
         let range = r.range();
-        let three_d = matches!(r.sheet, SheetSel::Span(..));
+        // A span whose ends name the same sheet (`Sheet2:Sheet2!A1`) is a plain reference to Excel:
+        // CELL("address") etc. read it (measured, see engine it/cell_address_other_sheet.rs).
+        let three_d = matches!(&r.sheet, SheetSel::Span(a, b) if !a.eq_ignore_ascii_case(b));
         Ok(self.resolve_sheet(&r.sheet)?.into_iter().map(|sheet| Area { three_d, zero_blanks: false, sheet, range }).collect())
     }
 
