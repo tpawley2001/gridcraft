@@ -37,14 +37,22 @@ fn repeat_last_action(app: &mut SheetApp, m: egui::Modifiers) {
     }
 }
 
-/// Grid keyboard handling when no text field has focus.
-pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Response, geo: &Geo, sh: &Sheet) {
-    // End mode lasts only while the grid keeps the keyboard and the window its focus.
+/// Whether the grid does not take keys this frame ([`keyboard_elsewhere`]). End mode lasts only
+/// while the grid keeps the keyboard and the window its focus.
+fn grid_lost_keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Response) -> bool {
     if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(false)))) {
         app.grid.end_mode = false;
     }
-    if keyboard_elsewhere(app, ctx, resp) {
+    let elsewhere = keyboard_elsewhere(app, ctx, resp);
+    if elsewhere {
         app.grid.end_mode = false;
+    }
+    elsewhere
+}
+
+/// Grid keyboard handling when no text field has focus.
+pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Response, geo: &Geo, sh: &Sheet) {
+    if grid_lost_keyboard(app, ctx, resp) {
         return;
     }
     if ctx.memory(|m| m.focused()).is_none() {
@@ -76,17 +84,12 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
         }
         match ev {
             egui::Event::Copy => {
-                app.grid.end_mode = false;
                 app.copy_to_clipboard(ctx, "edit.copy");
             }
             egui::Event::Cut => {
-                app.grid.end_mode = false;
                 app.copy_to_clipboard(ctx, "edit.cut");
             }
-            egui::Event::Paste(text) => {
-                app.grid.end_mode = false;
-                paste_event(app, ctx, events_values_key, text);
-            }
+            egui::Event::Paste(text) => paste_event(app, ctx, events_values_key, text),
             // A picture with no text on the clipboard (a screenshot, a browser image) is pasted as
             // a floating picture at the active cell, as Excel does.
             egui::Event::PasteImage(image) => app.paste_color_image(&image),
@@ -439,6 +442,7 @@ fn paste_values_key(ctx: &egui::Context, events: &[egui::Event]) -> bool {
 /// key press itself is in this frame's events, the key already pasted the values and this
 /// paired event is dropped, so the cells are not pasted a second time in full.
 fn paste_event(app: &mut SheetApp, ctx: &egui::Context, values_key: bool, text: String) {
+    app.grid.end_mode = false;
     if values_key {
         return;
     }
