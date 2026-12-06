@@ -112,6 +112,9 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
                     Key::ArrowRight => mv(app, 0, if sh.right_to_left { -1 } else { 1 }),
                     Key::PageDown if !cmd => mv(app, page, 0),
                     Key::PageUp if !cmd => mv(app, -page, 0),
+                    // Ctrl+Shift+Page Down / Page Up select the next / previous sheet too.
+                    Key::PageDown if shift => app.run_or_alert("sheet.groupNext", json!({})),
+                    Key::PageUp if shift => app.run_or_alert("sheet.groupPrevious", json!({})),
                     Key::PageDown => app.run_or_alert("sheet.next", json!({})),
                     Key::PageUp => app.run_or_alert("sheet.previous", json!({})),
                     // Add mode: Home and End move the active cell as arrows do, keeping the selected areas.

@@ -37,6 +37,8 @@ impl SheetApp {
             "sheet.activate"
                 | "sheet.next"
                 | "sheet.previous"
+                | "sheet.groupNext"
+                | "sheet.groupPrevious"
                 | "sheet.move"
                 | "sheet.hide"
                 | "sheet.unhide"

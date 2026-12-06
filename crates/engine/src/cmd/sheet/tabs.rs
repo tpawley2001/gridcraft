@@ -524,3 +524,30 @@ pub(super) fn step_sheet(s: &mut Session, dir: isize) -> Result<Json> {
     }
     ok()
 }
+
+/// `sheet.groupNext` / `sheet.groupPrevious` (Ctrl+Shift+Page Down / Page Up): moves to the next
+/// visible sheet that way and groups the run of visible sheets from the anchor to it, as Shift+click
+/// on a tab does. The anchor is the active sheet with no group, else the grouped sheet at the far
+/// end from the active one, so the opposite key shrinks the run back. No visible sheet that way:
+/// nothing changes.
+pub(super) fn extend_sheet_group(s: &mut Session, dir: isize) -> Result<Json> {
+    let d = s.doc()?;
+    let active = d.wb.active_sheet();
+    let Some(next) = d.wb.next_visible_sheet(active, dir) else {
+        return Ok(json!({"grouped": d.grouped}));
+    };
+    let lo = d.grouped.iter().copied().min();
+    let hi = d.grouped.iter().copied().max();
+    let anchor = match (lo, hi) {
+        (Some(lo), Some(hi)) if active == hi => lo,
+        (_, Some(hi)) => hi,
+        _ => active,
+    };
+    let (from, to) = (anchor.min(next), anchor.max(next));
+    let run: Vec<usize> = (from..=to).filter(|i| d.wb.sheet(*i).is_some_and(|sh| sh.visibility == Visibility::Visible)).collect();
+    let d = s.doc_mut()?;
+    d.wb.worksheet_activated.set();
+    d.wb_switch_sheet(next);
+    d.grouped = if run.len() > 1 { run } else { vec![] };
+    Ok(json!({"grouped": d.grouped}))
+}
