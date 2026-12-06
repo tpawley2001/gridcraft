@@ -188,6 +188,7 @@ mod table_rename_let_locals;
 mod table_resize_overlap;
 mod table_style_looks;
 mod table_total_row_below;
+mod table_total_row_escape;
 mod table_total_row_last_row;
 mod table_totals_sync;
 mod tableless_structured_refs;
