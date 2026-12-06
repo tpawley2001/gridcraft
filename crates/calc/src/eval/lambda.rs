@@ -115,6 +115,9 @@ impl<'h> Evaluator<'h> {
             None => return err(CellError::Calc),
         };
         self.calls += 1;
+        // A call starts a fresh frame: a name re-entered through it is recursion, not a
+        // self-reference.
+        let saved_base = std::mem::replace(&mut self.names_base, self.names.len());
         let saved = std::mem::replace(&mut self.env, l.env.clone());
         self.env.extend(bound);
         // A call in tail position replaces this one instead of nesting under it, so a tail recursion
@@ -141,6 +144,7 @@ impl<'h> Evaluator<'h> {
             }
         };
         self.env = saved;
+        self.names_base = saved_base;
         self.calls -= 1;
         r
     }

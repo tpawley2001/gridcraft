@@ -321,6 +321,11 @@ pub struct Evaluator<'h> {
     /// takes it, and a multi-cell reference its LAMBDA returns is then read by implicit
     /// intersection rather than handed on whole.
     scalar_reduce: bool,
+    /// Defined names whose formulas are being evaluated, outermost first, as (scope, name). A
+    /// name reached again from inside its own formula is #NAME? (as Excel). A LAMBDA call starts
+    /// a fresh frame at `names_base`, so a recursive lambda bound to a name still recurses.
+    names: Vec<(Option<usize>, String)>,
+    names_base: usize,
 }
 
 struct FnCtx<'a, 'h> {
@@ -381,6 +386,8 @@ impl Ctx for FnCtx<'_, '_> {
             active_criteria: std::mem::take(&mut self.ev.active_criteria),
             snap_root: false,
             scalar_reduce: false,
+            names: Vec::new(),
+            names_base: 0,
         };
         ev.active_criteria.push((area.sheet, at));
         let v = matches!(ev.value(&shifted).scalar().to_bool(), Ok(true));
@@ -437,6 +444,8 @@ impl<'h> Evaluator<'h> {
             active_criteria: Vec::new(),
             snap_root: false,
             scalar_reduce: false,
+            names: Vec::new(),
+            names_base: 0,
         }
     }
 
@@ -804,6 +813,12 @@ impl<'h> Evaluator<'h> {
         if let Some(def) = wb.name(bare, scope_sheet) {
             let text = def.formula.clone();
             let scope = def.scope.unwrap_or(self.sheet);
+            // A name reached again while its own formula is still being evaluated (no LAMBDA call
+            // in between) refers to itself: #NAME? (as Excel), not a depth error.
+            let key = (def.scope, def.name.to_uppercase());
+            if self.names.get(self.names_base..).is_some_and(|open| open.contains(&key)) {
+                return err(CellError::Name);
+            }
             // Each use parses and evaluates the definition again: names that each use the one
             // before twice double the work per name, so it is charged.
             if !self.spend(text.len() as u64) {
@@ -826,7 +841,9 @@ impl<'h> Evaluator<'h> {
                     };
                     // Unqualified references in a name refer to the scope sheet.
                     self.sheet = scope;
+                    self.names.push(key);
                     let r = self.eval_root(&expr);
+                    self.names.pop();
                     // A name whose formula is an IFERROR/IFNA call gives a value, not a reference
                     // (as Excel): `ISREF(Name)` is FALSE and `Name:A1` is #VALUE!.
                     let r = match r {
