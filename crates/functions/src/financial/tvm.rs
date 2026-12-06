@@ -664,7 +664,23 @@ pub(super) fn mirr(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 
 pub(super) fn fvschedule(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
-    let mut p = num(a, 0)?;
+    // A logical principal, typed or read from a cell, is #VALUE!; text that reads as a number converts.
+    let mut p = crate::util::num_no_bool(a, 0)?;
+    // A schedule given as one value (a scalar, a cell or a one-cell range) converts like any number
+    // argument; a logical is still #VALUE!. Elements of a longer schedule must be numbers or blank.
+    let one = a.get(1).and_then(|s| match &s.value {
+        Value::Array(arr) if s.from_ref && arr.data.len() == 1 => arr.data.first(),
+        Value::Array(_) => None,
+        v => Some(v),
+    });
+    if let Some(v) = one {
+        let r = match v {
+            Value::Bool(_) => return Err(CellError::Value),
+            v => v.to_number()?,
+        };
+        p *= 1.0 + r;
+        return num_val(if p.is_finite() { p } else { 0.0 });
+    }
     for v in flatten(a.get(1..2).unwrap_or(&[])) {
         let r = match v {
             Value::Number(n) => n,

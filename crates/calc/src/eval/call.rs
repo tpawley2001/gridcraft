@@ -1327,6 +1327,8 @@ fn union_error(name: &str, i: usize) -> Option<CellError> {
         "SERIESSUM" if i == 3 => Some(CellError::Value),
         "SORT" | "UNIQUE" | "TRANSPOSE" | "CONCAT" | "MODE" | "MODE.SNGL" | "MODE.MULT" => Some(CellError::Value),
         "TEXTJOIN" if i >= 2 => Some(CellError::Value),
+        "GCD" | "LCM" => Some(CellError::Value),
+        "FVSCHEDULE" if i == 1 => Some(CellError::Value),
         _ => None,
     }
 }

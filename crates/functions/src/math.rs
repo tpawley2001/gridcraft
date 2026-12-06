@@ -649,23 +649,30 @@ fn permutationa(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 
 /// Operands of GCD and LCM: every direct value, array element and range cell must be a number
 /// or text that reads as one; a logical or other text anywhere is #VALUE!. A blank cell inside a
-/// multi-cell range counts as 0, but a lone reference to a blank cell is #VALUE! (measured).
+/// multi-cell range counts as 0, but a lone reference to a blank cell (`A1` or `A1:A1`) gives no
+/// operand; when such skipping leaves no operand at all, the result is #VALUE! (measured).
 fn gcd_operands(a: &[Arg]) -> R<Vec<f64>> {
     let mut out = Vec::new();
+    let mut skipped = false;
     for arg in a {
         match &arg.value {
             Value::Array(arr) => {
                 if arg.from_ref && arr.data.len() == 1 && matches!(arr.data.first(), Some(Value::Empty)) {
-                    return Err(CellError::Value);
+                    skipped = true;
+                    continue;
                 }
                 for v in arr.iter() {
                     out.push(gcd_operand(v)?);
                 }
             }
-            Value::Empty if arg.from_ref || arg.blank_value => return Err(CellError::Value),
+            Value::Empty if arg.from_ref => skipped = true,
+            Value::Empty if arg.blank_value => return Err(CellError::Value),
             Value::Empty => {}
             v => out.push(gcd_operand(v)?),
         }
+    }
+    if skipped && out.is_empty() {
+        return Err(CellError::Value);
     }
     Ok(out)
 }
