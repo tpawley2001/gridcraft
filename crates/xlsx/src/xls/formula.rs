@@ -279,6 +279,12 @@ pub(super) fn function(iftab: u16) -> Option<(&'static str, i8)> {
     FTAB.binary_search_by_key(&iftab, |(i, _, _)| *i).ok().and_then(|i| FTAB.get(i)).map(|(_, n, a)| (*n, *a))
 }
 
+/// The Ftab number and fixed argument count (-1: variable) of the function `name` (upper case,
+/// without `_xlfn.`): the inverse of [`function`], for the .xlsb writer.
+pub(crate) fn function_number(name: &str) -> Option<(u16, i8)> {
+    FTAB.iter().find(|(_, n, _)| *n == name).map(|(i, _, a)| (*i, *a))
+}
+
 pub(super) fn error_code(code: u8) -> Option<CellError> {
     Some(match code {
         0x00 => CellError::Null,

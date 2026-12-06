@@ -60,6 +60,7 @@ mod xlm;
 mod xls;
 mod xls_crypto;
 mod xlsb;
+mod xlsb_write;
 mod xml;
 
 // Test helpers may return plain tuple layouts (e.g. the rich-value structure/value pairs in
@@ -239,13 +240,13 @@ impl XlsxKind {
 
 /// Writes a workbook as an Excel Binary Workbook (`.xlsb`, [MS-XLSB]). Content listed by
 /// [`xlsb_save_losses`] is left out.
-pub fn write_xlsb(_wb: &Workbook) -> Result<Vec<u8>, IoError> {
-    Err(IoError::Format("saving as .xlsb is not supported yet".into()))
+pub fn write_xlsb(wb: &Workbook) -> Result<Vec<u8>, IoError> {
+    xlsb_write::write(wb)
 }
 
 /// One line per kind of content [`write_xlsb`] does not write yet; empty when it writes everything.
-pub fn xlsb_save_losses(_wb: &Workbook) -> Vec<String> {
-    Vec::new()
+pub fn xlsb_save_losses(wb: &Workbook) -> Vec<String> {
+    xlsb_write::losses(wb)
 }
 
 /// Writes a workbook as an `.xlsx` package, or as an `.xlsm` one when it holds a VBA project,
