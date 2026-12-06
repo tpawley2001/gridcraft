@@ -876,6 +876,21 @@ pub fn parse_struct(table: &str, body: &str) -> Result<StructRef, String> {
     if cols.len() > 2 {
         return Err("a structured reference names at most two columns".to_string());
     }
+    // Only one special item, or the keyword lists `[#Headers],[#Data]` and `[#Data],[#Totals]`, are
+    // valid ([MS-XLSX] 2.2.2); order and repeats don't matter. Keep them de-duplicated in the
+    // order Excel saves them.
+    let rank = |i: &StructItem| match i {
+        StructItem::Headers => 0,
+        StructItem::Data => 1,
+        StructItem::Totals => 2,
+        StructItem::All => 3,
+        StructItem::ThisRow => 4,
+    };
+    specifiers.sort_by_key(rank);
+    specifiers.dedup();
+    if !matches!(specifiers.as_slice(), [] | [_] | [StructItem::Headers, StructItem::Data] | [StructItem::Data, StructItem::Totals]) {
+        return Err("these special items can't be combined in a structured reference".to_string());
+    }
     let mut it = cols.into_iter();
     let col_start = it.next();
     let col_end = it.next();
