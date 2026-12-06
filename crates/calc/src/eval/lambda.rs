@@ -285,71 +285,73 @@ impl<'h> Evaluator<'h> {
         }
     }
 
+    /// REDUCE or SCAN (`is_scan`).
+    fn reduce_scan(&mut self, is_scan: bool, args: &[Expr]) -> Ev {
+        let scalar = std::mem::take(&mut self.scalar_reduce);
+        if args.len() != 3 {
+            return err(CellError::Value);
+        }
+        // The elements of a range are passed as references to their cells; a union is
+        // #VALUE! (as Excel).
+        let items = match self.helper_items(&args[1]) {
+            Ok(items) => items,
+            Err(e) => return err(e.unwrap_or(CellError::Value)),
+        };
+        let (rows, cols, n) = (items.values.rows, items.values.cols, items.values.data.len());
+        // An omitted initial value (`REDUCE(,array,f)`) starts from the first element, and
+        // the function runs from the second on; SCAN's first result is that element.
+        // Otherwise the initial value is passed as evaluated: a reference stays one.
+        let seeded = matches!(args[0], Expr::Missing);
+        let mut acc = if seeded {
+            items.item_at(0).unwrap_or(Ev::V(Value::Empty))
+        } else {
+            match self.eval(&args[0]) {
+                l @ Ev::L(_) => Ev::V(self.deref(l)),
+                ev => ev,
+            }
+        };
+        let Some(l) = self.lambda_arg(args.get(2), 2) else { return err(CellError::Value) };
+        if !takes_args(&l, 2) {
+            return err(CellError::Value);
+        }
+        let mut scan = Vec::with_capacity(n);
+        if seeded && is_scan {
+            let v = self.deref(acc);
+            let Some(one) = single(v.clone()) else { return err(CellError::Calc) };
+            scan.push(one);
+            acc = Ev::V(v);
+        }
+        for i in usize::from(seeded)..n {
+            let x = items.item_at(i).unwrap_or(Ev::V(Value::Empty));
+            let r = self.call_lambda_values(&l, bind_helper(&l, vec![acc, x]));
+            // SCAN's next accumulator is the value it lays out; REDUCE's is the call's
+            // result as it came, so a reference (a range, a union) stays one.
+            acc = if is_scan {
+                let v = self.deref(r);
+                let Some(one) = single(v.clone()) else { return err(CellError::Calc) };
+                scan.push(one);
+                Ev::V(v)
+            } else {
+                r
+            };
+        }
+        if is_scan {
+            Ev::V(Array::new(rows, cols, scan).map(Value::from).unwrap_or(Value::Error(CellError::Calc)))
+        } else {
+            // REDUCE hands back the final result as it came: an array or reference stays
+            // whole for a consumer that takes ranges (SUM), while a scalar parameter reads
+            // a returned reference by implicit intersection.
+            match acc {
+                r @ Ev::R(_) if scalar => self.intersect_ev(r),
+                r => r,
+            }
+        }
+    }
+
     pub(super) fn higher_order(&mut self, name: &str, args: &[Expr]) -> Ev {
         match name {
             "MAP" => self.map_fn(args),
-            "REDUCE" | "SCAN" => {
-                let scalar = std::mem::take(&mut self.scalar_reduce);
-                if args.len() != 3 {
-                    return err(CellError::Value);
-                }
-                // The elements of a range are passed as references to their cells; a union is
-                // #VALUE! (as Excel).
-                let items = match self.helper_items(&args[1]) {
-                    Ok(items) => items,
-                    Err(e) => return err(e.unwrap_or(CellError::Value)),
-                };
-                let (rows, cols, n) = (items.values.rows, items.values.cols, items.values.data.len());
-                // An omitted initial value (`REDUCE(,array,f)`) starts from the first element, and
-                // the function runs from the second on; SCAN's first result is that element.
-                // Otherwise the initial value is passed as evaluated: a reference stays one.
-                let seeded = matches!(args[0], Expr::Missing);
-                let mut acc = if seeded {
-                    items.item_at(0).unwrap_or(Ev::V(Value::Empty))
-                } else {
-                    match self.eval(&args[0]) {
-                        l @ Ev::L(_) => Ev::V(self.deref(l)),
-                        ev => ev,
-                    }
-                };
-                let Some(l) = self.lambda_arg(args.get(2), 2) else { return err(CellError::Value) };
-                if !takes_args(&l, 2) {
-                    return err(CellError::Value);
-                }
-                let is_scan = name == "SCAN";
-                let mut scan = Vec::with_capacity(n);
-                if seeded && is_scan {
-                    let v = self.deref(acc);
-                    let Some(one) = single(v.clone()) else { return err(CellError::Calc) };
-                    scan.push(one);
-                    acc = Ev::V(v);
-                }
-                for i in usize::from(seeded)..n {
-                    let x = items.item_at(i).unwrap_or(Ev::V(Value::Empty));
-                    let r = self.call_lambda_values(&l, bind_helper(&l, vec![acc, x]));
-                    // SCAN's next accumulator is the value it lays out; REDUCE's is the call's
-                    // result as it came, so a reference (a range, a union) stays one.
-                    acc = if is_scan {
-                        let v = self.deref(r);
-                        let Some(one) = single(v.clone()) else { return err(CellError::Calc) };
-                        scan.push(one);
-                        Ev::V(v)
-                    } else {
-                        r
-                    };
-                }
-                if is_scan {
-                    Ev::V(Array::new(rows, cols, scan).map(Value::from).unwrap_or(Value::Error(CellError::Calc)))
-                } else {
-                    // REDUCE hands back the final result as it came: an array or reference stays
-                    // whole for a consumer that takes ranges (SUM), while a scalar parameter reads
-                    // a returned reference by implicit intersection.
-                    match acc {
-                        r @ Ev::R(_) if scalar => self.intersect_ev(r),
-                        r => r,
-                    }
-                }
-            }
+            "REDUCE" | "SCAN" => self.reduce_scan(name == "SCAN", args),
             "BYROW" | "BYCOL" => {
                 // A missing function is #CALC! (BYCOL(J1:K5), measured).
                 if args.len() == 1 {
