@@ -876,9 +876,17 @@ fn cell_value(cx: &mut Ctx<'_>, c: &El, v: Option<&str>, runs: &mut Option<Vec<g
             value
         }
         "b" => v.map(|v| Value::Bool(matches!(v.trim(), "1" | "true" | "TRUE"))).unwrap_or(Value::Empty),
-        "e" => v.map(|v| Value::Error(CellError::parse(v.trim()).unwrap_or(CellError::Value))).unwrap_or(Value::Empty),
-        "d" => match v.and_then(|v| parse_iso_datetime(v.trim(), cx.date_system)) {
-            Some(n) => Value::number(n),
+        // Excel loads a stored `#GETTING_DATA` (a pending cube value) as `#N/A`.
+        "e" => v
+            .map(|v| match v.trim() {
+                "#GETTING_DATA" => Value::Error(CellError::NA),
+                v => Value::Error(CellError::parse(v).unwrap_or(CellError::Value)),
+            })
+            .unwrap_or(Value::Empty),
+        "d" => match v.and_then(|v| parse_cell_iso_datetime(v.trim(), cx.date_system)) {
+            Some(Ok(n)) => Value::number(n),
+            // A date before the workbook's first day has no serial: Excel loads it as #VALUE!.
+            Some(Err(())) => Value::Error(CellError::Value),
             None => {
                 if let Some(v) = v
                     && !v.trim().is_empty()
@@ -890,7 +898,8 @@ fn cell_value(cx: &mut Ctx<'_>, c: &El, v: Option<&str>, runs: &mut Option<Vec<g
         },
         _ => match v.map(str::trim).filter(|v| !v.is_empty()) {
             Some(t) => match t.parse::<f64>() {
-                Ok(n) if n.is_finite() => Value::Number(if n == 0.0 { 0.0 } else { n }),
+                // A subnormal (and -0) loads as positive zero, as Excel loads it.
+                Ok(n) if n.is_finite() => Value::Number(if n.abs() < f64::MIN_POSITIVE { 0.0 } else { n }),
                 _ => {
                     cx.warn("some numeric cells could not be read");
                     Value::Empty
@@ -1263,6 +1272,33 @@ fn read_formula_text(cx: &mut Ctx<'_>, st: &mut RowState, f: &El, pos: CellRef, 
 /// zone; a malformed offset gives `None`.
 pub fn parse_iso_datetime(s: &str, sys: DateSystem) -> Option<f64> {
     parse_iso_datetime_with(s, |y, m, d| serial_from_ymd(sys, y, m, d))
+}
+
+/// A `t="d"` cell's ISO 8601 value → serial, `Err` when its date part is before the workbook's
+/// first day (1900-01-01, or 1904-01-01 in the 1904 system). The year is a calendar year, never
+/// a DATE() argument, so `1899-12-31` is not read as year 3799.
+fn parse_cell_iso_datetime(s: &str, sys: DateSystem) -> Option<Result<f64, ()>> {
+    let epoch = match sys {
+        DateSystem::D1900 => (1900, 1, 1),
+        DateSystem::D1904 => (1904, 1, 1),
+    };
+    let before = std::cell::Cell::new(false);
+    let serial = parse_iso_datetime_with(s, |y, m, d| {
+        if (y, m, d) >= epoch {
+            return serial_from_ymd(sys, y, m, d);
+        }
+        // The 1904 system's 1899-12-30 is the date part of a time (serial 0).
+        if sys == DateSystem::D1904 && (y, m, d) == (1899, 12, 30) {
+            return Some(0.0);
+        }
+        before.set(true);
+        None
+    });
+    match serial {
+        Some(n) => Some(Ok(n)),
+        None if before.get() => Some(Err(())),
+        None => None,
+    }
 }
 
 /// [`parse_iso_datetime`] with `ymd` turning the date part (year, month 1–12, day 1–31) into a serial.
