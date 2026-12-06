@@ -131,6 +131,24 @@ pub fn script_run_fonts(e: &El) -> Vec<gridcraft_model::ScriptRunFont> {
 /// runs `<r><t>`, phonetic runs ignored (read them with [`phonetic_data`] instead — they are hints,
 /// not part of the text). Decodes `_xHHHH_` escapes.
 pub fn rich_text(e: &El) -> String {
+    item_text(e, false)
+}
+
+/// Text of a shared string item (`<si>`): as [`rich_text`], but each `<t>` without
+/// `xml:space="preserve"` loses its leading and trailing XML whitespace before the pieces are
+/// joined, as Excel reads it ([MS-OI29500] 2.1.678 a: Excel honours `xml:space` on `t`). Interior
+/// whitespace is kept, and escapes are decoded after trimming, so an escaped space survives.
+pub fn shared_string_text(e: &El) -> String {
+    item_text(e, true)
+}
+
+/// The text of one `<t>`: with `trim`, leading and trailing XML whitespace (space, tab, CR, LF)
+/// is removed unless the element carries `xml:space="preserve"`. Escapes are not decoded.
+pub(crate) fn t_text(t: &El, trim: bool) -> &str {
+    if trim && t.attr("space") != Some("preserve") { t.text.trim_matches(|c| matches!(c, ' ' | '\t' | '\r' | '\n')) } else { &t.text }
+}
+
+fn item_text(e: &El, trim: bool) -> String {
     let mut s = String::new();
     // Text either side of a part lost at the element cap is decoded on its own, so an escape
     // split by the loss (half of a surrogate pair each side) is not joined across it.
@@ -141,10 +159,10 @@ pub fn rich_text(e: &El) -> String {
             s.clear();
         }
         match c.name.as_str() {
-            "t" => s.push_str(&c.text),
+            "t" => s.push_str(t_text(c, trim)),
             "r" => {
                 for t in c.kids("t") {
-                    s.push_str(&t.text);
+                    s.push_str(t_text(t, trim));
                 }
             }
             _ => {}

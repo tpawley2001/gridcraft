@@ -256,6 +256,7 @@ Visible Excel 5 dialog sheets in XLSX have detached print views for whole-workbo
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-06 | minor | G0986: XLSX shared strings: a `<t>` (item or rich-text run) without `xml:space="preserve"` loses its leading and trailing whitespace on read, as Excel shows it ([MS-OI29500] 2.1.678); interior whitespace, escaped spaces, inline strings and comments are unchanged (`sst_whitespace_measured_1206k.rs`). |
 | 2026-12-04 | minor | G0906: `.xls` DDE/OLE links saved as `.xlsx` leave out items whose name repeats an earlier item's name ignoring case (the first is kept, formulas keep their text); Excel repaired files with both (`xls_dde_ole_link_tests.rs`). |
 | 2026-12-04 | minor | XLSX: the 2026-12-01 entry (#2532) applies here too: the shared-string and Python readers keep per-child allowances and read on past the element cap, and worksheets warn about repeated, out-of-order and over-long cells. Here a string's rich-text runs are kept, except that a string with a run holding anything but `rPr` and `t` is read as flat text; a row past the element cap still marks the sheet damaged; and a second unknown element of one name in a row is dropped with a warning (`limits.rs`) |
 | 2026-12-02 | minor | G0886: XLSX `<scenarios>` (What-If scenarios, ECMA-376 Part 1 §18.3.1.76) read into the sheet and written back after `protectedRanges`, within Excel's limits (`scenarios_roundtrip.rs`). |
