@@ -48,6 +48,7 @@ mod pivot;
 mod png;
 mod protection;
 mod records;
+mod rich_runs;
 mod styles;
 mod tables;
 mod textbox;
@@ -135,6 +136,8 @@ pub(crate) struct Budget {
     pictures: usize,
     /// A shared formula's text was refused: no later shared formula, in any sheet, is expanded.
     shared_text_spent: bool,
+    /// Rich-text runs that may still be kept across the workbook.
+    runs: usize,
     /// Data validation rules kept, and the warnings given, across the workbook.
     dv: validation::Totals,
 }
@@ -149,6 +152,7 @@ impl Default for Budget {
             charts: 0,
             pictures: 0,
             shared_text_spent: false,
+            runs: gridcraft_model::MAX_RUNS_PER_WORKBOOK,
             dv: validation::Totals::default(),
         }
     }
@@ -260,6 +264,10 @@ struct Globals {
     formats: HashMap<u16, String>,
     styles: styles::StyleRecords,
     sst: Vec<Arc<str>>,
+    /// The FormatRun entries (`ich`, `ifnt`) of the shared strings that have them, by index.
+    sst_runs: HashMap<usize, Vec<(u16, u16)>>,
+    /// Every Font record as a run font, for the runs of rich-text cells.
+    run_fonts: Vec<gridcraft_model::RunFont>,
     links: Links,
     /// Links to other workbooks (BIFF8 SupBook, XCT and CRN records).
     external: external_links::Reader,
@@ -362,6 +370,7 @@ fn read_xls_inner(bytes: &[u8], mut budget: Budget, lock: Lock<'_>, functions: F
     }
     // One model style per XF.
     let styles = styles::build(&g.styles, &g.formats, &mut wb);
+    g.run_fonts = g.styles.run_fonts();
     if g.styles.short {
         report.warn("Some cell formatting records were shorter than expected; the formatting present was kept.");
     }
@@ -739,7 +748,7 @@ fn globals(stream: &[u8], decrypted: bool, budget: &mut Budget, report: &mut Rea
             0x0896 => g.styles.theme(&mut c),
             0x087F if after_theme => g.styles.theme_continue(&mut c),
             0x087F => in_theme = false,
-            0x00FC => g.sst = shared_strings(&mut c, budget)?,
+            0x00FC => (g.sst, g.sst_runs) = shared_strings(&mut c, budget)?,
             0x01AE => {
                 let ctab = c.u16()?;
                 let cch = c.u16()?;
@@ -1049,7 +1058,9 @@ fn rename_invalid_names(g: &mut Globals, report: &mut ReadReport) {
     g.links.name_sheets = g.names.iter().map(|l| l.scope).collect();
 }
 
-fn shared_strings(c: &mut Cursor<'_, '_>, budget: &mut Budget) -> Result<Vec<Arc<str>>, IoError> {
+type SharedStrings = (Vec<Arc<str>>, HashMap<usize, Vec<(u16, u16)>>);
+
+fn shared_strings(c: &mut Cursor<'_, '_>, budget: &mut Budget) -> Result<SharedStrings, IoError> {
     let _total = c.u32()?;
     let unique = c.u32()? as usize;
     if unique > MAX_STRINGS {
@@ -1057,15 +1068,19 @@ fn shared_strings(c: &mut Cursor<'_, '_>, budget: &mut Budget) -> Result<Vec<Arc
     }
     // Each string takes at least three bytes: the declared count can't exceed what's there.
     let mut out = Vec::with_capacity(unique.min(c.remaining() / 3));
+    let mut runs = HashMap::new();
     for _ in 0..unique {
         if c.remaining() == 0 {
             break;
         }
-        let s = c.rich_string()?;
+        let (s, r) = c.rich_string_runs()?;
         budget.text(s.len())?;
+        if !r.is_empty() {
+            runs.insert(out.len(), r);
+        }
         out.push(Arc::from(s));
     }
-    Ok(out)
+    Ok((out, runs))
 }
 
 /// A formula cell waiting for its shared or array formula (which follows it in the file).
@@ -1236,14 +1251,26 @@ impl CutText {
 
 impl SheetState<'_> {
     /// Stores a cell's text value, cut to fit one cell.
-    fn put_text(&mut self, budget: &mut Budget, row: u16, col: u16, ixfe: u16, value: Value) -> Result<(), IoError> {
+    fn put_text(&mut self, budget: &mut Budget, row: u16, col: u16, ixfe: u16, value: Value) -> Result<Option<CellRef>, IoError> {
         let (value, cut) = fit_cell_value(value);
-        if let Some(pos) = self.put(budget, row, col, ixfe, value)?
+        let pos = self.put(budget, row, col, ixfe, value)?;
+        if let Some(pos) = pos
             && cut
         {
             self.note_cut(pos);
         }
-        Ok(())
+        Ok(pos)
+    }
+
+    /// Keeps the rich-text runs (`raw` FormatRun entries over the file text `full`) of the text
+    /// cell at `pos` when they are sound and fit the workbook's run budget; otherwise the cell
+    /// stays flat text.
+    fn attach_runs(&mut self, budget: &mut Budget, pos: CellRef, full: &str, raw: &[(u16, u16)]) {
+        let Some(Value::Text(kept)) = self.sheet.cells.get(pos).map(|c| &c.value) else { return };
+        if let Some(runs) = rich_runs::cell_runs(full, kept, raw, &self.g.run_fonts).filter(|r| r.len() <= budget.runs) {
+            budget.runs -= runs.len();
+            self.sheet.cell_runs.insert(pos, runs);
+        }
     }
 
     /// Counts a cell whose text was cut to fit.
@@ -1780,23 +1807,9 @@ fn sheet_record(rec: &Record<'_>, st: &mut SheetState<'_>, budget: &mut Budget, 
                 st.put(budget, r, col, x, v)?;
             }
         }
-        0x00FD => {
-            let (r, col, x) = (c.u16()?, c.u16()?, c.u16()?);
-            let i = c.u32()? as usize;
-            match st.g.sst.get(i) {
-                Some(s) => {
-                    st.put_text(budget, r, col, x, Value::Text(s.clone()))?;
-                }
-                None => report.warn("Some cells refer to missing shared strings and were left empty."),
-            }
-        }
-        // Label, and BIFF5's RString (a label with formatting runs, which are skipped).
-        0x0204 | 0x00D6 => {
-            let (r, col, x) = (c.u16()?, c.u16()?, c.u16()?);
-            let s = text(&mut c, st.g)?;
-            budget.text(s.len())?;
-            st.put_text(budget, r, col, x, Value::from(s))?;
-        }
+        0x00FD => label_sst(&mut c, st, budget, report)?,
+        // Label, and RString (a label with formatting runs; BIFF5's runs are skipped).
+        0x0204 | 0x00D6 => label_cell(&mut c, st, budget, rec.id == 0x00D6)?,
         0x0205 => {
             let (r, col, x) = (c.u16()?, c.u16()?, c.u16()?);
             let (v, is_err) = (c.u8()?, c.u8()?);
@@ -2021,6 +2034,41 @@ fn sheet_record(rec: &Record<'_>, st: &mut SheetState<'_>, budget: &mut Budget, 
 }
 
 /// A cell's text: an XLUnicodeString, or in BIFF5 a 2-byte count and 8-bit characters.
+/// A LabelSst cell ([MS-XLS] 2.4.149) with its shared string's rich-text runs.
+fn label_sst(c: &mut Cursor<'_, '_>, st: &mut SheetState<'_>, budget: &mut Budget, report: &mut ReadReport) -> Result<(), IoError> {
+    let (r, col, x) = (c.u16()?, c.u16()?, c.u16()?);
+    let i = c.u32()? as usize;
+    let g = st.g;
+    match g.sst.get(i) {
+        Some(s) => {
+            let pos = st.put_text(budget, r, col, x, Value::Text(s.clone()))?;
+            if let (Some(pos), Some(raw)) = (pos, g.sst_runs.get(&i)) {
+                st.attach_runs(budget, pos, s, raw);
+            }
+        }
+        None => report.warn("Some cells refer to missing shared strings and were left empty."),
+    }
+    Ok(())
+}
+
+/// A Label cell, or an RString cell ([MS-XLS] 2.4.218) with its BIFF8 rich-text runs.
+fn label_cell(c: &mut Cursor<'_, '_>, st: &mut SheetState<'_>, budget: &mut Budget, rstring: bool) -> Result<(), IoError> {
+    let (r, col, x) = (c.u16()?, c.u16()?, c.u16()?);
+    let s = text(c, st.g)?;
+    budget.text(s.len())?;
+    let raw = if rstring && st.g.biff5.is_none() && c.remaining() >= 2 {
+        let n = usize::from(c.u16()?);
+        c.format_runs(n).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let pos = st.put_text(budget, r, col, x, Value::from(s.as_str()))?;
+    if let Some(pos) = pos.filter(|_| !raw.is_empty()) {
+        st.attach_runs(budget, pos, &s, &raw);
+    }
+    Ok(())
+}
+
 fn text(c: &mut Cursor<'_, '_>, g: &Globals) -> Result<String, IoError> {
     match &g.biff5 {
         Some(b5) => {
