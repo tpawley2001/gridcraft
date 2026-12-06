@@ -103,6 +103,7 @@ mod native_print;
 mod nowrap_line_breaks;
 mod number_stored_as_text;
 mod object_resize_modifiers;
+mod object_tab_cycle;
 mod objects;
 mod objects_frozen_panes;
 mod open_encrypted;
