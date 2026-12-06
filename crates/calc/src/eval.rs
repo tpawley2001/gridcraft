@@ -839,8 +839,10 @@ impl<'h> Evaluator<'h> {
                 Err(_) => err(CellError::Name),
             };
         }
-        // A table name alone means its data body.
-        if let Some((si, ti)) = wb.table(bare)
+        // A table name alone means its data body; a sheet-qualified `Sheet1!T` is only a
+        // sheet-scoped name lookup (table names are workbook-wide), so it is #NAME?.
+        if !n.contains('!')
+            && let Some((si, ti)) = wb.table(bare)
             && let Some(t) = wb.sheet(si).and_then(|s| s.tables.get(ti))
             && let Some(d) = t.data_range()
         {

@@ -571,6 +571,20 @@ impl Parser {
                 // number read from a file (`[1]!A1`) is kept as written.
                 let no_sheet =
                     matches!(&sheet, SheetSel::Named(s) | SheetSel::Span(s, _) if s.ends_with(']') && s.contains('[') && book_prefix(s).is_none());
+                // A table name is workbook-wide ([MS-XLSX] 2.2.2: a structure reference has no sheet
+                // part), so a prefix naming a sheet of this workbook in front of `T[...]` is read as the
+                // table reference and dropped, as Excel saves it.
+                if let SheetSel::Named(s) = &sheet
+                    && !s.contains('[')
+                    && let Tok::Word(w) = self.peek()
+                    && word_is_cell(w).is_none()
+                    && let Tok::Struct(_) = self.peek_at(1)
+                {
+                    let Tok::Word(w) = self.next() else { return Err(self.err("internal")) };
+                    let pos = self.pos();
+                    let Tok::Struct(body) = self.next() else { return Err(self.err("internal")) };
+                    return parse_struct(&w, &body).map(Expr::Struct).map_err(|msg| ParseError { msg, pos });
+                }
                 match self.next() {
                     Tok::Word(w) => match self.reference_from_word(sheet, &w)? {
                         e if no_sheet && !matches!(e, Expr::Name(_)) => Err(self.err("a reference to another workbook needs a sheet name")),

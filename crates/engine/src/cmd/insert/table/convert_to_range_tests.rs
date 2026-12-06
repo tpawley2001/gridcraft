@@ -55,7 +55,8 @@ fn convert_to_range_keeps_array_range_and_rewrites_qualified_names() {
     s.execute("selection.set", json!({"range": "D1:D2"})).unwrap();
     s.execute("cell.set", json!({"input": "=SUM(Orders[Amount])", "array": true})).unwrap();
     s.execute("cell.set", json!({"cell": "F1", "input": "=SUM(Sheet1!Orders)"})).unwrap();
-    assert_eq!(read(&mut s, "Sheet1", "F1", false)[0].as_f64(), Some(30.0));
+    // A sheet-qualified table name alone is a sheet-scoped name lookup, #NAME? in Excel (probe 1205ec).
+    assert_eq!(read(&mut s, "Sheet1", "F1", false)[0], json!({"error": "#NAME?"}));
 
     s.execute("table.convertToRange", json!({"table": "Orders"})).unwrap();
     let doc = s.doc().unwrap();
