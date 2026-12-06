@@ -4,9 +4,9 @@
 
 Each entry is an Excel ribbon or menu command (feature names only). It counts as implemented when GridCraft registers a command with the same id. This measures breadth only; the overall assessment (depth, fidelity, effort) is in [target-app-parity.md](target-app-parity.md).
 
-**Overall: 290 / 304 commands implemented (95.4%).**
+**Overall: 292 / 306 commands implemented (95.4%).**
 
-**Headless ([RFC-0052](https://github.com/storytold/craft-contrib/blob/main/rfcs/0052-headless-reach.md)): 290 yes, 14 no (window 0, os 10, engine-gap 4), 0 partial, 0 unknown.** An implemented command is `headless: yes`: it is in the engine registry that `gridcraft-cli` and the MCP server load. A missing one carries its hand mark from `HEADLESS` in `xtask/src/parity.rs`, or `unknown`.
+**Headless ([RFC-0052](https://github.com/storytold/craft-contrib/blob/main/rfcs/0052-headless-reach.md)): 292 yes, 14 no (window 0, os 10, engine-gap 4), 0 partial, 0 unknown.** An implemented command is `headless: yes`: it is in the engine registry that `gridcraft-cli` and the MCP server load. A missing one carries its hand mark from `HEADLESS` in `xtask/src/parity.rs`, or `unknown`.
 
 | Tab | Implemented | Total | Parity |
 |---|---|---|---|
@@ -24,6 +24,7 @@ Each entry is an Excel ribbon or menu command (feature names only). It counts as
 | Table Design | 14 | 14 | 100% |
 | Chart Design | 8 | 8 | 100% |
 | Format | 3 | 3 | 100% |
+| Shape Format | 2 | 2 | 100% |
 | PivotTable Analyze | 13 | 13 | 100% |
 | PivotTable Design | 4 | 4 | 100% |
 
@@ -392,6 +393,13 @@ Implemented:
 - `chart.formatSelection` Format Selection (Current Selection)
 - `chart.shapeFill` Shape Fill (Shape Styles)
 - `chart.shapeOutline` Shape Outline (Shape Styles)
+
+## Shape Format (2 / 2, 100%)
+
+Implemented:
+
+- `shape.setFill` Shape Fill (Shape Styles)
+- `shape.setOutline` Shape Outline (Shape Styles)
 
 ## PivotTable Analyze (13 / 13, 100%)
 
