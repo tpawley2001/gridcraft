@@ -43,14 +43,14 @@ impl Drop for TableNames {
     }
 }
 
-/// The table a name (bare `T` or sheet-qualified `Sheet1!T`) names, when it is one of
-/// [`TableNames`]; `None` for external (`[1]!T`) names.
+/// The table a bare name `T` names, when it is one of [`TableNames`]. A sheet-qualified
+/// `Sheet1!T` is a sheet-scoped name lookup (#NAME? in Excel unless that sheet defines `T`) and an
+/// external `[1]!T` is another workbook's name: both are written verbatim (`None`).
 fn table_of_name(n: &str) -> Option<String> {
-    if n.starts_with('[') {
+    if n.contains('!') || n.starts_with('[') {
         return None;
     }
-    let bare = n.rsplit_once('!').map_or(n, |(_, b)| b);
-    TABLE_NAMES.with(|c| c.borrow().iter().find(|t| t.eq_ignore_ascii_case(bare)).cloned())
+    TABLE_NAMES.with(|c| c.borrow().iter().find(|t| t.eq_ignore_ascii_case(n)).cloned())
 }
 
 /// Formula text for a file.
