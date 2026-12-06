@@ -53,6 +53,17 @@ fn reject_multi_cell_refs(spec: &FnSpec, args: &[Arg]) -> Option<Vec<Arg>> {
     Some(args.iter().enumerate().map(|(i, a)| if multi(i, a) { Arg::val(Value::Error(CellError::Value)) } else { a.clone() }).collect())
 }
 
+/// A union (a reference of several areas, `(A1:A2,B5)`) at a parameter that takes one value is
+/// `#VALUE!`: it has no single value and is not an array, so the function doesn't lift over its
+/// cells. `ISERROR((A1,B2))` is TRUE, `LEN((A1,B2))` is `#VALUE!`, as in Excel.
+fn reject_unions(spec: &FnSpec, args: &[Arg]) -> Option<Vec<Arg>> {
+    let union = |i: usize, a: &Arg| a.multi_area && spec.is_scalar_arg(i);
+    if !args.iter().enumerate().any(|(i, a)| union(i, a)) {
+        return None;
+    }
+    Some(args.iter().enumerate().map(|(i, a)| if union(i, a) { Arg::val(Value::Error(CellError::Value)) } else { a.clone() }).collect())
+}
+
 /// Functions that read only the first element (row 1, column 1) of an array constant written in
 /// the formula at a scalar parameter instead of lifting over it, as measured in Excel 365 for
 /// REGEXEXTRACT with an array constant as its text, pattern or return mode. References and arrays
@@ -237,6 +248,8 @@ fn element_args(spec: &FnSpec, args: &[Arg], r: usize, c: usize, cell_args: &mut
 fn call_lifted_within(spec: &FnSpec, args: &[Arg], ctx: &mut dyn Ctx, budget: usize) -> Value {
     let rejected = if spec.value_args.is_empty() { None } else { reject_multi_cell_refs(spec, args) };
     let args = rejected.as_deref().unwrap_or(args);
+    let unions = reject_unions(spec, args);
+    let args = unions.as_deref().unwrap_or(args);
     if let Some(v) = one_by_one_call(spec, args, ctx) {
         return v;
     }

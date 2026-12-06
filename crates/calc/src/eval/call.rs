@@ -4,7 +4,7 @@ use super::reference_fns::{RefArg, RefArray, lifted_ref_errors};
 use super::special::{ev_shape, linked_parts, resized_lookup_result, resized_sum_range, resizes_lookup_result, resizes_sum_range, takes_reference};
 use super::{Area, Arg, Array, CellError, Ev, Evaluator, Expr, FnCtx, Lambda, MAX_CELLS, Pipe, Value, compare, err};
 use gridcraft_core::{CellRef, RangeRef};
-use gridcraft_formula::StructRef;
+use gridcraft_formula::{BinOp, StructRef};
 use std::sync::Arc;
 
 impl<'h> Evaluator<'h> {
@@ -116,9 +116,22 @@ impl<'h> Evaluator<'h> {
             }
             "ISFORMULA" | "FORMULATEXT" => {
                 let Some(a) = args.first() else { return err(CellError::NA) };
+                // A union or an intersection is read at its first area, and the result is an
+                // array shaped like that area even for one cell (`FORMULATEXT((A1,B2))` is
+                // `{#N/A}`), as Excel.
+                let mut inner = a;
+                while let Expr::Paren(e) = inner {
+                    inner = e;
+                }
+                let intersection = matches!(inner, Expr::Binary(BinOp::Intersect, ..));
                 let arg = self.ref_param(a);
                 self.lift_refs(vec![arg], |s, mut evs| match evs.pop() {
                     Some(Ev::R(a)) => match a.first() {
+                        Some(first) if intersection || a.len() > 1 => match s.formula_info(name, first) {
+                            Ev::V(v @ Value::Array(_)) => Ev::V(v),
+                            Ev::V(v) => Ev::V(Value::from(Array::row(vec![v]))),
+                            ev => ev,
+                        },
                         Some(a) => s.formula_info(name, a),
                         None => err(CellError::NA),
                     },
@@ -228,6 +241,8 @@ impl<'h> Evaluator<'h> {
                     _ => Ev::V(Value::Bool(false)),
                 },
                 Ev::CappedText(_) if name == "ERROR.TYPE" => Ev::V(Value::Number(CellError::Value.code() as f64)),
+                // A union has no one value: these test the #VALUE! it reads as (TYPE 16), as Excel.
+                Ev::R(areas) if areas.len() > 1 => self.builtin_evaluated(name, args, err(CellError::Value)),
                 ev => self.builtin_evaluated(name, args, ev),
             },
             "NOW" | "TODAY" | "RAND" | "RANDBETWEEN" | "RANDARRAY" => {
@@ -358,6 +373,9 @@ impl<'h> Evaluator<'h> {
         let value = match self.arg_ev(args, 0).unwrap_or(Ev::V(Value::Empty)) {
             // The blank elements a shaping function laid out (`HSTACK(A1,1)`) become 0, as Excel.
             Ev::V(Value::Array(a)) if a.blanks.is_some() => Ev::V(blank_elements_as_zero(&a)),
+            // A union has no one value: it reads as #VALUE!, which IFERROR catches and IFNA
+            // doesn't (as Excel).
+            Ev::R(areas) if areas.len() > 1 => err(CellError::Value),
             v => v,
         };
         let na_only = name == "IFNA";
