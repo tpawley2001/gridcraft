@@ -588,6 +588,9 @@ impl<'h> Evaluator<'h> {
     /// A1 is a number, where `@A1:C1` would be `#VALUE!`). A union is read at its first area's
     /// top-left cell, as N reads it.
     fn t_of(&mut self, ev: Ev) -> Ev {
+        // Text longer than 255 characters (counted like LEN) is refused: a cell's text gives empty
+        // text, a computed text #VALUE! (measured).
+        let is_ref = matches!(ev, Ev::R(_));
         let value = match ev {
             Ev::R(areas) => match areas.as_slice() {
                 [area] if area.range.is_single() => self.deref(Ev::R(areas)).scalar(),
@@ -605,6 +608,13 @@ impl<'h> Evaluator<'h> {
         };
         match t_value(value) {
             Value::Error(e) => err(e),
+            Value::Text(t) if t.encode_utf16().count() > 255 => {
+                if is_ref {
+                    Ev::V(Value::Text("".into()))
+                } else {
+                    err(CellError::Value)
+                }
+            }
             v => Ev::V(v),
         }
     }
