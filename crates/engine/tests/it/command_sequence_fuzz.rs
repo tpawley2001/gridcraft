@@ -513,8 +513,13 @@ fn roundtrip_diff(wb: &Workbook) -> Result<(), String> {
     if names(wb) != names(&back) {
         return Err(format!("sheets {:?} reload as {:?}", names(wb), names(&back)));
     }
+    let tables: Vec<&str> = wb.sheets.iter().flat_map(|s| s.tables.iter().map(|t| t.name.as_str())).filter(|t| !t.is_empty()).collect();
     for (x, y) in wb.sheets.iter().zip(&back.sheets) {
-        let formulas = |s: &Sheet| s.cells.iter().filter_map(|(c, cell)| Some((c, normalized_formula(cell.formula.as_ref()?)))).collect::<Vec<_>>();
+        // The writer spells a bare table name `T` as `T[]` (the same whole-table reference), so both
+        // spellings compare as `T`.
+        let whole_table = |f: String| tables.iter().fold(f, |f, t| f.replace(&format!("{t}[]"), t));
+        let formulas =
+            |s: &Sheet| s.cells.iter().filter_map(|(c, cell)| Some((c, whole_table(normalized_formula(cell.formula.as_ref()?))))).collect::<Vec<_>>();
         let (fx, fy) = (formulas(x), formulas(y));
         if fx != fy {
             let first = fx.iter().zip(&fy).find(|(a, b)| a != b).map(|(a, b)| format!("{a:?} vs {b:?}"));

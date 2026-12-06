@@ -201,6 +201,9 @@ No alpha blockers: every core workflow passes the [alpha gate](roadmap.md#alpha-
   sentences with its First Letter exceptions list. AutoFormat As You Type remains.
 - Next/previous sheet navigation now skips Hidden and VeryHidden worksheets without activating a
   hidden sheet at the workbook boundary. Other keyboard gaps below remain.
+- Ctrl+Shift+Page Down / Page Up (`sheet.groupNext` / `sheet.groupPrevious`) select the next /
+  previous visible sheet too, extending or shrinking the sheet group from its anchor as Shift+click
+  on a tab does.
 - **Evidence:** key tips cover permanent ribbon tabs; Table Design, Chart Design and Header & Footer have no tab sequences; pending bindings remain for features not built yet (#33, #49); #110 audits shortcuts against Microsoft's lists (not all 200+ documented shortcuts are bound); #28 (selection).
 - **Estimate:** 10–17 h (ui-parity's remaining key tips, shortcut and context-menu work). [ui-parity.md](ui-parity.md)
 
@@ -346,6 +349,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-06 | minor | G1003: Ctrl+Shift+Page Down / Page Up (`sheet.groupNext` / `sheet.groupPrevious`) select the next / previous visible sheet too, extending the sheet group (#9). |
 | 2026-12-06 | minor | G0992: legacy FORMULATEXT/ISFORMULA of a range read the top-left cell, a one-item array in OFFSET/INDEX/INDIRECT gives a reference, legacy `TYPE(D1#)` is 64 (regression; 15 measured rows). No score change. |
 | 2026-12-06 | minor | G0990: linked-workbook and DDE caches (kept and written `externalLink` parts), macro-sheet cells and PivotTable cache items save `#SPILL!`, `#CALC!`, `#BLOCKED!`, `#CONNECT!`, `#CIRC!`, `#PYTHON!` and `#TIMEOUT!` as `#VALUE!`; Excel refuses a file holding one of those as plain error text (measured). Formulas keep the real error. |
 | 2026-12-05 | minor | G0974: text coerced to a number (VALUE, NUMBERVALUE, arithmetic, SUM) keeps its first 15 significant digits (cut, not rounded); text from 1E+308 up or below 1E-309 is #VALUE!, and a subnormal from 1E-309 reads as 0 (measured). |
