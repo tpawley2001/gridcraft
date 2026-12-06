@@ -805,8 +805,9 @@ pub fn sort_compare(a: &Value, b: &Value) -> Ordering {
 /// then plain digits for magnitudes from 1E-15 up to (not including) 1E+20, E notation from 1E+20 up.
 /// Below 1E-15 the result is [`number_to_short_text`]. Measured in Excel: `2^53` gives `9007199254740990`,
 /// `1E+20` gives `1E+20`, `1E-15` gives `0.000000000000001`.
-/// Below 1 a decimal longer than 21 characters (sign excluded: `0.` plus 19 decimals) is also
-/// written in E notation, as Excel caches `IMCSCH("13+5j")` (`1.28233995888454E-06`).
+/// Below 1 a decimal longer than 20 characters (sign excluded: `0.` plus 18 decimals) is also
+/// written in E notation (measured: `1.23456789012345E-5&""` is `1.23456789012345E-05`, while
+/// `1.23456789012345E-4&""` is `0.000123456789012345`). Complex-number text keeps its own 21-character rule.
 pub fn number_to_text(n: f64) -> String {
     if n == 0.0 || !n.is_finite() {
         return "0".into();
@@ -816,9 +817,9 @@ pub fn number_to_text(n: f64) -> String {
         return number_to_short_text(n);
     }
     let digits = digits.trim_end_matches('0');
-    // Below 1: `0.`, the leading zeros, then the digits; past 19 decimals Excel switches to E notation.
-    if exp < 0 && usize::try_from(-exp - 1).unwrap_or(0) + digits.len() > 19 {
-        return number_to_short_text(n);
+    // Below 1: `0.`, the leading zeros, then the digits; past 18 decimals Excel switches to E notation.
+    if exp < 0 && usize::try_from(-exp - 1).unwrap_or(0) + digits.len() > 18 {
+        return sci_text(n, 15);
     }
     let mut out = String::with_capacity(40);
     if n < 0.0 {
@@ -993,25 +994,24 @@ mod tests {
         assert_eq!(number_to_text(999999999999999.0), "999999999999999");
         assert_eq!(number_to_text(9.999999999999999e-10), "0.000000001");
         assert_eq!(number_to_text(-9.999999999999999e-10), "-0.000000001");
-        assert_eq!(number_to_text(0.0000692361330972509), "0.0000692361330972509");
+        assert_eq!(number_to_text(0.0000692361330972509), "6.92361330972509E-05");
         assert_eq!(number_to_text(1.0 / 3.0), "0.333333333333333");
     }
 
-    /// Excel switches to scientific when the 15-digit decimal would be longer than 21 characters
-    /// (`0.` plus 19 decimals). Excel-verified: IMTAN, IMSECH, IMCSCH and IMEXP results cached by
-    /// Excel for Mac in the `formulas` project's test.xlsx (ENGINEERING!S53, R47, S37, V37, V39).
+    /// Excel switches to scientific when the 15-digit decimal would be longer than 20 characters
+    /// (`0.` plus 18 decimals), sign not counted. Measured in Excel 365 for Windows with `(x)&""`.
     #[test]
     fn number_text_small_magnitudes() {
-        assert_eq!(number_to_text(6.92361330972509e-5), "0.0000692361330972509");
+        assert_eq!(number_to_text(6.92361330972509e-5), "6.92361330972509E-05");
         assert_eq!(number_to_text(2.41377759972715e-4), "0.000241377759972715");
         assert_eq!(number_to_text(1.28233995888454e-6), "1.28233995888454E-06");
         assert_eq!(number_to_text(-4.48088972789593e-6), "-4.48088972789593E-06");
         assert_eq!(number_to_text(5.98317105631764e-7), "5.98317105631764E-07");
         assert_eq!(number_to_text(-2.99158552811404e-7), "-2.99158552811404E-07");
-        // Just below powers of ten: the 21-character limit, and the rounded magnitude.
-        assert_eq!(number_to_text(9.99999999999999e-5), "0.0000999999999999999");
+        // Just below powers of ten: the 20-character limit, and the rounded magnitude.
+        assert_eq!(number_to_text(9.99999999999999e-5), "9.99999999999999E-05");
         assert_eq!(number_to_text(9.99999999999999e-6), "9.99999999999999E-06");
-        assert_eq!(number_to_text(9.9999999999999e-6), "0.0000099999999999999");
+        assert_eq!(number_to_text(9.9999999999999e-6), "9.9999999999999E-06");
         assert_eq!(number_to_text(9.99999999999999e-9), "9.99999999999999E-09");
         assert_eq!(number_to_text(-9.99999999999999e-9), "-9.99999999999999E-09");
         assert_eq!(number_to_text(9.99999999999999e-10), "9.99999999999999E-10");
