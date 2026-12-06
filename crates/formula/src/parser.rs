@@ -812,8 +812,46 @@ pub fn parse_struct(table: &str, body: &str) -> Result<StructRef, String> {
         if let Some(rest) = body.strip_prefix('@') {
             specifiers.push(StructItem::ThisRow);
             let rest = rest.trim();
-            let rest = rest.strip_prefix('[').and_then(|r| r.strip_suffix(']')).unwrap_or(rest);
-            if !rest.is_empty() {
+            if rest.starts_with('[') {
+                // `@[a]` or `@[a]:[b]`: one or two bracketed columns joined by `:`.
+                let mut depth = 0;
+                let mut cur = String::new();
+                let mut gap = String::new();
+                let mut esc = false;
+                for c in rest.chars() {
+                    if esc {
+                        cur.push(c);
+                        esc = false;
+                        continue;
+                    }
+                    match c {
+                        '\'' if depth > 0 => {
+                            cur.push(c);
+                            esc = true;
+                        }
+                        '[' if depth == 0 => {
+                            let sep = gap.trim();
+                            if (cols.is_empty() && !sep.is_empty()) || (!cols.is_empty() && sep != ":") {
+                                return Err(unexpected(sep));
+                            }
+                            gap.clear();
+                            depth = 1;
+                        }
+                        ']' if depth > 0 => {
+                            depth = 0;
+                            cols.push(column(&std::mem::take(&mut cur))?);
+                        }
+                        _ if depth > 0 => cur.push(c),
+                        _ => gap.push(c),
+                    }
+                }
+                if depth > 0 {
+                    return Err("unclosed `[` in structured reference".to_string());
+                }
+                if !gap.trim().is_empty() {
+                    return Err(unexpected(gap.trim()));
+                }
+            } else if !rest.is_empty() {
                 cols.push(column(rest)?);
             }
         } else if let Some(i) = item(body) {
