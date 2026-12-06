@@ -1154,13 +1154,7 @@ fn rich_string_runs(b: &mut Bytes<'_>) -> Result<(String, Vec<(u16, u16)>), IoEr
             b.rest = &[];
             return Ok((text, runs));
         };
-        runs = raw
-            .chunks_exact(4)
-            .filter_map(|c| match *c {
-                [i0, i1, f0, f1] => Some((u16::from_le_bytes([i0, i1]), u16::from_le_bytes([f0, f1]))),
-                _ => None,
-            })
-            .collect();
+        runs = raw.as_chunks::<4>().0.iter().map(|&[i0, i1, f0, f1]| (u16::from_le_bytes([i0, i1]), u16::from_le_bytes([f0, f1]))).collect();
     }
     if flags & 2 != 0 {
         // [MS-XLSB] 2.5.103 PhRun: ichFirst, ichMom, cchMom, ifnt (u16 each)
@@ -1213,6 +1207,32 @@ fn str_runs(text: &str, raw: &[(u16, u16)], fonts: &[RunFont]) -> Option<Vec<Run
         runs.push(Run { len: u32::try_from(next.checked_sub(*start)?).ok()?, font: font.clone() });
     }
     split_runs(text, &runs).is_some().then_some(runs)
+}
+
+#[cfg(test)]
+mod str_run_tests {
+    use super::*;
+
+    #[test]
+    fn ich_counts_utf16_units_and_must_start_a_character() {
+        let fonts = vec![RunFont::default(), RunFont { bold: Some(true), ..RunFont::default() }];
+        // "é😀ab": 😀 is UTF-16 units 1-2, so ich 3 is "a" (byte 6).
+        let r = str_runs("é😀ab", &[(1, 1), (3, 0)], &fonts).map(|r| r.iter().map(|r| r.len).collect::<Vec<_>>());
+        assert_eq!(r, Some(vec![2, 4, 2]));
+        // ich 2 falls between the halves of the surrogate pair: flat text.
+        assert_eq!(str_runs("é😀ab", &[(2, 1)], &fonts), None);
+        // A run at the very end of the text is ignored.
+        assert_eq!(str_runs("ab", &[(1, 1), (2, 0)], &fonts).map(|r| r.len()), Some(2));
+    }
+
+    #[test]
+    fn a_cut_short_run_array_keeps_the_text() {
+        // fRichStr, "ab", 2 runs announced, one written.
+        let mut data = vec![1u8, 2, 0, 0, 0, b'a', 0, b'b', 0, 2, 0, 0, 0];
+        data.extend([1, 0, 0, 0]);
+        let (text, runs) = rich_string_runs(&mut Bytes::new(&data)).expect("text is kept");
+        assert_eq!((text.as_str(), runs.len()), ("ab", 0));
+    }
 }
 
 /// The shared-string table: the strings, the runs of the rich ones, and the BrtFont list (as run
@@ -1510,13 +1530,10 @@ impl FormulaGroups for Target<'_> {
 const SHORT_CELLS: std::ops::RangeInclusive<u16> = 12..=18;
 const SHORT_CELL_OFFSET: u16 = 11;
 
+type CellValue<'a> = (Value, Option<Vec<Run>>, Option<FormulaBytes<'a>>);
+
 /// A cell record's value, its rich-text runs (shared or inline rich strings) and formula bytes.
-fn value<'a>(
-    id: u16,
-    b: &mut Bytes<'a>,
-    strings: &Strings,
-    budget: &mut Budget,
-) -> Result<(Value, Option<Vec<Run>>, Option<FormulaBytes<'a>>), IoError> {
+fn value<'a>(id: u16, b: &mut Bytes<'a>, strings: &Strings, budget: &mut Budget) -> Result<CellValue<'a>, IoError> {
     let id = if SHORT_CELLS.contains(&id) { id - SHORT_CELL_OFFSET } else { id };
     let mut runs = None;
     let value = match id {
