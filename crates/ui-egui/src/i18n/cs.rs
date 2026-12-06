@@ -454,6 +454,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Point" => "Výběr odkazu",
         "Calculate" => "Přepočítat",
         "Select destination and press Enter or choose Paste" => "Vyberte cíl a stiskněte Enter nebo zvolte Vložit",
+        "End Mode" => "Režim End",
         "Extend Selection" => "Rozšířit výběr",
         "Add or Remove Selection" => "Přidat nebo odebrat výběr",
         "General" => "Obecný",

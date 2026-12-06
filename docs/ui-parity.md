@@ -217,15 +217,16 @@ A character egui has no key for (`č`, `ö`, `<`) falls back to the key's positi
 | Shift+F10, Alt+Shift+F10, Ctrl+F1 | Shift+F10, Cmd+Option+R | context menu, Error Checking, ribbon | **added** |
 | Ctrl+Alt+Shift+P | Cmd+Option+Shift+P | Python mode on or off | **added** |
 | F3 | not checked | Paste Name dialog, only when the workbook has names: OK puts the name at the caret of the formula being edited (or starts `=Name`), Paste List writes each name and what it refers to from the active cell (`formulas.pasteName`) | **added** |
-| F1, F6 / Shift+F6, F8 / Shift+F8, F11, End mode | same | help, pane cycling, extend/add mode, chart sheet | missing (no such feature yet) |
+| F1, F6 / Shift+F6, F8 / Shift+F8, F11 | same | help, pane cycling, extend/add mode, chart sheet | missing (no such feature yet) |
 | Ctrl+Q, Ctrl+Shift+U, Ctrl+Alt+P | same | Quick Analysis, formula bar height, tooltips | missing |
-| F1, F6 / Shift+F6, F8 / Shift+F8, F11, End mode | same | help, pane cycling, extend/add mode, chart sheet | missing (no such feature yet) |
+| F1, F6 / Shift+F6, F8 / Shift+F8, F11 | same | help, pane cycling, extend/add mode, chart sheet | missing (no such feature yet) |
 | Ctrl+Q, Ctrl+Alt+P | same | Quick Analysis, tooltips | missing |
 | Ctrl+A after a function name or inside a call | Cmd+A | Function Arguments on that call, its arguments filled in; OK replaces only that call. Elsewhere Ctrl+A selects the text | **added** |
+| End, then an arrow / Shift+arrow / Home | same | End Mode: the next arrow jumps to the edge of the data as Ctrl+arrow does, Shift+arrow extends as Ctrl+Shift+arrow, Home goes to the last used cell as Ctrl+End; the status bar shows "End Mode"; one movement only, End again, Esc, any other key, a clipboard action, a message or the window losing focus ends it | **added** |
 | F8, Shift+F8 | same | Extend Selection (arrows, Page keys, Ctrl+arrows, Home and clicks extend from the anchor) and Add or Remove Selection (arrows move the active cell and keep the areas, Shift+arrows grow a new area, a click adds or removes an area); the status bar names the mode; the key again, Esc or editing a cell ends it (`ui.selectionMode`) | **added** |
-| F1, F6 / Shift+F6, F11, End mode | same | help, pane cycling, chart sheet | missing (no such feature yet) |
+| F1, F6 / Shift+F6, F11 | same | help, pane cycling, chart sheet | missing (no such feature yet) |
 | F4, Ctrl+Y with nothing to redo | Cmd+Y | Repeat (`edit.repeat`): the last menu command that changed the workbook runs again on the selection as its own undo step; steps aimed at a named range, cell or object, and typing, are not repeated | **added** |
-| F1, F3, F6 / Shift+F6, F11, End mode | same | help, Paste Name, pane cycling, chart sheet | missing (no such feature yet) |
+| F1, F3, F6 / Shift+F6, F11 | same | help, Paste Name, pane cycling, chart sheet | missing (no such feature yet) |
 | Ctrl+Q | Control+Q (Cmd+Q stays Quit) | Quick Analysis | **added** (#791) |
 | Ctrl+A after a function name, Ctrl+Alt+P | same | Function Arguments, tooltips | missing |
 | Ctrl+Shift+A after a function name | Control+Shift+A | argument names: `=SUMIF(` becomes `=SUMIF(range,criteria,sum_range)`, the `(` added when missing; one Undo takes them back | **added** |
@@ -365,6 +366,7 @@ scrollbar bugs 2–4 · pixel/feel pass against observed Excel 7–12.
 | Date | Change | Summary |
 |---|---|---|
 | 2026-12-06 | minor | Ctrl+F6 / Ctrl+Shift+F6 switch to the next / previous workbook window (`window.next`), wrapping and skipping hidden windows, as in Excel (Windows and Linux) |
+| 2026-12-06 | minor | End mode: End, then an arrow, Shift+arrow or Home jumps, extends or goes to the last used cell as its Ctrl form, once; "End Mode" on the status bar, as Excel (from storytold/gridcraft#2521 by Harrison-Booth) |
 | 2026-12-06 | minor | F4 repeats the last action (`edit.repeat`): the last menu command that changed the workbook on the selection runs again on the current selection, as its own undo step. Ctrl+Y (Cmd+Y) repeats too when there is nothing to redo, as in Excel (from storytold/gridcraft#2087 by dantebertuzzi) |
 | 2026-10-24 | minor | Show page breaks (`view.showPageBreaks`, File › Options): Normal view draws a dashed line after each page's last column and last row, from the print pagination (paper, orientation, margins, scaling, print area, manual breaks). Page Break Preview turns it on for its sheet, and Normal view keeps the lines, as in Excel; a display option, not an edit (undo and redo leave it as it is) and not saved with the file. Lines are cut to the visible cells. Page Setup and Size take A2, A1 and A0 (A2 is `paperSize` 66 in XLSX; A1 and A0 have no id there) (#2474) |
 | 2026-11-30 | minor | High contrast display theme (`view.theme {mode: "highContrast"}`, View › Display theme, Options): black chrome, white text at 7:1, a cyan accent; it does not follow the operating system's contrast setting yet |

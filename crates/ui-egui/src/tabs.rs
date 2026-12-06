@@ -494,6 +494,9 @@ pub fn status_modes(app: &SheetApp) -> Vec<String> {
     if let Some(label) = app.grid.selection_mode.status_text() {
         parts.push(lang.tr(label).to_string());
     }
+    if app.grid.end_mode {
+        parts.push(lang.tr("End Mode").to_string());
+    }
     if app.session.prefs.fixed_decimal {
         parts.push(lang.tr("Fixed Decimal").to_string());
     }
