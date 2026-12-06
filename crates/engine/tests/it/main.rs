@@ -18,6 +18,7 @@ mod autofit_filter_buttons;
 mod big_clipboard_copy;
 mod border_style_names;
 mod cascading_filter_values;
+mod cell_address_book_quotes;
 mod cell_address_other_sheet;
 mod cell_style_link;
 mod cf_3d_reference;
