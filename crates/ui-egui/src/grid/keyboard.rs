@@ -112,11 +112,7 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
                     Key::ArrowRight => mv(app, 0, if sh.right_to_left { -1 } else { 1 }),
                     Key::PageDown if !cmd => mv(app, page, 0),
                     Key::PageUp if !cmd => mv(app, -page, 0),
-                    // Ctrl+Shift+Page Down / Page Up select the next / previous sheet too.
-                    Key::PageDown if shift => app.run_or_alert("sheet.groupNext", json!({})),
-                    Key::PageUp if shift => app.run_or_alert("sheet.groupPrevious", json!({})),
-                    Key::PageDown => app.run_or_alert("sheet.next", json!({})),
-                    Key::PageUp => app.run_or_alert("sheet.previous", json!({})),
+                    Key::PageDown | Key::PageUp => sheet_key(app, key == Key::PageDown, shift),
                     // Add mode: Home and End move the active cell as arrows do, keeping the selected areas.
                     Key::Home if cmd => {
                         let r = sh.freeze.map(|f| f.0).unwrap_or(0);
@@ -546,4 +542,16 @@ fn cancel_pending(app: &mut SheetApp) {
         app.session.clipboard = None;
         app.session.format_painter = None;
     }
+}
+
+/// Ctrl+Page Down / Page Up switch to the next / previous sheet; with Shift they select it too
+/// (extend the sheet group).
+fn sheet_key(app: &mut SheetApp, down: bool, shift: bool) {
+    let id = match (down, shift) {
+        (true, false) => "sheet.next",
+        (false, false) => "sheet.previous",
+        (true, true) => "sheet.groupNext",
+        (false, true) => "sheet.groupPrevious",
+    };
+    app.run_or_alert(id, json!({}));
 }
