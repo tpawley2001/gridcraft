@@ -483,6 +483,17 @@ pub(crate) fn sync_totals(cx: &mut crate::cmd::Ctx) {
     }
 }
 
+/// `Table[Column]` as formula text, with the column name escaped the way structured references
+/// need (`'` before `[`, `]`, `#` and `'`), so `Price [USD]` reads back as the same column.
+pub(crate) fn column_ref(table: &str, column: &str) -> String {
+    gridcraft_formula::printer::struct_ref_file(&gridcraft_formula::StructRef {
+        table: table.to_string(),
+        specifiers: Vec::new(),
+        col_start: Some(column.to_string()),
+        col_end: None,
+    })
+}
+
 /// The total function `f` is when it is exactly `SUBTOTAL(n,Table[Column])` over `column`.
 fn total_function(f: &Formula, table: &str, column: &str) -> Option<TotalsFn> {
     let qualify = |e: gridcraft_formula::Expr| {
@@ -499,7 +510,7 @@ fn total_function(f: &Formula, table: &str, column: &str) -> Option<TotalsFn> {
         .into_iter()
         .find(|func| {
             func.subtotal_code().is_some_and(|code| {
-                gridcraft_formula::parse(&format!("SUBTOTAL({code},{table}[{column}])"))
+                gridcraft_formula::parse(&format!("SUBTOTAL({code},{})", column_ref(table, column)))
                     .is_ok_and(|e| gridcraft_formula::print(&qualify(e)).eq_ignore_ascii_case(&now))
             })
         })
