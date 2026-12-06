@@ -854,15 +854,19 @@ impl<'h> Evaluator<'h> {
             },
             _ => 0,
         };
+        let mut area_values = Vec::new();
         let value = match ev {
             Ev::R(areas) if areas.len() > 1 => {
-                // Multi-area references (unions): flatten into one row for aggregates.
+                // Multi-area references (unions): flatten into one row for aggregates, and keep
+                // each area's own value for functions that lay the areas out one by one.
                 let mut vals = Vec::new();
                 for ar in &areas {
-                    match self.area_value(ar) {
+                    let v = self.area_value(ar);
+                    match &v {
                         Value::Array(a) => vals.extend(a.data.iter().cloned()),
-                        v => vals.push(v),
+                        v => vals.push(v.clone()),
                     }
+                    area_values.push(v);
                 }
                 Value::from(Array::row(vals))
             }
@@ -870,7 +874,7 @@ impl<'h> Evaluator<'h> {
         };
         // Only an argument left out (`f(a,,b)`) is omitted; one that computes a blank is given.
         let blank_value = !from_ref && value == Value::Empty && lambda_at != Some(i) && !missing;
-        Arg { value, from_ref, blank_value, trimmed_blanks, multi_area, from_literal: false }
+        Arg { value, from_ref, blank_value, trimmed_blanks, multi_area, areas: area_values, from_literal: false }
     }
 
     /// Calls a worksheet function with its evaluated arguments.
@@ -1019,7 +1023,15 @@ impl<'h> Evaluator<'h> {
             let arg = if let Some(&(_, area, _)) = ranges.iter().find(|(r, _, _)| *r == i) {
                 // Blank counts (COUNTIFS with `""`) add the cells reading the range leaves out.
                 let trimmed_blanks = self.trimmed_blanks(&area);
-                Arg { value: Value::Empty, from_ref: true, blank_value: false, trimmed_blanks, multi_area: false, from_literal: false }
+                Arg {
+                    value: Value::Empty,
+                    from_ref: true,
+                    blank_value: false,
+                    trimmed_blanks,
+                    multi_area: false,
+                    areas: Vec::new(),
+                    from_literal: false,
+                }
             } else {
                 let missing = args.get(i).is_some_and(|a| matches!(a, Expr::Missing));
                 self.builtin_arg(spec, n, i, ev, missing, &mut state)
@@ -1161,7 +1173,7 @@ impl<'h> Evaluator<'h> {
         let (Some(sum), Some(count)) = (gridcraft_functions::lookup("SUM"), gridcraft_functions::lookup("COUNT")) else {
             return Err(err(CellError::Name));
         };
-        let args = [Arg { value, from_ref, blank_value, trimmed_blanks: 0, multi_area: false, from_literal: false }];
+        let args = [Arg { value, from_ref, blank_value, trimmed_blanks: 0, multi_area: false, areas: Vec::new(), from_literal: false }];
         if kind != Agg::Count {
             match gridcraft_functions::call(sum, &args, &mut FnCtx { ev: self, criteria: None, lambda: None, capped_text: false }) {
                 Value::Number(n) => acc.sum.add(n),
