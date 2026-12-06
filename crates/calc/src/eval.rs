@@ -167,6 +167,8 @@ pub fn resolve_struct(wb: &Workbook, sheet: usize, at: CellRef, s: &StructRef) -
         if has(StructItem::Headers) {
             match hdr {
                 Some(h) => add(h, h),
+                // `[#Headers],[#Data]` on a table without a header row is the data rows (as Excel).
+                None if has(StructItem::Data) => {}
                 None => return Err(CellError::Ref),
             }
         }

@@ -184,6 +184,7 @@ mod table_growth_struct_refs;
 mod table_header_rename_names;
 mod table_header_row_delete;
 mod table_header_row_toggle;
+mod table_headers_data_no_header_row;
 mod table_rename_let_locals;
 mod table_resize_overlap;
 mod table_style_looks;
