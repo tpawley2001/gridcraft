@@ -188,6 +188,9 @@ fn three_d_reference_in_names_and_value_arguments() {
         ("=SUM(TdU)", X::E(Null)),
         ("=ISREF(Td)", X::B(false)),
         ("=CONCAT(Td)", X::T("101001000")),
+        // Probe 1206zo: INDIRECT of a name that holds a 3-D reference is #REF! (not a reference).
+        ("=SUM(INDIRECT(\"Td\"))", X::E(Ref)),
+        ("=ISREF(INDIRECT(\"Td\"))", X::B(false)),
         ("=MODE(Sheet2:Sheet4!E1)", X::E(Ref)),
         ("=MODE.SNGL(Sheet2:Sheet4!E1:E2)", X::E(Ref)),
         ("=SUMX2MY2(Sheet2:Sheet4!E1,Sheet2:Sheet4!E2)", X::E(Ref)),
