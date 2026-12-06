@@ -180,7 +180,8 @@ fn name_slot_violation(name: &str, args: &[Expr]) -> Option<usize> {
 /// SEQUENCE, IFERROR or ABS there, and opens one with TAKE, DROP, XLOOKUP, LET, TRIMRANGE or
 /// ANCHORARRAY. As an operand of `:` it also refuses CHOOSEROWS, EXPAND, SORTBY, TRANSPOSE, WRAPROWS,
 /// IFNA, LOOKUP, VLOOKUP, HLOOKUP and MAP, and opens IFS, SWITCH, IF, CHOOSE, SINGLE and a LAMBDA
-/// invocation.
+/// invocation. In a reference-only slot it opens REDUCE (its accumulator can be a reference) and
+/// SINGLE, and refuses SCAN, BYROW, LOOKUP, VLOOKUP, XMATCH, SORTBY, HYPERLINK and IFNA.
 fn call_may_return_reference(name: &str) -> bool {
     let name = crate::normalize_function_name(name);
     matches!(
@@ -199,6 +200,8 @@ fn call_may_return_reference(name: &str) -> bool {
             | "LAMBDA"
             | "TRIMRANGE"
             | "ANCHORARRAY"
+            | "REDUCE"
+            | "SINGLE"
     ) || BUILTIN_FUNCTIONS.binary_search(&name.as_str()).is_err()
 }
 
