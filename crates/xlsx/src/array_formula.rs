@@ -741,16 +741,13 @@ impl<'a> Legacy<'a> {
             self.reference_position = self.first_of_array && param == Param::Single && one_item_array(&name, operand);
             // ARRAYTOTEXT evaluates its argument as an array.
             self.first_match = !self.discarded && arg_ctx == Ctx::Ref && name != "ARRAYTOTEXT";
-            let union_operand = matches!(operand, Expr::Binary(BinOp::Union, ..));
-            // A spill reference (`TYPE(D1#)`, read from `TYPE(_xlfn.ANCHORARRAY(D1))`) is not intersected
-            // by TYPE: a legacy TYPE of it is 64 (measured in Excel).
-            let spill_operand = matches!(operand, Expr::Unary(UnOp::Spill, _)) || matches!(operand, Expr::Call(n, _) if n == "ANCHORARRAY");
+            let type_intersects = name == "TYPE" && arg_ctx == Ctx::Ref && type_intersected(operand);
             let (arg, kind) = self.expr(arg, sheet, arg_ctx, depth);
             // TYPE intersects a multi-cell reference but keeps an array constant or a computed
             // array whole: a legacy `TYPE(P2:P5)` is TYPE of the cell in the formula's row (#VALUE!,
             // 16, outside the range), while `TYPE(P2:P5+0)` and `TYPE({1,2})` are 64 (measured in
             // Excel).
-            let (arg, kind) = if name == "TYPE" && arg_ctx == Ctx::Ref && kind == Kind::Ref && !union_operand && !spill_operand {
+            let (arg, kind) = if type_intersects && kind == Kind::Ref {
                 self.inserted += 1;
                 (at(arg), Kind::Scalar)
             } else {
@@ -912,6 +909,12 @@ fn reduced_to_first(name: &str, i: usize, param: Param, ctx: Ctx, operand: &Expr
         "TEXTSPLIT" => i == 0,
         _ => false,
     }
+}
+
+/// Whether a legacy TYPE intersects `operand` when it is a multi-cell reference: not a union, and not
+/// a spill reference (`TYPE(D1#)`, read from `TYPE(_xlfn.ANCHORARRAY(D1))`, is 64, measured in Excel).
+fn type_intersected(operand: &Expr) -> bool {
+    !matches!(operand, Expr::Binary(BinOp::Union, ..) | Expr::Unary(UnOp::Spill, _)) && !matches!(operand, Expr::Call(n, _) if n == "ANCHORARRAY")
 }
 
 /// A one-item array constant (`{2}`) as an argument of a function that returns a reference.
