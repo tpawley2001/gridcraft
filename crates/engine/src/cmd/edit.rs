@@ -5,8 +5,8 @@ use gridcraft_model::{Cell, Formula, StyleId};
 use serde_json::{Value as Json, json};
 
 use super::{
-    CommandSpec, EngineError, Result, bad, bool_param, can_format_cells, can_redo, can_undo, cell_param, cell_param_on, cmd, edit, f64_param,
-    has_clipboard, has_doc, locked_cell_error, ok, split_sheet, str_param, target_range, target_ranges, target_sheet, u32_param,
+    CommandSpec, EngineError, Result, bad, bool_param, can_format_cells, can_redo, can_repeat, can_undo, cell_param, cell_param_on, cmd, edit,
+    f64_param, has_clipboard, has_doc, locked_cell_error, ok, split_sheet, str_param, target_range, target_ranges, target_sheet, u32_param,
 };
 use crate::selection::{current_region, jump};
 use crate::{Clipboard, Session};
@@ -125,6 +125,11 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "edit.goToSpecial", "Go To Special…", ["Home", "Editing", "Find & Select"], None, "{kind: blanks|constants|formulas|comments|lastCell|currentRegion|visible|conditionalFormats|dataValidation|errors|numbers|text|rowDifferences|columnDifferences, types?: [numbers|text|logicals|errors] (constants, formulas; default all), same?: bool (dataValidation: only the active cell's rule)}", has_doc, go_to_special),
         cmd!(noundo "edit.undo", "Undo", ["Edit"], Some("Cmd+Z"), "{steps?: 1}", can_undo, undo),
         cmd!(noundo "edit.redo", "Redo", ["Edit"], Some("Cmd+Y"), "{steps?: 1}", can_redo, redo),
+        // Not journaled: the command it repeats journals itself and records its own undo step.
+        CommandSpec {
+            journal: false,
+            ..cmd!(noundo "edit.repeat", "Repeat", ["Edit"], Some("F4"), "{} → {repeated} (runs the last menu command again on the selection)", can_repeat, repeat)
+        },
         cmd!(noundo "edit.copy", "Copy", ["Home", "Clipboard"], Some("Cmd+C"), "{range?, html?: bool} → {range, text, html?} (html: a styled HTML table, only when requested and small enough)", has_doc, copy),
         cmd!(noundo "edit.cut", "Cut", ["Home", "Clipboard"], Some("Cmd+X"), "{range?, html?: bool} → {range, text, html?} (html: a styled HTML table, only when requested and small enough)", has_doc, cut),
         cmd!(
@@ -243,6 +248,13 @@ fn undo(s: &mut Session, p: &Json) -> Result<Json> {
 
 fn redo(s: &mut Session, p: &Json) -> Result<Json> {
     history(s, p, false)
+}
+
+/// Repeat (F4, or Ctrl+Y with nothing to redo): the last menu command again, on the current selection.
+fn repeat(s: &mut Session, _: &Json) -> Result<Json> {
+    let Some((id, params)) = s.last_action.clone() else { return Err(bad("edit.repeat", "nothing to repeat")) };
+    let result = s.execute(&id, params)?;
+    Ok(json!({"repeated": id, "result": result}))
 }
 
 /// Undo (`undo`) or Redo of `steps` steps on the active workbook. A sheet move between workbooks

@@ -28,6 +28,15 @@ fn keyboard_elsewhere(app: &SheetApp, ctx: &egui::Context, resp: &egui::Response
         || app.macros.question.is_some()
 }
 
+/// Excel: F4 repeats the last action on the selection; with nothing to repeat, or with Shift or
+/// Alt held, it does nothing.
+fn repeat_last_action(app: &mut SheetApp, m: egui::Modifiers) {
+    if !m.shift && !m.alt && app.session.last_action.is_some() {
+        app.run_or_alert("edit.repeat", json!({}));
+        app.grid.ensure_visible = true;
+    }
+}
+
 /// Grid keyboard handling when no text field has focus.
 pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Response, geo: &Geo, sh: &Sheet) {
     if keyboard_elsewhere(app, ctx, resp) {
@@ -174,7 +183,7 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
                     }
                     Key::F8 if !cmd => toggle_selection_mode(app, shift),
                     Key::F9 => app.run_or_alert("formulas.calculateNow", json!({})),
-                    Key::F4 if !cmd => {}
+                    Key::F4 if !cmd => repeat_last_action(app, m),
                     // Ctrl+Shift+letter (⌘⇧letter) runs the macro with that shortcut, unless GridCraft uses it.
                     _ if cmd && shift && !m.alt && crate::macro_ui::run_shortcut(app, key) => {}
                     _ if cmd && !crate::keymap::altgr_text(ctx, m, ctx.os() == egui::os::OperatingSystem::Mac) => {
