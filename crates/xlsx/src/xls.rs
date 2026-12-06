@@ -1355,7 +1355,7 @@ impl SheetState<'_> {
 /// RK number ([MS-XLS] 2.5.217): a 30-bit integer or the top of an IEEE double, maybe ×100.
 fn rk(v: u32) -> Value {
     let n = if v & 2 != 0 { f64::from((v as i32) >> 2) } else { f64::from_bits(u64::from(v & !3) << 32) };
-    Value::number(if v & 1 != 0 { n / 100.0 } else { n })
+    crate::stored_number(if v & 1 != 0 { n / 100.0 } else { n })
 }
 
 /// Attaches every pending formula to its anchor's template, returning how many shared
@@ -1788,7 +1788,7 @@ fn sheet_record(rec: &Record<'_>, st: &mut SheetState<'_>, budget: &mut Budget, 
         CODE_NAME => st.sheet.code_name = code_name(&mut c),
         0x0203 => {
             let (r, col, x) = (c.u16()?, c.u16()?, c.u16()?);
-            let v = Value::number(c.f64()?);
+            let v = crate::stored_number(c.f64()?);
             st.put(budget, r, col, x, v)?;
         }
         0x027E => {
@@ -2102,7 +2102,7 @@ fn formula_cell(c: &mut Cursor<'_, '_>, st: &mut SheetState<'_>, budget: &mut Bu
             _ => Value::Empty,
         }
     } else {
-        Value::number(f64::from_le_bytes(val))
+        crate::stored_number(f64::from_le_bytes(val))
     };
     let Some(pos) = st.pos(r, col) else { return Ok(()) };
     budget.cell()?;
