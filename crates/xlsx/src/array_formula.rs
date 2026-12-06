@@ -727,7 +727,18 @@ impl<'a> Legacy<'a> {
             self.first_of_array = !self.discarded && arg_ctx == Ctx::Value && (if_result || reduced_to_first(&name, i, param, ctx, operand));
             // ARRAYTOTEXT evaluates its argument as an array.
             self.first_match = !self.discarded && arg_ctx == Ctx::Ref && name != "ARRAYTOTEXT";
+            let union_operand = matches!(operand, Expr::Binary(BinOp::Union, ..));
             let (arg, kind) = self.expr(arg, sheet, arg_ctx, depth);
+            // TYPE intersects a multi-cell reference but keeps an array constant or a computed
+            // array whole: a legacy `TYPE(P2:P5)` is TYPE of the cell in the formula's row (#VALUE!,
+            // 16, outside the range), while `TYPE(P2:P5+0)` and `TYPE({1,2})` are 64 (measured in
+            // Excel).
+            let (arg, kind) = if name == "TYPE" && arg_ctx == Ctx::Ref && kind == Kind::Ref && !union_operand {
+                self.inserted += 1;
+                (at(arg), Kind::Scalar)
+            } else {
+                (arg, kind)
+            };
             // A value parameter given several values evaluates the function once per value.
             lifted |= match param {
                 Param::Value | Param::Single => kind == Kind::Array || (kind == Kind::Ref && arg_ctx.arrays()),

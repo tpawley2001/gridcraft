@@ -11122,3 +11122,4 @@ fn a_file_password_dirties_the_workbook_and_survives_undo() {
     let journal = serde_json::to_string(&s.journal).unwrap();
     assert!(!journal.contains(PW), "{journal}");
 }
+mod legacy_type_reference_1205dv;
