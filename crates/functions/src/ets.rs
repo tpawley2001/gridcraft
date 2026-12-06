@@ -701,6 +701,14 @@ fn holdout(n: usize, m: usize) -> Option<usize> {
     (held >= 4).then(|| n - held)
 }
 
+/// Points the non-seasonal parameter search trains on before scoring its forecasts of the rest:
+/// all but the last `3 + ⌈n/4⌉` points (`None` when fewer than two remain). Identified from
+/// Excel's α on 12, 13 and 24 point series: 24 points train on 15, 12 points on 6.
+fn selection_split(n: usize) -> Option<usize> {
+    let held = 3 + n.div_ceil(4);
+    n.checked_sub(held).filter(|&k| k >= 2)
+}
+
 /// Multi-step forecast error of a parameter set: the model filters the first `k` points and its
 /// forecasts are scored against the rest; without a hold-out, the in-sample one-step errors.
 fn holdout_cost(y: &[f64], init: &Init, p: Params, split: Option<usize>) -> f64 {
@@ -724,9 +732,10 @@ fn in_sample_cost(y: &[f64], init: &Init, p: Params) -> f64 {
 const GRID: [f64; 10] = [0.001, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
 
 /// Candidate α without seasonality, largest first: the grid from 0.1 up plus the α values Excel's
-/// seasonal search lands on (0.126, 0.251, 0.501, 0.751). Excel answers α 0.126 for an
-/// alternating rising series fitted with seasonality 0.
-const ALPHAS: [f64; 13] = [0.9, 0.8, 0.751, 0.7, 0.6, 0.501, 0.5, 0.4, 0.3, 0.251, 0.2, 0.126, 0.1];
+/// seasonal search lands on (0.126, 0.251, 0.501, 0.751) and 0.002. Excel answers α 0.126 for an
+/// alternating rising series fitted with seasonality 0, and 0.002 when a missing point is
+/// completed with zero.
+const ALPHAS: [f64; 14] = [0.9, 0.8, 0.751, 0.7, 0.6, 0.501, 0.5, 0.4, 0.3, 0.251, 0.2, 0.126, 0.1, 0.002];
 
 /// Steps of the seasonal search: the share of the smoothing budget given to α − β, β and γ.
 const SEASON_STEPS: [f64; 5] = [0.0, 0.125, 0.25, 0.5, 0.75];
@@ -750,7 +759,7 @@ fn round6(v: f64) -> f64 {
 /// Chooses α, β and, with seasonality, γ.
 ///
 /// Without seasonality: α from [`ALPHAS`], β from the grid (0.001, then 0.1 to 0.9, β ≤ α), scored
-/// by the hold-out forecast error ([`holdout_cost`]); ties keep α from the largest down and β from
+/// by the forecast error over the last points ([`selection_split`], [`holdout_cost`]); ties keep α from the largest down and β from
 /// the smallest up. This reproduces Excel's choice on the series measured (α 0.9 on exact data and
 /// a noisy trend, 0.1 on a smooth wave, 0.126 on an alternating rise; β 0.001).
 ///
@@ -759,12 +768,12 @@ fn round6(v: f64) -> f64 {
 /// nothing improves on it (exactly fitted data). Its search path is not identified: this scans
 /// that lattice by greedy descent of the in-sample squared error from that point, which agrees
 /// with Excel on a minority (about a fifth) of the noisy seasonal series measured.
-fn optimise(y: &[f64], init: &Init, m: usize) -> Params {
+fn optimise(y: &[f64], init: &Init) -> Params {
     // Costs within rounding noise of the best (exactly fitted data) are ties.
     let noise = 1e-18 * y.iter().map(|v| v * v).sum::<f64>();
     let better = |v: f64, best: f64| v < best - noise.max(best * 1e-12);
     if init.season.is_empty() {
-        let split = holdout(y.len(), m);
+        let split = selection_split(y.len());
         let mut best: Option<(Params, f64)> = None;
         for &a in &ALPHAS {
             for &b in GRID.iter().filter(|&&b| b <= a) {
@@ -833,7 +842,7 @@ pub(crate) struct Fit {
 pub(crate) fn fit(y: &[f64], m: usize) -> Fit {
     let m = if m >= 2 { m } else { 0 };
     let init = initial_states(y, m);
-    let p = optimise(y, &init, m);
+    let p = optimise(y, &init);
     let mut errors = Vec::with_capacity(y.len());
     let state = filter(y, &init, p, Some(&mut errors));
     let [alpha, beta, gamma] = p;
