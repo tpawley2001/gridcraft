@@ -423,6 +423,9 @@ fn sqrtpi(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 /// odd whole number: `(-8)^(1/3)` is -2 and `(-8)^(-1/5)` is about -0.66. Excel reads the
 /// reciprocal at 15 significant digits (so `1/3` typed as 0.333333333333333 still counts) and
 /// accepts odd numbers below 2147483647. Every other fractional power of a negative base is `#NUM!`.
+///
+/// A negative base raised to a whole power of magnitude 4294967295 (2^32 - 1) or more is `#NUM!`
+/// as measured in Excel, even when the result would be exactly 1, -1 or 0.
 pub fn power_of(x: f64, y: f64) -> R<f64> {
     if x == 0.0 {
         if y == 0.0 {
@@ -432,6 +435,9 @@ pub fn power_of(x: f64, y: f64) -> R<f64> {
             return Err(CellError::Div0);
         }
         return Ok(0.0);
+    }
+    if x < 0.0 && y.fract() == 0.0 && y.abs() >= 4_294_967_295.0 {
+        return Err(CellError::Num);
     }
     if x < 0.0 && y.fract() != 0.0 {
         let n = crate::util::to_sig_digits(1.0 / y, 15);
