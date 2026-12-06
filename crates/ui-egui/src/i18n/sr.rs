@@ -307,6 +307,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Point" => "Pokaži",
         "Calculate" => "Izračunavanje",
         "Select destination and press Enter or choose Paste" => "Izaberi odredište i pritisni Enter ili izaberi Nalepi",
+        "End Mode" => "Režim End",
         "Extend Selection" => "Proširi izbor",
         "Add or Remove Selection" => "Dodaj ili ukloni izbor",
         "General" => "Opšte",

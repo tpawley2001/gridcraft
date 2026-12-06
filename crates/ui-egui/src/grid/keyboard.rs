@@ -39,7 +39,12 @@ fn repeat_last_action(app: &mut SheetApp, m: egui::Modifiers) {
 
 /// Grid keyboard handling when no text field has focus.
 pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Response, geo: &Geo, sh: &Sheet) {
+    // End mode lasts only while the grid keeps the keyboard and the window its focus.
+    if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(false)))) {
+        app.grid.end_mode = false;
+    }
     if keyboard_elsewhere(app, ctx, resp) {
+        app.grid.end_mode = false;
         return;
     }
     if ctx.memory(|m| m.focused()).is_none() {
@@ -71,12 +76,17 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
         }
         match ev {
             egui::Event::Copy => {
+                app.grid.end_mode = false;
                 app.copy_to_clipboard(ctx, "edit.copy");
             }
             egui::Event::Cut => {
+                app.grid.end_mode = false;
                 app.copy_to_clipboard(ctx, "edit.cut");
             }
-            egui::Event::Paste(text) => paste_event(app, ctx, events_values_key, text),
+            egui::Event::Paste(text) => {
+                app.grid.end_mode = false;
+                paste_event(app, ctx, events_values_key, text);
+            }
             // A picture with no text on the clipboard (a screenshot, a browser image) is pasted as
             // a floating picture at the active cell, as Excel does.
             egui::Event::PasteImage(image) => app.paste_color_image(&image),
@@ -97,8 +107,9 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
                 seed_editor(app, text);
                 return;
             }
-            egui::Event::Key { key, physical_key, pressed: true, modifiers: m, .. } => {
+            egui::Event::Key { key, physical_key, pressed: true, modifiers: m, repeat } => {
                 use egui::Key;
+                let Some((key, m)) = end_mode_key(app, ctx, key, m, repeat) else { continue };
                 let painting = painter_key(app, key, m);
                 let Some(m) = selection_mode_key(app, sh, key, m) else {
                     paint_after_key(app, painting);
@@ -197,6 +208,35 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
             _ => {}
         }
     }
+}
+
+/// End mode's part of a key press. Plain End turns End mode on or off (a held End toggles once);
+/// while it is on, the next key ends it, and an arrow, Shift+arrow or Home is handled as its
+/// Ctrl form (Ctrl+arrow, Ctrl+Shift+arrow, Ctrl+End). The key and modifiers to handle the
+/// press with, or `None` when End mode took it.
+fn end_mode_key(app: &mut SheetApp, ctx: &egui::Context, key: egui::Key, m: egui::Modifiers, repeat: bool) -> Option<(egui::Key, egui::Modifiers)> {
+    use egui::Key;
+    let plain = !m.alt && !m.ctrl && !m.command && !m.mac_cmd;
+    if key == Key::End && plain && !m.shift {
+        if !repeat {
+            app.grid.end_mode = !app.grid.end_mode;
+        }
+        return None;
+    }
+    if !std::mem::take(&mut app.grid.end_mode) || !plain {
+        return Some((key, m));
+    }
+    // The platform's Ctrl: Command on macOS.
+    let jump = if ctx.os() == egui::os::OperatingSystem::Mac {
+        egui::Modifiers { mac_cmd: true, command: true, ..m }
+    } else {
+        egui::Modifiers { ctrl: true, command: true, ..m }
+    };
+    Some(match key {
+        Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight => (key, jump),
+        Key::Home if !m.shift => (Key::End, jump),
+        _ => (key, m),
+    })
 }
 
 /// Where the selection was before a selection key pressed while the Format Painter is armed:
