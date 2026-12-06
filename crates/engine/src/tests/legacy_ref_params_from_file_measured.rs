@@ -17,12 +17,13 @@ const RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Re
 const WB: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
 const WB_RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#;
 
-/// Fixture (row 1..3): H = 1,2,3; K1 = =1+1, K2 = 7; L1 = =SUM(H1:H3), L2 = 5, L3 = =1+1;
+/// Fixture (rows 1..4): D1 = dynamic =SEQUENCE(3) spilling D1:D3; P2:P4 = 10,20,30; H = 1,2,3; K1 = =1+1, K2 = 7; L1 = =SUM(H1:H3), L2 = 5, L3 = =1+1;
 /// M1 = =SUM(H1:H3), M2 = 4; N1 = 1, N2 = =1+1; U = 3,1,2. Probe formulas `(row, file text)` go in column B
 /// of rows 10 and below, written exactly as Excel writes a legacy formula (`_xlfn.` prefixes, plain `<f>`).
 fn package(probes: &[(u32, &str)]) -> Vec<u8> {
-    let fixture: [&[(&str, &str)]; 3] = [
+    let fixture: [&[(&str, &str)]; 4] = [
         &[
+            ("D1", "<f t=\"array\" ref=\"D1:D3\">_xlfn.SEQUENCE(3)</f><v>1</v>"),
             ("H1", "<v>1</v>"),
             ("K1", "<f>1+1</f><v>2</v>"),
             ("L1", "<f>SUM(H1:H3)</f><v>6</v>"),
@@ -30,14 +31,26 @@ fn package(probes: &[(u32, &str)]) -> Vec<u8> {
             ("N1", "<v>1</v>"),
             ("U1", "<v>3</v>"),
         ],
-        &[("H2", "<v>2</v>"), ("K2", "<v>7</v>"), ("L2", "<v>5</v>"), ("M2", "<v>4</v>"), ("N2", "<f>1+1</f><v>2</v>"), ("U2", "<v>1</v>")],
-        &[("H3", "<v>3</v>"), ("L3", "<f>1+1</f><v>2</v>"), ("U3", "<v>2</v>")],
+        &[
+            ("D2", "<v>2</v>"),
+            ("H2", "<v>2</v>"),
+            ("K2", "<v>7</v>"),
+            ("L2", "<v>5</v>"),
+            ("M2", "<v>4</v>"),
+            ("N2", "<f>1+1</f><v>2</v>"),
+            ("P2", "<v>10</v>"),
+            ("U2", "<v>1</v>"),
+        ],
+        &[("D3", "<v>3</v>"), ("H3", "<v>3</v>"), ("L3", "<f>1+1</f><v>2</v>"), ("P3", "<v>20</v>"), ("U3", "<v>2</v>")],
+        &[("P4", "<v>30</v>")],
     ];
     let mut rows = String::new();
     for (i, cells) in fixture.iter().enumerate() {
         rows.push_str(&format!("<row r=\"{}\">", i + 1));
         for (at, body) in cells.iter() {
-            rows.push_str(&format!("<c r=\"{at}\">{body}</c>"));
+            // D1 is a dynamic-array formula (spills D1:D3): Excel marks it with cm="1".
+            let cm = if *at == "D1" { " cm=\"1\"" } else { "" };
+            rows.push_str(&format!("<c r=\"{at}\"{cm}>{body}</c>"));
         }
         rows.push_str("</row>");
     }
@@ -134,5 +147,22 @@ fn legacy_file_guards() {
         (33, "_xlfn.ISFORMULA(L2)", "bool", "FALSE"),
         (34, "_xlfn.SHEET(INDIRECT(\"U2\"))", "num", "1"),
         (35, "SUM(H1:H3)", "num", "6"),
+    ]);
+}
+
+/// Probe 1205q B55 (legacy `TYPE(@D1#)`, written `TYPE(_xlfn.ANCHORARRAY(D1))`) and probe 1205zzi B31
+/// (legacy `LET(a,P2:P4,FORMULATEXT(a))`, P2:P4 plain values), wrapped as measured. Both matched before
+/// 12-05 16:14 (zzi) / 12-06 01:08 (q). A spill reference in a legacy TYPE is NOT intersected, unlike a
+/// plain multi-cell range (`legacy_type_reference_1205dv.rs`).
+#[test]
+fn legacy_file_spill_anchor_type_and_let_formulatext() {
+    check(&[
+        (55, "IFERROR(_xlfn.ARRAYTOTEXT(TYPE(_xlfn.ANCHORARRAY(D1)),1)&\"\",\"E\"&ERROR.TYPE(TYPE(_xlfn.ANCHORARRAY(D1))))", "text", "{64}"),
+        (
+            70,
+            "IFERROR(_xlfn.ARRAYTOTEXT(_xlfn.LET(_xlpm.a,P2:P4,_xlfn.FORMULATEXT(_xlpm.a)),1)&\"\",\"E\"&ERROR.TYPE(_xlfn.LET(_xlpm.a,P2:P4,_xlfn.FORMULATEXT(_xlpm.a))))",
+            "text",
+            "E7",
+        ),
     ]);
 }
