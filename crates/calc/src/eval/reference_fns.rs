@@ -946,7 +946,18 @@ impl<'h> Evaluator<'h> {
             // others in full (`$P$2,$P$7:$P$8`), as Excel.
             "address" => {
                 let cell = |c: CellRef| format!("${}${}", gridcraft_core::col_to_letters(c.col), c.row + 1);
-                let mut text = cell(c);
+                // Another sheet's reference is prefixed `[<file>]<sheet>!` once, the pair quoted when
+                // the sheet name alone would need quotes, as Excel. Without a file, just the sheet.
+                let mut text = match sheet {
+                    Some(s) if a.sheet != self.sheet => {
+                        let book = wb.source_path.as_ref().map(|p| format!("[{}]", p.file_name().unwrap_or_default().to_string_lossy()));
+                        let pair = format!("{}{}", book.unwrap_or_default(), s.name);
+                        let quoted = if gridcraft_core::sheet_needs_quotes(&s.name) { format!("'{}'", pair.replace('\'', "''")) } else { pair };
+                        format!("{quoted}!")
+                    }
+                    _ => String::new(),
+                };
+                text.push_str(&cell(c));
                 for x in &later {
                     text.push(',');
                     text.push_str(&cell(x.range.start));
