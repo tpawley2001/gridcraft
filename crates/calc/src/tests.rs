@@ -970,17 +970,17 @@ fn lambda_helpers_check_shapes_and_parameters() {
 }
 
 #[test]
-fn lambda_arithmetic_errors_spill_by_row_and_column() {
+fn lambda_computed_multi_element_results_fail_the_whole_helper() {
+    // A computed array of several elements per row/column is #CALC! for the whole result, not
+    // #VALUE! per element (measured in Excel, probe 1205zzm).
     let mut t = T::new();
-    let error = Value::Error(CellError::Value);
+    let error = Value::Error(CellError::Calc);
     t.set("A1", "=BYROW({5,1;1,2;9,3},LAMBDA(r,(r*2)))");
-    for at in ["A1", "A2", "A3"] {
-        assert_eq!(t.get(at), error);
-    }
-    assert_eq!((t.get("B1"), t.get("A4")), (Value::Empty, Value::Empty));
+    assert_eq!(t.get("A1"), error);
+    assert_eq!((t.get("B1"), t.get("A2")), (Value::Empty, Value::Empty));
     t.set("D1", "=BYCOL({5,1;1,2;9,3},LAMBDA(c,c*2))");
-    assert_eq!((t.get("D1"), t.get("E1")), (error.clone(), error));
-    assert_eq!((t.get("F1"), t.get("D2")), (Value::Empty, Value::Empty));
+    assert_eq!(t.get("D1"), error);
+    assert_eq!((t.get("E1"), t.get("D2")), (Value::Empty, Value::Empty));
 }
 
 #[test]
