@@ -2588,9 +2588,9 @@ fn trim_references() {
     assert_eq!((t.num("L1"), t.num("M3")), (1.0, 2.0));
     t.set("A22", "4");
     assert_eq!((t.num("J7"), t.num("J8")), (15.0, 22.0));
-    // Nothing but blanks.
+    // Nothing but blanks: #REF!, as TRIMRANGE (measured, probe 1206zq).
     t.set("K20", "=SUM(Q1:.Q9)");
-    assert_eq!(t.get("K20"), Value::Error(CellError::Calc));
+    assert_eq!(t.get("K20"), Value::Error(CellError::Ref));
 }
 
 #[test]

@@ -54,8 +54,8 @@ impl Evaluator<'_> {
             TrimMode::All => (true, true),
         };
         let ev = self.eval(x);
-        // The trim-reference operator keeps #CALC! for a range with nothing in it (not measured as #REF!).
-        match self.trim_ev(ev, flags, flags, CellError::Calc) {
+        // A range with nothing in it is #REF!, as TRIMRANGE (measured in Excel, probe 1206zq).
+        match self.trim_ev(ev, flags, flags) {
             Ok(ev) => ev,
             Err(e) => Ev::V(Value::Error(e)),
         }
@@ -79,11 +79,12 @@ impl Evaluator<'_> {
         let rows = self.trim_mode(args, 1)?;
         let cols = self.trim_mode(args, 2)?;
         let ev = self.eval(first);
-        self.trim_ev(ev, rows, cols, CellError::Ref)
+        self.trim_ev(ev, rows, cols)
     }
 
-    /// `empty` is the error for a source with no non-blank cell (TRIMRANGE: #REF!, as measured in Excel).
-    fn trim_ev(&mut self, ev: Ev, rows: (bool, bool), cols: (bool, bool), empty: CellError) -> Result<Ev, CellError> {
+    /// A source with no non-blank cell is #REF!, for TRIMRANGE and the trim-reference operators (measured in Excel).
+    fn trim_ev(&mut self, ev: Ev, rows: (bool, bool), cols: (bool, bool)) -> Result<Ev, CellError> {
+        let empty = CellError::Ref;
         let none = rows == (false, false) && cols == (false, false);
         match ev {
             Ev::R(areas) => {
