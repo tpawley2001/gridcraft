@@ -47,7 +47,7 @@ impl<'h> Evaluator<'h> {
                     return err(CellError::Value);
                 }
                 // An array of references is one argument: its own shape, not each element's.
-                let arg = match self.ref_arg(&args[0]) {
+                let arg = match self.first_ref_arg(&args[0]) {
                     RefArg::Many(m) => return Ev::V(Value::number(if is_rows { m.rows } else { m.cols } as f64)),
                     one => one,
                 };
@@ -108,7 +108,7 @@ impl<'h> Evaluator<'h> {
                 if super::is_if_error_call(a) {
                     return Ev::V(Value::Bool(false));
                 }
-                match self.ref_arg(a) {
+                match self.first_ref_arg(a) {
                     RefArg::One(ev) => Ev::V(Value::Bool(matches!(ev, Ev::R(_)))),
                     // An array of references is an array, not a reference.
                     RefArg::Many(_) => Ev::V(Value::Bool(false)),
@@ -243,21 +243,45 @@ impl<'h> Evaluator<'h> {
         matches!(e, Expr::Name(n) if self.env.iter().rev().find(|(k, _)| gridcraft_formula::same_name(k, n)).is_some_and(|(_, v)| matches!(v, Ev::V(Value::Empty))))
     }
 
+    /// A range argument of the *IF(S) functions. IF with an array condition gives an array of
+    /// values, not of references (as Excel), even when its branches are references: `#VALUE!`
+    /// per element there (`SUMIF(IF({TRUE;FALSE},A1:A2,B1:B2),">1")` is `{#VALUE!;#VALUE!}`).
+    fn criteria_range_arg(&mut self, a: &Expr) -> RefArg {
+        let mut inner = a;
+        while let Expr::Paren(x) = inner {
+            inner = x;
+        }
+        if let Expr::Call(name, args) = inner
+            && name.eq_ignore_ascii_case("IF")
+            && let (Ev::V(Value::Array(result)), true) = self.if_parts(args)
+        {
+            return RefArg::Many(super::reference_fns::RefArray::refused_values(&result));
+        }
+        self.ref_param(a)
+    }
+
     fn if_call(&mut self, args: &[Expr]) -> Ev {
+        self.if_parts(args).0
+    }
+
+    /// IF's result, and whether its condition was an array (the result then is values,
+    /// element by element).
+    fn if_parts(&mut self, args: &[Expr]) -> (Ev, bool) {
         if args.is_empty() || args.len() > 3 {
-            return err(CellError::Value);
+            return (err(CellError::Value), false);
         }
         let condition = self.arg_val(args, 0).unwrap_or_default();
         if let Value::Array(array) = &condition {
             let when_true = self.arg_val(args, 1).unwrap_or(Value::Bool(true));
             let when_false = if args.len() > 2 { self.arg_val(args, 2).unwrap_or(Value::Bool(false)) } else { Value::Bool(false) };
-            return Ev::V(zip3(array, &when_true, &when_false, |condition, when_true, when_false| match condition.to_bool() {
+            let result = zip3(array, &when_true, &when_false, |condition, when_true, when_false| match condition.to_bool() {
                 Ok(true) => when_true.clone(),
                 Ok(false) => when_false.clone(),
                 Err(error) => Value::Error(error),
-            }));
+            });
+            return (Ev::V(result), true);
         }
-        match condition.to_bool() {
+        let result = match condition.to_bool() {
             Ok(true) => match args.get(1) {
                 Some(Expr::Missing) => Ev::V(Value::Empty),
                 Some(expression) => self.eval(expression),
@@ -269,7 +293,8 @@ impl<'h> Evaluator<'h> {
                 None => Ev::V(Value::Bool(false)),
             },
             Err(error) => err(error),
-        }
+        };
+        (result, false)
     }
 
     /// `IFS`: the value of the first TRUE condition, `#N/A` when none is. Once a condition is an
@@ -693,6 +718,15 @@ impl<'h> Evaluator<'h> {
                     RefArg::One(ev) => ev,
                     RefArg::Many(_) => return err(CellError::NA),
                 }
+            } else if spec.name == "SUMPRODUCT" && makes_reference_array(a) {
+                match self.ref_arg(a) {
+                    RefArg::One(ev) => ev,
+                    RefArg::Many(m) => m.as_non_numbers(),
+                }
+            } else if first_reference_param(spec.name, i)
+                && let Some(ev) = self.xlookup_ref_param(a)
+            {
+                ev
             } else {
                 self.eval_param(spec.name, i, a)
             };
@@ -922,7 +956,7 @@ impl<'h> Evaluator<'h> {
         let mut evs = Vec::with_capacity(args.len());
         let (mut rows, mut cols, mut lifted) = (1, 1, false);
         for (i, a) in args.iter().enumerate() {
-            let arg = if is_range(i) { self.ref_param(a) } else { RefArg::One(self.eval(a)) };
+            let arg = if is_range(i) { self.criteria_range_arg(a) } else { RefArg::One(self.eval(a)) };
             if let RefArg::Many(r) = &arg {
                 (rows, cols) = if lifted { (broadcast_dim(rows, r.rows), broadcast_dim(cols, r.cols)) } else { (r.rows, r.cols) };
                 lifted = true;
@@ -1118,7 +1152,7 @@ impl<'h> Evaluator<'h> {
         for a in args {
             // SUM and AVERAGE read an array of references one top-left cell per element; COUNT
             // reads it as values (`#VALUE!` per element).
-            let ev = if kind == Agg::Count { self.eval(a) } else { self.walked_ref_arg(a) };
+            let ev = if kind == Agg::Count { self.first_ref_or_eval(a) } else { self.walked_ref_arg(a) };
             let (steps, slot) = match ev {
                 Ev::R(areas) => (areas.iter().map(|area| self.aggregate_area(kind, area, &mut acc)).collect::<Vec<_>>(), &mut ref_error),
                 ev => {
@@ -1298,6 +1332,18 @@ fn walks_reference_arrays(name: &str) -> bool {
             | "DEVSQ"
             | "AVEDEV"
     )
+}
+
+/// Parameters (besides the number lists of `walks_reference_arrays`, SUM, AVERAGE, COUNT and the
+/// *IF(S) ranges) that take a reference, so XLOOKUP with an array of lookup values gives them the
+/// reference of its first match, as Excel (see `xlookup_first_ref`).
+fn first_reference_param(name: &str, i: usize) -> bool {
+    match name {
+        "COUNTA" | "MEDIAN" | "SUMPRODUCT" | "CONCAT" => true,
+        "TEXTJOIN" => i >= 2,
+        "VLOOKUP" | "HLOOKUP" | "MATCH" => i == 1,
+        _ => false,
+    }
 }
 
 pub(super) fn makes_reference_array(e: &Expr) -> bool {

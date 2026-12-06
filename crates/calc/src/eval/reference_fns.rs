@@ -36,6 +36,34 @@ impl RefArray {
         Array::new(self.rows, self.cols, data).map_or(err(CellError::Value), |a| Ev::V(Value::from(a)))
     }
 
+    /// The array as SUMPRODUCT reads it: an element that is a reference is no number there (0 in
+    /// the products, as Excel: `SUMPRODUCT(OFFSET(A1,{0;1},0,2))` is 0); an error stays.
+    pub(super) fn as_non_numbers(&self) -> Ev {
+        let data = self
+            .refs
+            .iter()
+            .map(|ev| match ev {
+                Ev::V(Value::Error(e)) => Value::Error(*e),
+                _ => Value::Empty,
+            })
+            .collect();
+        Array::new(self.rows, self.cols, data).map_or(err(CellError::Value), |a| Ev::V(Value::from(a)))
+    }
+
+    /// An array of values given where only references are taken (an *IF(S) range): `#VALUE!`
+    /// per element, or the element's own error, as an array of non-references.
+    pub(super) fn refused_values(array: &Array) -> RefArray {
+        let refs = array
+            .data
+            .iter()
+            .map(|v| match v {
+                Value::Error(e) => err(*e),
+                _ => err(CellError::Value),
+            })
+            .collect();
+        RefArray { rows: array.rows, cols: array.cols, refs }
+    }
+
     /// The elements read in order as one multi-area reference of their top-left cells, as the
     /// number-list functions (SUM, MIN, AVERAGE, STDEV, ...) read it: each element gives one value,
     /// as a single reference converted to a value does. The first element that is an error
@@ -208,6 +236,16 @@ impl<'h> Evaluator<'h> {
     /// *IF(S) ranges, ...): `INDIRECT` or `OFFSET` with array arguments gives one reference per
     /// element, anything else is evaluated as usual.
     pub(super) fn ref_arg(&mut self, e: &Expr) -> RefArg {
+        self.ref_arg_with(e, false)
+    }
+
+    /// `ref_arg` for a parameter where XLOOKUP gives the reference of its first match (the
+    /// number lists, ROWS, ISREF, the *IF(S) ranges: see `xlookup_first_ref`).
+    pub(super) fn first_ref_arg(&mut self, e: &Expr) -> RefArg {
+        self.ref_arg_with(e, true)
+    }
+
+    fn ref_arg_with(&mut self, e: &Expr, first_ref: bool) -> RefArg {
         let mut inner = e;
         while let Expr::Paren(x) = inner {
             inner = x;
@@ -215,7 +253,27 @@ impl<'h> Evaluator<'h> {
         match inner {
             Expr::Call(name, args) if name.eq_ignore_ascii_case("INDIRECT") => self.indirect_refs(args),
             Expr::Call(name, args) if name.eq_ignore_ascii_case("OFFSET") => self.offset_refs(args),
+            _ if first_ref => RefArg::One(self.first_ref_or_eval(e)),
             _ => RefArg::One(self.eval(e)),
+        }
+    }
+
+    /// The argument of a parameter that takes a reference: XLOOKUP there gives the reference of
+    /// its first match (see `xlookup_first_ref`); anything else is evaluated as usual.
+    pub(super) fn first_ref_or_eval(&mut self, e: &Expr) -> Ev {
+        self.xlookup_ref_param(e).unwrap_or_else(|| self.eval(e))
+    }
+
+    /// `e`'s value in a parameter that takes a reference when `e` is XLOOKUP; `None` (not
+    /// evaluated) for anything else.
+    pub(super) fn xlookup_ref_param(&mut self, e: &Expr) -> Option<Ev> {
+        let mut inner = e;
+        while let Expr::Paren(x) = inner {
+            inner = x;
+        }
+        match inner {
+            Expr::Call(name, args) if name.eq_ignore_ascii_case("XLOOKUP") => Some(self.xlookup_first_ref(args)),
+            _ => None,
         }
     }
 
@@ -223,13 +281,15 @@ impl<'h> Evaluator<'h> {
     /// RANK's ref, CELL, ROW, AREAS, FORMULATEXT, ...): as [`Self::ref_arg`], and a computed array
     /// of values (`IF(SEQUENCE(3),A1:A3)`, CHOOSE with an array index) is lifted over too, one
     /// `#VALUE!` per element, even when it is 1x1: a value is not a reference (as Excel). An array
-    /// constant written in the formula stays a value.
+    /// constant written in the formula stays a value. XLOOKUP gives the reference of its first
+    /// match (see `xlookup_first_ref`).
     pub(super) fn ref_param(&mut self, e: &Expr) -> RefArg {
         let mut inner = e;
         while let Expr::Paren(x) = inner {
             inner = x;
         }
         let arg = match inner {
+            Expr::Call(name, args) if name.eq_ignore_ascii_case("XLOOKUP") => RefArg::One(self.xlookup_first_ref(args)),
             // A lifted INDEX that isn't kept as one reference: #VALUE! per element (as Excel).
             Expr::Call(name, _) if name.eq_ignore_ascii_case("INDEX") => match self.index_ref_arg(inner) {
                 Some((ev, Some(shape))) if !matches!(ev, Ev::R(_)) => match lifted_ref_errors(&ev, shape) {
@@ -251,7 +311,7 @@ impl<'h> Evaluator<'h> {
     /// is read element by element, each element's top-left cell (`SUM(OFFSET(H1,{0,2},0,2))` is
     /// H1+H3).
     pub(super) fn walked_ref_arg(&mut self, e: &Expr) -> Ev {
-        match self.ref_arg(e) {
+        match self.first_ref_arg(e) {
             RefArg::One(ev) => ev,
             RefArg::Many(m) => m.walked(),
         }
@@ -749,12 +809,27 @@ impl<'h> Evaluator<'h> {
     /// end a range (`SUM(XLOOKUP(a,…):XLOOKUP(b,…))`) or feed CELL. Everything else (arrays of
     /// lookup values, array arguments, errors) goes to the library function.
     pub(super) fn xlookup(&mut self, args: &[Expr]) -> Ev {
+        self.xlookup_with(args, false)
+    }
+
+    /// XLOOKUP given to a parameter that takes a reference (SUM's numbers, ROWS, ISREF, the
+    /// *IF(S) ranges, VLOOKUP's table, ...): with an array of lookup values and reference
+    /// arrays, Excel passes one reference there, the match of the first lookup value
+    /// (`SUM(XLOOKUP({3;2},A1:A6,A1:A6))` is 3). Elsewhere the array of matches is unchanged.
+    pub(super) fn xlookup_first_ref(&mut self, args: &[Expr]) -> Ev {
+        self.xlookup_with(args, true)
+    }
+
+    fn xlookup_with(&mut self, args: &[Expr], first_ref: bool) -> Ev {
         if (3..=6).contains(&args.len())
             && let (Ev::R(look), Ev::R(ret)) = (self.eval(&args[1]), self.eval(&args[2]))
             && let ([l], [r]) = (look.as_slice(), ret.as_slice())
             && let Some(spec) = gridcraft_functions::lookup("XMATCH")
         {
-            let key = self.value(&args[0]);
+            let key = match self.value(&args[0]) {
+                Value::Array(keys) if first_ref => keys.data.first().cloned().unwrap_or(Value::Error(CellError::Value)),
+                key => key,
+            };
             let (l, r) = (*l, *r);
             let vertical = l.range.width() == 1 && l.range.height() > 1;
             let horizontal = l.range.height() == 1 && l.range.width() > 1;

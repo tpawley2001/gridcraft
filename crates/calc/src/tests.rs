@@ -1023,10 +1023,15 @@ fn lifted_lookups_stop_past_their_work_budget() {
         t.set(&format!("C{}", i + 1), &(i + 1).to_string());
     }
     t.set("D1", "=SUM(XMATCH({30;50;10},B1:B5))");
-    t.set("D2", "=SUM(XLOOKUP({20;40},B1:B5,C1:C5))");
+    // `+0` reads the matches as values: SUM of the bare XLOOKUP takes only the first match's
+    // reference, as Excel.
+    t.set("D2", "=SUM(XLOOKUP({20;40},B1:B5,C1:C5)+0)");
     t.set("D3", "=SUM(VLOOKUP({30,10},B1:C5,2,FALSE))");
     t.set("D4", "=SUM(MATCH({25,50},B1:B5))");
     assert_eq!([t.num("D1"), t.num("D2"), t.num("D3"), t.num("D4")], [9.0, 6.0, 4.0, 7.0]);
+    // In a cell, XLOOKUP of an array still spills every match.
+    t.set("D5", "=XLOOKUP({20;40},B1:B5,C1:C5)");
+    assert_eq!([t.num("D5"), t.num("D6")], [2.0, 4.0]);
 }
 
 #[test]
