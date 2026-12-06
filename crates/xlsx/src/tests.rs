@@ -276,6 +276,7 @@ mod xls_shapes_tests;
 mod xls_sheet_name_tests;
 mod xls_sheet_zoom_view_tests;
 mod xls_style_tests;
+mod xls_subnormal_numbers_tests;
 mod xls_table_tests;
 mod xls_tests;
 mod xls_textbox_format_tests;
