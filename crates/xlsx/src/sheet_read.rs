@@ -900,6 +900,8 @@ fn cell_value(cx: &mut Ctx<'_>, c: &El, v: Option<&str>, runs: &mut Option<Vec<g
             Some(t) => match t.parse::<f64>() {
                 // A subnormal (and -0) loads as positive zero, as Excel loads it.
                 Ok(n) if n.is_finite() => Value::Number(if n.abs() < f64::MIN_POSITIVE { 0.0 } else { n }),
+                // A decimal literal too large for a double loads as #NULL!, as Excel loads it.
+                Ok(_) if is_decimal_literal(t) => Value::Error(CellError::Null),
                 _ => {
                     cx.warn("some numeric cells could not be read");
                     Value::Empty
@@ -908,6 +910,23 @@ fn cell_value(cx: &mut Ctx<'_>, c: &El, v: Option<&str>, runs: &mut Option<Vec<g
             None => Value::Empty,
         },
     }
+}
+
+/// Whether `t` is a plain decimal number (optional sign, digits with an optional fraction, an
+/// optional exponent), not a float word such as `INF` or `NaN`.
+fn is_decimal_literal(t: &str) -> bool {
+    let t = t.strip_prefix(['+', '-']).unwrap_or(t);
+    let (mantissa, exponent) = match t.find(['e', 'E']) {
+        Some(i) => (t.get(..i).unwrap_or(""), t.get(i + 1..)),
+        None => (t, None),
+    };
+    let (whole, fraction) = match mantissa.split_once('.') {
+        Some((w, f)) => (w, Some(f)),
+        None => (mantissa, None),
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let exponent_ok = exponent.is_none_or(|e| digits(e.strip_prefix(['+', '-']).unwrap_or(e)));
+    digits(whole) && fraction.is_none_or(digits) && exponent_ok
 }
 
 fn read_cell(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &El, pos: CellRef) {
