@@ -95,8 +95,8 @@ fn xlsb_shared_string_runs_open_as_cell_runs() {
 
 #[test]
 fn xlsb_inline_rich_cell_runs_measure_utf8_bytes() {
-    // "é😀ab": é = 1 unit / 2 bytes, 😀 = 2 / 4. ich 1 (😀) -> font 2 green, ich 3 (b) -> font 1 bold.
-    let (wb, _) = read_xlsb(&file(&[rich_str("x", &[])], &[rich_str("é😀ab", &[(1, 2), (3, 1)])])).unwrap();
+    // "é😀ab": é = 1 unit / 2 bytes, 😀 = 2 / 4. ich 1 (😀) -> font 2 green, ich 4 (b: units é 0, 😀 1-2, a 3) -> font 1 bold.
+    let (wb, _) = read_xlsb(&file(&[rich_str("x", &[])], &[rich_str("é😀ab", &[(1, 2), (4, 1)])])).unwrap();
     let r = runs(&wb, 0, 1).expect("B1 (BrtCellRichSt) keeps its runs");
     assert_eq!(lens(&r), vec![2, 5, 1]);
     assert!(r[1].font.color.is_some(), "font 2's colour is kept");
