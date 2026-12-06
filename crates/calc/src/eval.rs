@@ -1105,8 +1105,6 @@ trait Pipe: Sized {
 }
 impl<T> Pipe for T {}
 
-/// Whether `x` is text past the cell limit of 32,767 UTF-16 code units. A function may hand such
-/// a text to another (`LEN(REGEXREPLACE(..))`), but a formula's result cannot be one.
 /// The sheet every area of a reference is on, or `None` when it is empty or spans sheets (a 3-D
 /// reference), which the cross-sheet rule for `,` and ` ` leaves to other handling.
 fn one_sheet(areas: &[Area]) -> Option<usize> {
@@ -1114,6 +1112,8 @@ fn one_sheet(areas: &[Area]) -> Option<usize> {
     areas.iter().all(|a| a.sheet == first).then_some(first)
 }
 
+/// Whether `x` is text past the cell limit of 32,767 UTF-16 code units. A function may hand such
+/// a text to another (`LEN(REGEXREPLACE(..))`), but a formula's result cannot be one.
 fn over_cell_limit(x: &Value) -> bool {
     matches!(x, Value::Text(t) if t.len() > gridcraft_core::MAX_TEXT_CHARS && t.encode_utf16().count() > gridcraft_core::MAX_TEXT_CHARS)
 }
