@@ -50,7 +50,69 @@ pub fn grammar_violation(expr: &Expr) -> Option<String> {
             _ => {}
         }
     });
-    bad
+    bad.or_else(|| r1c1_name_violation(expr))
+}
+
+/// Why `expr` uses a name Excel reserves for R1C1 notation (`c`, `R`, `rc`, `R2C3`; see
+/// [`gridcraft_core::is_r1c1_reserved_name`]), or `None` when it doesn't: such a name, alone,
+/// sheet-qualified (`Sheet1!c`) or called (`c(1)`), is refused unless a LET or LAMBDA in scope
+/// binds it (`LET(c,1,c)`, `LAMBDA(r,c,r)`), which the file stores as `_xlpm.c`. Excel won't open
+/// a workbook whose cell, conditional formatting or data validation formula holds one, and drops
+/// a defined name whose formula does. LET and LAMBDA name slots are declarations, never refused.
+pub fn r1c1_name_violation(expr: &Expr) -> Option<String> {
+    use std::rc::Rc;
+    // The names bound where an expression stands, innermost last; shared between siblings.
+    type Scope = Rc<Vec<String>>;
+    let reserved = |name: &str, scope: &Scope| {
+        let bare = name.rsplit_once('!').map_or(name, |(_, n)| n);
+        gridcraft_core::is_r1c1_reserved_name(bare) && !scope.iter().any(|b| b.eq_ignore_ascii_case(bare))
+    };
+    let bound = |e: &Expr| match e {
+        Expr::Name(n) => Some(n.clone()),
+        // An optional LAMBDA parameter `[x]`.
+        Expr::Struct(s) if s.table.is_empty() && s.specifiers.is_empty() => s.col_start.clone(),
+        _ => None,
+    };
+    // An explicit stack: a long operator chain must not recurse once per operand.
+    let mut pending: Vec<(&Expr, Scope)> = vec![(expr, Rc::new(Vec::new()))];
+    while let Some((e, scope)) = pending.pop() {
+        match e {
+            Expr::Name(n) if reserved(n, &scope) => return Some(format!("`{n}` can't be used as a name")),
+            Expr::Call(n, _) if reserved(n, &scope) => return Some(format!("`{n}` can't be used as a name")),
+            Expr::Call(n, args) if n == "LET" && !args.is_empty() => {
+                let last = args.len() - 1;
+                let mut names = (*scope).clone();
+                for (i, a) in args.iter().enumerate() {
+                    if i % 2 == 0 && i < last {
+                        names.extend(bound(a));
+                    } else {
+                        pending.push((a, Rc::new(names.clone())));
+                    }
+                }
+            }
+            Expr::Call(n, args) if n == "LAMBDA" && !args.is_empty() => {
+                let last = args.len() - 1;
+                let mut names = (*scope).clone();
+                names.extend(args.iter().take(last).filter_map(bound));
+                if let Some(body) = args.get(last) {
+                    pending.push((body, Rc::new(names)));
+                }
+            }
+            Expr::Call(_, args) => pending.extend(args.iter().map(|a| (a, scope.clone()))),
+            Expr::Invoke(c, args) => {
+                pending.push((c, scope.clone()));
+                pending.extend(args.iter().map(|a| (a, scope.clone())));
+            }
+            Expr::Array(rows) => pending.extend(rows.iter().flatten().map(|a| (a, scope.clone()))),
+            Expr::Unary(_, a) | Expr::Paren(a) => pending.push((a, scope)),
+            Expr::Binary(_, a, b) => {
+                pending.push((b, scope.clone()));
+                pending.push((a, scope));
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Why `expr` can't be a conditional formatting formula ([MS-XLSX] 2.2.2.2), or `None` when it

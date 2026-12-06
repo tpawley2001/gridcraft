@@ -344,6 +344,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-05 | minor | G0965: a name Excel reserves for R1C1 notation (`c`, `R`, `rc`, `R2C3`; row digits 1..=1048576), alone, sheet-qualified or called, is refused in cell, conditional formatting, data validation and defined-name formulas unless a LET or LAMBDA in scope binds it: Excel won't open such a workbook (drops such a name). Probes 1205zzn, 1205zzp, 1205zzq, 1205r. No score change. |
 | 2026-12-05 | minor | G0951: §15: MAP (first array), BYROW, BYCOL, SCAN and REDUCE of one plain error value (not an array or reference) return that error without calling the LAMBDA; a 1x1 array or one-cell reference holding an error still runs it. 16 measured rows. No score change. |
 | 2026-12-05 | minor | G0950: legacy formulas: FILTERXML in a reference/value parameter (SUM, AVERAGE, COUNT, CONCAT, TEXTJOIN's texts, …) reads as `@FILTERXML` (first match), and such a formula typed here saves with dynamic-array metadata; ROWS, COLUMNS, SUMPRODUCT, INDEX and ARRAYTOTEXT keep every match (measured, probe 1205ze). No score change. |
 | 2026-12-05 | minor | G0949: FILTERXML: an unprefixed name test skips prefixed elements (`//a` on `<n:a>` is `#VALUE!`); node text spelling an error stays text (measured in Excel). No score change. |

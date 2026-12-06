@@ -1009,3 +1009,18 @@ fn quoted_items_of_linked_programs_print_as_they_are() {
         assert_eq!(print(&Expr::Name(n.to_string())), n);
     }
 }
+
+#[test]
+fn r1c1_reserved_names_sheet_qualified_called_and_row_range() {
+    let v = |f: &str| parse(f).map(|e| r1c1_name_violation(&e));
+    // Probes 1205zzp, 1205zzq: Excel refused these.
+    for f in
+        ["r1c", "R1C99999", "Sheet1!c", "Sheet1!R1C1", "SUM(Sheet1!r)", "c(1)", "R(1)", "LET(f,LAMBDA(x,x),rc(1))", "LET(c,1,c)+c", "LET(x,c,c,1,c)"]
+    {
+        assert!(matches!(v(f), Ok(Some(_))), "{f} should be refused");
+    }
+    // And opened these.
+    for f in ["R0C0", "R1048577C1", "Sheet1!cc", "LET(c,1,c)+1", "LET(c,LAMBDA(x,x),c(1))", "LAMBDA([c],c)"] {
+        assert!(matches!(v(f), Ok(None)), "{f} should be kept");
+    }
+}
