@@ -311,8 +311,13 @@ fn hyperlink(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
         let v = a.get(1).map(scalar).unwrap_or(Value::Empty);
         return Ok(v.empty_to_zero());
     }
-    // Excel returns the link as text, so HYPERLINK(1) is "1" and ISTEXT is TRUE.
-    Ok(Value::Text(text(a, 0)?.into()))
+    // Excel returns the link as text, so HYPERLINK(1) is "1" and ISTEXT is TRUE. A link longer
+    // than 255 characters (counted like LEN) is #VALUE!; friendly_name has no such limit.
+    let link = text(a, 0)?;
+    if link.encode_utf16().count() > 255 {
+        return Err(CellError::Value);
+    }
+    Ok(Value::Text(link.into()))
 }
 
 fn encodeurl(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {

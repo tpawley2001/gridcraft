@@ -33,7 +33,7 @@ fn check_len(s: String) -> R<Value> {
     text_val(s)
 }
 
-/// `s` as a value, or `#CALC!` (CONCAT, TEXTJOIN) when it is longer than the cell limit.
+/// `s` as a value, or `#CALC!` (CONCAT, TEXTJOIN, VALUETOTEXT, ARRAYTOTEXT) when it is longer than the cell limit.
 fn check_calc(s: String) -> R<Value> {
     if over_cap(&s) {
         return Err(CellError::Calc);
@@ -1039,7 +1039,8 @@ fn format_arg(a: &[Arg], i: usize) -> R<bool> {
 
 fn valuetotext(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let strict = format_arg(a, 1)?;
-    check_len(value_text(&scalar(arg(a, 0)?), strict))
+    // Excel gives #CALC! (not #VALUE!) when the text would pass the cell limit (measured).
+    check_calc(value_text(&scalar(arg(a, 0)?), strict))
 }
 
 fn arraytotext(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
@@ -1068,13 +1069,13 @@ fn arraytotext(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
             } else if c > 0 {
                 out.push_str(if strict { "," } else { ", " });
             }
-            push_capped(&mut out, &value_text(arr.get(r, c).unwrap_or(&Value::Empty), strict), CellError::Value)?;
+            push_capped(&mut out, &value_text(arr.get(r, c).unwrap_or(&Value::Empty), strict), CellError::Calc)?;
         }
     }
     if strict {
         out.push('}');
     }
-    check_len(out)
+    check_calc(out)
 }
 
 /// A compiled REGEX pattern. The `regex` crate compiles every pattern it can parse; the PCRE2-only
