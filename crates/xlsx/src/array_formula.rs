@@ -12,8 +12,10 @@
 //!
 //! A range is harmless in SUM, but not in SQRT or arithmetic: `SUM(A1:A3*B1:B3)` intersects both
 //! operands. Legacy array-aware parameters such as SUMPRODUCT's evaluate what is inside as
-//! arrays, so nothing there is intersected, except IF's condition and IFERROR's and IFNA's
-//! arguments ([`Param::Single`]). Two kinds of array are reduced to their first element with
+//! arrays, so nothing there is intersected, except IF's condition, SWITCH's expression and match
+//! values, IFS's conditions and IFERROR's and IFNA's arguments ([`Param::Single`]). The results of
+//! IF, CHOOSE, SWITCH and IFS are evaluated like the call itself ([`Param::Pass`]): `SUM(SWITCH(1,1,
+//! P2:P5))` sums the range. Two kinds of array are reduced to their first element with
 //! `@`: the condition of an IF whose result is one value, and an array constant as a lookup
 //! value. So is an array constant written as an operand of a value list (SUM's, MAX's, CONCAT's,
 //! LARGE's array, N's argument) one step down: as IFERROR's or IFNA's value
@@ -45,6 +47,11 @@ enum Kind {
 }
 
 impl Kind {
+    /// A reference as an array when `array` holds: the operator lifts over its cells.
+    fn max_array(self, array: bool) -> Kind {
+        if array && self == Kind::Ref { Kind::Array } else { self }
+    }
+
     fn join(self, other: Kind) -> Kind {
         match (self, other) {
             (Kind::Array, _) | (_, Kind::Array) => Kind::Array,
@@ -86,7 +93,7 @@ enum Param {
     Single,
     Ref,
     Array,
-    /// The parameter is evaluated like the call itself (IF's and CHOOSE's results).
+    /// The parameter is evaluated like the call itself (the results of IF, CHOOSE, SWITCH and IFS).
     Pass,
     /// A value read from the top-left cell of a reference, never intersected (T: Excel caches
     /// `T(H12:J12)` as T of H12 in a formula outside columns H:J). The function lifts over the
@@ -675,7 +682,11 @@ impl<'a> Legacy<'a> {
         // `SUMPRODUCT(SUMIF(INDIRECT(ROW(INDIRECT("1:3"))&"M!A:A"),k,INDIRECT(…&"M!H:H")))` adds
         // the SUMIF of sheets 1M, 2M and 3M, as legacy Excel computes it.
         let criteria_range = std::mem::take(&mut self.criteria_range) && ctx == Ctx::Array && name == "INDIRECT";
-        let list_operand = std::mem::take(&mut self.list_operand) && ctx == Ctx::Value && name == "IF";
+        let operand_of_list = std::mem::take(&mut self.list_operand) && ctx == Ctx::Value;
+        let list_operand = operand_of_list && name == "IF";
+        // SWITCH's and IFS's results as an arithmetic operand of a value list keep the whole
+        // reference: legacy Excel gives `SUM(SWITCH(1,1,P2:P5)*1)` the sum of the range (measured).
+        let whole_results = operand_of_list && matches!(name.as_str(), "SWITCH" | "IFS");
         let lambda_name = !(self.functions.is_builtin)(&name) && !host_function(&name) && self.wb.name(&name, sheet).is_some();
         if args.len() > 255
             || lambda_name
@@ -685,10 +696,11 @@ impl<'a> Legacy<'a> {
             return (Expr::Call(name, args), Kind::Array);
         }
         let mut lifted = false;
+        let count = args.len();
         let mut kinds = Vec::with_capacity(args.len());
         let mut out = Vec::with_capacity(args.len());
         for (i, arg) in args.into_iter().enumerate() {
-            let param = if criteria_range && i == 0 { Param::Value } else { call_param(&name, i, self.functions) };
+            let param = if criteria_range && i == 0 { Param::Value } else { call_param(&name, i, count, self.functions) };
             let arg_ctx = match param {
                 Param::Value | Param::Single => Ctx::Value,
                 Param::Ref | Param::First => Ctx::Ref,
@@ -705,6 +717,7 @@ impl<'a> Legacy<'a> {
                 operand = x;
             }
             let arg_ctx = array_arg_ctx(&name, param, ctx, arg_ctx, self.discarded);
+            let arg_ctx = if whole_results && result_arg(&name, i, count) { Ctx::Ref } else { arg_ctx };
             self.union_arg = arg_ctx == Ctx::Value && matches!(operand, Expr::Binary(BinOp::Union, ..));
             self.criteria_range = arg_ctx == Ctx::Array && criteria_range_param(&name, i);
             // IF's array-constant result, when IF is an arithmetic operand of a value list and its
@@ -726,6 +739,12 @@ impl<'a> Legacy<'a> {
         let first = kinds.first().copied().unwrap_or(Kind::Scalar);
         let kind = match name.as_str() {
             "IF" | "CHOOSE" if !lifted => kinds.iter().skip(1).fold(Kind::Scalar, |k, x| k.join(*x)),
+            "SWITCH" | "IFS" if !lifted => kinds
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| result_arg(&name, *i, count))
+                .fold(Kind::Scalar, |k, (_, x)| k.join(*x))
+                .max_array(whole_results),
             "ROW" | "COLUMN" => {
                 if first == Kind::Scalar {
                     Kind::Scalar
@@ -786,8 +805,8 @@ impl<'a> Legacy<'a> {
 }
 
 /// The parameter class of a call's argument in the context the call is evaluated in.
-fn call_param(name: &str, i: usize, functions: FunctionInfo) -> Param {
-    match param(name, i, functions) {
+fn call_param(name: &str, i: usize, count: usize, functions: FunctionInfo) -> Param {
+    match param(name, i, count, functions) {
         // TRANSPOSE's argument is one value in a cell formula, even under array evaluation
         // (SUMPRODUCT's, MMULT's or INDEX's array argument): a range there is intersected, so
         // `SUM(TRANSPOSE(E1:E3))` and `SUMPRODUCT(TRANSPOSE(F1:F3)*{1,1,1})` are #VALUE! in a row
@@ -795,6 +814,15 @@ fn call_param(name: &str, i: usize, functions: FunctionInfo) -> Param {
         // array ([`Legacy::kind_of`]).
         Param::Array if name == "TRANSPOSE" => Param::Single,
         p => p,
+    }
+}
+
+/// Whether argument `i` of a SWITCH or IFS call with `count` arguments is one of its results.
+fn result_arg(name: &str, i: usize, count: usize) -> bool {
+    match name {
+        "SWITCH" => i > 0 && (i % 2 == 0 || i + 1 == count),
+        "IFS" => i % 2 == 1,
+        _ => false,
     }
 }
 
@@ -1046,7 +1074,8 @@ fn user_function(name: &str, functions: FunctionInfo) -> bool {
     !host_function(name) && !(functions.is_builtin)(name)
 }
 
-fn param(name: &str, i: usize, functions: FunctionInfo) -> Param {
+/// The legacy class of argument `i` of a call to `name` with `count` arguments.
+fn param(name: &str, i: usize, count: usize, functions: FunctionInfo) -> Param {
     match name {
         "IF" if i == 0 => Param::Single,
         "IFERROR" | "IFNA" => Param::Single,
@@ -1057,7 +1086,12 @@ fn param(name: &str, i: usize, functions: FunctionInfo) -> Param {
         // arguments an array constant still lifts SWITCH (`SUM(SWITCH({2,4},4,1,0))` is 1).
         "TEXTSPLIT" | "SWITCH" if i == 0 => Param::Single,
         "CHOOSE" if i == 0 => Param::Value,
-        "IF" | "CHOOSE" => Param::Pass,
+        // SWITCH's match values and IFS's conditions are one value, like IF's condition; their
+        // results (and SWITCH's trailing default) pass through like IF's: legacy Excel gives
+        // `SUM(SWITCH(1,1,P2:P5))` and `AREAS(IFS(TRUE,(P2,P5)))` the whole reference (measured).
+        "SWITCH" if i % 2 == 1 && i + 1 < count => Param::Single,
+        "IFS" if i % 2 == 0 => Param::Single,
+        "IF" | "CHOOSE" | "SWITCH" | "IFS" => Param::Pass,
         "SUMPRODUCT" | "MMULT" | "MINVERSE" | "MDETERM" | "TRANSPOSE" | "FREQUENCY" | "LINEST" | "LOGEST" | "TREND" | "GROWTH" => Param::Array,
         "INDEX" if i == 0 => Param::Array,
         // INDEX's row, column and area numbers, OFFSET's offsets and size, and INDIRECT's text
