@@ -55,6 +55,7 @@ Basis 0 discount securities, ACCRINTM and the AMOR first period now retain an en
 
 | Category | Excel | Ours | Working | % working | Missing |
 |---|---|---|---|---|---|
+| 2026-12-06 | minor | G0998: a 3-D reference (`Sheet2:Sheet3!E1`, or a name holding one) is no longer read as a union: only the functions Excel lists read it (now CONCAT and TEXTJOIN too); a value use (`R+1`, SUMPRODUCT, SORT, LEN, ...) and INDIRECT of 3-D text are `#REF!`; ROWS, INDEX, MATCH, CELL, SUBTOTAL, AGGREGATE, N, T and ISREF's FALSE refuse it; a union with one is `#NULL!`, an intersection `#VALUE!` (`three_d_reference_semantics_measured_1206zl.rs`, measured in Excel); no score change. |
 | 2026-12-05 | minor | G0971: MULTINOMIAL converts a lone cell holding text like a typed argument (`"5"` is 5, `""` is `#VALUE!`) and refuses a union with `#VALUE!`; IRR skips text in a lone referenced cell, so a cell holding `=""` is `#NUM!` (`multinomial_irr_lone_cells_measured.rs`, measured in Excel); no score change. |
 | 2026-12-05 | minor | G0972: a logical as a NETWORKDAYS/WORKDAY (and .INTL) holiday, or a logical cell as SUBSTITUTE's instance_num, is `#VALUE!` (`logical_cell_holidays_instance_measured.rs`, measured in Excel); no score change. |
 | 2026-12-05 | minor | G0962: a union reference (`(P2:P3,P7:P8)`) as an array parameter, as measured in Excel: CHOOSEROWS's array and the known/new values of LINEST, LOGEST, TREND and GROWTH are `#REF!`; SORTBY, ARRAYTOTEXT, TAKE, DROP and EXPAND's array, XNPV's values, SERIESSUM's coefficients, MAP/BYROW/BYCOL's array and either array of CORREL, PEARSON, RSQ, SLOPE, INTERCEPT, STEYX, FORECAST(.LINEAR/.ETS), COVARIANCE.P/.S, COVAR, T.TEST, CHISQ.TEST and F.TEST are `#VALUE!`; FILTER's include error wins over its array's `#REF!` (`array_params_refuse_union_measured.rs`); no score change. |
@@ -148,7 +149,7 @@ ANCHORARRAY with one cell-range argument uses spill evaluation: multi-cell and b
 |---|---|
 | Capped concatenation | `&` and CONCATENATE retain the overflow signal through TRIM: ERROR.TYPE reports 3 and TEXT returns `#VALUE!`; LEN/LEFT/RIGHT read capped text. At-limit strings remain ordinary text; CONCAT/TEXTJOIN overflow is `#CALC!` (P02-159/P02-160). |
 | A1 and R1C1 references, absolute/relative/mixed, F4 cycling | done |
-| 3-D references (`Sheet1:Sheet3!A1`) | done; deleting a span's end sheet keeps the rest (#140) |
+| 3-D references (`Sheet1:Sheet3!A1`) | done; deleting a span's end sheet keeps the rest (#140). Only Excel's list of functions reads one (SUM, COUNT, MAX, STDEV, CONCAT, TEXTJOIN, ...); a value use is `#REF!`, a reference-taking function `#VALUE!`, a union with one `#NULL!` |
 | Structured references (`Table1[Col]`, `[#Totals]`, `@`; the unbracketed `[[#This Row],Col]` some writers emit) | done |
 | Defined names (workbook and sheet scope), Create from Selection | done. A name whose formula refers to itself (`N = N+1`) is `#NAME?` |
 | Dynamic arrays, spill, `#SPILL!`, spill operator `A1#` | done; stale spills after a structural edit or a cleared blocker fixed (#133, #139; PRs #148, #157); `A1#` on a formula cell that does not spill (one value, an error, a blocked spill) is that one cell, not `#REF!` |

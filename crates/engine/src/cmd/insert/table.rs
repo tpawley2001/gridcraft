@@ -676,7 +676,7 @@ fn plain_expr(wb: &gridcraft_model::Workbook, si: usize, t: &Table, host: PlainH
         Expr::Name(n) if !bound.iter().any(|b| gridcraft_formula::same_name(b, &n)) && names_table(wb, from, &n, &t.name) => {
             hit = true;
             match t.data_range() {
-                Some(range) => plain(gridcraft_calc::Area { zero_blanks: false, sheet: si, range }, false),
+                Some(range) => plain(gridcraft_calc::Area { three_d: false, zero_blanks: false, sheet: si, range }, false),
                 None => Expr::Error(gridcraft_core::CellError::Ref),
             }
         }

@@ -251,9 +251,10 @@ impl<'h> Evaluator<'h> {
         while let Expr::Paren(x) = inner {
             inner = x;
         }
-        match inner {
-            Expr::Call(name, args) if name.eq_ignore_ascii_case("INDIRECT") => self.indirect_refs(args),
-            Expr::Call(name, args) if name.eq_ignore_ascii_case("OFFSET") => self.offset_refs(args),
+        let arg = match inner {
+            // Called in place, not through `call`: they take no 3-D reference themselves.
+            Expr::Call(name, args) if name.eq_ignore_ascii_case("INDIRECT") => self.refusing_three_d(|s| s.indirect_refs(args)),
+            Expr::Call(name, args) if name.eq_ignore_ascii_case("OFFSET") => self.refusing_three_d(|s| s.offset_refs(args)),
             // A LET name or LAMBDA parameter bound to an array of references is still one.
             Expr::Name(n) => match self.env.iter().rev().find(|(k, _)| gridcraft_formula::same_name(k, n)) {
                 Some((_, Ev::Refs(m))) => RefArg::Many(RefArray::clone(m)),
@@ -261,7 +262,21 @@ impl<'h> Evaluator<'h> {
             },
             _ if first_ref => RefArg::One(self.first_ref_or_eval(e)),
             _ => RefArg::One(self.eval(e)),
+        };
+        // The one shared check of reference parameters: a function that doesn't take a 3-D
+        // reference (ROWS, AREAS, CELL, INDEX, SUBTOTAL, ...) is #VALUE! for one, as Excel.
+        match arg {
+            RefArg::One(ev) if !self.three_d_ok && super::is_three_d_ev(&ev) => RefArg::One(err(CellError::Value)),
+            arg => arg,
         }
+    }
+
+    /// Runs `f` as a function that takes no 3-D reference.
+    fn refusing_three_d<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = std::mem::replace(&mut self.three_d_ok, false);
+        let r = f(self);
+        self.three_d_ok = saved;
+        r
     }
 
     /// The argument of a parameter that takes a reference: XLOOKUP there gives the reference of
@@ -462,7 +477,7 @@ impl<'h> Evaluator<'h> {
                 match self.eval(x) {
                     Ev::R(a) => match a.as_slice() {
                         [a] if linked_parts(a.sheet).is_none() => match self.host.spill_range(a.sheet, a.range.start) {
-                            Some(range) => Ev::R(vec![Area { zero_blanks: false, sheet: a.sheet, range }]),
+                            Some(range) => Ev::R(vec![Area { three_d: false, zero_blanks: false, sheet: a.sheet, range }]),
                             None => err(CellError::Ref),
                         },
                         _ => err(CellError::Ref),
@@ -472,8 +487,9 @@ impl<'h> Evaluator<'h> {
             }
             Ok(e @ (Expr::Ref(_) | Expr::Name(_) | Expr::Struct(_))) => match self.eval(&e) {
                 // INDIRECT reads another workbook only while it is open (Microsoft's INDIRECT
-                // documentation): `#REF!` for a linked one.
-                Ev::R(a) if a.iter().all(|x| linked_parts(x.sheet).is_none()) => Ev::R(a),
+                // documentation): `#REF!` for a linked one. Nor is 3-D text (or a name holding a
+                // 3-D reference) a reference to INDIRECT: `#REF!`, as Excel.
+                Ev::R(a) if a.iter().all(|x| linked_parts(x.sheet).is_none() && !x.three_d) => Ev::R(a),
                 _ => err(CellError::Ref),
             },
             _ => err(CellError::Ref),
@@ -673,7 +689,12 @@ impl<'h> Evaluator<'h> {
                 }
                 let (r0, r1) = if row == 0 { (r.start.row, r.end.row) } else { (r.start.row + row as u32 - 1, r.start.row + row as u32 - 1) };
                 let (c0, c1) = if col == 0 { (r.start.col, r.end.col) } else { (r.start.col + col as u32 - 1, r.start.col + col as u32 - 1) };
-                Ev::R(vec![Area { zero_blanks: false, sheet: a.sheet, range: RangeRef::new(CellRef::new(r0, c0), CellRef::new(r1, c1)) }])
+                Ev::R(vec![Area {
+                    three_d: false,
+                    zero_blanks: false,
+                    sheet: a.sheet,
+                    range: RangeRef::new(CellRef::new(r0, c0), CellRef::new(r1, c1)),
+                }])
             }
             Ev::V(Value::Array(arr)) => {
                 // One index into a one-row array, or into a one-column array of values
@@ -748,9 +769,12 @@ impl<'h> Evaluator<'h> {
                 let rows = drop_span(r.start.row, r.height(), dr);
                 let cols = drop_span(r.start.col, r.width(), dc);
                 return match (rows, cols) {
-                    (Some((r0, r1)), Some((c0, c1))) => {
-                        Ev::R(vec![Area { zero_blanks: false, sheet: a.sheet, range: RangeRef::new(CellRef::new(r0, c0), CellRef::new(r1, c1)) }])
-                    }
+                    (Some((r0, r1)), Some((c0, c1))) => Ev::R(vec![Area {
+                        three_d: false,
+                        zero_blanks: false,
+                        sheet: a.sheet,
+                        range: RangeRef::new(CellRef::new(r0, c0), CellRef::new(r1, c1)),
+                    }]),
                     _ => err(CellError::Calc),
                 };
             }
@@ -784,9 +808,12 @@ impl<'h> Evaluator<'h> {
                 let rows = take_span(r.start.row, r.height(), tr);
                 let cols = take_span(r.start.col, r.width(), tc);
                 return match (rows, cols) {
-                    (Some((r0, r1)), Some((c0, c1))) => {
-                        Ev::R(vec![Area { zero_blanks: false, sheet: a.sheet, range: RangeRef::new(CellRef::new(r0, c0), CellRef::new(r1, c1)) }])
-                    }
+                    (Some((r0, r1)), Some((c0, c1))) => Ev::R(vec![Area {
+                        three_d: false,
+                        zero_blanks: false,
+                        sheet: a.sheet,
+                        range: RangeRef::new(CellRef::new(r0, c0), CellRef::new(r1, c1)),
+                    }]),
                     _ => err(CellError::Calc),
                 };
             }
@@ -887,7 +914,7 @@ impl<'h> Evaluator<'h> {
                                 CellRef::new(r.range.end.row, r.range.start.col + k),
                             )
                         };
-                        Ev::R(vec![Area { zero_blanks: false, sheet: r.sheet, range }])
+                        Ev::R(vec![Area { three_d: false, zero_blanks: false, sheet: r.sheet, range }])
                     }
                     Value::Error(CellError::NA) if args.get(3).is_some_and(|e| !matches!(e, Expr::Missing)) => self.eval(&args[3]),
                     Value::Error(e) => err(e),
@@ -933,7 +960,7 @@ impl<'h> Evaluator<'h> {
             None => {
                 let wb = self.host.workbook();
                 let sheet = wb.active_sheet();
-                Some(Area { zero_blanks: false, sheet, range: RangeRef::cell(wb.sheet(sheet).map_or(self.at, |s| s.view_active)) })
+                Some(Area { three_d: false, zero_blanks: false, sheet, range: RangeRef::cell(wb.sheet(sheet).map_or(self.at, |s| s.view_active)) })
             }
             _ => return err(CellError::Value),
         };
@@ -1217,6 +1244,7 @@ fn offset_area(base: Area, [rows, cols, h, w]: [i64; 4]) -> Ev {
         return err(CellError::Ref);
     }
     Ev::R(vec![Area {
+        three_d: false,
         zero_blanks: false,
         sheet: base.sheet,
         range: RangeRef::new(CellRef::new(r0 as u32, c0 as u32), CellRef::new(r1 as u32, c1 as u32)),
