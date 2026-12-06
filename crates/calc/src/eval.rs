@@ -988,6 +988,13 @@ impl<'h> Evaluator<'h> {
                         if !self.spend((xa.len() as u64).saturating_add(ya.len() as u64)) {
                             return err(CellError::Calc);
                         }
+                        // The operators combine references on one sheet: across sheets Excel's
+                        // answer is the value #VALUE!, not a reference (measured).
+                        if let (Some(p), Some(q)) = (one_sheet(&xa), one_sheet(&ya))
+                            && p != q
+                        {
+                            return err(CellError::Value);
+                        }
                         xa.extend(ya);
                         Ev::R(xa)
                     }
@@ -1014,7 +1021,16 @@ impl<'h> Evaluator<'h> {
                                 }
                             }
                         }
-                        if out.is_empty() { err(CellError::Null) } else { Ev::R(out) }
+                        if out.is_empty() {
+                            // Operands on two different sheets are #VALUE!; on one sheet without
+                            // overlap, #NULL! (measured).
+                            match (one_sheet(&xa), one_sheet(&ya)) {
+                                (Some(p), Some(q)) if p != q => err(CellError::Value),
+                                _ => err(CellError::Null),
+                            }
+                        } else {
+                            Ev::R(out)
+                        }
                     }
                     (Ev::V(Value::Error(e)), _) | (_, Ev::V(Value::Error(e))) => err(e),
                     _ => err(CellError::Value),
@@ -1091,6 +1107,13 @@ impl<T> Pipe for T {}
 
 /// Whether `x` is text past the cell limit of 32,767 UTF-16 code units. A function may hand such
 /// a text to another (`LEN(REGEXREPLACE(..))`), but a formula's result cannot be one.
+/// The sheet every area of a reference is on, or `None` when it is empty or spans sheets (a 3-D
+/// reference), which the cross-sheet rule for `,` and ` ` leaves to other handling.
+fn one_sheet(areas: &[Area]) -> Option<usize> {
+    let first = areas.first()?.sheet;
+    areas.iter().all(|a| a.sheet == first).then_some(first)
+}
+
 fn over_cell_limit(x: &Value) -> bool {
     matches!(x, Value::Text(t) if t.len() > gridcraft_core::MAX_TEXT_CHARS && t.encode_utf16().count() > gridcraft_core::MAX_TEXT_CHARS)
 }
