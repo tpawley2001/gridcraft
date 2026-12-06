@@ -231,7 +231,8 @@ A character egui has no key for (`č`, `ö`, `<`) falls back to the key's positi
 | Ctrl+Shift+A after a function name | Control+Shift+A | argument names: `=SUMIF(` becomes `=SUMIF(range,criteria,sum_range)`, the `(` added when missing; one Undo takes them back | **added** |
 | Ctrl+Shift+U | Control+Shift+U | expand or collapse the formula bar (`view.expandFormulaBar`), on the grid and while editing; on Windows and Linux it no longer underlines | **added** |
 | Alt+F8, Ctrl+Shift+letter | Option+F8, Cmd+Shift+letter | Macros dialog, a macro's own shortcut (letters GridCraft uses keep their meaning) | **added** |
-| Ctrl+Shift+Page Up / Down, Ctrl+Alt+5, Ctrl+Shift+F1, Ctrl+F5–F10, Alt+F11 / F12 | same | group sheets, shape cycling, full screen, window keys, VBA, Power Query | missing |
+| Ctrl+F6 / Ctrl+Shift+F6 | — (Mac has no binding) | next / previous workbook window (`window.next`), in the window list order, wrapping and skipping hidden windows | **added** |
+| Ctrl+Shift+Page Up / Down, Ctrl+Alt+5, Ctrl+Shift+F1, Ctrl+F5, Ctrl+F7–F10, Alt+F11 / F12 | same | group sheets, shape cycling, full screen, window keys, VBA, Power Query | missing |
 | — | Cmd+= (calculate), Cmd+T (references while editing; F4 works), Shift+F7, Cmd+Shift+L | Mac-only extras | missing (Cmd+= is egui's zoom key; no thesaurus or Modify Cell Style) |
 
 On Windows, AltGr arrives as Ctrl+Alt: a Ctrl+Alt key that also types a character is treated as
@@ -363,6 +364,7 @@ scrollbar bugs 2–4 · pixel/feel pass against observed Excel 7–12.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-06 | minor | Ctrl+F6 / Ctrl+Shift+F6 switch to the next / previous workbook window (`window.next`), wrapping and skipping hidden windows, as in Excel (Windows and Linux) |
 | 2026-10-24 | minor | Show page breaks (`view.showPageBreaks`, File › Options): Normal view draws a dashed line after each page's last column and last row, from the print pagination (paper, orientation, margins, scaling, print area, manual breaks). Page Break Preview turns it on for its sheet, and Normal view keeps the lines, as in Excel; a display option, not an edit (undo and redo leave it as it is) and not saved with the file. Lines are cut to the visible cells. Page Setup and Size take A2, A1 and A0 (A2 is `paperSize` 66 in XLSX; A1 and A0 have no id there) (#2474) |
 | 2026-11-30 | minor | High contrast display theme (`view.theme {mode: "highContrast"}`, View › Display theme, Options): black chrome, white text at 7:1, a cyan accent; it does not follow the operating system's contrast setting yet |
 | 2026-11-25 | minor | A protected sheet refuses what its Protect Sheet allowances do not tick, as Excel: conditional formatting (new rule, Manage Rules delete/move, Clear Rules) needs Format cells, adding or editing a note or comment needs Edit objects, and a new hyperlink needs Insert hyperlinks, even on an unlocked cell. `review.protectSheet` takes `editObjects`, `editScenarios`, `insertHyperlinks` and `usePivotTables` (default off); the dialog does not show these four yet (from storytold/gridcraft#4119, #4118, #4117 by jayzed80) |
