@@ -1,5 +1,6 @@
 use super::MAX_LAMBDA_CALLS;
 use super::array::{broadcast_len, single};
+use super::reference_fns::{RefArg, RefArray};
 use super::special::is_special;
 use super::{Area, Array, CellError, Ev, Evaluator, Expr, Lambda, MAX_CELLS, MAX_TAIL_CALLS, Tail, Value, err};
 use gridcraft_core::{CellRef, RangeRef};
@@ -37,7 +38,7 @@ impl<'h> Evaluator<'h> {
         for (i, p) in l.params.iter().enumerate() {
             let v = match args.get(i) {
                 Some(Expr::Missing) | None => Ev::V(Value::Empty),
-                Some(e) => self.eval(e),
+                Some(e) => self.bound_value(e),
             };
             bound.push((p.clone(), v));
         }
@@ -154,7 +155,7 @@ impl<'h> Evaluator<'h> {
                 self.env.truncate(base);
                 return err(CellError::Value);
             };
-            let val = self.eval(v);
+            let val = self.bound_value(v);
             self.env.push((n.clone(), val));
         }
         let r = match args.last() {
@@ -163,6 +164,56 @@ impl<'h> Evaluator<'h> {
         };
         self.env.truncate(base);
         r
+    }
+
+    /// The value a LET name or LAMBDA parameter is bound to: as evaluated, except that an array
+    /// of references (OFFSET or INDIRECT with array arguments) stays one, so SUM, ROW or AREAS
+    /// of the name read it as they read the call written in place.
+    fn bound_value(&mut self, e: &Expr) -> Ev {
+        match self.ref_arg(e) {
+            RefArg::One(ev) => ev,
+            RefArg::Many(m) => Ev::Refs(Arc::new(m)),
+        }
+    }
+
+    /// Whether `e` is a LET name or LAMBDA parameter bound to an array of references.
+    pub(super) fn is_bound_refs(&self, e: &Expr) -> bool {
+        let mut inner = e;
+        while let Expr::Paren(x) = inner {
+            inner = x;
+        }
+        matches!(inner, Expr::Name(n) if matches!(self.env.iter().rev().find(|(k, _)| gridcraft_formula::same_name(k, n)), Some((_, Ev::Refs(_)))))
+    }
+
+    /// The elements a LAMBDA helper passes from its array argument `e`. A single-area reference
+    /// whose cells its value holds one for one passes each element as a reference to its cell,
+    /// an array of references each element's own reference; a computed array passes values. One
+    /// plain error value (not an array, not a reference) is `Err(Some(e))`; a union (a reference
+    /// of several areas, not one array) is `Err(None)`: the whole result is #VALUE! (as Excel).
+    fn helper_items(&mut self, e: &Expr) -> Result<HelperItems, Option<CellError>> {
+        match self.ref_arg(e) {
+            RefArg::Many(m) => {
+                let values = map_as_array(self.deref(m.as_values()));
+                Ok(HelperItems { values, source: Source::Refs(m) })
+            }
+            RefArg::One(Ev::V(Value::Error(e))) => Err(Some(e)),
+            RefArg::One(Ev::R(areas)) if areas.len() > 1 => Err(None),
+            RefArg::One(ev) => {
+                let area = match &ev {
+                    Ev::R(areas) => match areas.as_slice() {
+                        [one] => Some(*one),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let values = map_as_array(self.deref(ev));
+                let source = match area {
+                    Some(a) if a.range.height() as usize == values.rows && a.range.width() as usize == values.cols => Source::Cells(a),
+                    _ => Source::Values,
+                };
+                Ok(HelperItems { values, source })
+            }
+        }
     }
 
     /// The function argument of a LAMBDA helper; a function given by name takes `arity`
@@ -185,39 +236,26 @@ impl<'h> Evaluator<'h> {
             return err(CellError::Value);
         }
         let Some(l) = self.lambda_arg(args.last(), args.len() - 1) else { return err(CellError::Value) };
-        // Each array with, for a single-area reference whose cells it holds one for one,
-        // that area: its elements are passed as references to their cells (ISREF is TRUE).
-        let mut arrays: Vec<(Arc<Array>, Option<Area>)> = Vec::with_capacity(args.len() - 1);
+        // The elements of each array: a range's as references to their cells (ISREF is TRUE),
+        // an array of references' as their references.
+        let mut arrays: Vec<HelperItems> = Vec::with_capacity(args.len() - 1);
         for a in &args[..args.len() - 1] {
-            let ev = self.eval(a);
             // A reference of several areas (a union) is not one array: the whole result is
             // #VALUE! (as Excel).
-            if matches!(&ev, Ev::R(areas) if areas.len() > 1) {
-                return err(CellError::Value);
+            match self.helper_items(a) {
+                Ok(items) => arrays.push(items),
+                Err(None) => return err(CellError::Value),
+                // A first array that is one plain error value (not an array, not a reference) is
+                // the whole result: the LAMBDA is not called (MAP(1/0,f) is #DIV/0!, as Excel).
+                Err(Some(e)) if arrays.is_empty() => return err(e),
+                Err(Some(e)) => arrays.push(HelperItems { values: Arc::new(Array::scalar(Value::Error(e))), source: Source::Values }),
             }
-            // A first array that is one plain error value (not an array, not a reference) is
-            // the whole result: the LAMBDA is not called (MAP(1/0,f) is #DIV/0!, as Excel).
-            if arrays.is_empty()
-                && let Ev::V(Value::Error(e)) = ev
-            {
-                return err(e);
-            }
-            let area = match &ev {
-                Ev::R(areas) => match areas.as_slice() {
-                    [one] => Some(*one),
-                    _ => None,
-                },
-                _ => None,
-            };
-            let arr = map_as_array(self.deref(ev));
-            let area = area.filter(|x| x.range.height() as usize == arr.rows && x.range.width() as usize == arr.cols);
-            arrays.push((arr, area));
         }
-        let rows = arrays.iter().map(|(a, _)| a.rows).max().unwrap_or(1);
-        let cols = arrays.iter().map(|(a, _)| a.cols).max().unwrap_or(1);
+        let rows = arrays.iter().map(|a| a.values.rows).max().unwrap_or(1);
+        let cols = arrays.iter().map(|a| a.values.cols).max().unwrap_or(1);
         let Some(n) = broadcast_len(rows, cols) else { return err(CellError::Num) };
-        // The LAMBDA takes one parameter per array.
-        if l.params.len() != arrays.len() {
+        // The LAMBDA takes one parameter per array (and optional ones past those).
+        if !takes_args(&l, arrays.len()) {
             return err(CellError::Value);
         }
         let mut out = Vec::with_capacity(n);
@@ -225,27 +263,12 @@ impl<'h> Evaluator<'h> {
             for c in 0..cols {
                 // Arrays of different shapes do not broadcast: a position past the end of
                 // any array is #N/A, even for a single row or column (as Excel).
-                let mut bound = Vec::with_capacity(arrays.len());
-                let mut missing = false;
-                for (p, (a, area)) in l.params.iter().zip(arrays.iter()) {
-                    let v = match (a.get(r, c), area) {
-                        (None, _) => {
-                            missing = true;
-                            break;
-                        }
-                        (Some(_), Some(area)) => {
-                            let cell = CellRef { row: area.range.start.row + r as u32, col: area.range.start.col + c as u32 };
-                            Ev::R(vec![Area { zero_blanks: area.zero_blanks, sheet: area.sheet, range: RangeRef::cell(cell) }])
-                        }
-                        (Some(v), None) => Ev::V(v.clone()),
-                    };
-                    bound.push((p.clone(), v));
-                }
-                if missing {
+                let given: Option<Vec<Ev>> = arrays.iter().map(|a| a.item(r, c)).collect();
+                let Some(given) = given else {
                     out.push(Value::Error(CellError::NA));
                     continue;
-                }
-                let v = self.call_lambda_values(&l, bound);
+                };
+                let v = self.call_lambda_values(&l, bind_helper(&l, given));
                 let Some(one) = single(self.deref(v)) else { return err(CellError::Calc) };
                 out.push(one);
             }
@@ -262,23 +285,7 @@ impl<'h> Evaluator<'h> {
         }
     }
 
-    /// The array argument of SCAN, REDUCE, BYROW or BYCOL. One plain error value (not an array,
-    /// not a reference) is the helper's whole result, without calling the LAMBDA; a 1x1 array or
-    /// a single-cell reference holding an error is an ordinary one-element array (as Excel).
-    fn helper_array(&mut self, e: &Expr) -> Result<Value, CellError> {
-        match self.eval(e) {
-            Ev::V(Value::Error(e)) => Err(e),
-            ev => Ok(self.deref(ev)),
-        }
-    }
-
     pub(super) fn higher_order(&mut self, name: &str, args: &[Expr]) -> Ev {
-        let as_array = |v: Value| -> Arc<Array> {
-            match v {
-                Value::Array(a) => a,
-                other => Arc::new(Array::scalar(other)),
-            }
-        };
         match name {
             "MAP" => self.map_fn(args),
             "REDUCE" | "SCAN" => {
@@ -286,44 +293,60 @@ impl<'h> Evaluator<'h> {
                 if args.len() != 3 {
                     return err(CellError::Value);
                 }
-                let arr = match self.helper_array(&args[1]) {
-                    Ok(v) => as_array(v),
-                    Err(e) => return err(e),
+                // The elements of a range are passed as references to their cells; a union is
+                // #VALUE! (as Excel).
+                let items = match self.helper_items(&args[1]) {
+                    Ok(items) => items,
+                    Err(e) => return err(e.unwrap_or(CellError::Value)),
                 };
+                let (rows, cols, n) = (items.values.rows, items.values.cols, items.values.data.len());
                 // An omitted initial value (`REDUCE(,array,f)`) starts from the first element, and
                 // the function runs from the second on; SCAN's first result is that element.
+                // Otherwise the initial value is passed as evaluated: a reference stays one.
                 let seeded = matches!(args[0], Expr::Missing);
-                let mut acc = if seeded { arr.data.first().cloned().unwrap_or_default() } else { self.value(&args[0]) };
+                let mut acc = if seeded {
+                    items.item_at(0).unwrap_or(Ev::V(Value::Empty))
+                } else {
+                    match self.eval(&args[0]) {
+                        l @ Ev::L(_) => Ev::V(self.deref(l)),
+                        ev => ev,
+                    }
+                };
                 let Some(l) = self.lambda_arg(args.get(2), 2) else { return err(CellError::Value) };
-                if l.params.len() != 2 {
+                if !takes_args(&l, 2) {
                     return err(CellError::Value);
                 }
-                let mut scan = Vec::with_capacity(arr.data.len());
-                // REDUCE hands back the final call's result as it came: an array or reference
-                // stays whole for a consumer that takes ranges (SUM), while a scalar parameter
-                // reads a returned reference by implicit intersection.
-                let mut last = None;
-                if seeded {
-                    let Some(one) = single(acc.clone()) else { return err(CellError::Calc) };
+                let is_scan = name == "SCAN";
+                let mut scan = Vec::with_capacity(n);
+                if seeded && is_scan {
+                    let v = self.deref(acc);
+                    let Some(one) = single(v.clone()) else { return err(CellError::Calc) };
                     scan.push(one);
+                    acc = Ev::V(v);
                 }
-                for v in arr.data.iter().skip(usize::from(seeded)) {
-                    let bound = vec![(l.params[0].clone(), Ev::V(acc.clone())), (l.params[1].clone(), Ev::V(v.clone()))];
-                    let r = self.call_lambda_values(&l, bound);
-                    acc = self.deref(r.clone());
-                    last = Some(r);
-                    if name == "SCAN" {
-                        let Some(one) = single(acc.clone()) else { return err(CellError::Calc) };
+                for i in usize::from(seeded)..n {
+                    let x = items.item_at(i).unwrap_or(Ev::V(Value::Empty));
+                    let r = self.call_lambda_values(&l, bind_helper(&l, vec![acc, x]));
+                    // SCAN's next accumulator is the value it lays out; REDUCE's is the call's
+                    // result as it came, so a reference (a range, a union) stays one.
+                    acc = if is_scan {
+                        let v = self.deref(r);
+                        let Some(one) = single(v.clone()) else { return err(CellError::Calc) };
                         scan.push(one);
-                    }
+                        Ev::V(v)
+                    } else {
+                        r
+                    };
                 }
-                if name == "SCAN" {
-                    Ev::V(Array::new(arr.rows, arr.cols, scan).map(Value::from).unwrap_or(Value::Error(CellError::Calc)))
+                if is_scan {
+                    Ev::V(Array::new(rows, cols, scan).map(Value::from).unwrap_or(Value::Error(CellError::Calc)))
                 } else {
-                    match last {
-                        Some(r @ Ev::R(_)) if scalar => self.intersect_ev(r),
-                        Some(r) => r,
-                        None => Ev::V(acc),
+                    // REDUCE hands back the final result as it came: an array or reference stays
+                    // whole for a consumer that takes ranges (SUM), while a scalar parameter reads
+                    // a returned reference by implicit intersection.
+                    match acc {
+                        r @ Ev::R(_) if scalar => self.intersect_ev(r),
+                        r => r,
                     }
                 }
             }
@@ -335,27 +358,14 @@ impl<'h> Evaluator<'h> {
                 if args.len() != 2 {
                     return err(CellError::Value);
                 }
-                // One plain error value is the whole result (see `helper_array`). A single-area
-                // reference whose cells the array holds one for one: each row (column) is passed
-                // as a reference to it, as MAP passes cells.
-                let source = match self.eval(&args[0]) {
-                    // A union is not one array: the whole result is #VALUE! (as Excel).
-                    Ev::R(areas) if areas.len() > 1 => return err(CellError::Value),
-                    Ev::V(Value::Error(e)) => return err(e),
-                    ev => ev,
+                // A union is not one array: the whole result is #VALUE! (as Excel).
+                let items = match self.helper_items(&args[0]) {
+                    Ok(items) => items,
+                    Err(e) => return err(e.unwrap_or(CellError::Value)),
                 };
-                let area = match &source {
-                    Ev::R(areas) => match areas.as_slice() {
-                        [one] => Some(*one),
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                let arr = as_array(self.deref(source));
-                let area = area.filter(|x| x.range.height() as usize == arr.rows && x.range.width() as usize == arr.cols);
+                let arr = items.values.clone();
                 let Some(l) = self.lambda_arg(args.get(1), 1) else { return err(CellError::Value) };
-                let Some(p) = l.params.first().cloned() else { return err(CellError::Value) };
-                if l.params.len() != 1 {
+                if !takes_args(&l, 1) {
                     return err(CellError::Value);
                 }
                 let by_row = name == "BYROW";
@@ -376,8 +386,11 @@ impl<'h> Evaluator<'h> {
                     } else {
                         (0..arr.rows).map(|r| arr.get(r, i).cloned().unwrap_or_default()).collect()
                     };
-                    let bound = match area {
-                        Some(x) => {
+                    // A range's row (column) is passed as a reference to it, as MAP passes
+                    // cells; a row (column) of an array of references that is one reference is
+                    // passed as that reference.
+                    let one_ref = match &items.source {
+                        Source::Cells(x) => {
                             let range = if by_row {
                                 let row = x.range.start.row.saturating_add(i as u32);
                                 RangeRef::new(CellRef::new(row, x.range.start.col), CellRef::new(row, x.range.end.col))
@@ -385,11 +398,22 @@ impl<'h> Evaluator<'h> {
                                 let col = x.range.start.col.saturating_add(i as u32);
                                 RangeRef::new(CellRef::new(x.range.start.row, col), CellRef::new(x.range.end.row, col))
                             };
-                            Ev::R(vec![Area { range, ..x }])
+                            Some(Ev::R(vec![Area { range, ..*x }]))
                         }
-                        None => Ev::V((if by_row { Array::row(slice) } else { Array::column(slice) }).into()),
+                        Source::Refs(_) if slice.len() == 1 => {
+                            if by_row {
+                                items.item(i, 0)
+                            } else {
+                                items.item(0, i)
+                            }
+                        }
+                        _ => None,
                     };
-                    let r = self.call_lambda_values(&l, vec![(p.clone(), bound)]);
+                    let given = match one_ref {
+                        Some(ev) => ev,
+                        None => Ev::V(if by_row { Array::row(slice) } else { Array::column(slice) }.into()),
+                    };
+                    let r = self.call_lambda_values(&l, bind_helper(&l, vec![given]));
                     let one = match single(self.deref(r)) {
                         Some(one) => one,
                         // A multi-value arithmetic result fails within this row/column;
@@ -418,18 +442,19 @@ impl<'h> Evaluator<'h> {
                     return err(CellError::Value);
                 }
                 let Some(l) = self.lambda_arg(args.get(2), 2) else { return err(CellError::Value) };
-                if l.params.len() != 2 {
+                if !takes_args(&l, 2) {
                     return err(CellError::Value);
                 }
                 let (rows, cols) = (rows as usize, cols as usize);
                 let mut out = Vec::with_capacity(rows * cols);
                 for r in 0..rows {
                     for c in 0..cols {
-                        let bound = vec![
-                            (l.params[0].clone(), Ev::V(Value::number(r as f64 + 1.0))),
-                            (l.params[1].clone(), Ev::V(Value::number(c as f64 + 1.0))),
-                        ];
-                        let v = self.call_lambda_values(&l, bound);
+                        let given = vec![Ev::V(Value::number(r as f64 + 1.0)), Ev::V(Value::number(c as f64 + 1.0))];
+                        let v = self.call_lambda_values(&l, bind_helper(&l, given));
+                        // An element that is a multi-area reference is #CALC! (as Excel).
+                        if matches!(&v, Ev::R(areas) if areas.len() > 1) {
+                            return err(CellError::Calc);
+                        }
                         let Some(one) = single(self.deref(v)) else { return err(CellError::Calc) };
                         out.push(one);
                     }
@@ -446,4 +471,56 @@ fn map_as_array(v: Value) -> Arc<Array> {
         Value::Array(a) => a,
         other => Arc::new(Array::scalar(other)),
     }
+}
+
+/// Where a LAMBDA helper's elements come from.
+enum Source {
+    /// A computed array: its values.
+    Values,
+    /// A single-area reference whose cells the values hold one for one: each cell's reference.
+    Cells(Area),
+    /// An array of references (OFFSET or INDIRECT with array arguments): each its own reference.
+    Refs(RefArray),
+}
+
+/// The array argument of a LAMBDA helper, as values and as what each element is passed as.
+struct HelperItems {
+    values: Arc<Array>,
+    source: Source,
+}
+
+impl HelperItems {
+    /// The element at row `r`, column `c`, as passed to the LAMBDA; `None` past the end.
+    fn item(&self, r: usize, c: usize) -> Option<Ev> {
+        let v = self.values.get(r, c)?;
+        Some(match &self.source {
+            Source::Values => Ev::V(v.clone()),
+            Source::Cells(area) => {
+                let row = area.range.start.row.saturating_add(u32::try_from(r).ok()?);
+                let col = area.range.start.col.saturating_add(u32::try_from(c).ok()?);
+                Ev::R(vec![Area { range: RangeRef::cell(CellRef { row, col }), ..*area }])
+            }
+            Source::Refs(m) if r < m.rows && c < m.cols => {
+                r.checked_mul(m.cols).and_then(|i| i.checked_add(c)).and_then(|i| m.refs.get(i)).cloned()?
+            }
+            Source::Refs(_) => Ev::V(v.clone()),
+        })
+    }
+
+    /// The `i`th element in row-major order.
+    fn item_at(&self, i: usize) -> Option<Ev> {
+        let cols = self.values.cols.max(1);
+        self.item(i / cols, i % cols)
+    }
+}
+
+/// Whether `l` takes a helper's `n` arguments: at least `n` parameters, any past those optional.
+fn takes_args(l: &Lambda, n: usize) -> bool {
+    l.params.len() >= n && l.required <= n
+}
+
+/// The parameters of `l` bound to a helper's arguments; optional ones past those bind as omitted.
+fn bind_helper(l: &Lambda, given: Vec<Ev>) -> Vec<(String, Ev)> {
+    let mut given = given.into_iter();
+    l.params.iter().map(|p| (p.clone(), given.next().unwrap_or(Ev::V(Value::Empty)))).collect()
 }

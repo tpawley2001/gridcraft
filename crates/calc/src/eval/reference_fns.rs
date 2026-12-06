@@ -7,7 +7,8 @@ use gridcraft_formula::{RefKind, UnOp};
 /// OFFSET or INDIRECT with array arguments: one reference (or an error) per element, in the
 /// arguments' broadcast shape. Only parameters that take references one by one take it apart (one
 /// call per element, see `lift_refs`); anywhere else it is `#VALUE!`. Not a union (`Ev::R` with several areas), which AREAS and INDEX's area number count.
-pub(super) struct RefArray {
+#[derive(Clone, Debug)]
+pub struct RefArray {
     pub(super) rows: usize,
     pub(super) cols: usize,
     pub(super) refs: Vec<Ev>,
@@ -253,6 +254,11 @@ impl<'h> Evaluator<'h> {
         match inner {
             Expr::Call(name, args) if name.eq_ignore_ascii_case("INDIRECT") => self.indirect_refs(args),
             Expr::Call(name, args) if name.eq_ignore_ascii_case("OFFSET") => self.offset_refs(args),
+            // A LET name or LAMBDA parameter bound to an array of references is still one.
+            Expr::Name(n) => match self.env.iter().rev().find(|(k, _)| gridcraft_formula::same_name(k, n)) {
+                Some((_, Ev::Refs(m))) => RefArg::Many(RefArray::clone(m)),
+                _ => RefArg::One(self.eval(e)),
+            },
             _ if first_ref => RefArg::One(self.first_ref_or_eval(e)),
             _ => RefArg::One(self.eval(e)),
         }
@@ -712,7 +718,7 @@ impl<'h> Evaluator<'h> {
                     err(CellError::Ref)
                 }
             }
-            Ev::L(_) => err(CellError::Value),
+            Ev::L(_) | Ev::Refs(_) => err(CellError::Value),
         }
     }
 
@@ -1104,7 +1110,7 @@ impl<'h> Evaluator<'h> {
                     };
                     inputs.push(Input::Values(v));
                 }
-                Ev::L(_) => return err(CellError::Value),
+                Ev::L(_) | Ev::Refs(_) => return err(CellError::Value),
             }
         }
         for input in inputs {
