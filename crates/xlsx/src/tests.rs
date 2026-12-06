@@ -318,6 +318,7 @@ mod xlsb_pivot_tests;
 mod xlsb_print_tests;
 mod xlsb_printer_settings_tests;
 mod xlsb_protection_tests;
+mod xlsb_rich_runs_tests;
 mod xlsb_rule_links_tests;
 mod xlsb_rules_tests;
 mod xlsb_selection_tests;

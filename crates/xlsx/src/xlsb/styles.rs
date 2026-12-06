@@ -11,8 +11,8 @@ use std::collections::HashMap;
 use gridcraft_core::color::INDEXED;
 use gridcraft_model::style::Protection;
 use gridcraft_model::{
-    Alignment, BorderLine, BorderStyle, Borders, CellStyleId, Color, Fill, Font, HAlign, NumFmt, PatternType, Style, StyleId, Underline, VAlign,
-    VertAlign, Workbook,
+    Alignment, BorderLine, BorderStyle, Borders, CellStyleId, Color, Fill, Font, HAlign, NumFmt, PatternType, RunColor, RunFont, Style, StyleId,
+    Underline, VAlign, VertAlign, Workbook,
 };
 
 use super::{Budget, Bytes, MAX_STYLE_RECORDS, MAX_TEXT, Records, invalid};
@@ -38,6 +38,9 @@ struct Xf {
 pub(super) struct Parsed {
     pub(super) formats: HashMap<u16, String>,
     fonts: Vec<Font>,
+    /// The same BrtFont list as rich-text run fonts: what each font record states, colour as
+    /// written. StrRun `ifnt` indexes it.
+    pub(super) run_fonts: Vec<RunFont>,
     fills: Vec<Fill>,
     borders: Vec<Borders>,
     xfs: Vec<Xf>,
@@ -97,7 +100,9 @@ pub(super) fn parse(bytes: &[u8], budget: &mut Budget) -> Result<Parsed, IoError
             43 => {
                 count(&mut fonts, "font")?;
                 if block == Some(611) {
-                    out.fonts.push(font(&mut b, budget)?);
+                    let (font, run) = font(&mut b, budget)?;
+                    out.fonts.push(font);
+                    out.run_fonts.push(run);
                 }
             }
             45 => {
@@ -260,8 +265,8 @@ pub(super) fn color(b: &mut Bytes<'_>) -> Result<Color, IoError> {
     })
 }
 
-/// BrtFont (2.4.690), mapped like the XLSX reader's fonts.
-fn font(b: &mut Bytes<'_>, budget: &mut Budget) -> Result<Font, IoError> {
+/// BrtFont (2.4.690), mapped like the XLSX reader's fonts, and as a rich-text run's font.
+fn font(b: &mut Bytes<'_>, budget: &mut Budget) -> Result<(Font, RunFont), IoError> {
     let height = b.u16()?;
     let flags = b.u16()?;
     let weight = b.u16()?;
@@ -270,15 +275,17 @@ fn font(b: &mut Bytes<'_>, budget: &mut Budget) -> Result<Font, IoError> {
     let family = b.u8()?;
     let charset = b.u8()?;
     b.u8()?; // unused
-    let mut color = color(b)?;
+    let raw_color = b.take(8)?;
+    let mut color = color(&mut Bytes::new(raw_color))?;
     let scheme = b.u8()?;
     let name = b.text(MAX_TEXT.saturating_sub(budget.text) as u32)?;
     budget.text(name.len())?;
+    let run = run_font(&name, height, flags, weight, script, underline, family, charset, raw_color, scheme);
     // Text 1 (dk1) is what "automatic" font colour means in practice.
     if color == Color::Theme(1, 0) {
         color = Color::Auto;
     }
-    Ok(Font {
+    let font = Font {
         name,
         size: (f32::from(height) / 20.0).clamp(1.0, 409.0),
         bold: weight >= 700,
@@ -305,6 +312,70 @@ fn font(b: &mut Bytes<'_>, budget: &mut Budget) -> Result<Font, IoError> {
         shadow: None,
         condense: None,
         extend: None,
+    };
+    Ok((font, run))
+}
+
+/// A BrtFont as a rich-text run's font: the properties the record sets (flags that are off and
+/// the baseline, no-underline and zero family/charset values state nothing), colour as written.
+#[allow(clippy::too_many_arguments)] // the BrtFont fields, already read
+fn run_font(
+    name: &str,
+    height: u16,
+    flags: u16,
+    weight: u16,
+    script: u16,
+    underline: u8,
+    family: u8,
+    charset: u8,
+    color: &[u8],
+    scheme: u8,
+) -> RunFont {
+    let on = |bit: u16| (flags & 1 << bit != 0).then_some(true);
+    RunFont {
+        name: Some(name.to_string()).filter(|n| !n.trim().is_empty()),
+        charset: (charset != 0).then_some(i32::from(charset)),
+        family: (family != 0).then_some(i32::from(family)),
+        bold: (weight >= 700).then_some(true),
+        italic: on(1),
+        strike: on(3),
+        outline: on(4),
+        shadow: on(5),
+        condense: on(6),
+        extend: on(7),
+        color: run_color(color),
+        size: (height > 0).then_some(f64::from(height) / 20.0),
+        underline: match underline {
+            1 => Some(Underline::Single),
+            2 => Some(Underline::Double),
+            0x21 => Some(Underline::SingleAccounting),
+            0x22 => Some(Underline::DoubleAccounting),
+            _ => None,
+        },
+        vert_align: match script {
+            1 => Some(VertAlign::Superscript),
+            2 => Some(VertAlign::Subscript),
+            _ => None,
+        },
+        scheme: match scheme {
+            1 => Some("major".to_string()),
+            2 => Some("minor".to_string()),
+            _ => None,
+        },
+    }
+}
+
+/// A BrtColor (2.4.337) as written: automatic, an indexed colour, ARGB or a theme colour + tint.
+fn run_color(raw: &[u8]) -> Option<RunColor> {
+    let &[kind, index, t0, t1, r, g, bl, a] = raw else { return None };
+    let tint = f64::from(i16::from_le_bytes([t0, t1])) / 32767.0;
+    let tint = (tint != 0.0).then_some(tint);
+    Some(match kind >> 1 {
+        0 => RunColor { auto: Some(true), ..RunColor::default() },
+        1 => RunColor { indexed: Some(u32::from(index)), tint, ..RunColor::default() },
+        2 => RunColor { rgb: Some(format!("{a:02X}{r:02X}{g:02X}{bl:02X}")), tint, ..RunColor::default() },
+        3 => RunColor { theme: Some(u32::from(index)), tint, ..RunColor::default() },
+        _ => return None,
     })
 }
 
