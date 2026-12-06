@@ -29,3 +29,18 @@ fn switch_lifted_under_sum_reads_unchanged() {
         assert!(!read.contains('@'), "{f} read as {read}");
     }
 }
+
+#[test]
+fn switch_and_ifs_results_pass_references_through() {
+    for f in
+        ["SUM(SWITCH(1,1,P2:P5))", "AREAS(IFS(TRUE,(P2,P5)))", "AREAS(SWITCH(9,1,P2,(P2,P5)))", "SUM(SWITCH(1,1,P2:P5)*1)", "SUM(IFS(TRUE,P2:P5)*1)"]
+    {
+        let read = read_legacy(f);
+        assert!(!read.contains('@'), "{f} read as {read}");
+    }
+    // The match values and conditions take one value; a bare result is the cell's and intersected.
+    for f in ["SUM(SWITCH(1,P2:P5,P2:P5))", "SUM(IFS(P2:P5,P2:P5))", "SWITCH(1,1,P2:P5)", "IFS(TRUE,P2:P5)"] {
+        let read = read_legacy(f);
+        assert!(read.contains('@'), "{f} read as {read}");
+    }
+}
