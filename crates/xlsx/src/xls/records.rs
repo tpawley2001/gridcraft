@@ -3,6 +3,7 @@
 
 use super::invalid;
 use crate::IoError;
+use gridcraft_model::MAX_RUNS_PER_CELL;
 
 /// `Continue` record type.
 pub(super) const CONTINUE: u16 = 0x003C;
@@ -187,6 +188,13 @@ impl<'a, 'b> Cursor<'a, 'b> {
 
     /// XLUnicodeRichExtendedString: the text; formatting runs and phonetic data are skipped.
     pub fn rich_string(&mut self) -> Result<String, IoError> {
+        Ok(self.rich_string_runs()?.0)
+    }
+
+    /// XLUnicodeRichExtendedString ([MS-XLS] 2.5.293): the text and its FormatRun entries
+    /// (`ich`, `ifnt`) as the file has them; phonetic data is skipped. A string with more runs
+    /// than one cell keeps has none.
+    pub fn rich_string_runs(&mut self) -> Result<(String, Vec<(u16, u16)>), IoError> {
         let cch = usize::from(self.u16()?);
         let flags = self.u8()?;
         let runs = if flags & 0x08 != 0 { usize::from(self.u16()?) } else { 0 };
@@ -196,8 +204,26 @@ impl<'a, 'b> Cursor<'a, 'b> {
         if extra > self.remaining() {
             return Err(invalid("string formatting runs past the end of the record"));
         }
-        self.skip(extra)?;
-        Ok(text)
+        let runs = self.format_runs(runs)?;
+        self.skip(ext)?;
+        Ok((text, runs))
+    }
+
+    /// `n` FormatRun entries ([MS-XLS] 2.5.132), which may cross into `Continue` records with no
+    /// flag byte; empty (and skipped) when there are more than one cell keeps.
+    pub fn format_runs(&mut self, n: usize) -> Result<Vec<(u16, u16)>, IoError> {
+        if n.saturating_mul(4) > self.remaining() {
+            return Err(invalid("string formatting runs past the end of the record"));
+        }
+        if n > MAX_RUNS_PER_CELL {
+            self.skip(n * 4)?;
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::with_capacity(n);
+        for _ in 0..n {
+            out.push((self.u16()?, self.u16()?));
+        }
+        Ok(out)
     }
 }
 
@@ -213,6 +239,13 @@ mod tests {
         let parts = [first, second];
         let mut c = Cursor::new(&parts);
         assert_eq!(c.rich_string().unwrap(), "abçd");
+        assert_eq!(c.remaining(), 0);
+        // The same text with two FormatRuns, the second split across a Continue record.
+        let first: &[u8] = &[2, 0, 0x08, 2, 0, b'a', b'b', 0, 0, 5, 0, 1];
+        let second: &[u8] = &[0, 6, 0];
+        let parts = [first, second];
+        let mut c = Cursor::new(&parts);
+        assert_eq!(c.rich_string_runs().unwrap(), ("ab".to_string(), vec![(0, 5), (1, 6)]));
         assert_eq!(c.remaining(), 0);
         let mut c = Cursor::new(&parts);
         assert!(c.chars(MAX_CHARS + 1, false).is_err());

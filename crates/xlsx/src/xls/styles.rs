@@ -12,8 +12,8 @@ use std::collections::HashMap;
 
 use gridcraft_model::style::Protection;
 use gridcraft_model::{
-    Alignment, BorderLine, BorderStyle, Borders, CellStyleId, Color, Fill, Font, HAlign, NumFmt, PatternType, Style, StyleId, StyleTable, Theme,
-    Underline, VAlign, VertAlign, Workbook,
+    Alignment, BorderLine, BorderStyle, Borders, CellStyleId, Color, Fill, Font, HAlign, NumFmt, PatternType, RunColor, RunFont, Style, StyleId,
+    StyleTable, Theme, Underline, VAlign, VertAlign, Workbook,
 };
 
 use super::invalid;
@@ -114,8 +114,9 @@ pub(super) struct NamedStyle {
 pub(super) struct StyleRecords {
     fonts: Vec<Font>,
     font_colors: Vec<u16>,
-    /// Raw height and weight for shape text, before cell-font normalisation.
-    font_metrics: Vec<(u16, u16)>,
+    /// Raw height, weight and flags (fItalic, fStrikeOut, fOutline, fShadow) for shape text and
+    /// rich-text runs, before cell-font normalisation.
+    font_metrics: Vec<(u16, u16, u16)>,
     xfs: Vec<Xf>,
     /// Palette entries for colour indexes 8 and up (RRGGBB), when a Palette record is present.
     palette: Option<Vec<u32>>,
@@ -133,7 +134,16 @@ pub(super) struct StyleRecords {
 impl StyleRecords {
     /// A Font record. The colour is resolved later, once the palette is known.
     pub(super) fn font(&mut self, c: &mut Cursor<'_, '_>) {
-        self.push_font(c, |c| c.short_string().ok());
+        self.push_font(c, |c| {
+            let name = c.short_string().ok()?;
+            // Some writers put two padding bytes before the name: an empty string here, then
+            // the name filling the rest of the record.
+            if name.is_empty() && c.remaining() >= 2 {
+                let later = c.short_string().ok().filter(|_| c.remaining() == 0);
+                return Some(later.unwrap_or(name));
+            }
+            Some(name)
+        });
     }
 
     /// A BIFF5 Font record: the BIFF8 fields, then a 1-byte count and 8-bit characters that
@@ -150,15 +160,15 @@ impl StyleRecords {
             return;
         }
         match read_font(c, name) {
-            Some((font, icv, height, weight)) => {
-                self.font_metrics.push((height, weight));
+            Some((font, icv, height, weight, flags)) => {
+                self.font_metrics.push((height, weight, flags));
                 self.fonts.push(font);
                 self.font_colors.push(icv);
             }
             None => {
                 // Keep the numbering of the fonts after it.
                 self.short = true;
-                self.font_metrics.push((220, 400));
+                self.font_metrics.push((220, 400, 0));
                 self.fonts.push(Font::default());
                 self.font_colors.push(ICV_FONT_AUTO);
             }
@@ -171,7 +181,33 @@ impl StyleRecords {
             .iter()
             .zip(&self.font_colors)
             .zip(&self.font_metrics)
-            .map(|((font, icv), (height, weight))| (Font { size: f32::from(*height) / 20.0, bold: *weight >= 700, ..font.clone() }, *icv))
+            .map(|((font, icv), (height, weight, _))| (Font { size: f32::from(*height) / 20.0, bold: *weight >= 700, ..font.clone() }, *icv))
+            .collect()
+    }
+
+    /// Every Font record as a rich-text run font ([MS-XLS] 2.5.132 FormatRun names one by its
+    /// FontIndex): a complete font, so each property is stated and none falls back to the cell's.
+    pub(super) fn run_fonts(&self) -> Vec<RunFont> {
+        let table = self.color_table();
+        self.fonts
+            .iter()
+            .zip(&self.font_colors)
+            .zip(&self.font_metrics)
+            .map(|((f, icv), (height, weight, flags))| RunFont {
+                name: (!f.name.trim().is_empty()).then(|| f.name.clone()),
+                charset: f.charset.map(i32::from),
+                family: f.family.map(i32::from),
+                bold: Some(*weight >= 600),
+                italic: Some(flags & 0x0002 != 0),
+                strike: Some(flags & 0x0008 != 0),
+                outline: Some(flags & 0x0010 != 0),
+                shadow: Some(flags & 0x0020 != 0),
+                color: Some(run_color(color(*icv, &table))),
+                size: (*height > 0).then_some(f64::from(f.size)),
+                underline: Some(f.underline),
+                vert_align: Some(f.vert),
+                ..RunFont::default()
+            })
             .collect()
     }
 
@@ -432,7 +468,7 @@ fn full_color(kind: u16, tint: i16, value: u32) -> Option<ExtColor> {
 }
 
 /// Font record fields up to the name; `None` if the record is too short for them.
-fn read_font(c: &mut Cursor<'_, '_>, name: impl FnOnce(&mut Cursor<'_, '_>) -> Option<String>) -> Option<(Font, u16, u16, u16)> {
+fn read_font(c: &mut Cursor<'_, '_>, name: impl FnOnce(&mut Cursor<'_, '_>) -> Option<String>) -> Option<(Font, u16, u16, u16, u16)> {
     let height = c.u16().ok()?;
     let flags = c.u16().ok()?;
     let icv = c.u16().ok()?;
@@ -469,7 +505,7 @@ fn read_font(c: &mut Cursor<'_, '_>, name: impl FnOnce(&mut Cursor<'_, '_>) -> O
     };
     f.family = Some(if family > MAX_FONT_FAMILY { 0 } else { family });
     f.charset = Some(charset);
-    Some((f, icv, height, weight))
+    Some((f, icv, height, weight, flags))
 }
 
 /// The BIFF8 CellXF bytes (offsets 6-19 of a BIFF8 XF) holding a BIFF5 XF's alignment, fill and
@@ -509,6 +545,15 @@ fn biff5_xf_data(align: u16, fill_bottom: u32, sides: u32) -> [u8; 14] {
 /// background (0x41) as white, the system foreground and automatic colours as automatic.
 fn color(icv: u16, table: &[u32; 64]) -> Color {
     indexed_color(table, usize::from(icv))
+}
+
+/// A resolved font colour as a run colour, written as the cell fonts' colours are.
+fn run_color(c: Color) -> RunColor {
+    match c {
+        Color::Rgb(rgb) => RunColor { rgb: Some(format!("FF{:06X}", rgb & 0x00FF_FFFF)), ..RunColor::default() },
+        Color::Theme(t, tint) => RunColor { theme: Some(u32::from(t)), tint: (tint != 0).then(|| f64::from(tint) / 1000.0), ..RunColor::default() },
+        Color::Auto => RunColor { auto: Some(true), ..RunColor::default() },
+    }
 }
 
 /// A border line style from its BIFF8 code (dgLeft and the like); unknown codes are no border.
