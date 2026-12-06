@@ -9,10 +9,11 @@ use crate::{read_xls, read_xlsx, write_xlsx};
 use gridcraft_core::{CellRef, Value};
 use gridcraft_model::{Run, Workbook};
 
-/// A BIFF8 Font record ([MS-XLS] 2.4.122): height in twips, italic, colour index, weight, name.
+/// A BIFF8 Font record ([MS-XLS] 2.4.122): height in twips, italic, colour index, weight, then
+/// sss (2 bytes), uls, bFamily, bCharSet and one unused byte (all zero here), and the name.
 fn font(twips: u16, italic: bool, icv: u16, bls: u16, name: &str) -> Vec<u8> {
     let grbit: u16 = if italic { 0x0002 } else { 0 };
-    let head = cat(&[&twips.to_le_bytes(), &grbit.to_le_bytes(), &icv.to_le_bytes(), &bls.to_le_bytes(), &[0, 0, 0, 0, 0, 0, 0, 0]]);
+    let head = cat(&[&twips.to_le_bytes(), &grbit.to_le_bytes(), &icv.to_le_bytes(), &bls.to_le_bytes(), &[0, 0, 0, 0, 0, 0]]);
     rec(0x0031, &cat(&[&head, &[name.len() as u8, 0], name.as_bytes()]))
 }
 

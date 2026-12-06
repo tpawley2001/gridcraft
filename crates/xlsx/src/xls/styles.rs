@@ -134,16 +134,7 @@ pub(super) struct StyleRecords {
 impl StyleRecords {
     /// A Font record. The colour is resolved later, once the palette is known.
     pub(super) fn font(&mut self, c: &mut Cursor<'_, '_>) {
-        self.push_font(c, |c| {
-            let name = c.short_string().ok()?;
-            // Some writers put two padding bytes before the name: an empty string here, then
-            // the name filling the rest of the record.
-            if name.is_empty() && c.remaining() >= 2 {
-                let later = c.short_string().ok().filter(|_| c.remaining() == 0);
-                return Some(later.unwrap_or(name));
-            }
-            Some(name)
-        });
+        self.push_font(c, |c| c.short_string().ok());
     }
 
     /// A BIFF5 Font record: the BIFF8 fields, then a 1-byte count and 8-bit characters that
