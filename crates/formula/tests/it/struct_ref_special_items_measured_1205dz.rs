@@ -36,7 +36,8 @@ fn valid_sets_are_kept_in_excels_saved_form() {
         ("ROWS(T[[#Totals],[#Data]])", "ROWS(T[[#Data],[#Totals]])"),
         ("ROWS(T[[#Headers],[#Headers]])", "ROWS(T[#Headers])"),
         ("ROWS(T[[#Data],[#Data],[a]])", "ROWS(T[[#Data],[a]])"),
-        ("SUM(T[[#This Row],[a]:[b]])", "SUM(T[[#This Row],[a]:[b]])"),
+        // Display form: the file form keeps `[#This Row]` (file printer), the formula bar shows `@`.
+        ("SUM(T[[#This Row],[a]:[b]])", "SUM(T[@[a]:[b]])"),
         ("ROWS(T[#All])", "ROWS(T[#All])"),
     ] {
         let e = parse(typed).unwrap_or_else(|err| panic!("{typed} must parse: {err:?}"));
