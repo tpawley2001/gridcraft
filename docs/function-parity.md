@@ -115,6 +115,11 @@ on (a historical target continues the final level, trend and season backwards, a
 targets before the first point stay `#NUM!`.
 With a single data point all four FORECAST.ETS functions return `#DIV/0!`, as Excel does,
 before any other argument is range-checked.
+A fractional seasonality or aggregation is `#NUM!`, as is aggregation 0; a seasonality longer
+than half the points (or than 8,760) fits no seasonality. CONFINT with confidence 0 is 0 and is
+`#NUM!` for a target on or before the last time stamp. Unsorted timelines are sorted, and a text
+time stamp drops its point, which is then completed like any missing point. Without
+seasonality the parameter search scores forecasts of the last 3 + ⌈n/4⌉ points.
 EDATE rejects a logical start date with `#VALUE!`. Numeric serials and month offsets still
 truncate, with destination-month day clamping and the existing serial 0/60 handling
 (`day_edate_logical_start.rs`). This adds measured calculation depth; no frozen-score change is claimed.
@@ -238,6 +243,7 @@ Positive fractional inputs still truncate, and signed zero remains valid. Covere
 | Date | Change | Summary |
 | 2026-12-04 | minor | DATEVALUE, TIMEVALUE and VALUE read a time before the date (`10:30 2024-01-15`, `1:30 PM 1/15/2024`), a date with an AM/PM hour (`1/15/2024 10 PM`) and ignore one trailing colon (`1:30:`); dotted dates (`2024.1.5`), AM/PM without a space (`10PM`) and a comma before the time (`1/15/2024, 10:30`) are `#VALUE!`, as measured in Excel; typed entry unchanged (`date_text_shapes.rs`); no score change. |
 |---|---|---|
+| 2026-12-05 | minor | G0977: FORECAST.ETS family: fractional seasonality and aggregation 0 or fractional are `#NUM!`; a seasonality over half the points (8 or 8,761 with 12) fits no seasonality (was a seasonal fit / `#NUM!`); CONFINT confidence 0 is 0 and a target on or before the last point is `#NUM!`; a text time stamp drops its point (was `#VALUE!`); season detection threshold 1/√n (Excel finds 2 in a broken alternation); non-seasonal α candidates add 0.126, 0.251, 0.501, 0.751 and 0.002, scored on forecasts of the last 3 + ⌈n/4⌉ points. `forecast_ets_edges_measured.rs`: 55 of 64 rows; the gappy and duplicate-time seasonal fits and the three-point fit wait on Excel's parameter search (P02-327). No score change. |
 | 2026-12-05 | minor | G0975: NORM.DIST/NORMDIST cumulative is `#NUM!` when z or x - mean overflows; LOGNORM.DIST density is `#DIV/0!` when 2·sd² overflows, `#NUM!` when z² overflows and 0 when its exponential vanishes, as measured in Excel (`norm_lognorm_overflow_measured.rs`); no score change. |
 | 2026-12-05 | minor | G0973: number-to-text (`&`, CONCAT, TEXTJOIN, VALUETOTEXT, ARRAYTOTEXT) below 1 switches to E notation past 20 characters (`0.` plus 18 decimals, sign not counted), not 21: `1.23456789012345E-5&""` is `1.23456789012345E-05`, `1.23456789012345E-4&""` stays `0.000123456789012345`; complex-number text (COMPLEX and the IM functions) keeps 21 and formula text keeps the constant as written; corrects the 2026-10-14 row (`number_text_twenty_chars_measured.rs`, measured in Excel) |
 | 2026-12-05 | minor | G0963: a union (`(P2:P3,P7:P8)`) given where a function takes one value is `#VALUE!`, as measured in Excel: ABS, LEN, NOT, VALUE, SEARCH, IFNA, TEXTSPLIT are `#VALUE!`, ISERROR/ISERR TRUE, ERROR.TYPE 3, TYPE 16, other IS* test the error (was one result per cell); ARRAYTOTEXT of a union is `#VALUE!`; CELL("address") joins the areas with commas; FORMULATEXT/ISFORMULA are an array shaped like the first area (`union_scalar_params_measured.rs`) |

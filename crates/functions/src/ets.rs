@@ -92,14 +92,24 @@ fn whole(a: &[Arg], i: usize) -> R<Option<f64>> {
     Ok(Some(v.trunc()))
 }
 
-/// `[seasonality]`: 1 (default) detects, 0 means none, 2–8,760 is the season length.
+/// `[seasonality]`: 1 (default) detects, 0 means none, 2 or more is the season length. A
+/// fractional value is `#NUM!`; a season longer than half the points (or than Excel's 8,760
+/// limit) fits no seasonality, as Excel answers for 8 and 8,761 with 12 points.
 pub(crate) fn season_arg(a: &[Arg], i: usize) -> R<Season> {
-    match whole(a, i)? {
-        None => Ok(Season::Detect),
-        Some(1.0) => Ok(Season::Detect),
+    match exact(a, i)? {
+        None | Some(1.0) => Ok(Season::Detect),
         Some(0.0) => Ok(Season::None),
-        Some(v) if v >= 2.0 && v <= MAX_SEASON as f64 => Ok(Season::Fixed(v as usize)),
+        Some(v) if v > MAX_SEASON as f64 => Ok(Season::None),
+        Some(v) if v >= 2.0 => Ok(Season::Fixed(v as usize)),
         Some(_) => Err(CellError::Num),
+    }
+}
+
+/// A whole-number argument: a fractional value is `#NUM!`.
+fn exact(a: &[Arg], i: usize) -> R<Option<f64>> {
+    match whole(a, i)? {
+        Some(v) if num(a, i)? != v => Err(CellError::Num),
+        v => Ok(v),
     }
 }
 
@@ -113,12 +123,13 @@ fn completion_arg(a: &[Arg], i: usize) -> R<bool> {
     }
 }
 
-/// `[aggregation]`: 0 or 1 AVERAGE (default), 2 COUNT, 3 COUNTA, 4 MAX, 5 MEDIAN, 6 MIN, 7 SUM.
+/// `[aggregation]`: 1 AVERAGE (default), 2 COUNT, 3 COUNTA, 4 MAX, 5 MEDIAN, 6 MIN, 7 SUM; 0 and
+/// fractional values are `#NUM!`.
 fn aggregate_arg(a: &[Arg], i: usize) -> R<Aggregate> {
-    Ok(match whole(a, i)? {
+    Ok(match exact(a, i)? {
         None => Aggregate::Average,
         Some(v) => match v as i64 {
-            0 | 1 => Aggregate::Average,
+            1 => Aggregate::Average,
             2 => Aggregate::Count,
             3 => Aggregate::CountA,
             4 => Aggregate::Max,
@@ -319,6 +330,8 @@ pub(crate) fn series(values: &Value, timeline: &Value, opts: &Options, sys: Date
             Value::Number(x) if x.is_finite() => *x,
             // A blank row (no time stamp, no value) is ignored.
             Value::Empty if value.is_none() => continue,
+            // A text time stamp drops its point, which then counts as missing (Excel still fits).
+            Value::Text(_) => continue,
             _ => return Err(CellError::Value),
         };
         points.push((time, value));
@@ -500,8 +513,9 @@ fn max_season_lag(n: usize) -> usize {
 /// The detected season length, 0 when the series shows none.
 ///
 /// The autocorrelation of the linearly detrended series, scaled by `n / (n − k)` so long lags
-/// are not penalised for their fewer pairs; the highest local peak above the 95% white-noise
-/// bound (2/√n) wins.
+/// are not penalised for their fewer pairs; the highest local peak above 1/√n wins. (Excel finds
+/// a season of 2 in 12 alternating points whose pattern is broken at the start, a lag-2 peak of
+/// 0.35, under the 95% white-noise bound 2/√n.)
 pub(crate) fn detect_season(y: &[f64]) -> usize {
     let n = y.len();
     if n < 4 {
@@ -517,7 +531,7 @@ pub(crate) fn detect_season(y: &[f64]) -> usize {
     let acf: Vec<f64> = (0..=max_lag.saturating_add(1).min(n.saturating_sub(1)))
         .map(|k| r.iter().skip(k).zip(r.iter()).map(|(a, b)| a * b).sum::<f64>() / var * n as f64 / (n - k) as f64)
         .collect();
-    let bound = 2.0 / (n as f64).sqrt();
+    let bound = 1.0 / (n as f64).sqrt();
     let mut best = 0usize;
     let mut best_r = bound;
     for k in 2..=max_lag {
@@ -687,6 +701,14 @@ fn holdout(n: usize, m: usize) -> Option<usize> {
     (held >= 4).then(|| n - held)
 }
 
+/// Points the non-seasonal parameter search trains on before scoring its forecasts of the rest:
+/// all but the last `3 + ⌈n/4⌉` points (`None` when fewer than two remain). Identified from
+/// Excel's α on 12, 13 and 24 point series: 24 points train on 15, 12 points on 6.
+fn selection_split(n: usize) -> Option<usize> {
+    let held = 3 + n.div_ceil(4);
+    n.checked_sub(held).filter(|&k| k >= 2)
+}
+
 /// Multi-step forecast error of a parameter set: the model filters the first `k` points and its
 /// forecasts are scored against the rest; without a hold-out, the in-sample one-step errors.
 fn holdout_cost(y: &[f64], init: &Init, p: Params, split: Option<usize>) -> f64 {
@@ -709,6 +731,12 @@ fn in_sample_cost(y: &[f64], init: &Init, p: Params) -> f64 {
 /// Candidate smoothing values without seasonality.
 const GRID: [f64; 10] = [0.001, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
 
+/// Candidate α without seasonality, largest first: the grid from 0.1 up plus the α values Excel's
+/// seasonal search lands on (0.126, 0.251, 0.501, 0.751) and 0.002. Excel answers α 0.126 for an
+/// alternating rising series fitted with seasonality 0, and 0.002 when a missing point is
+/// completed with zero.
+const ALPHAS: [f64; 14] = [0.9, 0.8, 0.751, 0.7, 0.6, 0.501, 0.5, 0.4, 0.3, 0.251, 0.2, 0.126, 0.1, 0.002];
+
 /// Steps of the seasonal search: the share of the smoothing budget given to α − β, β and γ.
 const SEASON_STEPS: [f64; 5] = [0.0, 0.125, 0.25, 0.5, 0.75];
 
@@ -730,24 +758,24 @@ fn round6(v: f64) -> f64 {
 
 /// Chooses α, β and, with seasonality, γ.
 ///
-/// Without seasonality: a grid (0.001, then 0.1 to 0.9, β ≤ α) scored by the hold-out forecast
-/// error ([`holdout_cost`]); ties keep α from the largest down and β from the smallest up. This
-/// reproduces Excel's choice on the series measured (α 0.9 on exact data and a noisy trend, 0.1
-/// on a smooth wave; β 0.001).
+/// Without seasonality: α from [`ALPHAS`], β from the grid (0.001, then 0.1 to 0.9, β ≤ α), scored
+/// by the forecast error over the last points ([`selection_split`], [`holdout_cost`]); ties keep α from the largest down and β from
+/// the smallest up. This reproduces Excel's choice on the series measured (α 0.9 on exact data and
+/// a noisy trend, 0.1 on a smooth wave, 0.126 on an alternating rise; β 0.001).
 ///
 /// With seasonality Excel reports values on a coarse lattice (α 0.751, 0.501, 0.251, 0.126 or
 /// 0.002; γ 0.001, 0.125 … 0.75; points on α + γ = 0.999), and α 0.751, β 0.001, γ 0.001 when
 /// nothing improves on it (exactly fitted data). Its search path is not identified: this scans
 /// that lattice by greedy descent of the in-sample squared error from that point, which agrees
 /// with Excel on a minority (about a fifth) of the noisy seasonal series measured.
-fn optimise(y: &[f64], init: &Init, m: usize) -> Params {
+fn optimise(y: &[f64], init: &Init) -> Params {
     // Costs within rounding noise of the best (exactly fitted data) are ties.
     let noise = 1e-18 * y.iter().map(|v| v * v).sum::<f64>();
     let better = |v: f64, best: f64| v < best - noise.max(best * 1e-12);
     if init.season.is_empty() {
-        let split = holdout(y.len(), m);
+        let split = selection_split(y.len());
         let mut best: Option<(Params, f64)> = None;
-        for &a in GRID.iter().skip(1).rev() {
+        for &a in &ALPHAS {
             for &b in GRID.iter().filter(|&&b| b <= a) {
                 let p = [a, b, 0.0];
                 let v = holdout_cost(y, init, p, split);
@@ -814,7 +842,7 @@ pub(crate) struct Fit {
 pub(crate) fn fit(y: &[f64], m: usize) -> Fit {
     let m = if m >= 2 { m } else { 0 };
     let init = initial_states(y, m);
-    let p = optimise(y, &init, m);
+    let p = optimise(y, &init);
     let mut errors = Vec::with_capacity(y.len());
     let state = filter(y, &init, p, Some(&mut errors));
     let [alpha, beta, gamma] = p;
@@ -866,7 +894,9 @@ fn prepare(a: &[Arg], c: C, values: usize, timeline: usize, opts: Options) -> R<
     let m = match opts.seasonality {
         Season::Detect => detect_season(&series.y),
         Season::None => 0,
-        Season::Fixed(m) => m,
+        // A season needs two full cycles; a longer one fits without seasonality.
+        Season::Fixed(m) if m.saturating_mul(2) <= series.y.len() => m,
+        Season::Fixed(_) => 0,
     };
     Ok(Prepared { series, m })
 }
@@ -906,12 +936,16 @@ fn forecast_ets_confint(a: &[Arg], c: C) -> R<Value> {
     single_point(a, 1, 2)?;
     let target = num(a, 0)?;
     let level = if has(a, 3) { num(a, 3)? } else { 0.95 };
-    if !(level > 0.0 && level < 1.0) {
+    if !(0.0..1.0).contains(&level) {
         return Err(CellError::Num);
     }
     let opts = options(a, Some(4), 5, 6)?;
     let p = prepare(a, c, 1, 2, opts)?;
     let h = p.series.horizon(target)?;
+    // No interval for a target on or before the last time stamp (Excel answers #NUM!).
+    if h <= 0.0 {
+        return Err(CellError::Num);
+    }
     let z = norm_inv((1.0 + level) / 2.0);
     num_val(z * fit(&p.series.y, p.m).forecast_sd(h))
 }
@@ -1270,19 +1304,19 @@ mod tests {
         // No constant step.
         is_err(ets(vec![n(5.0), range(&[1.0, 2.0, 3.0]), range(&[1.0, 2.0, 4.5])]), CellError::Num);
         // Seasonality, completion, aggregation out of range.
-        for (i, bad) in [(3, 8761.0), (3, -1.0), (4, 2.0), (5, 8.0)] {
+        for (i, bad) in [(3, 4.9), (3, -1.0), (4, 2.0), (5, 8.0), (5, 0.0), (5, 1.5)] {
             let mut args = vec![n(13.0), range(&ys), range(&ts), n(1.0), n(1.0), n(0.0)];
             args[i] = n(bad);
             is_err(ets(args), CellError::Num);
         }
         // More than 30% of the points missing.
         is_err(ets(vec![n(30.0), range(&[1.0, 2.0, 3.0]), range(&[1.0, 2.0, 20.0])]), CellError::Num);
-        // Text time stamps; errors propagate.
-        is_err(ets(vec![n(13.0), range(&[1.0, 2.0]), rf(arr(vec![vec![nv(1.0)], vec![tv("x")]]))]), CellError::Value);
+        // A text time stamp drops its point (one point left is too few); errors propagate.
+        is_err(ets(vec![n(13.0), range(&[1.0, 2.0]), rf(arr(vec![vec![nv(1.0)], vec![tv("x")]]))]), CellError::Num);
         is_err(ets(vec![n(13.0), rf(arr(vec![vec![nv(1.0)], vec![Value::Error(CellError::Div0)]])), range(&[1.0, 2.0])]), CellError::Div0);
         // Confidence level outside (0, 1); statistic type outside 1–8.
         is_err(ev("FORECAST.ETS.CONFINT", vec![n(13.0), range(&ys), range(&ts), n(1.0)]), CellError::Num);
-        is_err(ev("FORECAST.ETS.CONFINT", vec![n(13.0), range(&ys), range(&ts), n(0.0)]), CellError::Num);
+        is_err(ev("FORECAST.ETS.CONFINT", vec![n(13.0), range(&ys), range(&ts), n(-0.1)]), CellError::Num);
         is_err(ev("FORECAST.ETS.STAT", vec![range(&ys), range(&ts), n(9.0)]), CellError::Num);
         is_err(ev("FORECAST.ETS.STAT", vec![range(&ys), range(&ts), n(0.0)]), CellError::Num);
         // Hostile spans: a huge gap is rejected before anything is allocated.
