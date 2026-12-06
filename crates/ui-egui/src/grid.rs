@@ -498,6 +498,8 @@ pub struct GridState {
     pub touch_pan: bool,
     /// F8 Extend Selection or Shift+F8 Add or Remove Selection mode (see [`SelectionMode`]).
     pub selection_mode: SelectionMode,
+    /// End mode (End pressed): the next arrow / Shift+arrow / Home jumps like its Ctrl form, once.
+    pub end_mode: bool,
     /// Add mode: the last area is the cell an arrow key moved to, not yet extended, so the next
     /// arrow moves it again instead of keeping it.
     pub add_pending: Option<RangeRef>,

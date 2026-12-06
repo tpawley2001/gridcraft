@@ -45,6 +45,7 @@ mod drag_select_data_edge;
 mod edit_repeat_keys;
 mod editor_text_position;
 mod editor_vertical_align;
+mod end_mode;
 mod equation_editor;
 mod error_checking_menu;
 mod file_menu;
