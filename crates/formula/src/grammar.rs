@@ -243,7 +243,9 @@ fn name_slot_violation(name: &str, args: &[Expr]) -> Option<usize> {
 /// ANCHORARRAY. As an operand of `:` it also refuses CHOOSEROWS, EXPAND, SORTBY, TRANSPOSE, WRAPROWS,
 /// IFNA, LOOKUP, VLOOKUP, HLOOKUP and MAP, and opens IFS, SWITCH, IF, CHOOSE, SINGLE and a LAMBDA
 /// invocation. In a reference-only slot it opens REDUCE (its accumulator can be a reference) and
-/// SINGLE, and refuses SCAN, BYROW, LOOKUP, VLOOKUP, XMATCH, SORTBY, HYPERLINK and IFNA.
+/// SINGLE, and refuses SCAN, BYROW, LOOKUP, VLOOKUP, XMATCH, SORTBY, HYPERLINK and IFNA. The
+/// worksheet functions GridCraft doesn't evaluate in [`UNEVALUATED_VALUE_FUNCTIONS`] are refused
+/// too (measured: FIELDVALUE, STOCKHISTORY, TRANSLATE, DETECTLANGUAGE, CALL, REGISTER.ID and PY).
 fn call_may_return_reference(name: &str) -> bool {
     let name = crate::normalize_function_name(name);
     matches!(
@@ -264,8 +266,12 @@ fn call_may_return_reference(name: &str) -> bool {
             | "ANCHORARRAY"
             | "REDUCE"
             | "SINGLE"
-    ) || BUILTIN_FUNCTIONS.binary_search(&name.as_str()).is_err()
+    ) || (BUILTIN_FUNCTIONS.binary_search(&name.as_str()).is_err() && UNEVALUATED_VALUE_FUNCTIONS.binary_search(&name.as_str()).is_err())
 }
+
+/// Excel worksheet functions that never return a reference but that GridCraft doesn't evaluate,
+/// so they are missing from [`BUILTIN_FUNCTIONS`], sorted.
+const UNEVALUATED_VALUE_FUNCTIONS: &[&str] = &["CALL", "DETECTLANGUAGE", "FIELDVALUE", "PY", "REGISTER.ID", "STOCKHISTORY", "TRANSLATE"];
 
 /// The built-in worksheet functions, sorted: the function registry and the evaluator's own
 /// functions (IF, INDEX, LET…). A test in the calc crate keeps it in step with them.
