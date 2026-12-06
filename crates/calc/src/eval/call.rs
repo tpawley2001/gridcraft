@@ -700,6 +700,12 @@ impl<'h> Evaluator<'h> {
                 && areas.len() > 1
                 && let Some(e) = union_error(spec.name, i)
             {
+                if spec.name == "FILTER"
+                    && let Some(include) = args.get(1)
+                    && let Value::Error(first) = self.value(include)
+                {
+                    return err(first);
+                }
                 return err(e);
             }
             if let Some(refused) = self.refused_reference(spec.name, i, &ev, a) {
@@ -1236,14 +1242,29 @@ struct ArgState {
 
 /// The error a reference of several areas (a union such as `(A1:A2,A5)`) gives as argument `i`
 /// of `name`, a parameter that takes one range or array: a lookup's array or vector is `#N/A`,
-/// FILTER's array `#REF!`, the others `#VALUE!` (as Excel). `None`: the parameter takes a
+/// FILTER's and CHOOSEROWS's array and the known/new values of LINEST, LOGEST, TREND and GROWTH
+/// `#REF!`, the others `#VALUE!` (as Excel). FILTER's include, when it is an error, wins over its
+/// array's `#REF!`. `None`: the parameter takes a
 /// reference list, or a union reaches it as values (a value parameter reads it as `#VALUE!`).
 fn union_error(name: &str, i: usize) -> Option<CellError> {
     match name {
         "MATCH" | "XMATCH" | "VLOOKUP" | "HLOOKUP" if i == 1 => Some(CellError::NA),
         "XLOOKUP" if i == 1 || i == 2 => Some(CellError::NA),
         "LOOKUP" if i >= 1 => Some(CellError::NA),
-        "FILTER" if i == 0 => Some(CellError::Ref),
+        "ARRAYTOTEXT" | "TAKE" | "DROP" | "EXPAND" if i == 0 => Some(CellError::Value),
+        "FILTER" | "CHOOSEROWS" if i == 0 => Some(CellError::Ref),
+        "LINEST" | "LOGEST" if i <= 1 => Some(CellError::Ref),
+        "TREND" | "GROWTH" if i <= 2 => Some(CellError::Ref),
+        "SORTBY" if i == 0 || i % 2 == 1 => Some(CellError::Value),
+        "CORREL" | "PEARSON" | "RSQ" | "SLOPE" | "INTERCEPT" | "STEYX" | "COVARIANCE.P" | "COVARIANCE.S" | "COVAR" | "T.TEST" | "TTEST"
+        | "CHISQ.TEST" | "CHITEST" | "F.TEST" | "FTEST"
+            if i <= 1 =>
+        {
+            Some(CellError::Value)
+        }
+        "FORECAST" | "FORECAST.LINEAR" | "FORECAST.ETS" if i == 1 || i == 2 => Some(CellError::Value),
+        "XNPV" if i == 1 => Some(CellError::Value),
+        "SERIESSUM" if i == 3 => Some(CellError::Value),
         "SORT" | "UNIQUE" | "TRANSPOSE" | "CONCAT" | "MODE" | "MODE.SNGL" | "MODE.MULT" => Some(CellError::Value),
         "TEXTJOIN" if i >= 2 => Some(CellError::Value),
         _ => None,

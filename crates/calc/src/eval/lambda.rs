@@ -190,6 +190,11 @@ impl<'h> Evaluator<'h> {
         let mut arrays: Vec<(Arc<Array>, Option<Area>)> = Vec::with_capacity(args.len() - 1);
         for a in &args[..args.len() - 1] {
             let ev = self.eval(a);
+            // A reference of several areas (a union) is not one array: the whole result is
+            // #VALUE! (as Excel).
+            if matches!(&ev, Ev::R(areas) if areas.len() > 1) {
+                return err(CellError::Value);
+            }
             // A first array that is one plain error value (not an array, not a reference) is
             // the whole result: the LAMBDA is not called (MAP(1/0,f) is #DIV/0!, as Excel).
             if arrays.is_empty()
@@ -334,6 +339,8 @@ impl<'h> Evaluator<'h> {
                 // reference whose cells the array holds one for one: each row (column) is passed
                 // as a reference to it, as MAP passes cells.
                 let source = match self.eval(&args[0]) {
+                    // A union is not one array: the whole result is #VALUE! (as Excel).
+                    Ev::R(areas) if areas.len() > 1 => return err(CellError::Value),
                     Ev::V(Value::Error(e)) => return err(e),
                     ev => ev,
                 };
