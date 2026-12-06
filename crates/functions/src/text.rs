@@ -541,16 +541,14 @@ fn unicode(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 }
 
 /// VALUE: a blank cell reads as 0, but empty or blank text is not a number (observed:
-/// `VALUE("")` is `#VALUE!`). Text whose value is a nonzero number below 1E-308 in magnitude (deep in
-/// the subnormal range) is refused, as Excel does (measured: "1E-310" refused, "1E-308" accepted).
+/// `VALUE("")` is `#VALUE!`). Text past the number range is refused and a subnormal reads as 0, as
+/// every text-to-number coercion does ([`parse_number_text_in`]).
 fn value(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     match scalar(arg(a, 0)?) {
         Value::Number(n) => num_val(n),
         Value::Empty => num_val(0.0),
         Value::Error(e) => Err(e),
-        Value::Text(t) => {
-            parse_number_text_in(&t, c.date_system()).filter(|v| *v == 0.0 || v.abs() >= 1e-308).ok_or(CellError::Value).and_then(num_val)
-        }
+        Value::Text(t) => parse_number_text_in(&t, c.date_system()).ok_or(CellError::Value).and_then(num_val),
         _ => Err(CellError::Value),
     }
 }
