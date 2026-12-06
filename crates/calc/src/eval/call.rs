@@ -20,6 +20,16 @@ impl<'h> Evaluator<'h> {
     }
 
     pub(super) fn call(&mut self, name: &str, args: &[Expr]) -> Ev {
+        // A LAMBDA given a name binds what it is given; a worksheet function takes a 3-D reference
+        // only where Excel's list says so.
+        let ok = accepts_three_d(name) || !super::is_known_function(name);
+        let saved = std::mem::replace(&mut self.three_d_ok, ok);
+        let r = self.call_function(name, args);
+        self.three_d_ok = saved;
+        r
+    }
+
+    fn call_function(&mut self, name: &str, args: &[Expr]) -> Ev {
         match name {
             "IF" => self.if_call(args),
             "IFS" => self.ifs_call(args),
@@ -78,6 +88,10 @@ impl<'h> Evaluator<'h> {
                     Some(ev) => {
                         if let Some(refused) = s.refused_reference(name, 0, &ev, &args[0]) {
                             return refused;
+                        }
+                        // A 3-D reference, refused by `ref_param`.
+                        if let Ev::V(Value::Error(e)) = ev {
+                            return err(e);
                         }
                         // PHONETIC of a range reads its top-left cell.
                         let ev = match ev {
@@ -243,6 +257,8 @@ impl<'h> Evaluator<'h> {
                     _ => Ev::V(Value::Bool(false)),
                 },
                 Ev::CappedText(_) if name == "ERROR.TYPE" => Ev::V(Value::Number(CellError::Value.code() as f64)),
+                // A 3-D reference has no value: these test the #REF! it reads as (TYPE 16), as Excel.
+                Ev::R(areas) if super::is_three_d(&areas) => self.builtin_evaluated(name, args, err(CellError::Ref)),
                 // A union has no one value: these test the #VALUE! it reads as (TYPE 16), as Excel.
                 Ev::R(areas) if areas.len() > 1 => self.builtin_evaluated(name, args, err(CellError::Value)),
                 ev => self.builtin_evaluated(name, args, ev),
@@ -747,7 +763,7 @@ impl<'h> Evaluator<'h> {
             // The number-list functions read an array of references one top-left cell per
             // element, as SUM does.
             // AND/OR/XOR of an array of references is #N/A.
-            let ev = if walks_reference_arrays(spec.name) {
+            let mut ev = if walks_reference_arrays(spec.name) {
                 self.walked_ref_arg(a)
             } else if matches!(spec.name, "AND" | "OR" | "XOR") {
                 match self.ref_arg(a) {
@@ -766,8 +782,18 @@ impl<'h> Evaluator<'h> {
             } else {
                 self.eval_param(spec.name, i, a)
             };
+            // A 3-D reference is read only where Excel takes one; a reference parameter refuses it
+            // (#VALUE!), anywhere else it is a value use (#REF!).
+            let three_d = super::is_three_d_ev(&ev);
+            if three_d && !accepts_three_d_arg(spec.name, i) {
+                if refuses_three_d_arg(spec.name, i) {
+                    return err(CellError::Value);
+                }
+                ev = err(CellError::Ref);
+            }
             if let Ev::R(areas) = &ev
                 && areas.len() > 1
+                && !three_d
                 && let Some(e) = union_error(spec.name, i)
             {
                 if spec.name == "FILTER"
@@ -907,7 +933,7 @@ impl<'h> Evaluator<'h> {
                 && let (Some((h, w)), Ev::R(areas)) = (state.criteria_shape, &ev)
                 && let [area] = areas.as_slice()
             {
-                ev = Ev::R(vec![Area { zero_blanks: false, sheet: area.sheet, range: resized_sum_range(area.range, h, w) }]);
+                ev = Ev::R(vec![Area { three_d: false, zero_blanks: false, sheet: area.sheet, range: resized_sum_range(area.range, h, w) }]);
             }
         }
         if resizes_lookup_result(name, n_args) {
@@ -918,7 +944,7 @@ impl<'h> Evaluator<'h> {
                 && let [area] = areas.as_slice()
                 && let Some(range) = resized_lookup_result(area.range, h, w)
             {
-                ev = Ev::R(vec![Area { zero_blanks: area.zero_blanks, sheet: area.sheet, range }]);
+                ev = Ev::R(vec![Area { three_d: false, zero_blanks: area.zero_blanks, sheet: area.sheet, range }]);
             }
         }
         let from_ref = matches!(ev, Ev::R(_));
@@ -946,6 +972,11 @@ impl<'h> Evaluator<'h> {
                 }
                 Value::from(Array::row(vals))
             }
+            // A 3-D reference of one sheet (`Sheet2:Sheet2!E1`), where it is taken.
+            Ev::R(areas) if super::is_three_d(&areas) => match areas.as_slice() {
+                [a] => self.area_value(a),
+                _ => Value::Error(CellError::Ref),
+            },
             ev => self.deref(ev),
         };
         // Only an argument left out (`f(a,,b)`) is omitted; one that computes a blank is given.
@@ -1189,6 +1220,11 @@ impl<'h> Evaluator<'h> {
             // SUM and AVERAGE read an array of references one top-left cell per element; COUNT
             // reads it as values (`#VALUE!` per element).
             let ev = if kind == Agg::Count { self.first_ref_or_eval(a) } else { self.walked_ref_arg(a) };
+            // A range operator on a 3-D reference (`Sheet2:Sheet4!E1:E2:E3`) is #REF!, which even
+            // COUNT doesn't skip (as Excel).
+            if matches!(ev, Ev::V(Value::Error(CellError::Ref))) && range_of_three_d(a) {
+                return ev;
+            }
             let (steps, slot) = match ev {
                 Ev::R(areas) => (areas.iter().map(|area| self.aggregate_area(kind, area, &mut acc)).collect::<Vec<_>>(), &mut ref_error),
                 ev => {
@@ -1316,6 +1352,52 @@ struct ArgState {
 /// `#REF!`, the others `#VALUE!` (as Excel). FILTER's include, when it is an error, wins over its
 /// array's `#REF!`. `None`: the parameter takes a
 /// reference list, or a union reaches it as values (a value parameter reads it as `#VALUE!`).
+/// Whether `e` is a range operator with a 3-D reference written as one of its operands.
+fn range_of_three_d(e: &Expr) -> bool {
+    let mut inner = e;
+    while let Expr::Paren(x) = inner {
+        inner = x;
+    }
+    let three_d = |x: &Expr| matches!(x, Expr::Ref(r) if matches!(r.sheet, gridcraft_formula::SheetSel::Span(..)));
+    matches!(inner, Expr::Binary(BinOp::Range, a, b) if three_d(a) || three_d(b))
+}
+
+/// The functions that take a 3-D reference somewhere (see [`accepts_three_d_arg`]), and those
+/// that only pass one on (LET, IF, CHOOSE, ...).
+pub(super) fn accepts_three_d(name: &str) -> bool {
+    matches!(name, "LET" | "IF" | "IFS" | "CHOOSE" | "SWITCH") || (0..3).any(|i| accepts_three_d_arg(name, i))
+}
+
+/// Whether argument `i` of worksheet function `name` reads a 3-D reference (`Sheet2:Sheet3!E1`):
+/// every cell of every sheet in the span, sheet by sheet. The list is Microsoft's ("Create a 3-D
+/// reference to the same cell range on multiple worksheets") with the functions measured to read
+/// one as well.
+pub(super) fn accepts_three_d_arg(name: &str, i: usize) -> bool {
+    match name {
+        "SUM" | "AVERAGE" | "AVERAGEA" | "COUNT" | "COUNTA" | "MAX" | "MAXA" | "MIN" | "MINA" | "PRODUCT" | "STDEV" | "STDEVA" | "STDEVP"
+        | "STDEVPA" | "STDEV.S" | "STDEV.P" | "VAR" | "VARA" | "VARP" | "VARPA" | "VAR.S" | "VAR.P" | "SUMSQ" | "MEDIAN" | "GEOMEAN" | "HARMEAN"
+        | "AVEDEV" | "DEVSQ" | "KURT" | "SKEW" | "AND" | "OR" | "XOR" | "CONCAT" | "VSTACK" | "HSTACK" => true,
+        "TOCOL" | "TOROW" | "LARGE" | "SMALL" | "PERCENTILE" | "PERCENTILE.INC" | "PERCENTILE.EXC" | "QUARTILE" | "QUARTILE.INC" | "QUARTILE.EXC"
+        | "TRIMMEAN" | "PERCENTRANK" | "PERCENTRANK.INC" | "PERCENTRANK.EXC" => i == 0,
+        "RANK" | "RANK.EQ" | "RANK.AVG" => i == 1,
+        "NPV" => i >= 1,
+        "TEXTJOIN" => i >= 2,
+        _ => false,
+    }
+}
+
+/// Parameters that take a reference (or a lookup range) and refuse a 3-D reference with #VALUE!
+/// rather than reading it as a value (#REF!), as Excel.
+fn refuses_three_d_arg(name: &str, i: usize) -> bool {
+    match name {
+        "N" | "GCD" | "LCM" | "FILTER" => true,
+        "MATCH" | "XMATCH" | "VLOOKUP" | "HLOOKUP" => i == 1,
+        "LOOKUP" => i >= 1,
+        "TAKE" | "DROP" | "EXPAND" => i == 0,
+        _ => takes_reference(name, i),
+    }
+}
+
 fn union_error(name: &str, i: usize) -> Option<CellError> {
     match name {
         "MATCH" | "XMATCH" | "VLOOKUP" | "HLOOKUP" if i == 1 => Some(CellError::NA),

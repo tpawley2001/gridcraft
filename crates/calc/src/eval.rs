@@ -63,6 +63,10 @@ const EVAL_WORK: u64 = 16 * MAX_CELLS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Area {
+    /// One sheet's part of a 3-D reference (`Sheet2:Sheet3!E1`). Excel keeps a 3-D reference
+    /// apart from a union: only some functions read it (see `call::accepts_three_d_arg`); a value
+    /// use is `#REF!`, a reference-taking function `#VALUE!`, a union with it `#NULL!`.
+    pub three_d: bool,
     /// A TRIMRANGE result: it is still a reference, so its empty cells stay empty to COUNTA,
     /// ISBLANK or TEXTJOIN, but when IFERROR/IFNA turns it into values they become 0 (as Excel).
     pub zero_blanks: bool,
@@ -122,6 +126,16 @@ impl From<Value> for Ev {
 
 fn err(e: CellError) -> Ev {
     Ev::V(Value::Error(e))
+}
+
+/// Whether `areas` is a 3-D reference (`Sheet2:Sheet3!E1`, see [`Area::three_d`]).
+pub(crate) fn is_three_d(areas: &[Area]) -> bool {
+    areas.iter().any(|a| a.three_d)
+}
+
+/// Whether `ev` is a 3-D reference.
+pub(crate) fn is_three_d_ev(ev: &Ev) -> bool {
+    matches!(ev, Ev::R(areas) if is_three_d(areas))
 }
 
 /// The cells a structured reference written in cell `at` of sheet `sheet` refers to, or the error
@@ -203,7 +217,7 @@ pub fn resolve_struct(wb: &Workbook, sheet: usize, at: CellRef, s: &StructRef) -
             c1 = c1.max(cj);
         }
     }
-    Ok(Area { zero_blanks: false, sheet: si, range: RangeRef::new(CellRef::new(r0, c0), CellRef::new(r1, c1)) })
+    Ok(Area { three_d: false, zero_blanks: false, sheet: si, range: RangeRef::new(CellRef::new(r0, c0), CellRef::new(r1, c1)) })
 }
 
 /// LAMBDA calls that one formula may have in progress at once, counted the same way on every build.
@@ -325,6 +339,11 @@ pub struct Evaluator<'h> {
     /// takes it, and a multi-cell reference its LAMBDA returns is then read by implicit
     /// intersection rather than handed on whole.
     scalar_reduce: bool,
+    /// Whether the function whose arguments are being read takes a 3-D reference where it takes a
+    /// reference (SUM, LET, ...: see `call::accepts_three_d`). Set by `call` for its own
+    /// arguments; the reference parameters (`ref_arg`, `ref_param`) read a 3-D reference as
+    /// #VALUE! when it is not set.
+    three_d_ok: bool,
     /// Defined names whose formulas are being evaluated, outermost first, as (scope, name). A
     /// name reached again from inside its own formula is #NAME? (as Excel). A LAMBDA call starts
     /// a fresh frame at `names_base`, so a recursive lambda bound to a name still recurses.
@@ -390,6 +409,7 @@ impl Ctx for FnCtx<'_, '_> {
             active_criteria: std::mem::take(&mut self.ev.active_criteria),
             snap_root: false,
             scalar_reduce: false,
+            three_d_ok: true,
             names: Vec::new(),
             names_base: 0,
         };
@@ -448,6 +468,7 @@ impl<'h> Evaluator<'h> {
             active_criteria: Vec::new(),
             snap_root: false,
             scalar_reduce: false,
+            three_d_ok: true,
             names: Vec::new(),
             names_base: 0,
         }
@@ -528,7 +549,8 @@ impl<'h> Evaluator<'h> {
 
     pub fn reference_areas(&self, r: &Reference) -> Result<Vec<Area>, CellError> {
         let range = r.range();
-        Ok(self.resolve_sheet(&r.sheet)?.into_iter().map(|sheet| Area { zero_blanks: false, sheet, range }).collect())
+        let three_d = matches!(r.sheet, SheetSel::Span(..));
+        Ok(self.resolve_sheet(&r.sheet)?.into_iter().map(|sheet| Area { three_d, zero_blanks: false, sheet, range }).collect())
     }
 
     /// A reference into a linked workbook (`'[2]Prices'!B2`, `[2]Prices!A:A`): an area that keeps
@@ -549,7 +571,7 @@ impl<'h> Evaluator<'h> {
         Some(
             found
                 .and_then(|(b, s)| linked_sheet_number(b, s))
-                .map(|sheet| Area { zero_blanks: false, sheet, range: r.range() })
+                .map(|sheet| Area { three_d: false, zero_blanks: false, sheet, range: r.range() })
                 .ok_or(CellError::Ref),
         )
     }
@@ -646,6 +668,8 @@ impl<'h> Evaluator<'h> {
             Ev::CappedText(t) => Value::Text(t),
             Ev::L(_) => Value::Error(CellError::Calc),
             Ev::Refs(m) => self.deref(m.as_values()),
+            // A 3-D reference has no value: only the functions that read it take its cells.
+            Ev::R(areas) if is_three_d(&areas) => Value::Error(CellError::Ref),
             Ev::R(areas) => match areas.as_slice() {
                 [a] => self.area_value(a),
                 _ => Value::Error(CellError::Value),
@@ -867,7 +891,7 @@ impl<'h> Evaluator<'h> {
             && let Some(t) = wb.sheet(si).and_then(|s| s.tables.get(ti))
             && let Some(d) = t.data_range()
         {
-            return Ev::R(vec![Area { zero_blanks: false, sheet: si, range: d }]);
+            return Ev::R(vec![Area { three_d: false, zero_blanks: false, sheet: si, range: d }]);
         }
         err(CellError::Name)
     }
@@ -892,7 +916,7 @@ impl<'h> Evaluator<'h> {
             return match self.eval(x) {
                 Ev::R(areas) => match areas.as_slice() {
                     [a] if a.range.is_single() => match self.host.spill_range(a.sheet, a.range.start) {
-                        Some(range) => Ev::R(vec![Area { zero_blanks: false, sheet: a.sheet, range }]),
+                        Some(range) => Ev::R(vec![Area { three_d: false, zero_blanks: false, sheet: a.sheet, range }]),
                         // A formula cell that doesn't spill (one value, an error, a blocked spill)
                         // is its own 1x1 spill range; anything else (a constant, a blank) is #REF!.
                         None if self.holds_formula(a.sheet, a.range.start) => Ev::R(vec![*a]),
@@ -973,6 +997,13 @@ impl<'h> Evaluator<'h> {
                     }
                     return err(CellError::Value);
                 };
+                // A 3-D reference is no corner of a range: `Sheet2:Sheet3!E1:Sheet2:Sheet3!E2` is
+                // #VALUE!, `Sheet2:Sheet4!E1:E2:E3` #REF!, as Excel.
+                match (is_three_d(xa), is_three_d(ya)) {
+                    (true, true) => return err(CellError::Value),
+                    (true, false) | (false, true) => return err(CellError::Ref),
+                    (false, false) => {}
+                }
                 let all: Vec<&Area> = xa.iter().chain(ya.iter()).collect();
                 let Some(first) = all.first() else { return err(CellError::Ref) };
                 if all.iter().any(|ar| ar.sheet != first.sheet) {
@@ -982,10 +1013,14 @@ impl<'h> Evaluator<'h> {
                 for ar in &all {
                     r = r.union(&ar.range);
                 }
-                Ev::R(vec![Area { zero_blanks: false, sheet: first.sheet, range: r }])
+                Ev::R(vec![Area { three_d: false, zero_blanks: false, sheet: first.sheet, range: r }])
             }
             BinOp::Union => {
                 let (x, y) = (self.eval(a), self.eval(b));
+                // A union with a 3-D reference is #NULL! (as Excel), whatever sheets it is on.
+                if is_three_d_ev(&x) || is_three_d_ev(&y) {
+                    return err(CellError::Null);
+                }
                 match (x, y) {
                     (Ev::R(mut xa), Ev::R(ya)) => {
                         // A union reused through LET doubles at each step: its areas count.
@@ -1008,6 +1043,10 @@ impl<'h> Evaluator<'h> {
             }
             BinOp::Intersect => {
                 let (x, y) = (self.eval(a), self.eval(b));
+                // An intersection with a 3-D reference is #VALUE! (as Excel).
+                if is_three_d_ev(&x) || is_three_d_ev(&y) {
+                    return err(CellError::Value);
+                }
                 match (x, y) {
                     (Ev::R(xa), Ev::R(ya)) => {
                         // Every pair is looked at, and each may be kept: charged before the loop,
@@ -1021,7 +1060,7 @@ impl<'h> Evaluator<'h> {
                                 if p.sheet == q.sheet
                                     && let Some(i) = p.range.intersection(&q.range)
                                 {
-                                    out.push(Area { zero_blanks: false, sheet: p.sheet, range: i });
+                                    out.push(Area { three_d: false, zero_blanks: false, sheet: p.sheet, range: i });
                                 }
                             }
                         }

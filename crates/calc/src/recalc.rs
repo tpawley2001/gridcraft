@@ -1219,7 +1219,7 @@ pub(crate) mod tests {
         for (src, expected) in [("B2.:.Q40001", "C3:N39999"), ("TRIMRANGE(B2:Q40001,1,2)", "B3:N40001")] {
             let expr = gridcraft_formula::parse(src).unwrap();
             let result = ev.eval(&expr);
-            let area = Area { zero_blanks: true, sheet: 0, range: RangeRef::parse(expected).unwrap() };
+            let area = Area { three_d: false, zero_blanks: true, sheet: 0, range: RangeRef::parse(expected).unwrap() };
             assert!(matches!(&result, Ev::R(areas) if areas.as_slice() == [area]), "{src}: {result:?}");
         }
         // An all-blank TRIMRANGE source is #REF! (measured in Excel; the trim operators give #CALC!).
@@ -1472,7 +1472,7 @@ pub(crate) mod tests {
                         1 => CellRef::new(start.row + pick(&mut s, 40), start.col + pick(&mut s, 5)),
                         _ => CellRef::new(start.row + pick(&mut s, 20), start.col + 65 + pick(&mut s, 30)),
                     };
-                    areas.push(Area { zero_blanks: false, sheet: 0, range: RangeRef::new(start, end) });
+                    areas.push(Area { three_d: false, zero_blanks: false, sheet: 0, range: RangeRef::new(start, end) });
                 }
                 if let Some(sh) = wb.sheet_mut(0) {
                     sh.cells.set(k.1, Cell::formula(Formula::new("=1")));
