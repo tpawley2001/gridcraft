@@ -60,6 +60,7 @@ mod drawing_alt_text;
 mod drawing_print_object;
 mod dv_formula_must_parse;
 mod dynamicmetadata;
+mod edit_repeat;
 mod embedded_object_preview;
 mod encrypt_with_password_cmd;
 mod encrypted_save;
