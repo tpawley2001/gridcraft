@@ -947,12 +947,23 @@ impl<'h> Evaluator<'h> {
             "address" => {
                 let cell = |c: CellRef| format!("${}${}", gridcraft_core::col_to_letters(c.col), c.row + 1);
                 // Another sheet's reference is prefixed `[<file>]<sheet>!` once, the pair quoted when
-                // the sheet name alone would need quotes, as Excel. Without a file, just the sheet.
+                // the sheet name would need quotes or the file name has anything but ASCII letters,
+                // digits, `.` and `_` (a space or hyphen, as measured in Excel). Without a file, just
+                // the sheet.
                 let mut text = match sheet {
                     Some(s) if a.sheet != self.sheet => {
-                        let book = wb.source_path.as_ref().map(|p| format!("[{}]", p.file_name().unwrap_or_default().to_string_lossy()));
-                        let pair = format!("{}{}", book.unwrap_or_default(), s.name);
-                        let quoted = if gridcraft_core::sheet_needs_quotes(&s.name) { format!("'{}'", pair.replace('\'', "''")) } else { pair };
+                        let file = wb.source_path.as_ref().map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned());
+                        let file_needs_quotes =
+                            file.as_deref().is_some_and(|f| !f.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '.' || ch == '_'));
+                        let pair = match &file {
+                            Some(f) => format!("[{f}]{}", s.name),
+                            None => s.name.clone(),
+                        };
+                        let quoted = if file_needs_quotes || gridcraft_core::sheet_needs_quotes(&s.name) {
+                            format!("'{}'", pair.replace('\'', "''"))
+                        } else {
+                            pair
+                        };
                         format!("{quoted}!")
                     }
                     _ => String::new(),
