@@ -320,7 +320,7 @@ fn read_shared_strings(cx: &mut Ctx<'_>, wb_rels: &[Rel]) -> Result<(), IoError>
                     if sst.len() >= MAX_STRINGS {
                         return Err(IoError::TooLarge(format!("the workbook has more than {MAX_STRINGS} shared strings")));
                     }
-                    let text = xml::rich_text(&si);
+                    let text = xml::shared_string_text(&si);
                     // A string that lost a `t` or a run at the element cap lost text.
                     let text_lost = si.cut != 0 && (si.lost(STRING_CHILDREN, "t") || si.lost(STRING_CHILDREN, "r"));
                     let raw = si.kids("rPh").count();
@@ -361,7 +361,7 @@ fn read_shared_strings(cx: &mut Ctx<'_>, wb_rels: &[Rel]) -> Result<(), IoError>
                         script_runs.insert(sst.len());
                         script_run_fonts.insert(sst.len(), xml::script_run_fonts(&si));
                     }
-                    if let Some(runs) = crate::runs::read_runs(&si, &text).filter(|r| r.len() <= parse_budget) {
+                    if let Some(runs) = crate::runs::read_shared_runs(&si, &text).filter(|r| r.len() <= parse_budget) {
                         parse_budget -= runs.len();
                         sst_runs.insert(sst.len(), runs);
                     }

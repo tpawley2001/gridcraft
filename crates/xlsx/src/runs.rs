@@ -14,6 +14,17 @@ use crate::xml::{El, decode_xstring, esc_attr, num, t_el};
 /// holds only `rPr` and `t`), or its runs don't add up to `text`: such an item is kept as flat
 /// text. A run without `rPr` is a run that sets nothing.
 pub fn read_runs(e: &El, text: &str) -> Option<Vec<Run>> {
+    runs_of(e, text, false)
+}
+
+/// The runs of a shared string item (`<si>`) whose text is `text`
+/// ([`crate::xml::shared_string_text`]): each run's `<t>` is trimmed the same way, so the run
+/// lengths add up to the trimmed text.
+pub fn read_shared_runs(e: &El, text: &str) -> Option<Vec<Run>> {
+    runs_of(e, text, true)
+}
+
+fn runs_of(e: &El, text: &str, trim: bool) -> Option<Vec<Run>> {
     let mut runs = Vec::new();
     let mut joined = String::new();
     for c in &e.children {
@@ -25,7 +36,7 @@ pub fn read_runs(e: &El, text: &str) -> Option<Vec<Run>> {
                 }
                 let mut raw = String::new();
                 for t in c.kids("t") {
-                    raw.push_str(&t.text);
+                    raw.push_str(crate::xml::t_text(t, trim));
                 }
                 let piece = decode_xstring(&raw);
                 joined.push_str(&piece);
