@@ -87,7 +87,7 @@ pub(crate) fn render_general(sec: &Section, general: &str) -> Out {
     let mut out = Out::default();
     for t in &sec.toks {
         match t {
-            Tok::General => out.push(general),
+            Tok::General => push_shaped(&mut out.text, general, sec.digit_zero),
             Tok::Fill(c) => out.fill(*c),
             other => out.push_tok(other),
         }
@@ -139,6 +139,7 @@ pub(crate) fn render_date(sec: &Section, v: f64, sys: DateSystem) -> Option<Out>
                     seen_second = true;
                 }
                 let elapsed_hm_ms = if seen_second { after_sec_ms } else { total_ms };
+                let start = out.text.len();
                 let text = &mut out.text;
                 match *d {
                     DatePart::Year(n) => {
@@ -147,7 +148,10 @@ pub(crate) fn render_date(sec: &Section, v: f64, sys: DateSystem) -> Option<Out>
                     // Buddhist era: the Gregorian year plus 543, whatever the section's calendar.
                     DatePart::BuddhistYear(n) => {
                         let be = i64::from(dt.year) + 543;
-                        let _ = if n <= 2 { write!(text, "{:02}", be.rem_euclid(100)) } else { write!(text, "{be:04}") };
+                        // Measured: past Buddhist year 9999 the two-digit form is the year's 3rd and
+                        // 4th digits (10542 shows `54`), unlike `yy`.
+                        let two = if be >= 10_000 { (be / 10).rem_euclid(100) } else { be.rem_euclid(100) };
+                        let _ = if n <= 2 { write!(text, "{two:02}") } else { write!(text, "{be:04}") };
                     }
                     DatePart::Month(n) => match n {
                         1 | 2 => push_padded(text, date.month as i64, n),
@@ -190,6 +194,7 @@ pub(crate) fn render_date(sec: &Section, v: f64, sys: DateSystem) -> Option<Out>
                     DatePart::AmPm => text.push_str(if hour >= 12 { "PM" } else { "AM" }),
                     DatePart::AP(a, p) => text.push(if hour >= 12 { p } else { a }),
                 }
+                shape_tail(&mut out.text, start, sec.digit_zero);
             }
             Tok::Fill(c) => out.fill(*c),
             other => out.push_tok(other),
@@ -224,14 +229,45 @@ pub(crate) fn render_elapsed_only(sec: &Section, v: f64) -> Option<Out> {
                 };
                 let digits = significant_15(count);
                 let pad = usize::from(w.min(20)).saturating_sub(digits.len());
+                let start = out.text.len();
                 out.text.extend(std::iter::repeat_n('0', if w >= 2 { pad } else { 0 }));
                 out.text.push_str(&digits);
+                shape_tail(&mut out.text, start, sec.digit_zero);
             }
             Tok::Fill(c) => out.fill(*c),
             other => out.push_tok(other),
         }
     }
     Some(out)
+}
+
+/// `c` in the digit shape whose zero is `zero`: ASCII digits map to that script's digits, every
+/// other character (sign, separators, letters) is unchanged.
+fn shape_digit(c: char, zero: char) -> char {
+    match c.to_digit(10) {
+        Some(d) if c.is_ascii_digit() => char::from_u32(u32::from(zero) + d).unwrap_or(c),
+        _ => c,
+    }
+}
+
+/// Appends value-derived text `s`, its digits in the section's digit shape (`None`: ASCII).
+fn push_shaped(dst: &mut String, s: &str, zero: Option<char>) {
+    match zero {
+        Some(z) => dst.extend(s.chars().map(|c| shape_digit(c, z))),
+        None => dst.push_str(s),
+    }
+}
+
+/// Puts the value-derived text appended since byte `from` into the section's digit shape.
+fn shape_tail(text: &mut String, from: usize, zero: Option<char>) {
+    if let Some(z) = zero
+        && let Some(tail) = text.get(from..)
+        && tail.bytes().any(|b| b.is_ascii_digit())
+    {
+        let shaped: String = tail.chars().map(|c| shape_digit(c, z)).collect();
+        text.truncate(from);
+        text.push_str(&shaped);
+    }
 }
 
 /// The digits of a non-negative count, kept to 15 significant digits with zeros after them, as
@@ -595,7 +631,7 @@ pub(crate) fn render_number(sec: &Section, v: f64) -> Out {
     }
     let mut out = Out::default();
     for (i, t) in toks.iter().enumerate() {
-        out.push(parts.before(i));
+        push_shaped(&mut out.text, parts.before(i), sec.digit_zero);
         match t {
             Tok::Lit(s) => match parts.slots.get(i).and_then(|sl| sl.lit_spaces) {
                 Some(k) => out.text.extend(std::iter::repeat_n(' ', k)),
@@ -606,7 +642,7 @@ pub(crate) fn render_number(sec: &Section, v: f64) -> Out {
             // Every other token shows its piece. `At` (`0@`) is reachable here, `Comma`, `General`
             // and `Date` are not (analysis turns commas into literals and routes sections with
             // dates or General elsewhere); none of them is ever given a piece, so they print "".
-            _ => out.push(parts.piece(i)),
+            _ => push_shaped(&mut out.text, parts.piece(i), sec.digit_zero),
         }
     }
     out.zero = zero;

@@ -92,7 +92,7 @@ pub use dif::{read_dif, write_dif};
 pub use ods::{read_ods, read_ods_with};
 pub use package::MAX_PART;
 pub use passthrough::{HfPicture, header_footer_pictures, rebase_links};
-pub use spreadsheetml::{is_spreadsheetml, read_spreadsheetml};
+pub use spreadsheetml::{is_spreadsheetml, read_spreadsheetml, write_spreadsheetml};
 pub use styles::builtin_style_id as builtin_cell_style_id;
 pub use sylk::{is_sylk, read_sylk, write_sylk};
 pub use xlm::has_macro_only_names;

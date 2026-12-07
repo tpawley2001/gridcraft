@@ -958,8 +958,9 @@ fn thai_locale_tags_and_buddhist_year() {
     assert_eq!(f("[$-409]mmmm", day), "October");
     assert_eq!(f("[$-41D]mmmm", day), "October");
     assert_eq!(f("[$฿-41E]#,##0", 1234.0), "฿1,234");
-    // A lone `b` is still text.
-    assert_eq!(f("0 b", 5.0), "5 b");
+    // A lone `b` is a year code too, so beside a digit placeholder the code is rejected and
+    // shows as General.
+    assert_eq!(f("0 b", 5.0), "5");
     // Under `B2` the Hijri names win over the tag.
     assert_eq!(f("B2[$-41E]dddd", 46314.0), "الإثنين");
 }
@@ -1367,4 +1368,17 @@ fn korean_weekday_tokens_preserve_literals_and_sections() {
         assert_eq!(f(code, serial), expected, "cell: {code}");
         assert_eq!(text_function(&Value::Number(serial), code, S).as_deref(), Ok(expected), "TEXT: {code}");
     }
+}
+
+/// Digit shapes reach every value-derived piece (fractions, elapsed counts, General) but not
+/// quoted literals, and a fill position after shaped digits still lands on a char boundary.
+#[test]
+fn digit_shape_byte_covers_every_value_piece() {
+    assert_eq!(f("[$-D000409]# ?/?", 1.5), "๑ ๑/๒");
+    assert_eq!(f("[$-D000409][h]", 1.5), "๓๖");
+    assert_eq!(f("[$-D000409]General", 12.0), "๑๒");
+    assert_eq!(f("[$-D000409]0\" 7\"", 3.0), "๓ 7");
+    let r = full("[$-D000409]0*-\"x\"", Value::Number(42.0));
+    let (_, at) = r.fill.unwrap_or_default();
+    assert!(r.text.is_char_boundary(at) && r.text.get(..at).is_some_and(|head| head.ends_with('๒')));
 }

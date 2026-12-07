@@ -9,7 +9,8 @@ const MAX_SECTIONS: usize = 4;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum DatePart {
     Year(u8),
-    /// `bb` or `bbbb`: the Buddhist-era year (Gregorian + 543).
+    /// A run of `b`s of any length: the Buddhist-era year (Gregorian + 543). Stored as 2 for one
+    /// or two letters (two digits) and 4 for three or more (the full year).
     BuddhistYear(u8),
     Month(u8),
     Minute(u8),
@@ -30,6 +31,11 @@ impl DatePart {
     /// `[h]`, `[m]` or `[s]`.
     pub(crate) fn is_elapsed(self) -> bool {
         matches!(self, DatePart::ElapsedH(_) | DatePart::ElapsedM(_) | DatePart::ElapsedS(_))
+    }
+
+    /// The Buddhist-year code for a run of `n` letters: two digits for one or two, else the full year.
+    fn buddhist_year(n: usize) -> DatePart {
+        DatePart::BuddhistYear(if n <= 2 { 2 } else { 4 })
     }
 
     pub(crate) fn is_calendar(self) -> bool {
@@ -154,6 +160,9 @@ pub(crate) struct Section {
     /// Date sections: has `AM/PM` or `A/P`, so hours show on the 12-hour clock.
     pub ampm: bool,
     pub calendar: Calendar,
+    /// The zero digit the section shows its value's digits with (the digit-shape byte of a hex
+    /// locale tag, `[$-D000409]` for Thai); `None` for ASCII digits.
+    pub digit_zero: Option<char>,
     /// Excel rejects the whole code because of this section: a `B` and digit that is not a
     /// calendar prefix, or a prefix before a number format (`B20.00`).
     pub invalid: bool,
@@ -312,6 +321,10 @@ struct LocaleTag {
     system: Option<SystemTag>,
     /// The LCID is exactly `F800` or `F400` (hex, any case).
     system_lcid: bool,
+    /// Bits 16-23 of a hex tag: the calendar (`07` is Thai Buddhist).
+    calendar: u8,
+    /// Bits 24-31 of a hex tag: the digit shape (`0D` is Thai digits).
+    digits: u8,
 }
 
 impl LocaleTag {
@@ -324,13 +337,48 @@ impl LocaleTag {
             "ko-kr" => self.korean = true,
             "th" => self.thai = true,
             _ if lc.starts_with("th-") => self.thai = true,
-            _ => match u64::from_str_radix(&lc, 16).inspect(|n| self.system_lcid |= matches!(n, 0xF800 | 0xF400)).map(|n| n & 0xFFFF) {
+            _ => match u64::from_str_radix(&lc, 16)
+                .inspect(|n| {
+                    self.system_lcid |= matches!(n, 0xF800 | 0xF400);
+                    self.calendar = ((n >> 16) & 0xFF) as u8;
+                    self.digits = ((n >> 24) & 0xFF) as u8;
+                })
+                .map(|n| n & 0xFFFF)
+            {
                 Ok(0xF800) => self.system = Some(SystemTag::LongDate),
                 Ok(0xF400) => self.system = Some(SystemTag::LongTime),
                 Ok(0x041E) => self.thai = true,
                 Ok(0x0412) => self.korean = true,
                 _ => {}
             },
+        }
+    }
+
+    /// The calendar the tag asks for, `None` for plain Gregorian with English names.
+    fn calendar(&self) -> Option<Calendar> {
+        if self.calendar == 0x07 {
+            Some(Calendar::ThaiBuddhist)
+        } else if self.thai {
+            Some(Calendar::GregorianThai)
+        } else if self.korean {
+            Some(Calendar::GregorianKorean)
+        } else {
+            None
+        }
+    }
+
+    /// The zero digit of the tag's digit shape; `None` for ASCII or a shape not known.
+    fn digit_zero(&self) -> Option<char> {
+        match self.digits {
+            0x02 => Some('\u{0660}'),
+            0x03 => Some('\u{06F0}'),
+            0x04 => Some('\u{0966}'),
+            0x05 => Some('\u{09E6}'),
+            0x0D => Some('\u{0E50}'),
+            0x0E => Some('\u{0ED0}'),
+            0x0F => Some('\u{0F20}'),
+            0x10 => Some('\u{1040}'),
+            _ => None,
         }
     }
 }
@@ -408,7 +456,7 @@ fn tokenize(src: &str) -> Raw {
             }
             'B' | 'b' if buddhist_run(&cs, i) > 0 => {
                 let n = buddhist_run(&cs, i);
-                toks.push(Tok::Date(DatePart::BuddhistYear(n.min(4) as u8)));
+                toks.push(Tok::Date(DatePart::buddhist_year(n)));
                 i += n;
                 continue;
             }
@@ -539,10 +587,8 @@ fn tokenize(src: &str) -> Raw {
     // `B2` (`B2[$-401]` is still Hijri).
     if raw.prefix == Some('2') && !locale_first {
         raw.calendar = Calendar::Hijri;
-    } else if raw.locale.thai {
-        raw.calendar = Calendar::GregorianThai;
-    } else if raw.locale.korean {
-        raw.calendar = Calendar::GregorianKorean;
+    } else if let Some(calendar) = raw.locale.calendar() {
+        raw.calendar = calendar;
     }
     raw
 }
@@ -575,12 +621,64 @@ fn quoted_text(cs: &[char], i: &mut usize) -> String {
     s
 }
 
-/// The length of a Buddhist-era year code at `i`: a run of exactly two or four `b`s (any case)
-/// not followed by a digit, else 0 (a lone `b` and other runs are text).
+/// The length of a Buddhist-era year code at `i`: a run of any number of `b`s (any case), which
+/// Excel reads as one code (one or two letters: two digits; three or more: the full year). 0 when
+/// a digit follows the run (`bb1`), which the calendar-prefix arms then reject.
 fn buddhist_run(cs: &[char], i: usize) -> usize {
     let n = cs.get(i..).map_or(0, |r| r.iter().take_while(|c| matches!(c, 'b' | 'B')).count());
     let digit_after = cs.get(i + n).is_some_and(char::is_ascii_digit);
-    if matches!(n, 2 | 4) && !digit_after { n } else { 0 }
+    if digit_after { 0 } else { n }
+}
+
+/// Measured in Excel: a code whose last character is an unquoted, unescaped upper-case `B` with
+/// no upper-case `B` right before it (`B`, `bB`, `yyyy B`, `d;B`) is rejected; `BB`, `bBB` and a
+/// lower-case `b` at the end are fine.
+fn ends_with_lone_upper_b(code: &str) -> bool {
+    let mut quoted = false;
+    let mut escape = false;
+    let mut prev: Option<char> = None;
+    let mut last: Option<(char, bool)> = None;
+    for c in code.chars() {
+        let literal = quoted || escape;
+        if escape {
+            escape = false;
+        } else if c == '"' {
+            quoted = !quoted;
+        } else if !quoted && matches!(c, '\\' | '_' | '*') {
+            escape = true;
+        }
+        if let Some((l, _)) = last {
+            prev = Some(l);
+        }
+        last = Some((c, literal));
+    }
+    matches!(last, Some(('B', false))) && prev != Some('B')
+}
+
+/// Measured in Excel: a section with a date or time code (other than only `AM/PM` or `A/P`) cannot
+/// also hold a number placeholder (`0`, `#`, `?`, `%`, `@`, an exponent), in either order
+/// (`yy 0`, `0 yy`, `h:mm #`). Zeros right after a `.` that follows a date code are fractional
+/// seconds or literal text (`s.00`, `yy .0`) and are allowed.
+fn date_beside_placeholder(toks: &[Tok]) -> bool {
+    if !toks.iter().any(|t| matches!(t, Tok::Date(d) if !matches!(d, DatePart::AmPm | DatePart::AP(..)))) {
+        return false;
+    }
+    let mut seen_date = false;
+    let mut i = 0usize;
+    while let Some(t) = toks.get(i) {
+        match t {
+            Tok::Date(_) => seen_date = true,
+            Tok::Point if seen_date => {
+                while toks.get(i + 1) == Some(&Tok::Digit('0')) {
+                    i += 1;
+                }
+            }
+            Tok::Digit(_) | Tok::Percent | Tok::At | Tok::Exp { .. } => return true,
+            _ => {}
+        }
+        i += 1;
+    }
+    false
 }
 
 struct RawParts<'a> {
@@ -662,6 +760,7 @@ fn analyze(raw: Raw) -> Section {
         needs_date: false,
         ampm: false,
         calendar,
+        digit_zero: locale.digit_zero(),
         invalid,
         text_invalid: false,
     };
@@ -959,7 +1058,25 @@ fn analyze_number(mut toks: Vec<Tok>, mut sec: Section) -> Section {
 
 /// Parses a whole format code into its sections.
 pub(crate) fn parse_sections(code: &str) -> Vec<Section> {
-    split_sections(code).iter().map(|s| analyze(tokenize(s))).collect()
+    let mut sections: Vec<Section> = split_sections(code)
+        .iter()
+        .enumerate()
+        .map(|(k, s)| {
+            let raw = tokenize(s);
+            // Date codes in the fourth (text) section are left as they were; a system date or time
+            // tag replaces the section's tokens, so its own are not checked.
+            let mixed = k < 3 && raw.locale.system.is_none() && date_beside_placeholder(&raw.toks);
+            let mut sec = analyze(raw);
+            sec.invalid |= mixed;
+            sec
+        })
+        .collect();
+    if ends_with_lone_upper_b(code)
+        && let Some(last) = sections.last_mut()
+    {
+        last.invalid = true;
+    }
+    sections
 }
 
 #[cfg(test)]

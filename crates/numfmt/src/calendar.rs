@@ -1,5 +1,6 @@
 //! Calendars a format section can show dates in: the `B1` (Gregorian) and `B2` (Hijri) prefixes,
-//! and the Gregorian calendar with Thai or Korean names under explicit locale tags.
+//! the Gregorian calendar with Thai or Korean names under explicit locale tags, and the Thai
+//! Buddhist calendar of a hex tag's calendar byte `07`.
 
 use gridcraft_core::date::{DateTime, MONTHS, WEEKDAYS, days_from_civil, days_in_month};
 
@@ -14,6 +15,9 @@ pub(crate) enum Calendar {
     GregorianThai,
     /// Gregorian, with Korean names (`[$-412]` or `[$-ko-KR]`).
     GregorianKorean,
+    /// Thai Buddhist (calendar byte `07` of a hex tag, `[$-107041E]`): Gregorian months and days,
+    /// the year plus 543, Thai names whatever the tag's language.
+    ThaiBuddhist,
 }
 
 /// Arabic names of the Hijri months, Muharram first. Two-word names are joined by a no-break
@@ -75,6 +79,11 @@ impl Calendar {
             Calendar::Gregorian => Some(gregorian_date(dt)),
             Calendar::GregorianThai => Some(thai_names(gregorian_date(dt), dt)),
             Calendar::GregorianKorean => Some(korean_names(gregorian_date(dt), dt)),
+            Calendar::ThaiBuddhist => {
+                let mut date = thai_names(gregorian_date(dt), dt);
+                date.year += 543;
+                Some(date)
+            }
         }
     }
 }
