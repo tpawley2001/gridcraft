@@ -60,6 +60,7 @@ mod xlm;
 mod xls;
 mod xls_crypto;
 mod xlsb;
+mod xlsb_write;
 mod xml;
 
 /// A cell's stored number from a binary workbook (.xls NUMBER/RK/MULRK/FORMULA cache, .xlsb
@@ -243,6 +244,17 @@ impl XlsxKind {
     pub fn is_macro_enabled(self) -> bool {
         matches!(self, XlsxKind::MacroWorkbook | XlsxKind::MacroTemplate)
     }
+}
+
+/// Writes a workbook as an Excel Binary Workbook (`.xlsb`, [MS-XLSB]). Content listed by
+/// [`xlsb_save_losses`] is left out.
+pub fn write_xlsb(wb: &Workbook) -> Result<Vec<u8>, IoError> {
+    xlsb_write::write(wb)
+}
+
+/// One line per kind of content [`write_xlsb`] does not write yet; empty when it writes everything.
+pub fn xlsb_save_losses(wb: &Workbook) -> Vec<String> {
+    xlsb_write::losses(wb)
 }
 
 /// Writes a workbook as an `.xlsx` package, or as an `.xlsm` one when it holds a VBA project,
