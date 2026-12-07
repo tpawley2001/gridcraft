@@ -1510,7 +1510,8 @@ impl FormulaGroups for Target<'_> {
     fn attach_group(&mut self, pos: CellRef, p: &Parsed, _shared: bool, array: Option<RangeRef>) {
         // Shared formulas use PtgRefN / PtgAreaN, which the decoder resolves against `pos`.
         let Ok(Some(mut f)) = formula(&p.rgce, &p.rgcb, pos, self.links, &self.sheet.name, self.commands) else { return };
-        f.array = array.filter(|r| !r.is_single());
+        // A one-cell array formula keeps its range, as the .xlsx reader keeps `ref="C1"`.
+        f.array = array;
         // A shared formula is a legacy formula until its cell metadata marks it dynamic
         // (`spill_dynamic`); an array formula, even of one cell, is evaluated as an array.
         f.legacy = array.is_none();

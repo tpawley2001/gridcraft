@@ -681,48 +681,9 @@ pub fn write_xlsx_named_with(wb: &Workbook, kind: XlsxKind, book_name: Option<&s
     out.part("xl/_rels/workbook.xml.rels", None, wb_rels.xml().into_bytes());
 
     // Document properties.
-    let p = &wb.props;
-    // "Remove personal information on save": the author and company are not saved (#3089).
-    let private = |v: &String| if wb.remove_personal_info { String::new() } else { v.clone() };
-    let (author, company) = (private(&p.author), private(&p.company));
-    let mut core = format!(
-        "{XML_DECL}<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:dcterms=\"http://purl.org/dc/terms/\" xmlns:dcmitype=\"http://purl.org/dc/dcmitype/\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">"
-    );
-    for (tag, v) in [
-        ("dc:title", &p.title),
-        ("dc:subject", &p.subject),
-        ("dc:creator", &author),
-        ("cp:keywords", &p.keywords),
-        ("dc:description", &p.description),
-        ("cp:lastModifiedBy", &p.last_modified_by),
-        ("cp:revision", &p.revision),
-        ("cp:category", &p.category),
-        ("dc:language", &p.language),
-    ] {
-        if !v.is_empty() {
-            let _ = write!(core, "<{tag}>{}</{tag}>", esc(v));
-        }
-    }
-    for (tag, v) in [("dcterms:created", &p.created), ("dcterms:modified", &p.modified)] {
-        if crate::read::is_w3cdtf(v) {
-            let _ = write!(core, "<{tag} xsi:type=\"dcterms:W3CDTF\">{}</{tag}>", esc(v));
-        }
-    }
-    core.push_str("</cp:coreProperties>");
-    out.part("docProps/core.xml", Some("application/vnd.openxmlformats-package.core-properties+xml"), core.into_bytes());
-    let mut app = String::from(XML_DECL);
-    app.push_str("<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\" xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\"><Application>");
-    app.push_str(gridcraft_core::brand::APP_NAME);
-    app.push_str("</Application><AppVersion>");
-    app.push_str(APP_VERSION);
-    app.push_str("</AppVersion>");
-    for (tag, value) in [("Manager", &p.manager), ("Company", &company), ("HyperlinkBase", &p.hyperlink_base)] {
-        if !value.is_empty() {
-            let _ = write!(app, "<{tag}>{}</{tag}>", esc(value));
-        }
-    }
-    app.push_str("</Properties>");
-    out.part("docProps/app.xml", Some("application/vnd.openxmlformats-officedocument.extended-properties+xml"), app.into_bytes());
+    let (core, app) = doc_props_xml(wb);
+    out.part("docProps/core.xml", Some(CT_CORE_PROPS), core.into_bytes());
+    out.part("docProps/app.xml", Some(CT_APP_PROPS), app.into_bytes());
     let mut root = Rels::default();
     root.add("officeDocument", "xl/workbook.xml");
     root.add("core-properties", "docProps/core.xml");
@@ -758,6 +719,57 @@ pub fn write_xlsx_named_with(wb: &Workbook, kind: XlsxKind, book_name: Option<&s
         zip.add(name, data)?;
     }
     zip.finish()
+}
+
+/// Content type of `docProps/core.xml`.
+pub(crate) const CT_CORE_PROPS: &str = "application/vnd.openxmlformats-package.core-properties+xml";
+/// Content type of `docProps/app.xml`.
+pub(crate) const CT_APP_PROPS: &str = "application/vnd.openxmlformats-officedocument.extended-properties+xml";
+
+/// The document properties parts (`docProps/core.xml`, `docProps/app.xml`), shared by the .xlsx
+/// and .xlsb writers.
+pub(crate) fn doc_props_xml(wb: &Workbook) -> (String, String) {
+    let p = &wb.props;
+    // "Remove personal information on save": the author and company are not saved (#3089).
+    let private = |v: &String| if wb.remove_personal_info { String::new() } else { v.clone() };
+    let (author, company) = (private(&p.author), private(&p.company));
+    let mut core = format!(
+        "{XML_DECL}<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:dcterms=\"http://purl.org/dc/terms/\" xmlns:dcmitype=\"http://purl.org/dc/dcmitype/\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">"
+    );
+    for (tag, v) in [
+        ("dc:title", &p.title),
+        ("dc:subject", &p.subject),
+        ("dc:creator", &author),
+        ("cp:keywords", &p.keywords),
+        ("dc:description", &p.description),
+        ("cp:lastModifiedBy", &p.last_modified_by),
+        ("cp:revision", &p.revision),
+        ("cp:category", &p.category),
+        ("dc:language", &p.language),
+    ] {
+        if !v.is_empty() {
+            let _ = write!(core, "<{tag}>{}</{tag}>", esc(v));
+        }
+    }
+    for (tag, v) in [("dcterms:created", &p.created), ("dcterms:modified", &p.modified)] {
+        if crate::read::is_w3cdtf(v) {
+            let _ = write!(core, "<{tag} xsi:type=\"dcterms:W3CDTF\">{}</{tag}>", esc(v));
+        }
+    }
+    core.push_str("</cp:coreProperties>");
+    let mut app = String::from(XML_DECL);
+    app.push_str("<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\" xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\"><Application>");
+    app.push_str(gridcraft_core::brand::APP_NAME);
+    app.push_str("</Application><AppVersion>");
+    app.push_str(APP_VERSION);
+    app.push_str("</AppVersion>");
+    for (tag, value) in [("Manager", &p.manager), ("Company", &company), ("HyperlinkBase", &p.hyperlink_base)] {
+        if !value.is_empty() {
+            let _ = write!(app, "<{tag}>{}</{tag}>", esc(value));
+        }
+    }
+    app.push_str("</Properties>");
+    (core, app)
 }
 
 fn write_sheets(

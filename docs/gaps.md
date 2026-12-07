@@ -314,7 +314,19 @@ Whole-workbook output includes visible Excel 5 dialog sheets in tab order, drawi
   including cell-bound query parameters (no OLAP or data-model connections). Windows range permissions warn once per workbook.
   including cell-bound query parameters (no OLAP or data-model connections). Supported Windows range permissions survive Save As `.xlsx` as SDDL; malformed or unsupported descriptors warn once per workbook. Left:
   links to other workbooks (kept as saved results); gradient
-  fills open as their first stop's colour, as in .xlsx; no XLSB write.
+  fills open as their first stop's colour, as in .xlsx.
+- XLSB write (`write_xlsb`): values, shared strings with rich text runs, formulas with their
+  cached values (Ftab functions by number, newer ones through `_xlfn.` names, 3-D references,
+  defined names, array constants, one-cell array formulas, dynamic-array formulas with their cell
+  metadata), styles and named cell styles, defined names,
+  print areas and titles, sheet visibility, column widths, row heights, outlines, merges, frozen
+  panes, tab colours, and print setup (margins, orientation, paper, scale, fit-to, headers and
+  footers, page breaks). Left: tables, conditional formatting, data validation, AutoFilters,
+  drawings, PivotTables, notes, hyperlinks, protection, sparklines, slicers, split panes, links to
+  other workbooks and the VBA project are left out (`xlsb_save_losses` lists them); formulas with
+  structured references, LET/LAMBDA or add-in functions, and array formulas over more than one
+  cell, save as their values. Not yet offered by
+  Save As.
 - ODS values only (plus page setup, column widths, row heights and hidden rows/columns), no write; valued rows repeated past the worksheet height read once with one warning per file; SYLK reads and writes active-sheet values, R1C1 formulas, number formats and column widths (other formatting and objects omitted); DIF reads typed values and saves active-sheet values; XML Spreadsheet 2003 imports; no `.prn`; CSV writes raw
   instead of displayed values; templates saved with the workbook content type.
   **Estimate:** 14–22 h.
@@ -349,6 +361,7 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-06 | minor | G1009: §19, `.xlsb` write: values, formulas, styles, names, sheet layout and print setup are written and read back; what is not written yet is listed by `xlsb_save_losses` (`xlsb_write_tests.rs`). |
 | 2026-12-06 | minor | G1003: Ctrl+Shift+Page Down / Page Up (`sheet.groupNext` / `sheet.groupPrevious`) select the next / previous visible sheet too, extending the sheet group (#9). |
 | 2026-12-06 | minor | G1013: legacy one-item array constant in OFFSET/INDIRECT inside an array-evaluated argument (ARRAYTOTEXT's) is lifted over again, and FORMULATEXT/ISFORMULA of a lifted array of references there are #VALUE! (regression from G0992; 13 measured rows). No score change. |
 | 2026-12-06 | minor | G0992: legacy FORMULATEXT/ISFORMULA of a range read the top-left cell, a one-item array in OFFSET/INDEX/INDIRECT gives a reference, legacy `TYPE(D1#)` is 64 (regression; 15 measured rows). No score change. |
