@@ -135,6 +135,7 @@ Ranked; estimates in Opus 5.5 agent-hours. Detail and the full beta-gate list in
 
 | Date | What landed |
 |---|---|
+| 2026-12-06 | G1019: XML Spreadsheet 2003 (`.xml`) can be written by `gridcraft-xlsx` (`write_spreadsheetml`): every sheet's values, R1C1 formulas with cached values, styles, merges, sizes, notes, hyperlinks, defined names, sheet visibility, frozen panes and the 1904 date system, read back the same by the reader; not yet offered in Save As (wiring follows once files are checked in Excel) |
 | 2026-12-02 | Agents in the open window: while the ArtCraft Launcher's AI agents switch names GridCraft, plain `gridcraft-cli mcp` reaches the open window by itself (no port or token in the client's configuration; the window proves it holds the token first), confined to the agent folders; File › Options › Agents shows the link and the folders, the `agent_folders` tool names them, and `--headless` / `--when-closed` choose a session without a window; `--connect` is deprecated (#5012) |
 | 2026-11-29 | XLSX: a workbook saved read-only recommended asks on open whether to open it read-only (Yes / No / Cancel), as Excel does; `file.open` reports `readOnlyRecommended` and opens it read-only with `readOnly: true`; the CLI opens it read-only with a note (never checked against Excel) |
 | 2026-11-27 | G0740: CLI check compares relationship losses only for source OPC ZIP packages and ignores embedded ZIP calculation flags in binary files; measurement correction, no workbook feature change. |
@@ -311,6 +312,7 @@ Ranked; estimates in Opus 5.5 agent-hours. Detail and the full beta-gate list in
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-06 | minor | G1019: XML Spreadsheet 2003 writer in `gridcraft-xlsx`; progress log row |
 | 2026-11-27 | trivial | G0740: CLI package checks ignore ZIPs embedded in binary sources; measurement correction only. |
 | 2026-11-27 | minor | Worksheet functions 506 working (FILTERXML); progress log row |
 | 2026-11-27 | minor | G0716: WORKDAY floors fractional day offsets; WORKDAY.INTL with zero days returns its start even with every day marked as weekend. Nonzero all-weekend requests still return `#VALUE!`; no score change. |
