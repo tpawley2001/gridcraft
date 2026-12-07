@@ -348,6 +348,19 @@ impl LocaleTag {
         }
     }
 
+    /// The calendar the tag asks for, `None` for plain Gregorian with English names.
+    fn calendar(&self) -> Option<Calendar> {
+        if self.calendar == 0x07 {
+            Some(Calendar::ThaiBuddhist)
+        } else if self.thai {
+            Some(Calendar::GregorianThai)
+        } else if self.korean {
+            Some(Calendar::GregorianKorean)
+        } else {
+            None
+        }
+    }
+
     /// The zero digit of the tag's digit shape; `None` for ASCII or a shape not known.
     fn digit_zero(&self) -> Option<char> {
         match self.digits {
@@ -568,12 +581,8 @@ fn tokenize(src: &str) -> Raw {
     // `B2` (`B2[$-401]` is still Hijri).
     if raw.prefix == Some('2') && !locale_first {
         raw.calendar = Calendar::Hijri;
-    } else if raw.locale.calendar == 0x07 {
-        raw.calendar = Calendar::ThaiBuddhist;
-    } else if raw.locale.thai {
-        raw.calendar = Calendar::GregorianThai;
-    } else if raw.locale.korean {
-        raw.calendar = Calendar::GregorianKorean;
+    } else if let Some(calendar) = raw.locale.calendar() {
+        raw.calendar = calendar;
     }
     raw
 }
