@@ -1545,11 +1545,11 @@ fn value<'a>(id: u16, b: &mut Bytes<'a>, strings: &Strings, budget: &mut Budget)
             if !n.is_finite() {
                 return Err(invalid("nonfinite RK number"));
             }
-            Value::Number(n)
+            crate::stored_number(n)
         }
         3 | 11 => Value::Error(error(b.u8()?)?),
         4 | 10 => Value::Bool(boolean(b)?),
-        5 | 9 => Value::Number(b.f64()?),
+        5 | 9 => crate::stored_number(b.f64()?),
         6 | 8 => {
             let s = b.text(32767)?;
             budget.text(s.len())?;

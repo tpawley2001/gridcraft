@@ -62,6 +62,14 @@ mod xls_crypto;
 mod xlsb;
 mod xml;
 
+/// A cell's stored number from a binary workbook (.xls NUMBER/RK/MULRK/FORMULA cache, .xlsb
+/// cell records). A subnormal (non-zero, magnitude below `f64::MIN_POSITIVE`) loads as +0, as
+/// Excel loads it and as the .xlsx reader does; a non-finite value is `#NUM!`.
+fn stored_number(n: f64) -> gridcraft_core::Value {
+    use gridcraft_core::Value;
+    if n.is_finite() && n.abs() < f64::MIN_POSITIVE { Value::Number(0.0) } else { Value::number(n) }
+}
+
 // Test helpers may return plain tuple layouts (e.g. the rich-value structure/value pairs in
 // `richdata_excel_package_tests.rs`); readability there beats a type alias. Some tests also
 // clone `Copy` values such as drawing anchors (`xls_obj_continue_container_tests.rs`).
