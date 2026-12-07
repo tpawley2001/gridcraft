@@ -157,6 +157,7 @@ language (none so far) and of localized function names.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-06 | minor | Number formats: a date code or number placeholder in the fourth (text) section, `@` before the last section, more than four sections, an upper-case `E` that is not an exponent, an exponent without digits on both sides, and `General` beside a placeholder, `@` or another `General` are rejected; a negative value in a date section is #VALUE! (elapsed-only `[h]` excepted); `m` before `.0` is minutes, as in Excel |
 | 2026-12-06 | minor | Number formats: the calendar byte `07` (Thai Buddhist years) and digit-shape bytes (Thai, Arabic-Indic, Persian, Devanagari, Bengali, Lao, Tibetan, Myanmar digits) of a hex `[$-...]` locale tag |
 | 2026-12-06 | minor | Number formats: a Buddhist-era `b` run of any length (`b`, `bbb`) is one year code; a code ending in a lone upper-case `B`, or mixing a date code with a number placeholder (`0 yy`, `h:mm #`), is rejected, as in Excel |
 | 2026-11-24 | minor | Number formats: Buddhist-era `bb`/`bbbb`, Thai month and weekday names, system long date/time tags (`[$-F800]`, `[$-F400]`) |

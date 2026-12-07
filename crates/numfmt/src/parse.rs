@@ -3,7 +3,7 @@
 use crate::FormatColor;
 use crate::calendar::Calendar;
 
-/// At most this many sections are honoured (`pos;neg;zero;text`); extra ones are ignored.
+/// At most this many sections (`pos;neg;zero;text`); a code with more is invalid.
 const MAX_SECTIONS: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -171,18 +171,28 @@ pub(crate) struct Section {
     pub text_invalid: bool,
 }
 
+impl Section {
+    /// A date section whose only date or time code is one elapsed count (`[h]`, `[m]`, `[s]`).
+    pub(crate) fn is_elapsed_only(&self) -> bool {
+        let mut parts = self.toks.iter().filter_map(|t| if let Tok::Date(d) = t { Some(*d) } else { None });
+        parts.next().is_some_and(DatePart::is_elapsed) && parts.next().is_none()
+    }
+}
+
 /// Splits a code into sections at unquoted, unescaped, unbracketed semicolons.
 ///
 /// A `[` opens a bracket only when a `]` follows it; the bracket then runs to the next `]` (quotes
 /// inside it are not special), exactly as `tokenize` reads it. An unclosed `[` is a literal in both
 /// passes, so a later `;` still separates sections. Linear: each `[` either jumps over its bracket
-/// or, with no `]` left in the code, is a literal at once.
-fn split_sections(code: &str) -> Vec<String> {
+/// or, with no `]` left in the code, is a literal at once. The flag is true when the code has
+/// more than [`MAX_SECTIONS`] sections (only the first ones are returned).
+fn split_sections(code: &str) -> (Vec<String>, bool) {
     let cs: Vec<char> = code.chars().collect();
     let last_close = cs.iter().rposition(|&c| c == ']');
     let mut out = vec![String::new()];
     let mut quoted = false;
     let mut escape = false;
+    let mut too_many = false;
     let mut i = 0usize;
     while let Some(&c) = cs.get(i) {
         i += 1;
@@ -217,6 +227,7 @@ fn split_sections(code: &str) -> Vec<String> {
             }
             ';' if !quoted => {
                 if out.len() >= MAX_SECTIONS {
+                    too_many = true;
                     break;
                 }
                 out.push(String::new());
@@ -224,7 +235,7 @@ fn split_sections(code: &str) -> Vec<String> {
             _ => cur.push(c),
         }
     }
-    out
+    (out, too_many)
 }
 
 fn starts_with_ci(cs: &[char], i: usize, pat: &str) -> bool {
@@ -562,6 +573,9 @@ fn tokenize(src: &str) -> Raw {
                 while cs.get(i + n).is_some_and(|d| d.to_ascii_lowercase() == lc) {
                     n += 1;
                 }
+                // Only a lower-case `e` is the year; an upper-case `E` that does not start an
+                // exponent makes Excel reject the code (`E`, `eE`, `E.0`).
+                raw.invalid |= lc == 'e' && cs.get(i..i + n).is_some_and(|r| r.contains(&'E'));
                 let n8 = n.min(255) as u8;
                 toks.push(Tok::Date(match lc {
                     'y' => DatePart::Year(n8),
@@ -681,6 +695,39 @@ fn date_beside_placeholder(toks: &[Tok]) -> bool {
     false
 }
 
+/// Measured in Excel: codes a section may not hold where it stands, any of which makes the whole
+/// code invalid. `k` is the section's index among `count`.
+///
+/// - `@` only in the last section.
+/// - The fourth (text) section holds no date or time code (other than only `AM/PM` / `A/P`) and
+///   no number placeholder (`0`, `#`, `?`, `%`, `.`, `/`, an exponent).
+/// - An exponent needs a digit placeholder before it and after its sign (`E+`, `E+0`, `0E+`).
+/// - `General` is alone: no second `General`, `@`, digit placeholder, `.`, `/` or exponent.
+fn misplaced_codes(toks: &[Tok], k: usize, count: usize) -> bool {
+    let number_placeholder = |t: &Tok| matches!(t, Tok::Digit(_) | Tok::Point | Tok::Slash | Tok::FixedDenom(_) | Tok::Exp { .. });
+    if k + 1 < count && toks.iter().any(|t| matches!(t, Tok::At)) {
+        return true;
+    }
+    if k == 3
+        && toks.iter().any(|t| {
+            number_placeholder(t) || matches!(t, Tok::Percent) || matches!(t, Tok::Date(d) if !matches!(d, DatePart::AmPm | DatePart::AP(..)))
+        })
+    {
+        return true;
+    }
+    let first_digit = toks.iter().position(|t| matches!(t, Tok::Digit(_)));
+    let last_digit = toks.iter().rposition(|t| matches!(t, Tok::Digit(_)));
+    let bad_exp = toks
+        .iter()
+        .enumerate()
+        .any(|(j, t)| matches!(t, Tok::Exp { .. }) && !(first_digit.is_some_and(|f| f < j) && last_digit.is_some_and(|l| l > j)));
+    if bad_exp {
+        return true;
+    }
+    let generals = toks.iter().filter(|t| matches!(t, Tok::General)).count();
+    generals > 1 || (generals == 1 && toks.iter().any(|t| number_placeholder(t) || matches!(t, Tok::At)))
+}
+
 struct RawParts<'a> {
     toks: &'a mut Vec<Tok>,
     color: &'a mut Option<FormatColor>,
@@ -783,6 +830,17 @@ fn analyze(raw: Raw) -> Section {
     analyze_number(toks, sec)
 }
 
+/// The first date/time part at or after `from`, reading a `.` followed by `0`s as fractional
+/// seconds (as [`analyze_date`] later does).
+fn next_date_part(toks: &[Tok], from: usize) -> Option<DatePart> {
+    let rest = toks.get(from..)?;
+    rest.iter().enumerate().find_map(|(k, t)| match t {
+        Tok::Date(d) => Some(*d),
+        Tok::Point if rest.get(k + 1) == Some(&Tok::Digit('0')) => Some(DatePart::SubSec(1)),
+        _ => None,
+    })
+}
+
 fn analyze_date(mut toks: Vec<Tok>, mut sec: Section) -> Section {
     // m/mm after hours or seconds, or before seconds, means minutes.
     for i in 0..toks.len() {
@@ -792,9 +850,10 @@ fn analyze_date(mut toks: Vec<Tok>, mut sec: Section) -> Section {
             continue;
         }
         let prev = toks.get(..i).and_then(|s| s.iter().rev().find_map(date_part));
-        let next = toks.get(i + 1..).and_then(|s| s.iter().find_map(date_part));
+        let next = next_date_part(&toks, i + 1);
         let after_h_or_s = matches!(prev, Some(DatePart::Hour(_) | DatePart::ElapsedH(_) | DatePart::Second(_) | DatePart::ElapsedS(_)));
-        let before_s = matches!(next, Some(DatePart::Second(_) | DatePart::ElapsedS(_)));
+        // Measured: `m` right before fractional seconds (`m.0`, `m .00`) is minutes too.
+        let before_s = matches!(next, Some(DatePart::Second(_) | DatePart::ElapsedS(_) | DatePart::SubSec(_)));
         if (after_h_or_s || before_s)
             && let Some(t) = toks.get_mut(i)
         {
@@ -1058,19 +1117,25 @@ fn analyze_number(mut toks: Vec<Tok>, mut sec: Section) -> Section {
 
 /// Parses a whole format code into its sections.
 pub(crate) fn parse_sections(code: &str) -> Vec<Section> {
-    let mut sections: Vec<Section> = split_sections(code)
+    let (parts, too_many) = split_sections(code);
+    let count = parts.len();
+    let mut whole_code_invalid = too_many;
+    let mut sections: Vec<Section> = parts
         .iter()
         .enumerate()
         .map(|(k, s)| {
             let raw = tokenize(s);
-            // Date codes in the fourth (text) section are left as they were; a system date or time
-            // tag replaces the section's tokens, so its own are not checked.
+            // A system date or time tag replaces the section's tokens, so its own are not checked.
             let mixed = k < 3 && raw.locale.system.is_none() && date_beside_placeholder(&raw.toks);
+            whole_code_invalid |= misplaced_codes(&raw.toks, k, count);
             let mut sec = analyze(raw);
             sec.invalid |= mixed;
             sec
         })
         .collect();
+    if whole_code_invalid && let Some(first) = sections.first_mut() {
+        first.invalid = true;
+    }
     if ends_with_lone_upper_b(code)
         && let Some(last) = sections.last_mut()
     {
@@ -1085,10 +1150,10 @@ mod tests {
 
     #[test]
     fn sections_split() {
-        assert_eq!(split_sections("0;-0;;@").len(), 4);
-        assert_eq!(split_sections("\"a;b\"0").len(), 1);
-        assert_eq!(split_sections("\\;0").len(), 1);
-        assert_eq!(split_sections("0;0;0;0;0;0").len(), 4);
+        assert_eq!(split_sections("0;-0;;@").0.len(), 4);
+        assert_eq!(split_sections("\"a;b\"0").0.len(), 1);
+        assert_eq!(split_sections("\\;0").0.len(), 1);
+        assert!(split_sections("0;0;0;0;0;0").1);
     }
 
     #[test]
