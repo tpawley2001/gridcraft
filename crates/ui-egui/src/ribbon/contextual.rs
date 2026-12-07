@@ -308,11 +308,33 @@ pub(super) fn shape_format(app: &mut SheetApp, ui: &mut Ui) {
         }
     });
     ui.vertical(|ui| {
-        // Align and Group act on two or more objects; only one can be selected so far.
-        let several = "Select two or more objects to align or group them (only one object can be selected at a time so far)";
+        // Align lines up two or more selected objects (Ctrl/Shift+click adds them), whatever
+        // their kinds; with one object it is greyed out.
+        let selected = app.selected_objects();
+        let several = selected.len() >= 2;
+        let tip = if several { "Align: line up the selected objects" } else { "Select two or more objects to align them" };
+        let align = ui.add_enabled_ui(several, |ui| small_button(ui, Icon::AlignLeft, "Align", tip, true)).inner;
+        control_keytip(app, ui, &align, "arrange.align");
+        if several {
+            let objects: Vec<_> = selected.iter().map(|o| json!({"kind": o.kind.name(), "id": o.id})).collect();
+            egui::Popup::menu(&align).show(|ui| {
+                let items: Vec<(&str, &str, serde_json::Value)> = [
+                    ("Align Left", "left"),
+                    ("Align Center", "center"),
+                    ("Align Right", "right"),
+                    ("Align Top", "top"),
+                    ("Align Middle", "middle"),
+                    ("Align Bottom", "bottom"),
+                ]
+                .into_iter()
+                .map(|(label, how)| (label, "arrange.align", json!({"objects": objects, "align": how})))
+                .collect();
+                menu_items(app, ui, &items);
+            });
+        }
+        // Grouping is not built yet, so Group stays greyed out.
         ui.add_enabled_ui(false, |ui| {
-            small_button(ui, Icon::AlignLeft, "Align", several, true);
-            small_button(ui, Icon::Group, "Group", several, true);
+            small_button(ui, Icon::Group, "Group", "Group: not available yet", true);
         });
         let rotate = small_button(ui, Icon::Orientation, "Rotate", "Rotate: turn the shape 90°", false);
         control_keytip(app, ui, &rotate, "arrange.rotate");
@@ -320,4 +342,62 @@ pub(super) fn shape_format(app: &mut SheetApp, ui: &mut Ui) {
             act(app, "arrange.rotate", obj.clone());
         }
     });
+}
+
+#[cfg(test)]
+mod align_menu_tests {
+    use super::*;
+    use egui_kittest::kittest::Queryable;
+    use gridcraft_engine::model::{ObjKind, ObjRef};
+
+    /// The Shape Format tab with two shapes, the first selected, and the second one added when `both`.
+    fn harness(both: bool) -> egui_kittest::Harness<'static, SheetApp> {
+        let mut session = gridcraft_engine::Session::new();
+        session.new_workbook();
+        let ids: Vec<u32> = (0..2)
+            .filter_map(|_| session.execute("insert.shape", json!({"kind": "rectangle"})).ok())
+            .filter_map(|r| r["shape"].as_u64().and_then(|id| u32::try_from(id).ok()))
+            .collect();
+        let mut app = SheetApp::new(session, Default::default());
+        app.use_prepared_fonts();
+        app.select_object_id(ids.first().copied());
+        if both && let Some(id) = ids.get(1) {
+            app.toggle_object_selection(ObjRef::new(ObjKind::Shape, *id));
+        }
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(1200.0, 300.0))
+            .with_context_setup(|ctx| {
+                crate::framework::install_headless(ctx);
+                ctx.set_fonts(crate::theme::pinned_font_definitions());
+                crate::theme::apply(ctx, false);
+            })
+            .build_ui_state(
+                |ui, app: &mut SheetApp| {
+                    ui.horizontal(|ui| shape_format(app, ui));
+                },
+                app,
+            );
+        h.run_steps(2);
+        h
+    }
+
+    #[test]
+    fn align_opens_its_menu_with_two_objects_selected() {
+        let mut h = harness(true);
+        assert_eq!(h.state().selected_objects().len(), 2);
+        h.get_by_label("Align").click();
+        h.run_steps(2);
+        for item in ["Align Left", "Align Center", "Align Right", "Align Top", "Align Middle", "Align Bottom"] {
+            assert!(h.query_all_by_label(item).next().is_some(), "{item} is in the Align menu");
+        }
+    }
+
+    #[test]
+    fn align_is_greyed_out_with_one_object_selected() {
+        let mut h = harness(false);
+        assert_eq!(h.state().selected_objects().len(), 1);
+        h.get_by_label("Align").click();
+        h.run_steps(2);
+        assert!(h.query_all_by_label("Align Left").next().is_none(), "no menu opens");
+    }
 }

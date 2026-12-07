@@ -553,3 +553,36 @@ fn align_refuses_ids_that_are_not_an_array() {
     s.execute("arrange.group", json!({"kind": "shape"})).unwrap();
     assert_eq!((anchor_of(&s, shape), anchor_of(&s, equation)), before, "nothing moved");
 }
+
+/// Left and top edge of `o` in sheet points.
+fn left_top(s: &Session, o: ObjRef) -> (f64, f64) {
+    let sh = sheet(s, 0);
+    let a = sh.object_anchor(o).unwrap();
+    (sh.col_left(a.cell.col) + f64::from(a.dx), sh.row_top(a.cell.row) + f64::from(a.dy))
+}
+
+#[test]
+fn a_picture_and_a_shape_align_together_with_the_objects_form() {
+    let mut s = s();
+    let objs = every_kind(&mut s);
+    let (image, shape) = (objs[1], objs[2]);
+    let (img_before, shape_before) = (left_top(&s, image), left_top(&s, shape));
+    assert!(img_before.0 < shape_before.0, "the picture starts left of the shape");
+    let list = json!([{"kind": "image", "id": image.id}, {"kind": "shape", "id": shape.id}]);
+    s.execute("arrange.align", json!({"objects": list, "align": "left"})).unwrap();
+    assert!((left_top(&s, shape).0 - img_before.0).abs() < 0.01, "the shape moves to the picture's left edge");
+    assert_eq!(left_top(&s, image), img_before, "the leftmost object stays");
+    s.execute("edit.undo", json!({})).unwrap();
+    assert_eq!(left_top(&s, shape), shape_before, "one undo puts the shape back");
+}
+
+#[test]
+fn a_protected_sheet_refuses_the_multi_delete_of_a_locked_control() {
+    let mut s = s();
+    let objs = every_kind(&mut s);
+    let (shape, control) = (objs[2], objs[5]);
+    s.execute("review.protectSheet", json!({})).unwrap();
+    let list = json!([{"kind": "shape", "id": shape.id}, {"kind": "control", "id": control.id}]);
+    assert!(s.execute("object.delete", json!({"objects": list})).is_err());
+    assert!(sheet(&s, 0).has_object(shape) && sheet(&s, 0).has_object(control), "nothing is removed");
+}

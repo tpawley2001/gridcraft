@@ -669,6 +669,17 @@ pub(crate) fn paint_objects(app: &SheetApp, p: &Painter, geo: &Geo, wb: &Arc<Wor
         done(start, r);
     }
     paint_open_drop_down(app, p, geo, wb, si, sh);
+    // The other selected objects (Ctrl/Shift+click) show their frame without handles.
+    for o in app.selected_objects().into_iter().skip(1) {
+        if let Some(r) = object_rect(geo, sh, o)
+            && r.intersects(p.clip_rect())
+        {
+            let start = p.add(egui::Shape::Noop);
+            let (deg, ..) = frame_of(sh, o);
+            crate::frame::paint(p, r, deg, false, false);
+            done(start, r);
+        }
+    }
     // The selected object's frame and handles go over every object, and move with it on a
     // right-to-left sheet.
     if let Some(o) = app.selected_object

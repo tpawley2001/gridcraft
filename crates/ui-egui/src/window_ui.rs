@@ -24,6 +24,7 @@ pub struct WindowUi {
     name_box: Option<String>,
     keytips: keytips::KeyTips,
     selected_object: Option<gridcraft_engine::model::ObjRef>,
+    other_objects: Option<(gridcraft_engine::model::ObjRef, Vec<gridcraft_engine::model::ObjRef>)>,
     tab_run: Option<(u64, usize, u32, CellRef)>,
     open_switch_windows: bool,
     /// The ribbon tab this window shows. A contextual tab depends on this window's selection, so
@@ -73,6 +74,7 @@ impl SheetApp {
             name_box,
             keytips,
             selected_object,
+            other_objects,
             tab_run,
             open_switch_windows,
             ribbon_tab,
@@ -92,6 +94,7 @@ impl SheetApp {
         std::mem::swap(&mut self.name_box, name_box);
         std::mem::swap(&mut self.keytips, keytips);
         std::mem::swap(&mut self.selected_object, selected_object);
+        std::mem::swap(&mut self.other_objects, other_objects);
         std::mem::swap(&mut self.tab_run, tab_run);
         std::mem::swap(&mut self.open_switch_windows, open_switch_windows);
         std::mem::swap(&mut self.ui.ribbon_tab, ribbon_tab);

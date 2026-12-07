@@ -326,36 +326,97 @@ impl SheetApp {
         self.selected_object = id.and_then(|id| self.session.active().and_then(|d| d.wb.active()).and_then(|sh| sh.object_ref(id)));
     }
 
-    /// Every selected floating object, the primary ([`SheetApp::selected_object`]) first.
-    /// Stub: only the primary until several objects can be selected.
-    pub fn selected_objects(&self) -> Vec<ObjRef> {
-        self.selected_object.into_iter().collect()
-    }
-
-    /// Ctrl+click / Shift+click on a floating object: adds it to the selection, or takes it out
-    /// when it is already selected. Stub: selects only `o`.
-    pub fn toggle_object_selection(&mut self, o: ObjRef) {
-        self.selected_object = Some(o);
-    }
-
-    /// Deletes the selected object (Delete and Backspace). False when nothing on the active
-    /// sheet is selected, so the key clears cells instead.
-    pub fn delete_selected_object(&mut self) -> bool {
-        let Some(o) = self.selected_object.take() else { return false };
-        if !self.session.active().and_then(|d| d.wb.active()).is_some_and(|sh| sh.has_object(o)) {
-            return false;
+    /// The objects selected beside the primary, when they still belong to it: anything that
+    /// set or cleared [`SheetApp::selected_object`] since makes them stale.
+    fn other_selected(&self) -> &[ObjRef] {
+        match (&self.other_objects, self.selected_object) {
+            (Some((owner, others)), Some(primary)) if *owner == primary => others,
+            _ => &[],
         }
-        self.run_or_alert("object.delete", json!({"kind": o.kind.name(), "id": o.id}));
+    }
+
+    /// Every selected floating object, the primary ([`SheetApp::selected_object`]) first, then
+    /// the others in the order they were added. Empty when nothing is selected.
+    pub fn selected_objects(&self) -> Vec<ObjRef> {
+        let mut all: Vec<ObjRef> = self.selected_object.into_iter().collect();
+        all.extend(self.other_selected().iter().copied().filter(|o| Some(*o) != self.selected_object));
+        all
+    }
+
+    /// Replaces the whole selection: `list[0]` becomes the primary, the rest the others.
+    fn set_selected_objects(&mut self, list: Vec<ObjRef>) {
+        let mut it = list.into_iter();
+        self.selected_object = it.next();
+        let others: Vec<ObjRef> = it.collect();
+        self.other_objects = match self.selected_object {
+            Some(primary) if !others.is_empty() => Some((primary, others)),
+            _ => None,
+        };
+    }
+
+    /// Selects only `o` (a plain click): the other selected objects are dropped.
+    pub(crate) fn select_only_object(&mut self, o: ObjRef) {
+        self.set_selected_objects(vec![o]);
+    }
+
+    /// Makes `o`, already one of the selected objects, the primary and keeps the others (a drag
+    /// on one of several selected objects). An object that is not selected becomes the only one.
+    pub(crate) fn make_primary_object(&mut self, o: ObjRef) {
+        let mut all = self.selected_objects();
+        if !all.contains(&o) {
+            all.clear();
+        }
+        all.retain(|x| *x != o);
+        all.insert(0, o);
+        self.set_selected_objects(all);
+    }
+
+    /// Ctrl+click / Shift+click on a floating object: adds it to the selection as the new
+    /// primary, or takes it out when it is already selected (the next one then becomes the
+    /// primary). An object not on the active sheet is ignored.
+    pub fn toggle_object_selection(&mut self, o: ObjRef) {
+        if !self.session.active().and_then(|d| d.wb.active()).is_some_and(|sh| sh.has_object(o)) {
+            return;
+        }
+        let mut all = self.selected_objects();
+        if let Some(i) = all.iter().position(|x| *x == o) {
+            all.remove(i);
+        } else {
+            all.insert(0, o);
+        }
+        self.set_selected_objects(all);
+    }
+
+    /// Deletes every selected object in one undo step (Delete and Backspace). False when
+    /// nothing on the active sheet is selected, so the key clears cells instead.
+    pub fn delete_selected_object(&mut self) -> bool {
+        let all = self.selected_objects();
+        self.selected_object = None;
+        self.other_objects = None;
+        let Some(sh) = self.session.active().and_then(|d| d.wb.active()) else { return false };
+        let present: Vec<ObjRef> = all.into_iter().filter(|o| sh.has_object(*o)).collect();
+        match present.as_slice() {
+            [] => return false,
+            [o] => self.run_or_alert("object.delete", json!({"kind": o.kind.name(), "id": o.id})),
+            list => {
+                let objects: Vec<_> = list.iter().map(|o| json!({"kind": o.kind.name(), "id": o.id})).collect();
+                self.run_or_alert("object.delete", json!({"objects": objects}))
+            }
+        }
         true
     }
 
     /// Drops the selection when its object is gone from the active sheet (deleted, undone, or
-    /// another sheet or workbook became active).
+    /// another sheet or workbook became active), and the other selected objects that are gone
+    /// or no longer belong to the primary.
     pub fn prune_selected_object(&mut self) {
-        if let Some(o) = self.selected_object
-            && !self.session.active().and_then(|d| d.wb.active()).is_some_and(|sh| sh.has_object(o))
-        {
+        let sh = self.session.active().and_then(|d| d.wb.active());
+        let all: Vec<ObjRef> = self.selected_objects().into_iter().filter(|o| sh.is_some_and(|sh| sh.has_object(*o))).collect();
+        if self.selected_object.is_some_and(|o| !all.contains(&o)) {
             self.selected_object = None;
+            self.other_objects = None;
+        } else if all.len() != self.selected_objects().len() || (self.other_objects.is_some() && all.len() < 2) {
+            self.set_selected_objects(all);
         }
     }
 }

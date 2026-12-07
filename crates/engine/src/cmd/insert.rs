@@ -20,6 +20,7 @@ mod chart;
 mod cond_format;
 mod links;
 mod objects;
+pub(crate) use objects::objects_param;
 mod shape_gallery;
 mod table;
 
@@ -197,7 +198,15 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             shape_set_outline
         ),
-        cmd!("object.delete", "Delete Object", [], None, "{kind: chart|image|shape|slicer|equation|control, id}", has_doc, delete_object),
+        cmd!(
+            "object.delete",
+            "Delete Object",
+            [],
+            None,
+            "{kind: chart|image|shape|slicer|equation|control, id} or {objects: [{kind, id}, ..]} (all in one undo step)",
+            has_doc,
+            delete_object
+        ),
         cmd!(
             "object.move",
             "Move Object",
