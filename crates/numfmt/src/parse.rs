@@ -154,6 +154,9 @@ pub(crate) struct Section {
     /// Date sections: has `AM/PM` or `A/P`, so hours show on the 12-hour clock.
     pub ampm: bool,
     pub calendar: Calendar,
+    /// The zero digit the section shows its value's digits with (the digit-shape byte of a hex
+    /// locale tag, `[$-D000409]` for Thai); `None` for ASCII digits.
+    pub digit_zero: Option<char>,
     /// Excel rejects the whole code because of this section: a `B` and digit that is not a
     /// calendar prefix, or a prefix before a number format (`B20.00`).
     pub invalid: bool,
@@ -312,6 +315,10 @@ struct LocaleTag {
     system: Option<SystemTag>,
     /// The LCID is exactly `F800` or `F400` (hex, any case).
     system_lcid: bool,
+    /// Bits 16-23 of a hex tag: the calendar (`07` is Thai Buddhist).
+    calendar: u8,
+    /// Bits 24-31 of a hex tag: the digit shape (`0D` is Thai digits).
+    digits: u8,
 }
 
 impl LocaleTag {
@@ -324,13 +331,35 @@ impl LocaleTag {
             "ko-kr" => self.korean = true,
             "th" => self.thai = true,
             _ if lc.starts_with("th-") => self.thai = true,
-            _ => match u64::from_str_radix(&lc, 16).inspect(|n| self.system_lcid |= matches!(n, 0xF800 | 0xF400)).map(|n| n & 0xFFFF) {
+            _ => match u64::from_str_radix(&lc, 16)
+                .inspect(|n| {
+                    self.system_lcid |= matches!(n, 0xF800 | 0xF400);
+                    self.calendar = ((n >> 16) & 0xFF) as u8;
+                    self.digits = ((n >> 24) & 0xFF) as u8;
+                })
+                .map(|n| n & 0xFFFF)
+            {
                 Ok(0xF800) => self.system = Some(SystemTag::LongDate),
                 Ok(0xF400) => self.system = Some(SystemTag::LongTime),
                 Ok(0x041E) => self.thai = true,
                 Ok(0x0412) => self.korean = true,
                 _ => {}
             },
+        }
+    }
+
+    /// The zero digit of the tag's digit shape; `None` for ASCII or a shape not known.
+    fn digit_zero(&self) -> Option<char> {
+        match self.digits {
+            0x02 => Some('\u{0660}'),
+            0x03 => Some('\u{06F0}'),
+            0x04 => Some('\u{0966}'),
+            0x05 => Some('\u{09E6}'),
+            0x0D => Some('\u{0E50}'),
+            0x0E => Some('\u{0ED0}'),
+            0x0F => Some('\u{0F20}'),
+            0x10 => Some('\u{1040}'),
+            _ => None,
         }
     }
 }
@@ -539,6 +568,8 @@ fn tokenize(src: &str) -> Raw {
     // `B2` (`B2[$-401]` is still Hijri).
     if raw.prefix == Some('2') && !locale_first {
         raw.calendar = Calendar::Hijri;
+    } else if raw.locale.calendar == 0x07 {
+        raw.calendar = Calendar::ThaiBuddhist;
     } else if raw.locale.thai {
         raw.calendar = Calendar::GregorianThai;
     } else if raw.locale.korean {
@@ -662,6 +693,7 @@ fn analyze(raw: Raw) -> Section {
         needs_date: false,
         ampm: false,
         calendar,
+        digit_zero: locale.digit_zero(),
         invalid,
         text_invalid: false,
     };
