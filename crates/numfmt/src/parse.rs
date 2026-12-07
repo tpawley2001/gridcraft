@@ -33,6 +33,11 @@ impl DatePart {
         matches!(self, DatePart::ElapsedH(_) | DatePart::ElapsedM(_) | DatePart::ElapsedS(_))
     }
 
+    /// The Buddhist-year code for a run of `n` letters: two digits for one or two, else the full year.
+    fn buddhist_year(n: usize) -> DatePart {
+        DatePart::BuddhistYear(if n <= 2 { 2 } else { 4 })
+    }
+
     pub(crate) fn is_calendar(self) -> bool {
         matches!(self, DatePart::Year(_) | DatePart::BuddhistYear(_) | DatePart::Month(_) | DatePart::Day(_))
     }
@@ -409,7 +414,7 @@ fn tokenize(src: &str) -> Raw {
             }
             'B' | 'b' if buddhist_run(&cs, i) > 0 => {
                 let n = buddhist_run(&cs, i);
-                toks.push(Tok::Date(DatePart::BuddhistYear(if n <= 2 { 2 } else { 4 })));
+                toks.push(Tok::Date(DatePart::buddhist_year(n)));
                 i += n;
                 continue;
             }
