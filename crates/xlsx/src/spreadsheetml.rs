@@ -1,9 +1,10 @@
 //! XML Spreadsheet 2003 (SpreadsheetML 2003, one `.xml` document with a `<Workbook>` root in
 //! `urn:schemas-microsoft-com:office:spreadsheet`) import: values, R1C1 formulas, styles, merges,
 //! column widths and row heights, notes, hyperlinks, defined names and sheet view options.
-//! Import only. Format reference: Microsoft's published "XML Spreadsheet Reference" (Office XP).
+//! The writer is in `write`. Format reference: Microsoft's published "XML Spreadsheet Reference" (Office XP).
 
 mod style;
+mod write;
 
 use std::sync::Arc;
 
@@ -334,4 +335,12 @@ fn value(data: &El, sys: DateSystem) -> Value {
         None if text.is_empty() => Value::Empty,
         None => Value::Text(Arc::from(text.as_str())),
     }
+}
+
+/// Writes every sheet of `wb` as an XML Spreadsheet 2003 document (Excel's "XML Spreadsheet 2003"
+/// Save As type), the format [`read_spreadsheetml`] reads.
+/// Values, formulas (R1C1, with their cached values), styles, merges, sizes, notes, hyperlinks,
+/// defined names, sheet visibility and frozen panes are kept.
+pub fn write_spreadsheetml(wb: &Workbook) -> Result<Vec<u8>, IoError> {
+    write::workbook(wb)
 }
