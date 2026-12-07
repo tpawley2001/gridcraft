@@ -209,6 +209,10 @@ fn text_placeholder_only_in_the_last_section() {
 #[test]
 fn upper_case_e_without_a_sign_is_invalid() {
     check(UPPER_E_ROWS);
+    // An escaped `E` is the letter itself (the table's "E" means #VALUE!, so this row is apart).
+    for v in [45000.0, 2.5] {
+        assert_eq!(text_function(&Value::Number(v), "\\E", DateSystem::D1900), Ok("E".to_string()));
+    }
 }
 
 #[test]
@@ -298,8 +302,6 @@ const UPPER_E_ROWS: &[(&str, &str, &str)] = &[
     ("2.5", "E.0", "E"),
     ("45000", "E d", "E"),
     ("2.5", "E d", "E"),
-    ("45000", "\\E", "E"),
-    ("2.5", "\\E", "E"),
     ("45000", "EEE", "E"),
     ("2.5", "EEE", "E"),
 ];
