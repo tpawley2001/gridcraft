@@ -326,6 +326,18 @@ impl SheetApp {
         self.selected_object = id.and_then(|id| self.session.active().and_then(|d| d.wb.active()).and_then(|sh| sh.object_ref(id)));
     }
 
+    /// Every selected floating object, the primary ([`SheetApp::selected_object`]) first.
+    /// Stub: only the primary until several objects can be selected.
+    pub fn selected_objects(&self) -> Vec<ObjRef> {
+        self.selected_object.into_iter().collect()
+    }
+
+    /// Ctrl+click / Shift+click on a floating object: adds it to the selection, or takes it out
+    /// when it is already selected. Stub: selects only `o`.
+    pub fn toggle_object_selection(&mut self, o: ObjRef) {
+        self.selected_object = Some(o);
+    }
+
     /// Deletes the selected object (Delete and Backspace). False when nothing on the active
     /// sheet is selected, so the key clears cells instead.
     pub fn delete_selected_object(&mut self) -> bool {
