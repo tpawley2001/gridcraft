@@ -278,7 +278,9 @@ impl SheetApp {
                 Ok(Json::Null)
             }
             "ui.window.maximize" => {
-                let on = p.get("on").and_then(Json::as_bool).unwrap_or(true);
+                // `on` wins; `toggle` flips the window's state as last recorded.
+                let toggle = p.get("toggle").and_then(Json::as_bool).unwrap_or(false);
+                let on = p.get("on").and_then(Json::as_bool).unwrap_or(!(toggle && self.window_maximized));
                 self.viewport_commands.push(egui::ViewportCommand::Maximized(on));
                 Ok(Json::Null)
             }

@@ -234,7 +234,8 @@ A character egui has no key for (`č`, `ö`, `<`) falls back to the key's positi
 | Alt+F8, Ctrl+Shift+letter | Option+F8, Cmd+Shift+letter | Macros dialog, a macro's own shortcut (letters GridCraft uses keep their meaning) | **added** |
 | Ctrl+F6 / Ctrl+Shift+F6 | — (Mac has no binding) | next / previous workbook window (`window.next`), in the window list order, wrapping and skipping hidden windows | **added** |
 | Ctrl+Alt+5, then Tab / Shift+Tab | same | select the first floating object (bottom of the Selection pane order); with an object selected, Tab / Shift+Tab select the next / previous one, wrapping; the active cell stays | **added** |
-| Ctrl+Shift+Page Up / Down, Ctrl+Shift+F1, Ctrl+F5, Ctrl+F7–F10, Alt+F11 / F12 | same | group sheets, full screen, window keys, VBA, Power Query | missing |
+| Ctrl+F5, Ctrl+F9, Ctrl+F10 | — | restore, minimize, maximize or restore the window (`ui.window.maximize {on: false}`, `ui.window.minimize`, `ui.window.maximize {toggle: true}`); Windows and Linux only, as in Excel | **added** |
+| Ctrl+Shift+Page Up / Down, Ctrl+Shift+F1, Ctrl+F7 / F8, Alt+F11 / F12 | same | group sheets, full screen, keyboard window move / size, VBA, Power Query | missing |
 | — | Cmd+= (calculate), Cmd+T (references while editing; F4 works), Shift+F7, Cmd+Shift+L | Mac-only extras | missing (Cmd+= is egui's zoom key; no thesaurus or Modify Cell Style) |
 
 On Windows, AltGr arrives as Ctrl+Alt: a Ctrl+Alt key that also types a character is treated as
@@ -368,6 +369,7 @@ scrollbar bugs 2–4 · pixel/feel pass against observed Excel 7–12.
 |---|---|---|
 | 2026-12-06 | minor | Ctrl+F6 / Ctrl+Shift+F6 switch to the next / previous workbook window (`window.next`), wrapping and skipping hidden windows, as in Excel (Windows and Linux) |
 | 2026-12-06 | minor | End mode: End, then an arrow, Shift+arrow or Home jumps, extends or goes to the last used cell as its Ctrl form, once; "End Mode" on the status bar, as Excel (from storytold/gridcraft#2521 by Harrison-Booth) |
+| 2026-12-06 | minor | Ctrl+F5 restores, Ctrl+F9 minimizes and Ctrl+F10 maximizes or restores the window (Windows and Linux); `ui.window.maximize` takes `toggle` |
 | 2026-12-06 | minor | F4 repeats the last action (`edit.repeat`): the last menu command that changed the workbook on the selection runs again on the current selection, as its own undo step. Ctrl+Y (Cmd+Y) repeats too when there is nothing to redo, as in Excel (from storytold/gridcraft#2087 by dantebertuzzi) |
 | 2026-12-06 | minor | Ctrl+Alt+5 selects the first floating object; with an object selected, Tab / Shift+Tab select the next / previous one in stacking order, wrapping. Dropped the stale "Ctrl+A after a function name" missing row |
 | 2026-10-24 | minor | Show page breaks (`view.showPageBreaks`, File › Options): Normal view draws a dashed line after each page's last column and last row, from the print pagination (paper, orientation, margins, scaling, print area, manual breaks). Page Break Preview turns it on for its sheet, and Normal view keeps the lines, as in Excel; a display option, not an edit (undo and redo leave it as it is) and not saved with the file. Lines are cut to the visible cells. Page Setup and Size take A2, A1 and A0 (A2 is `paperSize` 66 in XLSX; A1 and A0 have no id there) (#2474) |
