@@ -156,9 +156,14 @@ pub struct Backstage {
 }
 
 /// Save As file types: (extension, label). The first is the workbook itself; the others are
-/// exports that leave the workbook's own file and unsaved state alone.
-pub const SAVE_TYPES: [(&str, &str); 4] =
-    [("xlsx", "Excel Workbook (*.xlsx)"), ("csv", "CSV UTF-8 (Comma delimited) (*.csv)"), ("html", "Web Page (*.html)"), ("pdf", "PDF (*.pdf)")];
+/// copies and exports that leave the workbook's own file and unsaved state alone.
+pub const SAVE_TYPES: [(&str, &str); 5] = [
+    ("xlsx", "Excel Workbook (*.xlsx)"),
+    ("xlsb", "Excel Binary Workbook (*.xlsb)"),
+    ("csv", "CSV UTF-8 (Comma delimited) (*.csv)"),
+    ("html", "Web Page (*.html)"),
+    ("pdf", "PDF (*.pdf)"),
+];
 
 impl Backstage {
     pub fn new(page: Page) -> Backstage {
@@ -785,6 +790,8 @@ pub fn export_as(app: &mut SheetApp, fmt: &str) -> bool {
         "pdf" => "file.exportPdf",
         "csv" => "file.exportCsv",
         "html" => "file.exportHtml",
+        // A copy whose writer may leave something out: `SheetApp::run` asks about it first.
+        "xlsb" => "file.saveAs",
         _ => return false,
     };
     let title = app.session.active().map(|d| d.display_title()).unwrap_or_else(|| "Book1".into());
@@ -818,6 +825,12 @@ pub fn export_as(app: &mut SheetApp, fmt: &str) -> bool {
     app.store_view_state();
     match app.session.run("file.saveBytes", json!({"format": fmt})) {
         Ok(r) => {
+            // A download is not asked about first, so what the copy left out is told after.
+            let warnings: Vec<&str> =
+                r.get("warnings").and_then(Json::as_array).map(|w| w.iter().filter_map(Json::as_str).collect()).unwrap_or_default();
+            if !warnings.is_empty() {
+                app.message = Some((crate::brand::APP_NAME.into(), warnings.join("\n\n")));
+            }
             let bytes = r.get("base64").and_then(Json::as_str).and_then(gridcraft_engine::io::base64_decode);
             let name = r.get("name").and_then(Json::as_str).map_or_else(|| format!("{stem}.{fmt}"), str::to_string);
             match (bytes, &app.services.download) {

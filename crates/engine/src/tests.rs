@@ -6367,8 +6367,9 @@ fn xlsb_import_never_reuses_source_as_save_target() {
         s.execute("file.save", json!({})).unwrap();
         assert!(s.take_ui_requests().iter().any(|r| matches!(r, crate::UiRequest::Dialog(name, _) if name == "saveAs")));
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
-        assert!(s.execute("file.saveAs", json!({"path": dir.join("source.xlsb")})).is_err());
-        assert!(s.execute("file.saveBytes", json!({"format": "xlsb"})).is_err());
+        assert!(s.execute("file.saveAs", json!({"path": path})).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert!(s.execute("file.saveBytes", json!({"format": "xlsb"})).is_ok());
         let output = dir.join("converted.xlsx");
         s.execute("file.saveAs", json!({"path": output})).unwrap();
         assert!(!s.doc().unwrap().is_dirty());

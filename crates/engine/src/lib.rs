@@ -221,6 +221,9 @@ pub struct DocState {
     /// The file a read-only open came from (`readOnly` on a workbook with a password to modify).
     /// Save never writes over it, so the reservation holds; Save As to another file still works.
     pub read_only_source: Option<String>,
+    /// The file an import (.xlsb, .xls, .ods, SYLK) was read from. The workbook holds less than
+    /// that file, so no save ever writes over it.
+    pub import_source: Option<String>,
     /// Whether the scripts stored in this workbook may run (`automate.runScript`). A workbook
     /// that arrives already carrying scripts (opened from a file) starts untrusted until the
     /// user trusts it in this session (`automate.trustScripts`); one with no scripts starts
@@ -447,6 +450,7 @@ impl DocState {
             content_kind: None,
             grouped: vec![],
             read_only_source: None,
+            import_source: None,
             scripts_trusted,
             last_data_tables_recalculated: 0,
             trust,
