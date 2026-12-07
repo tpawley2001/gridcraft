@@ -49,6 +49,23 @@ impl InteractionInput<'_> {
     }
 }
 
+/// A press on the floating object `obj`: Ctrl (Cmd on macOS) or Shift + click (`adds`) adds it to
+/// the selection or takes it out (Excel); a plain click selects only it; a drag on one of several
+/// selected objects moves that object and keeps the others selected; a double-click opens what
+/// edits it. True when the press is fully handled (nothing to drag).
+fn press_object(app: &mut SheetApp, obj: ObjRef, drag: bool, adds: bool, double: bool) -> bool {
+    if adds && !double {
+        app.toggle_object_selection(obj);
+        return true;
+    }
+    if drag {
+        app.make_primary_object(obj);
+    } else {
+        app.select_only_object(obj);
+    }
+    double && app.open_object(obj) != crate::objects::OpenAction::Select
+}
+
 pub(super) fn interact(app: &mut SheetApp, ui: &mut egui::Ui, resp: &egui::Response, geo: &Geo, sh: &Sheet, wb: &Workbook) {
     // Text selection and editing must not also move the object or edit worksheet cells.
     if app.text_box_editor.is_some() || app.grid.hf_edit.is_some() {
@@ -167,8 +184,8 @@ pub(super) fn interact(app: &mut SheetApp, ui: &mut egui::Ui, resp: &egui::Respo
         if let Some(p) = at
             && let Some((obj, _, _)) = under
         {
-            app.selected_object = Some(obj);
-            if resp.double_clicked() && app.open_object(obj) != crate::objects::OpenAction::Select {
+            let adds = primary_clicked && !primary_drag && (mods.command || mods.ctrl || mods.shift);
+            if press_object(app, obj, primary_drag, adds, resp.double_clicked()) {
                 return;
             }
             if primary_drag && let Some(a) = sh.object_anchor(obj) {

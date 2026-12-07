@@ -117,6 +117,7 @@ mod name_table_namespace;
 mod new_workbook_font;
 mod no_theme_scheme_font;
 mod number_text_sigma_excel;
+mod object_multi_commands;
 mod ods_matrix_formulas;
 mod offset_overflow;
 mod outline_apply_styles;

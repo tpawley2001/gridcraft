@@ -234,6 +234,7 @@ A character egui has no key for (`č`, `ö`, `<`) falls back to the key's positi
 | Alt+F8, Ctrl+Shift+letter | Option+F8, Cmd+Shift+letter | Macros dialog, a macro's own shortcut (letters GridCraft uses keep their meaning) | **added** |
 | Ctrl+F6 / Ctrl+Shift+F6 | — (Mac has no binding) | next / previous workbook window (`window.next`), in the window list order, wrapping and skipping hidden windows | **added** |
 | Ctrl+Alt+5, then Tab / Shift+Tab | same | select the first floating object (bottom of the Selection pane order); with an object selected, Tab / Shift+Tab select the next / previous one, wrapping; the active cell stays | **added** |
+| Ctrl+click / Shift+click on floating objects | Cmd+click / Shift+click | add a shape, picture, chart or other object to the selection or take it out; every selected object shows its frame, the last clicked its handles; Shape Format › Align lines them up (Left, Center, Right, Top, Middle, Bottom; any mix of kinds), Delete removes them in one undo step. Dragging several together and Group are not done yet | **added** |
 | Ctrl+F5, Ctrl+F9, Ctrl+F10 | — | restore, minimize, maximize or restore the window (`ui.window.maximize {on: false}`, `ui.window.minimize`, `ui.window.maximize {toggle: true}`); Windows and Linux only, as in Excel | **added** |
 | Ctrl+Shift+F1 | — | full-screen mode on and off (`view.fullScreen {on?}`): the window fills the screen and the title bar, ribbon and status bar are hidden; the user's ribbon and status-bar settings are kept. A ribbon tab, Alt or F10 key tips leave the mode (Excel shows the ribbon over the sheet for one command instead). Windows and Linux only | **added** |
 | Ctrl+Shift+Page Up / Down, Ctrl+F7 / F8, Alt+F11 / F12 | same | group sheets, keyboard window move / size, VBA, Power Query | missing |
@@ -368,6 +369,7 @@ scrollbar bugs 2–4 · pixel/feel pass against observed Excel 7–12.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-06 | minor | Several floating objects selected with Ctrl/Shift+click: Shape Format › Align (`arrange.align {objects}`) lines them up and Delete (`object.delete {objects}`) removes them in one undo step; dragging several together and Group are not done yet |
 | 2026-12-06 | minor | Ctrl+Shift+F1 switches full-screen mode on and off (`view.fullScreen`): title bar, ribbon and status bar hidden; a ribbon tab or key tips leave it (Windows and Linux) |
 | 2026-12-06 | minor | Shape Format contextual tab while a shape is selected: Shape Fill (palette, No Fill; greyed for lines) and Shape Outline (palette, No Outline, Weight) run `shape.setFill` / `shape.setOutline`, one undo step each, saved to .xlsx; Arrange group with Bring Forward, Send Backward, Selection Pane and Rotate (storytold/gridcraft#4237) |
 | 2026-12-06 | minor | Ctrl+F6 / Ctrl+Shift+F6 switch to the next / previous workbook window (`window.next`), wrapping and skipping hidden windows, as in Excel (Windows and Linux) |

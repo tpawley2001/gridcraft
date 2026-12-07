@@ -1715,3 +1715,21 @@ mod agent_input_frames {
         assert_ne!(std::fs::read(&outside).unwrap(), saved, "the person's own commit must still be autosaved");
     }
 }
+
+#[test]
+fn object_select_with_add_toggles_like_ctrl_click() {
+    let mut app = test_app();
+    let ids: Vec<u64> =
+        (0..2).map(|_| app.session.execute("insert.shape", json!({"kind": "rectangle"})).unwrap()["shape"].as_u64().unwrap()).collect();
+    let all = |o: Outcome| match o {
+        Outcome::Done(v) => v["result"]["all"].as_array().cloned().unwrap_or_default().len(),
+        Outcome::Screenshot { .. } => usize::MAX,
+    };
+    assert_eq!(all(select_object(&mut app, &json!({"id": ids[0]}))), 1);
+    assert_eq!(all(select_object(&mut app, &json!({"id": ids[1], "add": true}))), 2, "add keeps the first object");
+    assert_eq!(app.selected_object.map(|o| u64::from(o.id)), Some(ids[1]), "the added object is the primary");
+    assert_eq!(all(select_object(&mut app, &json!({"id": ids[1], "add": true}))), 1, "adding a selected object takes it out");
+    assert_eq!(app.selected_object.map(|o| u64::from(o.id)), Some(ids[0]));
+    select_object(&mut app, &json!({"id": ids[1], "add": true}));
+    assert_eq!(all(select_object(&mut app, &json!({"id": ids[0]}))), 1, "without add only that object stays selected");
+}

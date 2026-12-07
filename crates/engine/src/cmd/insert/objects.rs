@@ -280,7 +280,45 @@ fn object_param(s: &Session, p: &Json, cmd: &str) -> Result<(usize, ObjRef)> {
     Ok((sheet, o))
 }
 
+/// The floating objects an `objects: [{kind, id}, ...]` parameter names on the active sheet, in
+/// order and without repeats; `None` when the parameter is absent. A malformed entry, an object
+/// that is not there or a locked control on a protected sheet is an error, so nothing changes.
+pub(crate) fn objects_param(s: &Session, p: &Json, cmd: &str) -> Result<Option<(usize, Vec<ObjRef>)>> {
+    let Some(list) = p.get("objects") else { return Ok(None) };
+    let list = list.as_array().ok_or_else(|| bad(cmd, "`objects` must be an array of {kind, id}"))?;
+    let d = s.doc()?;
+    let sheet = d.wb.active_sheet();
+    let sh = d.wb.sheet(sheet).ok_or(EngineError::NoDocument)?;
+    let mut out: Vec<ObjRef> = Vec::with_capacity(list.len());
+    for entry in list {
+        let id = u32_param(entry, "id").ok_or_else(|| bad(cmd, "each object needs an `id`"))?;
+        let kind = str_param(entry, "kind")
+            .and_then(ObjKind::parse)
+            .ok_or_else(|| bad(cmd, "kind must be chart, image, shape, slicer, equation or control"))?;
+        let o = ObjRef::new(kind, id);
+        if !sh.has_object(o) {
+            return Err(bad(cmd, format!("no such object: {} {id}", kind.name())));
+        }
+        if !out.contains(&o) {
+            out.push(o);
+        }
+    }
+    for o in &out {
+        crate::cmd::controls::check_objects_unlocked(s, sheet, o.kind, &[o.id])?;
+    }
+    Ok(Some((sheet, out)))
+}
+
 pub(super) fn delete_object(s: &mut Session, p: &Json) -> Result<Json> {
+    if let Some((sheet, list)) = objects_param(s, p, "object.delete")? {
+        return edit(s, |cx| {
+            let sh = cx.sheet_mut(sheet)?;
+            for o in &list {
+                sh.remove_object(*o);
+            }
+            Ok(json!({"deleted": list}))
+        });
+    }
     let (sheet, o) = object_param(s, p, "object.delete")?;
     edit(s, |cx| {
         cx.sheet_mut(sheet)?.remove_object(o);

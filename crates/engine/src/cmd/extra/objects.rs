@@ -165,7 +165,69 @@ fn anchors_of(sh: &mut Sheet, kind: ObjKind) -> Vec<(u32, &mut Anchor)> {
     }
 }
 
+/// Where `align` puts an object whose left / top edge is (`x`, `y`) and size `w` × `h`, given the
+/// span (`left`, `right`, `top`, `bottom`) the selected objects cover.
+fn aligned(how: &str, (x, y, w, h): (f64, f64, f64, f64), (left, right, top, bottom): (f64, f64, f64, f64)) -> (f64, f64) {
+    match how {
+        "left" => (left, y),
+        "right" => (right - w, y),
+        "center" => ((left + right) / 2.0 - w / 2.0, y),
+        "top" => (x, top),
+        "bottom" => (x, bottom - h),
+        _ => (x, (top + bottom) / 2.0 - h / 2.0),
+    }
+}
+
+/// `arrange.align {objects: [{kind, id}, ..], align}`: objects of any kinds lined up together.
+fn align_objects(s: &mut Session, si: usize, list: Vec<ObjRef>, how: &str) -> Result<Json> {
+    if list.len() < 2 {
+        return Ok(Json::Null);
+    }
+    edit(s, |cx| {
+        let sheet = cx.sheet_mut(si)?;
+        let geo: Vec<(ObjRef, (f64, f64, f64, f64))> = list
+            .iter()
+            .filter_map(|o| {
+                let a = sheet.object_anchor(*o)?;
+                Some((
+                    *o,
+                    (
+                        sheet.col_left(a.cell.col) + f64::from(a.dx),
+                        sheet.row_top(a.cell.row) + f64::from(a.dy),
+                        f64::from(a.width),
+                        f64::from(a.height),
+                    ),
+                ))
+            })
+            .collect();
+        if geo.len() < 2 {
+            return Ok(Json::Null);
+        }
+        let span = (
+            geo.iter().map(|g| g.1.0).fold(f64::INFINITY, f64::min),
+            geo.iter().map(|g| g.1.0 + g.1.2).fold(f64::NEG_INFINITY, f64::max),
+            geo.iter().map(|g| g.1.1).fold(f64::INFINITY, f64::min),
+            geo.iter().map(|g| g.1.1 + g.1.3).fold(f64::NEG_INFINITY, f64::max),
+        );
+        let shc = sheet.clone();
+        for (o, g) in &geo {
+            let (x, y) = aligned(how, *g, span);
+            let Some(a) = sheet.object_anchor_mut(*o) else { continue };
+            let c = CellRef::new(shc.row_at(y), shc.col_at(x));
+            a.cell = c;
+            a.dx = (x - shc.col_left(c.col)) as f32;
+            a.dy = (y - shc.row_top(c.row)) as f32;
+            a.hidden_end = None;
+        }
+        Ok(Json::Null)
+    })
+}
+
 pub(super) fn align(s: &mut Session, p: &Json) -> Result<Json> {
+    if let Some((si, list)) = crate::cmd::insert::objects_param(s, p, "arrange.align")? {
+        let how = str_param(p, "align").unwrap_or("left").to_string();
+        return align_objects(s, si, list, &how);
+    }
     let kind = kind_param(p, "arrange.align")?;
     // `ids` may be absent (nothing to align) but, present, must be an array whose every entry is
     // an object id naming an object of the kind: a stale or mismatched id, or a value of another

@@ -87,6 +87,7 @@ impl SheetApp {
             capture_geometry: None,
             capture_geometry_from_raw: false,
             selected_object: None,
+            other_objects: None,
             chart_cache: Default::default(),
             clipboard_text_at_copy: None,
             cut_text: None,

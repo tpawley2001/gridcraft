@@ -5,7 +5,7 @@
 //! - `engine.commands {search?}` — every command with enablement and params docs
 //! - `document.inspect`, `sheet.read {range?}`, `cell.get {cell?}` — read state
 //! - `ui.inspect` — UI state (ribbon tab, editor, dialog, selected object, grid geometry, perf)
-//! - `ui.object.select {id?, kind?}` — select a floating object; replies with its rect
+//! - `ui.object.select {id?, kind?, add?}` — select a floating object (`add` toggles it in or out); replies with its rect
 //! - `ui.click {x, y, button?, count?, shift?, cmd?, alt?}`, `ui.drag {x, y, toX, toY}`,
 //!   `ui.move {x, y}` — real pointer input in window points
 //! - `ui.cell.click {cell}`, `ui.cell.drag {from, to}` — pointer input on a cell's centre
@@ -151,6 +151,8 @@ pub fn inspect(app: &SheetApp, ctx: &egui::Context) -> Json {
         "backstage": app.backstage.as_ref().map(|b| b.page.id()),
         "message": app.message.as_ref().map(|(t, m)| json!({"title": t, "text": m})),
         "selectedObject": app.selected_object,
+        // Every selected object, the primary (`selectedObject`) first (Ctrl/Shift+click).
+        "selectedObjects": app.selected_objects(),
         // The id when the selection is a chart, as before `selectedObject`.
         "selectedChart": app.selected_chart(),
         "mode": format!("{:?}", app.session.mode),
@@ -208,13 +210,16 @@ fn dialog_cancel(app: &mut SheetApp) -> Outcome {
     ok(if deleted { json!({"sheetDeleted": true}) } else { Json::Null })
 }
 
-/// `ui.object.select {id?, kind?}`: selects the object with that id on the active sheet (its kind
-/// is found from the id when left out, and must match when given); no `id` clears the selection.
-/// Replies with the object and its rect in window points, for `ui.click` and `ui.drag`.
+/// `ui.object.select {id?, kind?, add?}`: selects the object with that id on the active sheet (its
+/// kind is found from the id when left out, and must match when given); no `id` clears the
+/// selection. With `add: true` it adds the object to the selection or takes it out, as a
+/// Ctrl+click does. Replies with the object, its rect in window points (for `ui.click` and
+/// `ui.drag`) and `all`, every selected object, the primary first.
 fn select_object(app: &mut SheetApp, p: &Json) -> Outcome {
     use gridcraft_engine::model::{ObjKind, ObjRef};
     let Some(id) = p.get("id").and_then(Json::as_u64) else {
         app.selected_object = None;
+        app.other_objects = None;
         return ok(Json::Null);
     };
     let Some(sh) = app.session.active().and_then(|d| d.wb.active()) else { return err("no document") };
@@ -227,8 +232,12 @@ fn select_object(app: &mut SheetApp, p: &Json) -> Outcome {
         let geo = crate::grid::Geo::new(sh, r, app.view().scroll);
         crate::chartview::object_rect(&geo, sh, o).map(|r| geo.mirror_rect(r))
     });
-    app.selected_object = Some(o);
-    ok(json!({"selected": o, "rect": rect.map(|r| [r.left(), r.top(), r.width(), r.height()])}))
+    if p.get("add").and_then(Json::as_bool) == Some(true) {
+        app.toggle_object_selection(o);
+    } else {
+        app.select_only_object(o);
+    }
+    ok(json!({"selected": app.selected_object, "all": app.selected_objects(), "rect": rect.map(|r| [r.left(), r.top(), r.width(), r.height()])}))
 }
 
 /// Keeps the commands whose id, label or ribbon path contains `search` (case-insensitive); `None` keeps all.
