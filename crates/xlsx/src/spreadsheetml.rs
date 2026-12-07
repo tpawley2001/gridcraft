@@ -335,3 +335,9 @@ fn value(data: &El, sys: DateSystem) -> Value {
         None => Value::Text(Arc::from(text.as_str())),
     }
 }
+
+/// Writes every sheet of `wb` as an XML Spreadsheet 2003 document (Excel's "XML Spreadsheet 2003"
+/// Save As type), the format [`read_spreadsheetml`] reads.
+pub fn write_spreadsheetml(_wb: &Workbook) -> Result<Vec<u8>, IoError> {
+    Err(IoError::Format("saving as XML Spreadsheet 2003 is not available yet".into()))
+}

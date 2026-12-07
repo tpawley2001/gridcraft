@@ -174,6 +174,7 @@ mod sparkline_empty_source_tests;
 mod sparkline_group_tests;
 mod spill_formula_file_roundtrip_tests;
 mod spreadsheetml_tests;
+mod spreadsheetml_write_tests;
 mod strict_passthrough;
 mod sylk_tests;
 mod sylk_write_tests;
