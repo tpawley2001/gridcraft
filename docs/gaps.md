@@ -325,8 +325,10 @@ Whole-workbook output includes visible Excel 5 dialog sheets in tab order, drawi
   drawings, PivotTables, notes, hyperlinks, protection, sparklines, slicers, split panes, links to
   other workbooks and the VBA project are left out (`xlsb_save_losses` lists them); formulas with
   structured references, LET/LAMBDA or add-in functions, and array formulas over more than one
-  cell, save as their values. Not yet offered by
-  Save As.
+  cell, save as their values. Offered by Save As (`file.saveAs`, `file.saveBytes {format: "xlsb"}`, the
+  Save As type lists) as a copy, like CSV: the workbook keeps its own file and unsaved changes, and
+  what the writer leaves out is asked about first (programmatic saves return it as `warnings`).
+  The file an `.xlsb` import was read from is never written over.
 - ODS values only (plus page setup, column widths, row heights and hidden rows/columns), no write; valued rows repeated past the worksheet height read once with one warning per file; SYLK reads and writes active-sheet values, R1C1 formulas, number formats and column widths (other formatting and objects omitted); DIF reads typed values and saves active-sheet values; XML Spreadsheet 2003 imports; no `.prn`; CSV writes raw
   instead of displayed values; templates saved with the workbook content type.
   **Estimate:** 14–22 h.

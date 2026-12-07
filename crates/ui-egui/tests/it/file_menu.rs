@@ -906,6 +906,35 @@ fn saving_asks_before_it_drops_a_print_exclusion() {
 }
 
 #[test]
+fn save_as_xlsb_asks_about_what_the_binary_writer_leaves_out() {
+    let dir = std::env::temp_dir().join(format!("gridcraft-xlsb-loss-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("Copy.xlsb").to_string_lossy().into_owned();
+    let mut h = harness(Services::default());
+    for (cell, input) in [("A1", "Item"), ("A2", "rum")] {
+        h.state_mut().run("cell.set", serde_json::json!({"cell": cell, "input": input})).unwrap();
+    }
+    h.state_mut().run("insert.table", serde_json::json!({"range": "A1:A2", "header": true})).unwrap();
+    h.run_steps(2);
+    assert!(
+        !gridcraft_xlsx::xlsb_save_losses(&h.state().session.active().unwrap().wb).is_empty(),
+        "the fixture must hold something the writer leaves out"
+    );
+
+    h.state_mut().run_or_alert("file.saveAs", serde_json::json!({"path": &path}));
+    h.run_steps(3);
+    assert_eq!(dialog(&h).as_deref(), Some("saveLoss"), "asked before the .xlsb copy is written");
+    assert!(!std::path::Path::new(&path).exists());
+    click(&mut h, "Save Anyway");
+    assert_eq!(dialog(&h), None);
+    let (wb, _) = gridcraft_engine::io::open_bytes("Copy.xlsb", &std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(wb.sheets[0].value(CellRef::new(1, 0)), Value::Text("rum".into()));
+    let d = h.state().session.active().unwrap();
+    assert!(d.is_dirty() && d.path.is_none(), "an .xlsb copy leaves the workbook's own state alone");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn get_data_keeps_the_import_options_when_the_picker_supplies_the_file() {
     let dir = std::env::temp_dir().join(format!("gridcraft-get-data-opts-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
