@@ -278,7 +278,7 @@ impl Losses {
 
 /// What the workbook holds beyond cells, styles, names, layout and print setup.
 fn content_losses(wb: &Workbook, l: &mut Losses) {
-    let kept = |p: &Option<Arc<gridcraft_model::preserved::Preserved>>| p.as_ref().is_some_and(|p| !p.is_empty());
+    let kept = |p: &Option<Arc<gridcraft_model::preserved::Preserved>>| p.as_ref().is_some_and(|p| holds_user_content(p));
     for s in &wb.sheets {
         l.when(!s.tables.is_empty(), Loss::Tables);
         l.when(!s.cond_formats.is_empty(), Loss::CondFormats);
@@ -308,6 +308,18 @@ fn content_losses(wb: &Workbook, l: &mut Losses) {
     l.when(wb.open_password.is_some(), Loss::Password);
     l.when(!wb.phonetics.is_empty(), Loss::Phonetics);
     l.when(kept(&wb.preserved) || wb.mdx_metadata.is_some(), Loss::Kept);
+}
+
+/// Whether kept content holds anything a user would miss. Every workbook read from an `.xlsx`
+/// keeps its `fileVersion` element (the saving application's name and build), which this writer
+/// replaces with its own BrtFileVersion, so that alone is not a loss.
+fn holds_user_content(p: &gridcraft_model::preserved::Preserved) -> bool {
+    let bookkeeping = |e: &gridcraft_model::preserved::PreservedXml| e.slot == "fileVersion";
+    if p.elements.iter().all(bookkeeping) {
+        let rest = gridcraft_model::preserved::Preserved { elements: Vec::new(), ..p.clone() };
+        return !rest.is_empty();
+    }
+    true
 }
 
 /// One line per kind of content [`write`] leaves out.
@@ -691,7 +703,7 @@ enum Content {
     Value(Value),
     Formula(Value, Encoded),
     /// An array formula's anchor: its value, formula and range, and whether it is a dynamic
-    /// array (its range is the spill range).
+    /// array (its range is then the anchor alone).
     Array {
         value: Value,
         encoded: Encoded,
@@ -720,14 +732,17 @@ impl SheetWriter<'_> {
 
     /// How a formula cell is written, or `None` when it is saved as its value. A formula Excel
     /// evaluates as a dynamic array (it spills, or legacy evaluation would intersect it) is
-    /// written as an array formula over its spill range, marked dynamic by cell metadata, as
-    /// Excel writes it; a Ctrl+Shift+Enter array formula over its range; any other as itself.
+    /// written as an array formula over its anchor cell, marked dynamic by cell metadata, as
+    /// Excel writes it; a one-cell Ctrl+Shift+Enter array formula as an array formula (one over
+    /// more cells is saved as its values); any other as itself.
     fn formula(&mut self, at: CellRef, f: &gridcraft_model::Formula, value: Value) -> Option<Content> {
         let array = |encoded, range, dynamic| Some(Content::Array { value: value.clone(), encoded, range, dynamic });
         let in_grid = |r: &RangeRef| r.start == at && r.end.row < MAX_ROWS && r.end.col < MAX_COLS;
         let as_array = Site { sheet: Some(self.si), name: false, array: true };
         if let Some(range) = f.array.filter(|_| !f.dynamic) {
-            let e = f.expr_arc().filter(|_| in_grid(&range))?;
+            // Excel could not open a file holding an array formula over more than one cell as
+            // written here (measured 2026-12-06), so such a formula is saved as its values.
+            let e = f.expr_arc().filter(|_| in_grid(&range) && range.end == at)?;
             return array(rgce::encode(&e, as_array, self.tables)?, range, false);
         }
         let spill = self.sheet.spill_ranges.get(&at).copied().or(f.array).filter(in_grid);
@@ -742,7 +757,9 @@ impl SheetWriter<'_> {
             }
         };
         if dynamic {
-            return array(rgce::encode(&expr, as_array, self.tables)?, spill.unwrap_or(RangeRef::cell(at)), true);
+            // The array range is the anchor alone, as Excel writes it; the spilled cells are
+            // plain values. Excel cannot open a file whose range covers them.
+            return array(rgce::encode(&expr, as_array, self.tables)?, RangeRef::cell(at), true);
         }
         let encoded = rgce::encode(&expr, Site { sheet: Some(self.si), name: false, array: false }, self.tables)?;
         Some(Content::Formula(value, encoded))
@@ -853,8 +870,9 @@ impl SheetWriter<'_> {
         // fCondFmtCalc.
         b.u8(0x02);
         styles::color(&mut b, &s.tab_color.unwrap_or_default());
-        b.u32(0);
-        b.u32(0);
+        // rwSync and colSync: no synchronised cell. Excel repairs a file holding zeros here.
+        b.u32(u32::MAX);
+        b.u32(u32::MAX);
         b.nullable(s.code_name.as_deref(), 31);
         b
     }
@@ -1039,9 +1057,11 @@ impl SheetWriter<'_> {
                     p.rec_bytes(CELL_META, &1u32.to_le_bytes())?;
                     *self.dynamic_arrays = true;
                 }
+                // PtgExp to the anchor's row; its column follows in rgcb (PtgExtraCol), which
+                // Excel needs to open the file.
                 let mut exp = vec![0x01];
                 exp.extend_from_slice(&at.row.to_le_bytes());
-                (value, Some((exp, vec![], Some((encoded, *range)))))
+                (value, Some((exp, at.col.to_le_bytes().to_vec(), Some((encoded, *range)))))
             }
         };
         let value = cached(value);
@@ -1150,7 +1170,9 @@ impl SheetWriter<'_> {
         b.u16(flags);
         p.rec(PRINT_OPTIONS, &b)?;
         let mut b = Buf::default();
-        pr.margins.iter().for_each(|m| b.f64(f64::from(*m)));
+        // The shortest decimal of each f32 margin, as the .xlsx writer's text gives it (0.7, not
+        // 0.699999988079071).
+        pr.margins.iter().for_each(|m| b.f64(m.to_string().parse::<f64>().unwrap_or(f64::from(*m))));
         p.rec(MARGINS, &b)?;
         // BrtPageSetup: paper, scale, resolution, copies, first page, fit-to pages, flags, and no
         // printer settings part.
@@ -1362,6 +1384,12 @@ mod tests {
         let f = back.sheets[0].cell(CellRef::new(0, 2)).and_then(|c| c.formula.clone()).expect("formula kept");
         assert_eq!(f.text, "A1:A2*10");
         assert!(f.dynamic && f.array.is_none(), "read back as a dynamic array, not a legacy one");
+    }
+
+    #[test]
+    fn an_empty_workbook_read_from_xlsx_has_no_losses() {
+        let back = crate::read_xlsx(&crate::write_xlsx(&Workbook::new()).expect("write xlsx")).expect("read xlsx").0;
+        assert!(losses(&back).is_empty(), "{:?}", losses(&back));
     }
 
     #[test]

@@ -314,14 +314,15 @@ Whole-workbook output includes visible Excel 5 dialog sheets in tab order, drawi
   fills open as their first stop's colour, as in .xlsx.
 - XLSB write (`write_xlsb`): values, shared strings with rich text runs, formulas with their
   cached values (Ftab functions by number, newer ones through `_xlfn.` names, 3-D references,
-  defined names, array constants, array formulas, dynamic-array formulas with their cell
+  defined names, array constants, one-cell array formulas, dynamic-array formulas with their cell
   metadata), styles and named cell styles, defined names,
   print areas and titles, sheet visibility, column widths, row heights, outlines, merges, frozen
   panes, tab colours, and print setup (margins, orientation, paper, scale, fit-to, headers and
   footers, page breaks). Left: tables, conditional formatting, data validation, AutoFilters,
   drawings, PivotTables, notes, hyperlinks, protection, sparklines, slicers, split panes, links to
   other workbooks and the VBA project are left out (`xlsb_save_losses` lists them); formulas with
-  structured references, LET/LAMBDA or add-in functions save as their values. Not yet offered by
+  structured references, LET/LAMBDA or add-in functions, and array formulas over more than one
+  cell, save as their values. Not yet offered by
   Save As.
 - ODS values only (plus page setup, column widths, row heights and hidden rows/columns), no write; valued rows repeated past the worksheet height read once with one warning per file; SYLK reads and writes active-sheet values, R1C1 formulas, number formats and column widths (other formatting and objects omitted); DIF reads typed values and saves active-sheet values; XML Spreadsheet 2003 imports; no `.prn`; CSV writes raw
   instead of displayed values; templates saved with the workbook content type.
