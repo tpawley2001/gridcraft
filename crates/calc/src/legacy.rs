@@ -30,11 +30,13 @@ const MAX_DEPTH: usize = 320;
 
 /// `expr` with implicit intersection made explicit where Excel applies it to a legacy formula.
 pub(crate) fn legacy_expr(expr: &Expr) -> Expr {
-    value(expr.clone(), 0)
+    let mut lifting = false;
+    expr.walk(&mut |e| lifting |= matches!(e, Expr::Call(name, args) if (0..args.len()).any(|i| array_evaluated(name, i))));
+    value(expr.clone(), 0, lifting)
 }
 
 /// `e` rewritten for a place that expects a single value.
-fn value(e: Expr, depth: usize) -> Expr {
+fn value(e: Expr, depth: usize, lifting: bool) -> Expr {
     if depth > MAX_DEPTH {
         return e;
     }
@@ -42,8 +44,8 @@ fn value(e: Expr, depth: usize) -> Expr {
         Expr::Number(_) | Expr::Text(_) | Expr::Bool(_) | Expr::Error(_) | Expr::SheetRefError(_) | Expr::Missing => e,
         Expr::Ref(ref r) if matches!(r.kind, RefKind::Cell(_)) && !matches!(r.sheet, SheetSel::Span(_, _)) => e,
         Expr::Unary(UnOp::At, _) => e,
-        Expr::Unary(op @ (UnOp::Neg | UnOp::Plus | UnOp::Percent), x) => Expr::Unary(op, Box::new(value(*x, depth + 1))),
-        Expr::Paren(x) => Expr::Paren(Box::new(value(*x, depth + 1))),
+        Expr::Unary(op @ (UnOp::Neg | UnOp::Plus | UnOp::Percent), x) => Expr::Unary(op, Box::new(value(*x, depth + 1, lifting))),
+        Expr::Paren(x) => Expr::Paren(Box::new(value(*x, depth + 1, lifting))),
         Expr::Binary(op, a, b) if !is_reference_op(op) => {
             // A flat chain such as A1+A2+… nests one level per operator on its left: unwind it
             // in a loop rather than recursing once per operand.
@@ -61,9 +63,9 @@ fn value(e: Expr, depth: usize) -> Expr {
                     }
                 }
             }
-            let mut acc = value(left, depth + 1);
+            let mut acc = value(left, depth + 1, lifting);
             while let Some((op, b)) = spine.pop() {
-                acc = Expr::Binary(op, Box::new(acc), Box::new(value(b, depth + 1)));
+                acc = Expr::Binary(op, Box::new(acc), Box::new(value(b, depth + 1, lifting)));
             }
             acc
         }
@@ -73,11 +75,13 @@ fn value(e: Expr, depth: usize) -> Expr {
                 .enumerate()
                 .map(|(i, a)| {
                     if value_param(&name, i) || (reference_param(&name, i) && !reference(&a)) || (value_of_reference(&name) && reference(&a)) {
-                        value(a, depth + 1)
+                        value(a, depth + 1, lifting)
                     } else if array_param(&name, i) {
                         a
                     } else {
-                        kept(a, depth + 1)
+                        // The reference OFFSET moves from, when OFFSET's result is one value, is
+                        // read as one cell: a lifted one-item array of references has the same value.
+                        kept(a, depth + 1, lifting && !(name == "OFFSET" && i == 0))
                     }
                 })
                 .collect();
@@ -91,8 +95,10 @@ fn value(e: Expr, depth: usize) -> Expr {
 
 /// `e`, an argument a function takes as it is (a reference or an array), with the arguments of
 /// reference parameters inside it rewritten ([`reference_param`]): `SUM(N(E1:E40+0))` sums N of
-/// the formula's row. Nothing inside an array parameter is rewritten ([`array_param`]).
-fn kept(e: Expr, depth: usize) -> Expr {
+/// the formula's row. Nothing inside an array parameter is rewritten ([`array_param`]). With
+/// `lifting` (the formula has an argument evaluated as an array, [`array_evaluated`]), the positions
+/// of a reference function are left as they are, so the call is lifted over an array constant there.
+fn kept(e: Expr, depth: usize, lifting: bool) -> Expr {
     if depth > MAX_DEPTH {
         return e;
     }
@@ -102,19 +108,19 @@ fn kept(e: Expr, depth: usize) -> Expr {
                 .into_iter()
                 .enumerate()
                 .map(|(i, a)| {
-                    if (reference_param(&name, i) && !reference(&a)) || position_param(&name, i) {
-                        value(a, depth + 1)
+                    if (reference_param(&name, i) && !reference(&a)) || (position_param(&name, i) && !lifting) {
+                        value(a, depth + 1, lifting)
                     } else if array_param(&name, i) {
                         a
                     } else {
-                        kept(a, depth + 1)
+                        kept(a, depth + 1, lifting)
                     }
                 })
                 .collect();
             Expr::Call(name, args)
         }
-        Expr::Paren(x) => Expr::Paren(Box::new(kept(*x, depth + 1))),
-        Expr::Unary(op, x) => Expr::Unary(op, Box::new(kept(*x, depth + 1))),
+        Expr::Paren(x) => Expr::Paren(Box::new(kept(*x, depth + 1, lifting))),
+        Expr::Unary(op, x) => Expr::Unary(op, Box::new(kept(*x, depth + 1, lifting))),
         Expr::Binary(op, a, b) => {
             // A flat chain is unwound in a loop, as in `value`.
             let mut spine = vec![(op, *b)];
@@ -123,9 +129,9 @@ fn kept(e: Expr, depth: usize) -> Expr {
                 spine.push((op, *b));
                 left = *a;
             }
-            let mut acc = kept(left, depth + 1);
+            let mut acc = kept(left, depth + 1, lifting);
             while let Some((op, b)) = spine.pop() {
-                acc = Expr::Binary(op, Box::new(acc), Box::new(kept(b, depth + 1)));
+                acc = Expr::Binary(op, Box::new(acc), Box::new(kept(b, depth + 1, lifting)));
             }
             acc
         }
@@ -142,6 +148,17 @@ fn position_param(name: &str, i: usize) -> bool {
         "INDIRECT" => true,
         _ => false,
     }
+}
+
+/// Whether argument `i` of `name` is evaluated as an array the way a dynamic-array formula is
+/// (ARRAYTOTEXT's array). In a formula with such an argument a reference function is lifted over a
+/// one-item array constant at its position, inside that argument and elsewhere in the formula, unless
+/// its result is read as one value (a value parameter keeps the positions one value):
+/// legacy `IFERROR(ARRAYTOTEXT(ISREF(OFFSET(U1,{2},0)),1),…)` is "{FALSE}" and the fallback's
+/// `ERROR.TYPE(SHEET(INDIRECT({"U2"})))` is 7, where a bare `SHEET(INDIRECT({"U2"}))` is 1
+/// (measured in Excel).
+fn array_evaluated(name: &str, i: usize) -> bool {
+    name == "ARRAYTOTEXT" && i == 0
 }
 
 /// Whether argument `i` of `name` evaluates what it is given as a whole array, with nothing
@@ -253,6 +270,9 @@ mod tests {
         // The positions and sizes of a reference function are one value wherever the call stands.
         assert_eq!(rewritten("ISREF(OFFSET(U1,{2},0))"), "@ISREF(OFFSET(U1,@{2},0))");
         assert_eq!(rewritten("SUM(INDEX(A1:B5,{1,2},1))"), "@SUM(INDEX(A1:B5,@{1,2},1))");
+        // In a formula with an argument evaluated as an array, they are lifted over.
+        assert_eq!(rewritten("ARRAYTOTEXT(ISREF(OFFSET(U1,{2},0)))"), "@ARRAYTOTEXT(ISREF(OFFSET(U1,{2},0)))");
+        assert_eq!(rewritten("IF(ARRAYTOTEXT(1),ISREF(OFFSET(U1,{2},0)))"), "@IF(@ARRAYTOTEXT(1),@ISREF(OFFSET(U1,{2},0)))");
         // The intersection operator builds a reference, which is then intersected as a whole.
         let e = gridcraft_formula::parse("A:A B:B").map(|e| legacy_expr(&e));
         assert!(matches!(e, Ok(Expr::Unary(UnOp::At, x)) if matches!(*x, Expr::Binary(BinOp::Intersect, _, _))));
