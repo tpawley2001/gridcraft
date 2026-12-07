@@ -71,6 +71,7 @@ Cell text now uses shared Unicode bidi layout while retaining logical source ind
   `mmmm`/`mmmmm` after `ddd`/`dddd`, and the weekday numbered by the month (Saturday from
   month 7) for `ddd`/`dddd` after `mmm`/`mmmm`; a `B2` section showing only the weekday uses
   the real weekday for serials 0–59 and gives `#VALUE!` for the last days of 9999. `bb`/`bbbb`
+  (and a `b` run of any length: one or two letters two digits, three or more the full year)
   show the Buddhist-era year (Gregorian + 543) in any locale, and a Thai tag (`[$-41E]`,
   `[$-th-TH]`) shows Thai month and weekday names. In a hex tag, calendar byte `07`
   (`[$-107041E]`, `[$-D07041E]`) shows the Thai Buddhist year with Thai names, and digit byte
@@ -157,6 +158,7 @@ language (none so far) and of localized function names.
 | Date | Change | Summary |
 |---|---|---|
 | 2026-12-06 | minor | Number formats: the calendar byte `07` (Thai Buddhist years) and digit-shape bytes (Thai, Arabic-Indic, Persian, Devanagari, Bengali, Lao, Tibetan, Myanmar digits) of a hex `[$-...]` locale tag |
+| 2026-12-06 | minor | Number formats: a Buddhist-era `b` run of any length (`b`, `bbb`) is one year code; a code ending in a lone upper-case `B`, or mixing a date code with a number placeholder (`0 yy`, `h:mm #`), is rejected, as in Excel |
 | 2026-11-24 | minor | Number formats: Buddhist-era `bb`/`bbbb`, Thai month and weekday names, system long date/time tags (`[$-F800]`, `[$-F400]`) |
 | 2026-11-18 | minor | The fill-handle menus (right-drag menu and Auto Fill Options: Copy Cells, Fill Series, Fill Formatting Only, Fill Without Formatting, Fill Days, Fill Weekdays, Fill Months, Fill Years, and the button's own name) have a row in all 18 non-English catalogs, and Series…, Down and Up from the Home › Fill menu in the nine catalogs that lacked them; the Ukrainian rows that held English are translated. A test fails when one goes missing (#4458). The translations are AI-assisted and not yet reviewed by native speakers |
 | 2026-11-15 | minor | The RaTeX equation parser's messages follow the interface language: its 33 fixed messages are catalog keys, and its 33 messages that carry a piece of the source (a command, token, environment name or count) are read back into templates (`i18n::unfill`) whose translation is filled with the same pieces. A message of another shape, such as RaTeX's internal ones or the chemistry parser's, stays English. 66 new keys in every catalog (#4261) |

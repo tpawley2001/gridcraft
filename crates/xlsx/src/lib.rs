@@ -60,7 +60,16 @@ mod xlm;
 mod xls;
 mod xls_crypto;
 mod xlsb;
+mod xlsb_write;
 mod xml;
+
+/// A cell's stored number from a binary workbook (.xls NUMBER/RK/MULRK/FORMULA cache, .xlsb
+/// cell records). A subnormal (non-zero, magnitude below `f64::MIN_POSITIVE`) loads as +0, as
+/// Excel loads it and as the .xlsx reader does; a non-finite value is `#NUM!`.
+fn stored_number(n: f64) -> gridcraft_core::Value {
+    use gridcraft_core::Value;
+    if n.is_finite() && n.abs() < f64::MIN_POSITIVE { Value::Number(0.0) } else { Value::number(n) }
+}
 
 // Test helpers may return plain tuple layouts (e.g. the rich-value structure/value pairs in
 // `richdata_excel_package_tests.rs`); readability there beats a type alias. Some tests also
@@ -235,6 +244,17 @@ impl XlsxKind {
     pub fn is_macro_enabled(self) -> bool {
         matches!(self, XlsxKind::MacroWorkbook | XlsxKind::MacroTemplate)
     }
+}
+
+/// Writes a workbook as an Excel Binary Workbook (`.xlsb`, [MS-XLSB]). Content listed by
+/// [`xlsb_save_losses`] is left out.
+pub fn write_xlsb(wb: &Workbook) -> Result<Vec<u8>, IoError> {
+    xlsb_write::write(wb)
+}
+
+/// One line per kind of content [`write_xlsb`] does not write yet; empty when it writes everything.
+pub fn xlsb_save_losses(wb: &Workbook) -> Vec<String> {
+    xlsb_write::losses(wb)
 }
 
 /// Writes a workbook as an `.xlsx` package, or as an `.xlsm` one when it holds a VBA project,

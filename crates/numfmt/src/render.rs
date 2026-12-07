@@ -148,7 +148,10 @@ pub(crate) fn render_date(sec: &Section, v: f64, sys: DateSystem) -> Option<Out>
                     // Buddhist era: the Gregorian year plus 543, whatever the section's calendar.
                     DatePart::BuddhistYear(n) => {
                         let be = i64::from(dt.year) + 543;
-                        let _ = if n <= 2 { write!(text, "{:02}", be.rem_euclid(100)) } else { write!(text, "{be:04}") };
+                        // Measured: past Buddhist year 9999 the two-digit form is the year's 3rd and
+                        // 4th digits (10542 shows `54`), unlike `yy`.
+                        let two = if be >= 10_000 { (be / 10).rem_euclid(100) } else { be.rem_euclid(100) };
+                        let _ = if n <= 2 { write!(text, "{two:02}") } else { write!(text, "{be:04}") };
                     }
                     DatePart::Month(n) => match n {
                         1 | 2 => push_padded(text, date.month as i64, n),

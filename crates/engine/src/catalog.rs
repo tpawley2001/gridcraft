@@ -314,6 +314,8 @@ pub const CATALOG: &[(&str, &str, &str, &str)] = &[
     ("chart.formatSelection", "Format", "Current Selection", "Format Selection"),
     ("chart.shapeFill", "Format", "Shape Styles", "Shape Fill"),
     ("chart.shapeOutline", "Format", "Shape Styles", "Shape Outline"),
+    ("shape.setFill", "Shape Format", "Shape Styles", "Shape Fill"),
+    ("shape.setOutline", "Shape Format", "Shape Styles", "Shape Outline"),
     // PivotTable Analyze / Design
     ("pivot.fieldList", "PivotTable Analyze", "Show", "Field List"),
     ("pivot.refresh", "PivotTable Analyze", "Data", "Refresh"),

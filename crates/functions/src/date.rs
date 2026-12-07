@@ -1,6 +1,6 @@
 //! Date and time functions.
 
-use gridcraft_core::date::{DateTime, datetime_from_serial, days_in_month, is_leap, serial_from_ymd, serial_in_system};
+use gridcraft_core::date::{DateTime, datetime_from_serial, days_from_civil, days_in_month, is_leap, serial_from_ymd, serial_in_system};
 use gridcraft_core::parse::{ParseMode, parse_input_with};
 use gridcraft_core::{CellError, DateSystem, Value};
 
@@ -272,24 +272,39 @@ fn datedif(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
         "M" => months,
         "Y" => months / 12,
         "YM" => months % 12,
-        "MD" => {
-            if d2.day >= d1.day {
-                (d2.day - d1.day) as i64
-            } else {
-                let (py, pm) = if d2.month == 1 { (d2.year - 1, 12) } else { (d2.year, d2.month - 1) };
-                days_in_month(py, pm) as i64 - d1.day as i64 + d2.day as i64
-            }
-        }
+        "MD" => datedif_md(sys, e, &d1, &d2),
         "YD" => {
-            let later = (d1.month, d1.day) > (d2.month, d2.day);
-            let y = if later { d2.year - 1 } else { d2.year };
-            // A February 29 anniversary rolls into March in a non-leap year.
-            let shifted = ymd_serial(sys, y as i64, d1.month as i64, d1.day as i64)?;
-            e - shifted
+            // Whole months count forward from the start in the start's own year (month 13 and
+            // on carry into the next year); only the leftover days use the end's calendar.
+            let whole = calendar_serial(sys, d1.year as i64, d1.month as i64 + months.rem_euclid(12), d1.day as i64) - s;
+            whole + datedif_md(sys, e, &d1, &d2)
         }
         _ => return Err(CellError::Num),
     };
     num_val(r as f64)
+}
+
+/// DATEDIF "MD": the days past the last whole month, counted back from the end to the start's
+/// day in the month before the end's (may be negative when that day overflows into the end's month).
+fn datedif_md(sys: DateSystem, e: i64, d1: &DateTime, d2: &DateTime) -> i64 {
+    if d2.day >= d1.day { (d2.day - d1.day) as i64 } else { e - calendar_serial(sys, d2.year as i64, d2.month as i64 - 1, d1.day as i64) }
+}
+
+/// Serial of a year, month and day with DATE-style month and day overflow, in the date system's
+/// serial calendar (February 1900 has 29 days in the 1900 system). Unlike [`ymd_serial`] it has
+/// no range limit, so a step past 9999-12-31 still counts days.
+fn calendar_serial(sys: DateSystem, y: i64, m: i64, d: i64) -> i64 {
+    let y = y.saturating_add((m - 1).div_euclid(12));
+    let m = (m - 1).rem_euclid(12) + 1;
+    let yi = i32::try_from(y).unwrap_or(if y < 0 { i32::MIN } else { i32::MAX });
+    let first = days_from_civil(yi, m as u32, 1);
+    let first = match sys {
+        // The fictitious 29 February 1900 (serial 60) puts January and February 1900 one serial
+        // behind the real day count from 1899-12-30.
+        DateSystem::D1900 => first - days_from_civil(1899, 12, 30) - i64::from(y == 1900 && m <= 2),
+        DateSystem::D1904 => first - days_from_civil(1904, 1, 1),
+    };
+    first.saturating_add(d).saturating_sub(1)
 }
 
 fn parsed_text(a: &[Arg], c: &mut dyn Ctx) -> R<(f64, &'static str)> {

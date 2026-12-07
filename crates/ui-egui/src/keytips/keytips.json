@@ -2557,6 +2557,20 @@
    "note": "containment(Summarize with PivotTable)"
   },
   {
+   "seq": "JDSF",
+   "kind": "control",
+   "target": "shape.setFill",
+   "excel": "Shape Format: Shape Fill",
+   "note": "opens the fill palette; JD for Shape Format is most likely Excel's, unverified"
+  },
+  {
+   "seq": "JDSO",
+   "kind": "control",
+   "target": "shape.setOutline",
+   "excel": "Shape Format: Shape Outline",
+   "note": "opens the outline palette"
+  },
+  {
    "seq": "FA",
    "kind": "command",
    "excel": "Save / Save As page",

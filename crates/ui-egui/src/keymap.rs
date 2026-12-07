@@ -342,6 +342,10 @@ fn lookup_function_shortcuts(ctx: LookupContext) -> Option<Shortcut> {
         F4 if cmd && !s => run("file.close"),
         F6 if cmd && !mac && s => Shortcut::Run("window.next", json!({"previous": true})),
         F6 if cmd && !mac => run("window.next"),
+        // Windows/Linux window keys: restore, minimize, maximize or restore the window.
+        F5 if ctrl && !s && !mac => Shortcut::Run("ui.window.maximize", json!({"on": false})),
+        F9 if ctrl && !s && !mac => Shortcut::Run("ui.window.minimize", json!({})),
+        F10 if ctrl && !s && !mac => Shortcut::Run("ui.window.maximize", json!({"toggle": true})),
         F5 if plain && s => Shortcut::Dialog("find", json!({})),
         F5 if plain => Shortcut::Dialog("goTo", json!({})),
         F7 if plain && !s => Shortcut::Dialog("spelling", json!({})),
