@@ -372,3 +372,96 @@ pub(super) fn set_anchor_mode(s: &mut Session, p: &Json) -> Result<Json> {
         Ok(json!({"mode": anchor_mode_name(mode)}))
     })
 }
+
+/// The widest outline Excel's Format Shape width box takes, in points.
+const SHAPE_OUTLINE_MAX_PT: f64 = 1584.0;
+/// EMU per point (ECMA-376 Part 1 §20.1.2.1, `ST_LineWidth` is in EMU).
+const EMU_PER_PT: f64 = 12_700.0;
+
+/// The id of a shape on the active sheet, checked the way `shape_set_text` checks it: the shape
+/// exists and the sheet is not protected. Returns the sheet index and the shape's kind.
+fn shape_for_format(s: &Session, p: &Json, cmd: &str) -> Result<(usize, u32, ShapeKind)> {
+    let id = p.get("id").and_then(Json::as_u64).and_then(|id| u32::try_from(id).ok()).ok_or_else(|| bad(cmd, "`id` must be a shape id"))?;
+    let d = s.doc()?;
+    let sheet = d.wb.active_sheet();
+    let sh = d.wb.active().ok_or_else(|| bad(cmd, "no such shape"))?;
+    let kind = sh.shapes.iter().find(|shape| shape.id == id).map(|shape| shape.kind).ok_or_else(|| bad(cmd, "no such shape"))?;
+    // Sheet protection locks drawing objects (there is no "edit objects" allowance yet).
+    if sh.is_protected() {
+        return Err(EngineError::Other(PROTECTED.into()));
+    }
+    Ok((sheet, id, kind))
+}
+
+/// `true` for the `"none"` colour that turns a fill or outline off. Checked before
+/// `color_param`, which reads "none" as the automatic colour.
+fn is_none_color(v: Option<&Json>) -> bool {
+    v.and_then(Json::as_str).is_some_and(|c| c.trim().eq_ignore_ascii_case("none"))
+}
+
+/// Shape Format > Shape Fill: a colour fills the shape, `"none"` takes the fill away (and keeps
+/// the colour for when it comes back).
+pub(super) fn shape_set_fill(s: &mut Session, p: &Json) -> Result<Json> {
+    const CMD: &str = "shape.setFill";
+    let off = is_none_color(p.get("color"));
+    let color = if off {
+        None
+    } else {
+        match crate::cmd::format::color_param(p.get("color")) {
+            Some(c) if c != Color::Auto => Some(c),
+            _ => return Err(bad(CMD, "missing or invalid `color` (a hex colour, {theme, tint} or \"none\")")),
+        }
+    };
+    let (sheet, id, kind) = shape_for_format(s, p, CMD)?;
+    if matches!(kind, ShapeKind::Line | ShapeKind::Arrow) {
+        return Err(bad(CMD, "a line has no fill"));
+    }
+    edit(s, |cx| {
+        let shape = cx.sheet_mut(sheet)?.shapes.iter_mut().find(|shape| shape.id == id).ok_or_else(|| bad(CMD, "no such shape"))?;
+        match color {
+            Some(c) => {
+                shape.fill = c;
+                shape.format.no_fill = false;
+            }
+            None => shape.format.no_fill = true,
+        }
+        Ok(Json::Null)
+    })
+}
+
+/// Shape Format > Shape Outline: a colour, `"none"` (No Outline) and/or a weight in points
+/// (Weight menu). A weight or colour turns the outline back on.
+pub(super) fn shape_set_outline(s: &mut Session, p: &Json) -> Result<Json> {
+    const CMD: &str = "shape.setOutline";
+    let off = is_none_color(p.get("color"));
+    let color = match p.get("color") {
+        None => None,
+        Some(_) if off => None,
+        Some(v) => match crate::cmd::format::color_param(Some(v)) {
+            Some(c) if c != Color::Auto => Some(c),
+            _ => return Err(bad(CMD, "invalid `color` (a hex colour, {theme, tint} or \"none\")")),
+        },
+    };
+    let width = match p.get("weight") {
+        None => None,
+        Some(w) => match w.as_f64() {
+            Some(pt) if pt.is_finite() && pt > 0.0 && pt <= SHAPE_OUTLINE_MAX_PT => Some((pt * EMU_PER_PT).round() as i32),
+            _ => return Err(bad(CMD, "`weight` must be a number of points above 0 and at most 1584")),
+        },
+    };
+    if !off && color.is_none() && width.is_none() {
+        return Err(bad(CMD, "give `color` or `weight`"));
+    }
+    let (sheet, id, _) = shape_for_format(s, p, CMD)?;
+    edit(s, |cx| {
+        let shape = cx.sheet_mut(sheet)?.shapes.iter_mut().find(|shape| shape.id == id).ok_or_else(|| bad(CMD, "no such shape"))?;
+        if let Some(c) = color {
+            shape.line = c;
+        }
+        if let Some(w) = width {
+            shape.format.line_width_emu = Some(w);
+        }
+        shape.format.no_line = off;
+        Ok(Json::Null)
+    })
+}

@@ -88,6 +88,7 @@ pub fn specs() -> Vec<CommandSpec> {
             options
         ),
         cmd!(noundo "window.activate", "Switch Window", ["Window"], None, "{window} | {doc} | {index} (a window id, a workbook id, or the workbook's position in the list)", has_doc, activate_window),
+        cmd!(noundo "window.next", "Next Window", ["Window"], None, "{previous?: bool} -> {window}", has_doc, next_window),
         cmd!(noundo "window.close", "Close Window", ["Window"], None, "{window?, doc?, force?: bool} → {closed, document}: closes a window (the active one by default); its workbook closes with its last window, asking first when it has unsaved changes unless `force`", has_doc, close_window),
         cmd!(query "window.list", "Windows", ["Window"], None, "{} → [{window, doc, index, title, dirty, active, hidden}]", always, |s, _| Ok(s.window_list())),
     ]
@@ -591,6 +592,29 @@ fn activate_window(s: &mut Session, p: &Json) -> Result<Json> {
     };
     s.unhide_window(id);
     ok()
+}
+
+/// Ctrl+F6 / Ctrl+Shift+F6: activates the next (or previous) visible window in the window list,
+/// wrapping at either end. Hidden windows are skipped and never unhidden.
+fn next_window(s: &mut Session, p: &Json) -> Result<Json> {
+    let previous = match p.get("previous") {
+        None | Some(Json::Null) => false,
+        Some(Json::Bool(b)) => *b,
+        Some(_) => return Err(bad("window.next", "`previous` must be true or false")),
+    };
+    let visible: Vec<u64> = s.windows().iter().filter(|w| !w.hidden).map(|w| w.id).collect();
+    let n = visible.len();
+    let current = s.active_window();
+    let target = match current.and_then(|a| visible.iter().position(|&w| w == a)) {
+        Some(i) if n > 0 => visible.get(if previous { (i + n - 1) % n } else { (i + 1) % n }).copied(),
+        _ if previous => visible.last().copied(),
+        _ => visible.first().copied(),
+    };
+    let Some(id) = target else { return Ok(json!({"window": current})) };
+    if Some(id) != current {
+        s.activate_window(id);
+    }
+    Ok(json!({"window": s.active_window()}))
 }
 
 fn close_window(s: &mut Session, p: &Json) -> Result<Json> {

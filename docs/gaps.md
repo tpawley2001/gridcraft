@@ -105,7 +105,7 @@ No alpha blockers: every core workflow passes the [alpha gate](roadmap.md#alpha-
 - **Estimate:** 12–20 h. [localization-parity.md](localization-parity.md)
 
 ### 6. Calculation correctness bugs (F)
-- **Progress (2026-12-06):** legacy formulas again read FORMULATEXT/ISFORMULA of a multi-cell reference at its top-left cell (`FORMULATEXT(L1:L3)`, also through a LET name), take a one-item array constant as OFFSET's/INDEX's/INDIRECT's position or text as its element so the call still gives a reference (`ISREF(OFFSET(U1,{2},0))` is TRUE), and keep a spill reference whole in TYPE (`TYPE(D1#)` is 64); typed without `@` these save with dynamic-array metadata (G0992, 15 measured rows). No frozen-score change.
+- **Progress (2026-12-06):** legacy formulas again read FORMULATEXT/ISFORMULA of a multi-cell reference at its top-left cell (`FORMULATEXT(L1:L3)`, also through a LET name), take a one-item array constant as OFFSET's/INDEX's/INDIRECT's position or text as its element so the call still gives a reference (`ISREF(OFFSET(U1,{2},0))` is TRUE), and keep a spill reference whole in TYPE (`TYPE(D1#)` is 64); typed without `@` these save with dynamic-array metadata (G0992, 15 measured rows). In a formula with an argument evaluated as an array (ARRAYTOTEXT's), a reference function is lifted over the one-item constant wherever its result is not read as one value (`ARRAYTOTEXT(ISREF(OFFSET(U1,{2},0)))` is `{FALSE}`), and FORMULATEXT/ISFORMULA of an array of references there lift (G1013, 13 measured rows). No frozen-score change.
 - **Progress (2026-12-05):** legacy formulas pass SWITCH's and IFS's results through like IF's and CHOOSE's: `SUM(SWITCH(1,1,P2:P5))`, `AREAS(IFS(TRUE,(P2,P5)))`, `SUMIF`/`OFFSET`/`SUBTOTAL` of them see the whole reference, and so does `SUM(SWITCH(1,1,P2:P5)*1)` (G0968, 28 measured rows). No frozen-score change.
 - **Progress (2026-12-01):** legacy formulas keep only the first element of an array constant given as IFERROR's/IFNA's value in a value list (`SUM(IFNA({1,#N/A,3},10))` is 1) or returned by an IF with a one-value condition as an arithmetic operand there (`SUM(IF(TRUE,{1,2,3},0)*1)` is 1); the reader puts `@` there and the writer saves such formulas with dynamic-array metadata. An operation on a range in IFERROR/IFNA there intersects the range (`SUM(IFERROR(1/(E1:E10-5),0))` below the range is 0) and is saved with dynamic-array metadata when typed (G0888); so does a bare range (`SUM(IFNA(H40:H42,10))` is #VALUE! outside rows 40:42), and an operation on an array constant gives its first element (`SUM(IFERROR(1/{1,0,2},10))` is 1) (G0897, 121 measured rows). No frozen-score change.
 - **Progress (2026-11-28):** DSUM returns the first selected field error and rejects header-only criteria with `#VALUE!` (G0758). Other database functions are unchanged.
@@ -201,6 +201,9 @@ No alpha blockers: every core workflow passes the [alpha gate](roadmap.md#alpha-
   sentences with its First Letter exceptions list. AutoFormat As You Type remains.
 - Next/previous sheet navigation now skips Hidden and VeryHidden worksheets without activating a
   hidden sheet at the workbook boundary. Other keyboard gaps below remain.
+- Ctrl+Shift+Page Down / Page Up (`sheet.groupNext` / `sheet.groupPrevious`) select the next /
+  previous visible sheet too, extending or shrinking the sheet group from its anchor as Shift+click
+  on a tab does.
 - **Evidence:** key tips cover permanent ribbon tabs; Table Design, Chart Design and Header & Footer have no tab sequences; pending bindings remain for features not built yet (#33, #49); #110 audits shortcuts against Microsoft's lists (not all 200+ documented shortcuts are bound); #28 (selection).
 - **Estimate:** 10–17 h (ui-parity's remaining key tips, shortcut and context-menu work). [ui-parity.md](ui-parity.md)
 
@@ -359,6 +362,8 @@ XLSX shapes, text boxes and pictures now retain click hyperlinks and tooltips on
 | Date | Change | Summary |
 |---|---|---|
 | 2026-12-06 | minor | G1009: §19, `.xlsb` write: values, formulas, styles, names, sheet layout and print setup are written and read back; what is not written yet is listed by `xlsb_save_losses` (`xlsb_write_tests.rs`). |
+| 2026-12-06 | minor | G1003: Ctrl+Shift+Page Down / Page Up (`sheet.groupNext` / `sheet.groupPrevious`) select the next / previous visible sheet too, extending the sheet group (#9). |
+| 2026-12-06 | minor | G1013: legacy one-item array constant in OFFSET/INDIRECT inside an array-evaluated argument (ARRAYTOTEXT's) is lifted over again, and FORMULATEXT/ISFORMULA of a lifted array of references there are #VALUE! (regression from G0992; 13 measured rows). No score change. |
 | 2026-12-06 | minor | G0992: legacy FORMULATEXT/ISFORMULA of a range read the top-left cell, a one-item array in OFFSET/INDEX/INDIRECT gives a reference, legacy `TYPE(D1#)` is 64 (regression; 15 measured rows). No score change. |
 | 2026-12-06 | minor | G0990: linked-workbook and DDE caches (kept and written `externalLink` parts), macro-sheet cells and PivotTable cache items save `#SPILL!`, `#CALC!`, `#BLOCKED!`, `#CONNECT!`, `#CIRC!`, `#PYTHON!` and `#TIMEOUT!` as `#VALUE!`; Excel refuses a file holding one of those as plain error text (measured). Formulas keep the real error. |
 | 2026-12-05 | minor | G0974: text coerced to a number (VALUE, NUMBERVALUE, arithmetic, SUM) keeps its first 15 significant digits (cut, not rounded); text from 1E+308 up or below 1E-309 is #VALUE!, and a subnormal from 1E-309 reads as 0 (measured). |

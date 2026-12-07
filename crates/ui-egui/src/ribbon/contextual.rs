@@ -1,6 +1,9 @@
-use super::controls::{act, anchor_keytip, control_keytip, keytip, menu_items, sep};
+use super::controls::{act, anchor_keytip, control_keytip, invoke, keytip, menu_items, popup_command, sep, theme_colors};
 use super::galleries::{paint_table_swatch, table_gallery};
-use super::{Color32, Icon, Sense, SheetApp, Stroke, StrokeKind, Tokens, Ui, big_button, icon_button, json, keytip_table, vec2};
+use super::{
+    Color32, Icon, Sense, SheetApp, Stroke, StrokeKind, Tokens, Ui, big_button, color_palette, icon_button, json, keytip_table, small_button, vec2,
+};
+use gridcraft_engine::model::ShapeKind;
 
 /// Draws the Table Design tab: rename, resize, remove duplicates, convert to range, slicer, table options and the style strip.
 pub(super) fn table_design(app: &mut SheetApp, ui: &mut Ui) {
@@ -218,4 +221,103 @@ pub(super) fn picture_format(app: &mut SheetApp, ui: &mut Ui) {
         app.crop = None;
         act(app, "picture.crop", json!({"id": id, "reset": true}));
     }
+}
+
+/// The outline weights of Shape Format › Shape Outline › Weight, in points.
+const OUTLINE_WEIGHTS: [(&str, f64); 9] =
+    [("¼ pt", 0.25), ("½ pt", 0.5), ("¾ pt", 0.75), ("1 pt", 1.0), ("1½ pt", 1.5), ("2¼ pt", 2.25), ("3 pt", 3.0), ("4½ pt", 4.5), ("6 pt", 6.0)];
+
+/// Shape Format (a shape, text box or WordArt selected): Shape Fill and Shape Outline (colour,
+/// none, weight), then the Arrange commands for the shape.
+pub(super) fn shape_format(app: &mut SheetApp, ui: &mut Ui) {
+    let Some(id) = app.selected_shape() else { return };
+    let Some(kind) = app.session.active().and_then(|d| d.wb.active()).and_then(|sh| sh.shapes.iter().find(|s| s.id == id)).map(|s| s.kind) else {
+        return;
+    };
+    let line = matches!(kind, ShapeKind::Line | ShapeKind::Arrow);
+    let colors = theme_colors(app);
+    ui.vertical(|ui| {
+        // Shape Styles: a line has no inside, so Shape Fill is greyed out for it, as in Excel.
+        let fill = ui.add_enabled_ui(!line, |ui| small_button(ui, Icon::Fill, "Shape Fill", "Shape Fill: fill the shape with a colour", true)).inner;
+        control_keytip(app, ui, &fill, "shape.setFill");
+        let forced = !line && invoke(app, "shape.setFill");
+        egui::Popup::menu(&fill)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .open_memory(popup_command(forced, fill.clicked()))
+            .show(|ui| {
+                if let Some(c) = color_palette(ui, &colors, "No Fill") {
+                    act(app, "shape.setFill", json!({"id": id, "color": c}));
+                    ui.close();
+                }
+            });
+        let outline = small_button(ui, Icon::Pen, "Shape Outline", "Shape Outline: the colour and weight of the shape's outline", true);
+        control_keytip(app, ui, &outline, "shape.setOutline");
+        let forced = invoke(app, "shape.setOutline");
+        egui::Popup::menu(&outline)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .open_memory(popup_command(forced, outline.clicked()))
+            .show(|ui| {
+                if let Some(c) = color_palette(ui, &colors, "No Outline") {
+                    act(app, "shape.setOutline", json!({"id": id, "color": c}));
+                    ui.close();
+                }
+                ui.separator();
+                let lang = app.ui.language;
+                ui.menu_button(lang.tr("Weight"), |ui| {
+                    for (label, pt) in OUTLINE_WEIGHTS {
+                        if ui.button(label).clicked() {
+                            act(app, "shape.setOutline", json!({"id": id, "weight": pt}));
+                            ui.close();
+                        }
+                    }
+                });
+            });
+    });
+    sep(ui);
+    // Arrange: the same commands the Selection Pane and Page Layout key tips run.
+    let obj = json!({"kind": "shape", "id": id});
+    ui.vertical(|ui| {
+        let forward = small_button(ui, Icon::ChevronUp, "Bring Forward", "Bring Forward: move the shape in front of one object", true);
+        control_keytip(app, ui, &forward, "arrange.bringForward");
+        egui::Popup::menu(&forward).show(|ui| {
+            menu_items(
+                app,
+                ui,
+                &[
+                    ("Bring Forward", "arrange.bringForward", obj.clone()),
+                    ("Bring to Front", "arrange.bringForward", json!({"kind": "shape", "id": id, "toFront": true})),
+                ],
+            );
+        });
+        let backward = small_button(ui, Icon::Chevron, "Send Backward", "Send Backward: move the shape behind one object", true);
+        control_keytip(app, ui, &backward, "arrange.sendBackward");
+        egui::Popup::menu(&backward).show(|ui| {
+            menu_items(
+                app,
+                ui,
+                &[
+                    ("Send Backward", "arrange.sendBackward", obj.clone()),
+                    ("Send to Back", "arrange.sendBackward", json!({"kind": "shape", "id": id, "toBack": true})),
+                ],
+            );
+        });
+        let pane = small_button(ui, Icon::SheetList, "Selection Pane", "Selection Pane: list the objects on this sheet", false);
+        control_keytip(app, ui, &pane, "arrange.selectionPane");
+        if pane.clicked() {
+            app.open_dialog("selectionPane", json!({}));
+        }
+    });
+    ui.vertical(|ui| {
+        // Align and Group act on two or more objects; only one can be selected so far.
+        let several = "Select two or more objects to align or group them (only one object can be selected at a time so far)";
+        ui.add_enabled_ui(false, |ui| {
+            small_button(ui, Icon::AlignLeft, "Align", several, true);
+            small_button(ui, Icon::Group, "Group", several, true);
+        });
+        let rotate = small_button(ui, Icon::Orientation, "Rotate", "Rotate: turn the shape 90°", false);
+        control_keytip(app, ui, &rotate, "arrange.rotate");
+        if rotate.clicked() {
+            act(app, "arrange.rotate", obj.clone());
+        }
+    });
 }

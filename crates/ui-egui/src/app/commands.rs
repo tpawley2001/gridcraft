@@ -6,6 +6,9 @@ use super::{
 impl SheetApp {
     /// Runs an engine command (or a UI command) and handles UI requests it makes.
     pub fn run(&mut self, id: &str, params: Json) -> Result<Json, String> {
+        if id.starts_with("edit.paste") || matches!(id, "edit.copy" | "edit.cut") {
+            self.grid.end_mode = false;
+        }
         let r = self.run_command(id, params);
         // This copy leaves the system clipboard alone: note what it holds, so Paste can tell
         // that GridCraft's copy is newer while that text is still there.
@@ -37,6 +40,8 @@ impl SheetApp {
             "sheet.activate"
                 | "sheet.next"
                 | "sheet.previous"
+                | "sheet.groupNext"
+                | "sheet.groupPrevious"
                 | "sheet.move"
                 | "sheet.hide"
                 | "sheet.unhide"
@@ -273,7 +278,9 @@ impl SheetApp {
                 Ok(Json::Null)
             }
             "ui.window.maximize" => {
-                let on = p.get("on").and_then(Json::as_bool).unwrap_or(true);
+                // `on` wins; `toggle` flips the window's state as last recorded.
+                let toggle = p.get("toggle").and_then(Json::as_bool).unwrap_or(false);
+                let on = p.get("on").and_then(Json::as_bool).unwrap_or(!(toggle && self.window_maximized));
                 self.viewport_commands.push(egui::ViewportCommand::Maximized(on));
                 Ok(Json::Null)
             }

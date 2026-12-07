@@ -46,6 +46,8 @@ pub enum Shortcut {
     PasteValues,
     /// Ctrl+F2 (Cmd+F2 on macOS): File > Print, the print preview.
     PrintPreview,
+    /// Ctrl+Alt+5: select the first floating object, from which Tab cycles through the others.
+    FirstObject,
     /// Excel for Mac Control+Q: Quick Analysis (Windows Ctrl+Q is in `ribbon::shortcut`).
     QuickAnalysis,
 }
@@ -281,6 +283,7 @@ fn lookup_control_alt_shortcuts(ctx: LookupContext) -> Option<Shortcut> {
         Equals | Plus if ctrl_alt => Shortcut::Zoom(10),
         Minus if ctrl_alt && !mac => Shortcut::Zoom(-10),
         F9 if ctrl_alt => run("formulas.calculateNow"),
+        Num5 if ctrl_alt && !s => Shortcut::FirstObject,
         // Python in cells (Cmd+Option on macOS too).
         P if ctrl_alt && s => Shortcut::PythonMode,
         R if ctrl_alt && mac => run("view.collapseRibbon"),
@@ -337,6 +340,12 @@ fn lookup_function_shortcuts(ctx: LookupContext) -> Option<Shortcut> {
         F3 if plain && s => Shortcut::Dialog("insertFunction", json!({})),
         F3 if plain => Shortcut::Dialog("pasteName", json!({"shortcut": true})),
         F4 if cmd && !s => run("file.close"),
+        F6 if cmd && !mac && s => Shortcut::Run("window.next", json!({"previous": true})),
+        F6 if cmd && !mac => run("window.next"),
+        // Windows/Linux window keys: restore, minimize, maximize or restore the window.
+        F5 if ctrl && !s && !mac => Shortcut::Run("ui.window.maximize", json!({"on": false})),
+        F9 if ctrl && !s && !mac => Shortcut::Run("ui.window.minimize", json!({})),
+        F10 if ctrl && !s && !mac => Shortcut::Run("ui.window.maximize", json!({"toggle": true})),
         F5 if plain && s => Shortcut::Dialog("find", json!({})),
         F5 if plain => Shortcut::Dialog("goTo", json!({})),
         F7 if plain && !s => Shortcut::Dialog("spelling", json!({})),
@@ -416,6 +425,7 @@ pub(crate) fn dispatch(app: &mut SheetApp, ctx: &egui::Context, key: Key, physic
         }
         Shortcut::PrintPreview => app.open_backstage(crate::backstage::Page::Print),
         Shortcut::QuickAnalysis => crate::ribbon::quick_analysis(app),
+        Shortcut::FirstObject => app.select_first_object(),
         Shortcut::ContextMenu => app.grid.context_menu = Some(geo.cell_rect(sh, active).center()),
         Shortcut::DropDown => {
             if sh.validations.iter().any(|d| d.in_cell_dropdown && d.ranges.iter().any(|r| r.contains(active))) {

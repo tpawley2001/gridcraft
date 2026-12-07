@@ -250,6 +250,44 @@ pub fn open_action(sh: &Sheet, o: ObjRef) -> OpenAction {
 }
 
 impl SheetApp {
+    /// The active sheet's objects in stacking order, bottom first: the `arrange.selectionPane` list.
+    pub(crate) fn stacking_order(&mut self) -> Vec<ObjRef> {
+        let list = self.session.run("arrange.selectionPane", json!({})).unwrap_or(serde_json::Value::Null);
+        let items = list.as_array().map(Vec::as_slice).unwrap_or_default();
+        items
+            .iter()
+            .filter_map(|it| {
+                let kind = ObjKind::parse(it.get("kind")?.as_str()?)?;
+                let id = u32::try_from(it.get("id")?.as_u64()?).ok()?;
+                Some(ObjRef::new(kind, id))
+            })
+            .collect()
+    }
+
+    /// Tab / Shift+Tab with an object selected (Excel): selects the next (`forward`) or previous
+    /// object in stacking order, wrapping at the ends. The active cell does not move.
+    pub(crate) fn cycle_object(&mut self, forward: bool) {
+        let order = self.stacking_order();
+        let n = order.len();
+        if n == 0 {
+            return;
+        }
+        let at = self.selected_object.and_then(|o| order.iter().position(|x| *x == o));
+        let next = match at {
+            Some(i) if forward => (i + 1) % n,
+            Some(i) => (i + n - 1) % n,
+            None => 0,
+        };
+        self.selected_object = order.get(next).copied();
+    }
+
+    /// Ctrl+Alt+5 (Excel): selects the bottom object of the stack; nothing on a sheet without objects.
+    pub(crate) fn select_first_object(&mut self) {
+        if let Some(o) = self.stacking_order().first().copied() {
+            self.selected_object = Some(o);
+        }
+    }
+
     /// Double-click on an object: selects it and opens what edits it (a text box in place, the
     /// Format Chart pane, the equation editor).
     pub fn open_object(&mut self, o: ObjRef) -> OpenAction {
@@ -275,6 +313,11 @@ impl SheetApp {
     /// The selected object's id when it is a picture (Picture Format, Crop).
     pub fn selected_image(&self) -> Option<u32> {
         self.selected_object.filter(|o| o.kind == ObjKind::Image).map(|o| o.id)
+    }
+
+    /// The selected object's id when it is a shape, text box or WordArt (Shape Format).
+    pub fn selected_shape(&self) -> Option<u32> {
+        self.selected_object.filter(|o| o.kind == ObjKind::Shape).map(|o| o.id)
     }
 
     /// Selects the object with id `id` on the active sheet, whatever its kind; `None` (or an id

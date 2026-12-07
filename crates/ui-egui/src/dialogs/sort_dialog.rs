@@ -14,8 +14,18 @@ use crate::theme::Tokens;
 
 /// Commands that change which worksheet is shown or which worksheets exist: refused while Sort is
 /// open, so Sort always acts on the worksheet it opened on.
-const SHEET_COMMANDS: [&str; 8] =
-    ["sheet.activate", "sheet.next", "sheet.previous", "sheet.move", "sheet.hide", "sheet.unhide", "home.insertSheet", "home.deleteSheet"];
+const SHEET_COMMANDS: [&str; 10] = [
+    "sheet.activate",
+    "sheet.next",
+    "sheet.previous",
+    "sheet.groupNext",
+    "sheet.groupPrevious",
+    "sheet.move",
+    "sheet.hide",
+    "sheet.unhide",
+    "home.insertSheet",
+    "home.deleteSheet",
+];
 
 /// What the dialog keeps besides its field values.
 #[derive(Clone, Debug, Default)]

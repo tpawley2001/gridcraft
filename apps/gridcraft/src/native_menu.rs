@@ -175,6 +175,8 @@ fn tree() -> Vec<(&'static str, Vec<Entry>)> {
                 ("New Window", "view.newWindow", None),
                 ("Next Sheet", "sheet.next", None),
                 ("Previous Sheet", "sheet.previous", None),
+                ("Select Next Sheet Too", "sheet.groupNext", None),
+                ("Select Previous Sheet Too", "sheet.groupPrevious", None),
                 ("-", "", None),
             ],
         ),

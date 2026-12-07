@@ -26,8 +26,8 @@ use std::sync::Arc;
 
 use gridcraft_core::{CellError, CellRef, DateSystem, MAX_COLS, MAX_ROWS, RangeRef, Value};
 use gridcraft_model::{
-    CalcMode, Cell, Color, Comment, EditRange, Formula, Hyperlink, LineInfo, Orientation, PasswordHash, PrintSettings, Sheet, SheetProtection,
-    SheetViewMode, StyleId, Visibility, Workbook,
+    CalcMode, Cell, Color, Comment, EditRange, Formula, Hyperlink, LineInfo, MAX_RUNS_PER_CELL, MAX_RUNS_PER_WORKBOOK, Orientation, PasswordHash,
+    PrintSettings, Run, RunFont, Sheet, SheetProtection, SheetViewMode, StyleId, Visibility, Workbook, split_runs,
 };
 use quick_xml::NsReader;
 use quick_xml::XmlVersion;
@@ -111,6 +111,8 @@ struct Budget {
     /// Hyperlink cells and comments on the sheet being read; reset per sheet.
     links: usize,
     comments: usize,
+    /// Rich-text runs attached to cells so far (at most `MAX_RUNS_PER_WORKBOOK`).
+    runs: usize,
 }
 impl Budget {
     fn text(&mut self, len: usize) -> Result<(), IoError> {
@@ -213,7 +215,7 @@ pub fn read_xlsb_with(bytes: &[u8], functions: crate::FunctionInfo) -> Result<(W
         }
     }
     let mut budget = Budget::default();
-    let (styles, formats) = import_styles(&mut package, &types, &rels, &mut wb, &mut budget, &mut report);
+    let (styles, formats, run_fonts) = import_styles(&mut package, &types, &rels, &mut wb, &mut budget, &mut report);
     // Column widths count digits of the Normal font, read with the styles above.
     let dw = wb.digit_width();
     let dxfs = dxf::import(&mut package, &types, &rels, &mut budget, &mut report);
@@ -229,9 +231,9 @@ pub fn read_xlsb_with(bytes: &[u8], functions: crate::FunctionInfo) -> Result<(W
             return Err(invalid("external shared-string relationship"));
         }
         check_type(&types, &rel.target, STRINGS)?;
-        shared_strings(&required(&mut package, &rel.target)?, &mut budget, &mut report)?
+        shared_strings(&required(&mut package, &rel.target)?, run_fonts, &mut budget, &mut report)?
     } else {
-        vec![]
+        Strings { fonts: run_fonts, ..Strings::default() }
     };
     let persons = persons(&mut package, &rels, &mut report);
     let cell_meta = cell_meta::read(&mut package, &rels, &mut report);
@@ -1127,22 +1129,32 @@ fn name_record(b: &mut Bytes<'_>) -> Result<Lbl, IoError> {
     })
 }
 
+/// A RichStr's text ([MS-XLSB] 2.5.122), without its formatting runs.
 fn rich_string(b: &mut Bytes<'_>) -> Result<String, IoError> {
+    rich_string_runs(b).map(|(text, _)| text)
+}
+
+/// A RichStr's text and its StrRuns (2.5.121: `ich`, the first UTF-16 unit of the run, and
+/// `ifnt`, the BrtFont it uses), as written.
+fn rich_string_runs(b: &mut Bytes<'_>) -> Result<(String, Vec<(u16, u16)>), IoError> {
     let flags = b.u8()?;
     let text = b.text(32767)?;
     // A RichStr is always the last field of its record (BrtSSTItem,
-    // BrtCellRichSt) and neither its formatting runs nor its phonetic data
-    // are imported, so once the main text is read a short or oddly sized
-    // tail drops the rest of the record instead of refusing the file.
+    // BrtCellRichSt) and its phonetic data is not imported, so once the
+    // main text is read a short or oddly sized tail drops the rest of the
+    // record (and the runs, when the run array is cut short) instead of
+    // refusing the file.
+    let mut runs = vec![];
     if flags & 1 != 0 {
         let count = b.u32()?;
         if count > 32767 {
             return Err(invalid("too many rich-text runs"));
         }
-        if b.take(count as usize * 4).is_err() {
+        let Ok(raw) = b.take(count as usize * 4) else {
             b.rest = &[];
-            return Ok(text);
-        }
+            return Ok((text, runs));
+        };
+        runs = raw.as_chunks::<4>().0.iter().map(|&[i0, i1, f0, f1]| (u16::from_le_bytes([i0, i1]), u16::from_le_bytes([f0, f1]))).collect();
     }
     if flags & 2 != 0 {
         // [MS-XLSB] 2.5.103 PhRun: ichFirst, ichMom, cchMom, ifnt (u16 each)
@@ -1151,7 +1163,85 @@ fn rich_string(b: &mut Bytes<'_>) -> Result<String, IoError> {
         let _ = phonetic_tail(b);
         b.rest = &[];
     }
-    Ok(text)
+    Ok((text, runs))
+}
+
+/// The cell runs of `text` from its StrRuns, each with the font its `ifnt` names in `fonts`; text
+/// before the first run is a run that sets nothing. `ich` counts UTF-16 units and `Run::len` UTF-8
+/// bytes. `None` (flat text) when there are no runs, too many, runs out of order or splitting a
+/// character, an `ich` past the text or an `ifnt` past the font list. A run starting at the very
+/// end of the text covers nothing and is ignored.
+fn str_runs(text: &str, raw: &[(u16, u16)], fonts: &[RunFont]) -> Option<Vec<Run>> {
+    if raw.is_empty() || raw.len() > MAX_RUNS_PER_CELL {
+        return None;
+    }
+    // Byte offset of each UTF-16 position that starts a character, plus the end.
+    let mut starts = HashMap::new();
+    let mut unit = 0usize;
+    for (byte, ch) in text.char_indices() {
+        starts.insert(unit, byte);
+        unit += ch.len_utf16();
+    }
+    let end16 = unit;
+    let mut pieces: Vec<(usize, RunFont)> = Vec::with_capacity(raw.len() + 1);
+    let mut last: Option<usize> = None;
+    for &(ich, ifnt) in raw {
+        let ich = usize::from(ich);
+        if last.is_some_and(|l| ich <= l) {
+            return None;
+        }
+        last = Some(ich);
+        if ich == end16 {
+            continue;
+        }
+        let byte = *starts.get(&ich)?;
+        let font = fonts.get(usize::from(ifnt))?.clone();
+        if pieces.is_empty() && byte > 0 {
+            pieces.push((0, RunFont::default()));
+        }
+        pieces.push((byte, font));
+    }
+    let mut runs = Vec::with_capacity(pieces.len());
+    for (i, (start, font)) in pieces.iter().enumerate() {
+        let next = pieces.get(i + 1).map_or(text.len(), |(s, _)| *s);
+        runs.push(Run { len: u32::try_from(next.checked_sub(*start)?).ok()?, font: font.clone() });
+    }
+    split_runs(text, &runs).is_some().then_some(runs)
+}
+
+#[cfg(test)]
+mod str_run_tests {
+    use super::*;
+
+    #[test]
+    fn ich_counts_utf16_units_and_must_start_a_character() {
+        let fonts = vec![RunFont::default(), RunFont { bold: Some(true), ..RunFont::default() }];
+        // "é😀ab": 😀 is UTF-16 units 1-2, so ich 3 is "a" (byte 6).
+        let r = str_runs("é😀ab", &[(1, 1), (3, 0)], &fonts).map(|r| r.iter().map(|r| r.len).collect::<Vec<_>>());
+        assert_eq!(r, Some(vec![2, 4, 2]));
+        // ich 2 falls between the halves of the surrogate pair: flat text.
+        assert_eq!(str_runs("é😀ab", &[(2, 1)], &fonts), None);
+        // A run at the very end of the text is ignored.
+        assert_eq!(str_runs("ab", &[(1, 1), (2, 0)], &fonts).map(|r| r.len()), Some(2));
+    }
+
+    #[test]
+    fn a_cut_short_run_array_keeps_the_text() {
+        // fRichStr, "ab", 2 runs announced, one written.
+        let mut data = vec![1u8, 2, 0, 0, 0, b'a', 0, b'b', 0, 2, 0, 0, 0];
+        data.extend([1, 0, 0, 0]);
+        let (text, runs) = rich_string_runs(&mut Bytes::new(&data)).expect("text is kept");
+        assert_eq!((text.as_str(), runs.len()), ("ab", 0));
+    }
+}
+
+/// The shared-string table: the strings, the runs of the rich ones, and the BrtFont list (as run
+/// fonts) that inline rich cells use too.
+#[derive(Default)]
+struct Strings {
+    text: Vec<Arc<str>>,
+    runs: HashMap<usize, Vec<Run>>,
+    fonts: Vec<RunFont>,
 }
 
 fn phonetic_tail(b: &mut Bytes<'_>) -> Result<(), IoError> {
@@ -1164,7 +1254,7 @@ fn phonetic_tail(b: &mut Bytes<'_>) -> Result<(), IoError> {
     Ok(())
 }
 
-fn shared_strings(bytes: &[u8], budget: &mut Budget, report: &mut ReadReport) -> Result<Vec<Arc<str>>, IoError> {
+fn shared_strings(bytes: &[u8], fonts: Vec<RunFont>, budget: &mut Budget, report: &mut ReadReport) -> Result<Strings, IoError> {
     let mut records = Records::new(bytes);
     let Some((159, payload)) = records.next(report)? else {
         return Err(invalid("missing shared-string begin record"));
@@ -1177,6 +1267,7 @@ fn shared_strings(bytes: &[u8], budget: &mut Budget, report: &mut ReadReport) ->
         return Err(IoError::TooLarge("invalid or oversized shared-string count".into()));
     }
     let mut strings = vec![];
+    let mut runs = HashMap::new();
     while let Some((id, payload)) = records.next(report)? {
         match id {
             160 => {
@@ -1184,16 +1275,19 @@ fn shared_strings(bytes: &[u8], budget: &mut Budget, report: &mut ReadReport) ->
                 if strings.len() != unique as usize {
                     return Err(invalid("shared-string count does not match records"));
                 }
-                return Ok(strings);
+                return Ok(Strings { text: strings, runs, fonts });
             }
             19 => {
                 if strings.len() >= unique as usize {
                     return Err(invalid("too many shared-string items"));
                 }
                 let mut b = Bytes::new(payload);
-                let text = rich_string(&mut b)?;
+                let (text, raw) = rich_string_runs(&mut b)?;
                 b.finish()?;
                 budget.text(text.len())?;
+                if let Some(r) = str_runs(&text, &raw, &fonts) {
+                    runs.insert(strings.len(), r);
+                }
                 strings.push(Arc::from(text));
             }
             _ => return Err(invalid("unexpected shared-string record")),
@@ -1211,9 +1305,9 @@ fn import_styles(
     wb: &mut Workbook,
     budget: &mut Budget,
     report: &mut ReadReport,
-) -> (Vec<StyleId>, HashMap<u16, String>) {
+) -> (Vec<StyleId>, HashMap<u16, String>, Vec<RunFont>) {
     let mut rels = rels.iter().filter(|r| r.kind == "styles");
-    let Some(rel) = rels.next() else { return (vec![], HashMap::new()) };
+    let Some(rel) = rels.next() else { return (vec![], HashMap::new(), vec![]) };
     let text_before = budget.text;
     let mut parse = || -> Result<_, IoError> {
         if rel.external || rels.next().is_some() {
@@ -1223,14 +1317,15 @@ fn import_styles(
         styles::parse(&required(package, &rel.target)?, budget)
     };
     match parse() {
-        Ok(parsed) => {
+        Ok(mut parsed) => {
             let formats = parsed.formats.clone();
-            (styles::build(parsed, wb, report), formats)
+            let run_fonts = std::mem::take(&mut parsed.run_fonts);
+            (styles::build(parsed, wb, report), formats, run_fonts)
         }
         Err(e) => {
             budget.text = text_before;
             report.warn(format!("XLSB styles could not be imported; default styles were used: {e}"));
-            (vec![], HashMap::new())
+            (vec![], HashMap::new(), vec![])
         }
     }
 }
@@ -1436,8 +1531,12 @@ impl FormulaGroups for Target<'_> {
 const SHORT_CELLS: std::ops::RangeInclusive<u16> = 12..=18;
 const SHORT_CELL_OFFSET: u16 = 11;
 
-fn value<'a>(id: u16, b: &mut Bytes<'a>, strings: &[Arc<str>], budget: &mut Budget) -> Result<(Value, Option<FormulaBytes<'a>>), IoError> {
+type CellValue<'a> = (Value, Option<Vec<Run>>, Option<FormulaBytes<'a>>);
+
+/// A cell record's value, its rich-text runs (shared or inline rich strings) and formula bytes.
+fn value<'a>(id: u16, b: &mut Bytes<'a>, strings: &Strings, budget: &mut Budget) -> Result<CellValue<'a>, IoError> {
     let id = if SHORT_CELLS.contains(&id) { id - SHORT_CELL_OFFSET } else { id };
+    let mut runs = None;
     let value = match id {
         1 => Value::Empty,
         2 => {
@@ -1447,21 +1546,31 @@ fn value<'a>(id: u16, b: &mut Bytes<'a>, strings: &[Arc<str>], budget: &mut Budg
             if !n.is_finite() {
                 return Err(invalid("nonfinite RK number"));
             }
-            Value::Number(n)
+            crate::stored_number(n)
         }
         3 | 11 => Value::Error(error(b.u8()?)?),
         4 | 10 => Value::Bool(boolean(b)?),
-        5 | 9 => Value::Number(b.f64()?),
-        6 | 8 | 62 => {
-            let s = if id == 62 { rich_string(b)? } else { b.text(32767)? };
+        5 | 9 => crate::stored_number(b.f64()?),
+        6 | 8 => {
+            let s = b.text(32767)?;
             budget.text(s.len())?;
             Value::Text(Arc::from(s))
         }
-        7 => Value::Text(strings.get(b.u32()? as usize).cloned().ok_or_else(|| invalid("shared-string index is out of bounds"))?),
+        62 => {
+            let (s, raw) = rich_string_runs(b)?;
+            budget.text(s.len())?;
+            runs = str_runs(&s, &raw, &strings.fonts);
+            Value::Text(Arc::from(s))
+        }
+        7 => {
+            let i = b.u32()? as usize;
+            runs = strings.runs.get(&i).cloned();
+            Value::Text(strings.text.get(i).cloned().ok_or_else(|| invalid("shared-string index is out of bounds"))?)
+        }
         _ => return Err(invalid("unsupported cell record")),
     };
     let rgce = if (8..=11).contains(&id) { Some(cached_formula(b)?) } else { None };
-    Ok((value, rgce))
+    Ok((value, runs, rgce))
 }
 
 /// The formula of `rgce` at `pos`; `Err` when it can't be represented. A lone constant (`=42`)
@@ -1664,7 +1773,7 @@ fn macro_sheet(
     types: &[Entry],
     path: &str,
     name: &str,
-    strings: &[Arc<str>],
+    strings: &Strings,
     styles: &[StyleId],
     dw: f64,
     dxfs: &[gridcraft_model::Style],
@@ -1692,7 +1801,7 @@ fn macro_sheet(
 fn worksheet(
     bytes: &[u8],
     name: &str,
-    strings: &[Arc<str>],
+    strings: &Strings,
     styles: &[StyleId],
     dw: f64,
     dxfs: &[gridcraft_model::Style],
@@ -1803,7 +1912,7 @@ fn worksheet(
                 }
                 let style_ref = b.u32()? & 0x00ff_ffff; // Low 24 bits are iStyleRef.
                 let style = styles.get(style_ref as usize).copied().unwrap_or(StyleId::DEFAULT);
-                let (value, rgce) = value(id, &mut b, strings, budget)?;
+                let (value, runs, rgce) = value(id, &mut b, strings, budget)?;
                 b.finish()?;
                 let pos = CellRef::new(r, c);
                 let exp = rgce.and_then(|(tokens, _)| exp_row(tokens));
@@ -1831,6 +1940,11 @@ fn worksheet(
                     cell.formula = formula.map(Arc::new);
                     cell.style = style;
                     sheet.cells.set(pos, cell);
+                    // Rich-text runs, while the workbook's run budget lasts (as for .xlsx).
+                    if let Some(runs) = runs.filter(|r| r.len() <= MAX_RUNS_PER_WORKBOOK.saturating_sub(budget.runs)) {
+                        budget.runs += runs.len();
+                        sheet.cell_runs.insert(pos, runs);
+                    }
                 }
                 col = Some(c);
             }

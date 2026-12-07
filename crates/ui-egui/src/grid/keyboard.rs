@@ -28,9 +28,31 @@ fn keyboard_elsewhere(app: &SheetApp, ctx: &egui::Context, resp: &egui::Response
         || app.macros.question.is_some()
 }
 
+/// Excel: F4 repeats the last action on the selection; with nothing to repeat, or with Shift or
+/// Alt held, it does nothing.
+fn repeat_last_action(app: &mut SheetApp, m: egui::Modifiers) {
+    if !m.shift && !m.alt && app.session.last_action.is_some() {
+        app.run_or_alert("edit.repeat", json!({}));
+        app.grid.ensure_visible = true;
+    }
+}
+
+/// Whether the grid does not take keys this frame ([`keyboard_elsewhere`]). End mode lasts only
+/// while the grid keeps the keyboard and the window its focus.
+fn grid_lost_keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Response) -> bool {
+    if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(false)))) {
+        app.grid.end_mode = false;
+    }
+    let elsewhere = keyboard_elsewhere(app, ctx, resp);
+    if elsewhere {
+        app.grid.end_mode = false;
+    }
+    elsewhere
+}
+
 /// Grid keyboard handling when no text field has focus.
 pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Response, geo: &Geo, sh: &Sheet) {
-    if keyboard_elsewhere(app, ctx, resp) {
+    if grid_lost_keyboard(app, ctx, resp) {
         return;
     }
     if ctx.memory(|m| m.focused()).is_none() {
@@ -88,8 +110,9 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
                 seed_editor(app, text);
                 return;
             }
-            egui::Event::Key { key, physical_key, pressed: true, modifiers: m, .. } => {
+            egui::Event::Key { key, physical_key, pressed: true, modifiers: m, repeat } => {
                 use egui::Key;
+                let Some((key, m)) = end_mode_key(app, ctx, key, m, repeat) else { continue };
                 let painting = painter_key(app, key, m);
                 let Some(m) = selection_mode_key(app, sh, key, m) else {
                     paint_after_key(app, painting);
@@ -112,8 +135,7 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
                     Key::ArrowRight => mv(app, 0, if sh.right_to_left { -1 } else { 1 }),
                     Key::PageDown if !cmd => mv(app, page, 0),
                     Key::PageUp if !cmd => mv(app, -page, 0),
-                    Key::PageDown => app.run_or_alert("sheet.next", json!({})),
-                    Key::PageUp => app.run_or_alert("sheet.previous", json!({})),
+                    Key::PageDown | Key::PageUp => sheet_key(app, key == Key::PageDown, shift),
                     // Add mode: Home and End move the active cell as arrows do, keeping the selected areas.
                     Key::Home if cmd => {
                         let r = sh.freeze.map(|f| f.0).unwrap_or(0);
@@ -174,7 +196,7 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
                     }
                     Key::F8 if !cmd => toggle_selection_mode(app, shift),
                     Key::F9 => app.run_or_alert("formulas.calculateNow", json!({})),
-                    Key::F4 if !cmd => {}
+                    Key::F4 if !cmd => repeat_last_action(app, m),
                     // Ctrl+Shift+letter (⌘⇧letter) runs the macro with that shortcut, unless GridCraft uses it.
                     _ if cmd && shift && !m.alt && crate::macro_ui::run_shortcut(app, key) => {}
                     _ if cmd && !crate::keymap::altgr_text(ctx, m, ctx.os() == egui::os::OperatingSystem::Mac) => {
@@ -189,6 +211,35 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
             _ => {}
         }
     }
+}
+
+/// End mode's part of a key press. Plain End turns End mode on or off (a held End toggles once);
+/// while it is on, the next key ends it, and an arrow, Shift+arrow or Home is handled as its
+/// Ctrl form (Ctrl+arrow, Ctrl+Shift+arrow, Ctrl+End). The key and modifiers to handle the
+/// press with, or `None` when End mode took it.
+fn end_mode_key(app: &mut SheetApp, ctx: &egui::Context, key: egui::Key, m: egui::Modifiers, repeat: bool) -> Option<(egui::Key, egui::Modifiers)> {
+    use egui::Key;
+    let plain = !m.alt && !m.ctrl && !m.command && !m.mac_cmd;
+    if key == Key::End && plain && !m.shift {
+        if !repeat {
+            app.grid.end_mode = !app.grid.end_mode;
+        }
+        return None;
+    }
+    if !std::mem::take(&mut app.grid.end_mode) || !plain {
+        return Some((key, m));
+    }
+    // The platform's Ctrl: Command on macOS.
+    let jump = if ctx.os() == egui::os::OperatingSystem::Mac {
+        egui::Modifiers { mac_cmd: true, command: true, ..m }
+    } else {
+        egui::Modifiers { ctrl: true, command: true, ..m }
+    };
+    Some(match key {
+        Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight => (key, jump),
+        Key::Home if !m.shift => (Key::End, jump),
+        _ => (key, m),
+    })
 }
 
 /// Where the selection was before a selection key pressed while the Format Painter is armed:
@@ -391,6 +442,7 @@ fn paste_values_key(ctx: &egui::Context, events: &[egui::Event]) -> bool {
 /// key press itself is in this frame's events, the key already pasted the values and this
 /// paired event is dropped, so the cells are not pasted a second time in full.
 fn paste_event(app: &mut SheetApp, ctx: &egui::Context, values_key: bool, text: String) {
+    app.grid.end_mode = false;
     if values_key {
         return;
     }
@@ -543,4 +595,16 @@ fn cancel_pending(app: &mut SheetApp) {
         app.session.clipboard = None;
         app.session.format_painter = None;
     }
+}
+
+/// Ctrl+Page Down / Page Up switch to the next / previous sheet; with Shift they select it too
+/// (extend the sheet group).
+fn sheet_key(app: &mut SheetApp, down: bool, shift: bool) {
+    let id = match (down, shift) {
+        (true, false) => "sheet.next",
+        (false, false) => "sheet.previous",
+        (true, true) => "sheet.groupNext",
+        (false, true) => "sheet.groupPrevious",
+    };
+    app.run_or_alert(id, json!({}));
 }

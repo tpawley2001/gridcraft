@@ -715,6 +715,8 @@ pub struct Session {
     /// Review › Notes › Show All Notes: every note is displayed. An application display setting
     /// (like Excel's comment indicator option), so it's not saved in the file.
     pub show_all_notes: bool,
+    /// The last menu command that changed the workbook on the selection, for Repeat (F4).
+    pub last_action: Option<(String, Json)>,
     /// Whether `link.open` may open web and e-mail addresses without the user's confirmation
     /// (#2181). Host code sets it; no command does.
     pub link_policy: links::LinkPolicy,
@@ -1096,6 +1098,7 @@ impl Session {
         {
             cmd::sheet::refit_objects(wb, &mut d.wb);
         }
+        self.note_repeatable(id, spec, &params, result.is_ok(), before.as_ref().map(|(uid, wb, _)| (*uid, wb)));
         let epoch_changed = self.group_epoch != group_epoch;
         let in_group_now = before.as_ref().is_some_and(|(uid, ..)| self.in_group(*uid));
         let was_open = start.is_some_and(|(was_open, _)| was_open);
@@ -1160,6 +1163,19 @@ impl Session {
             self.bound_tail(uid);
         }
         result
+    }
+
+    /// Repeat (F4) remembers the last top-level menu command that changed the workbook on the
+    /// selection. `ok` is whether the command succeeded; `before` is the active document's uid and
+    /// workbook before the command.
+    fn note_repeatable(&mut self, id: &str, spec: &cmd::CommandSpec, params: &Json, ok: bool, before: Option<(u64, &Arc<Workbook>)>) {
+        if !ok || self.depth != 0 {
+            return;
+        }
+        let changed = before.is_some_and(|(uid, wb)| self.docs.iter().any(|d| d.uid == uid && !Arc::ptr_eq(&d.wb, wb)));
+        if changed && cmd::repeatable(spec, params) {
+            self.last_action = Some((id.to_string(), params.clone()));
+        }
     }
 
     /// Repeats a grouped edit on the other grouped sheets of document `uid`, and drops a group the

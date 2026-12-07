@@ -308,6 +308,7 @@ pub(super) const CORE: &[(&str, &str)] = &[
     ("Point", "ポイント"),
     ("Calculate", "計算"),
     ("Select destination and press Enter or choose Paste", "貼り付け先を選び、Enter キーを押すか [貼り付け] を選びます"),
+    ("End Mode", "End モード"),
     ("Extend Selection", "選択範囲の拡張"),
     ("Add or Remove Selection", "選択範囲の追加または削除"),
     ("General", "標準"),
