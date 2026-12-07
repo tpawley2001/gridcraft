@@ -372,11 +372,10 @@ impl NumberFormat {
                 Some(render::render_general(sec, &text))
             }
             SecKind::Date => {
-                if minus && sys == DateSystem::D1900 {
-                    None
-                } else {
-                    render::render_date(sec, n.abs(), sys)
-                }
+                // Measured: in the 1900 system a negative value in a date or time section is
+                // unshowable even when the section drops the sign (`0;h:mm`); only a section
+                // whose one date code is an elapsed count (`0;[h]`) shows the magnitude.
+                if n < 0.0 && sys == DateSystem::D1900 && (minus || !sec.is_elapsed_only()) { None } else { render::render_date(sec, n.abs(), sys) }
             }
             SecKind::Number => Some(render::render_number(sec, n.abs())),
         };

@@ -668,6 +668,9 @@ fn text_uncached(v: &Value, code: &str, sys: DateSystem) -> Result<String, CellE
         return Ok(String::new());
     }
     let fmt = NumberFormat::parse(code);
+    if fmt.inner.invalid {
+        return Err(CellError::Value);
+    }
     let n = match v.scalar() {
         Value::Error(e) => return Err(e),
         Value::Empty => 0.0,
