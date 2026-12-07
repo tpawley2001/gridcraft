@@ -192,6 +192,9 @@ pub struct UiState {
     pub high_contrast: bool,
     pub ribbon_tab: String,
     pub ribbon_collapsed: bool,
+    /// Full-screen mode (Ctrl+Shift+F1): the window covers the screen and the ribbon and status
+    /// bar are not drawn. App-wide and never saved.
+    pub full_screen: bool,
     /// Whether the current workbook window's formula bar is manually expanded. Like the ribbon
     /// tab, this is parked in `WindowUi` when another window is drawn or activated.
     pub formula_bar_expanded: bool,
@@ -264,6 +267,7 @@ impl Default for UiState {
             high_contrast: false,
             ribbon_tab: "Home".into(),
             ribbon_collapsed: false,
+            full_screen: false,
             formula_bar_expanded: false,
             formula_bar_lines: formula_bar::MAX_LINES,
             status_bar: true,
@@ -563,6 +567,25 @@ mod viewport_command_tests {
             a.window_maximized = maximized;
             assert!(a.run("ui.window.maximize", params.clone()).is_ok());
             assert_eq!(a.viewport_commands, vec![expected], "{params} with maximized = {maximized}");
+        }
+    }
+
+    #[test]
+    fn full_screen_queues_the_window_change_only_when_the_mode_changes() {
+        use egui::ViewportCommand::Fullscreen;
+        let mut a = crate::SheetApp::new(gridcraft_engine::Session::new(), crate::Services::default());
+        for (start, id, params, expected, after) in [
+            (false, "view.fullScreen", serde_json::json!({}), vec![Fullscreen(true)], true),
+            (true, "view.fullScreen", serde_json::json!({}), vec![Fullscreen(false)], false),
+            (true, "view.fullScreen", serde_json::json!({"on": true}), vec![], true),
+            (false, "view.fullScreen", serde_json::json!({"on": false}), vec![], false),
+            (true, "ui.ribbonTab", serde_json::json!({"tab": "Insert"}), vec![Fullscreen(false)], false),
+        ] {
+            a.viewport_commands.clear();
+            a.ui.full_screen = start;
+            assert!(a.run(id, params.clone()).is_ok(), "{id} {params}");
+            assert_eq!(a.viewport_commands, expected, "{id} {params} from {start}");
+            assert_eq!(a.ui.full_screen, after, "{id} {params} from {start}");
         }
     }
 }

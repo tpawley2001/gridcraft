@@ -268,6 +268,7 @@ pub fn handle(app: &mut SheetApp, ctx: &egui::Context, method: &str, p: &Json) -
                     "{delimiter?, at?} → as data.fromTextCsv {text, delimiter?, at?} with the text on the system clipboard: into a new sheet, or at the cell `at`",
                 ),
                 ("view.collapseRibbon", "Collapse Ribbon", ""),
+                ("view.fullScreen", "Full Screen", "{on?: bool}"),
                 (
                     "view.expandFormulaBar",
                     "Expand Formula Bar",
@@ -352,6 +353,7 @@ pub fn handle(app: &mut SheetApp, ctx: &egui::Context, method: &str, p: &Json) -
         "document.inspect" | "sheet.read" | "cell.get" | "selection.stats" => wrap(direct(app, method, p, false)),
         "ui.inspect" => ok(inspect(app, ctx)),
         "ui.ribbon" => {
+            app.set_full_screen(false);
             app.ui.ribbon_tab = s("tab").unwrap_or("Home").to_string();
             app.ui.ribbon_collapsed = false;
             ok(Json::Null)
