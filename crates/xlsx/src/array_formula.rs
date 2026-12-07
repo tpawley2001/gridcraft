@@ -348,6 +348,16 @@ struct Legacy<'a> {
     /// Analysing a one-item array constant that is INDEX's, OFFSET's or INDIRECT's single-value
     /// argument, which legacy Excel reduces to its element as it does a larger array.
     reference_position: bool,
+    /// Analysing (at any depth) an argument evaluated as an array the way a dynamic-array formula is
+    /// ([`array_evaluated`]): a reference function there is lifted over an array constant at its
+    /// position, and FORMULATEXT/ISFORMULA over an array of references.
+    array_evaluated: bool,
+    /// The formula has an argument evaluated as an array ([`array_evaluated`]): a one-item array
+    /// constant as a reference function's position is then lifted over throughout the formula.
+    lifting: bool,
+    /// Analysing the reference argument of an OFFSET whose result is read as one value (see
+    /// [`Legacy::call`]).
+    value_chain: bool,
     /// Analysing a reference/value-list argument (SUM's, CONCAT's), where a FILTERXML call gives
     /// only its first match (see [`Legacy::expr`]).
     first_match: bool,
@@ -387,6 +397,9 @@ impl<'a> Legacy<'a> {
             union_arg: false,
             first_of_array: false,
             reference_position: false,
+            array_evaluated: false,
+            lifting: false,
+            value_chain: false,
             first_match: false,
             list_operand: false,
             criteria_range: false,
@@ -406,6 +419,9 @@ impl<'a> Legacy<'a> {
 
     /// The whole cell formula: a multi-valued result shows its top-left value.
     fn formula(&mut self, e: Expr, sheet: usize) -> Expr {
+        let mut lifting = false;
+        e.walk(&mut |x| lifting |= matches!(x, Expr::Call(name, args) if (0..args.len()).any(|i| array_evaluated(name, i))));
+        self.lifting = lifting;
         let e = match e {
             Expr::Unary(UnOp::At, x) if self.explicit => return self.explicit_at(*x, sheet, Ctx::Value, 0, true).0,
             e => e,
@@ -502,6 +518,9 @@ impl<'a> Legacy<'a> {
         // The flag reaches the IF call through parentheses, and not its arguments.
         let list_operand = std::mem::take(&mut self.list_operand);
         self.list_operand = list_operand && matches!(e, Expr::Paren(_) | Expr::Call(..));
+        // The flag reaches the OFFSET call through parentheses, and not its arguments.
+        let value_chain = std::mem::take(&mut self.value_chain);
+        self.value_chain = value_chain && matches!(e, Expr::Paren(_) | Expr::Call(..));
         let (e, kind) = self.node(e, sheet, ctx, depth);
         self.union_arg = false;
         self.first_of_array = false;
@@ -509,6 +528,7 @@ impl<'a> Legacy<'a> {
         self.first_match = false;
         self.list_operand = false;
         self.criteria_range = false;
+        self.value_chain = false;
         // A one-item array constant as INDEX's, OFFSET's or INDIRECT's position, size or address is
         // its element, and the call still gives a reference: legacy `ISREF(OFFSET(U1,{2},0))` is
         // TRUE where the dynamic-array reading lifts OFFSET over the array (measured in Excel).
@@ -696,6 +716,11 @@ impl<'a> Legacy<'a> {
         // the SUMIF of sheets 1M, 2M and 3M, as legacy Excel computes it.
         let criteria_range = std::mem::take(&mut self.criteria_range) && ctx == Ctx::Array && name == "INDIRECT";
         let operand_of_list = std::mem::take(&mut self.list_operand) && ctx == Ctx::Value;
+        // The call's result is read as one value, directly or as the reference OFFSET moves from:
+        // a one-item array constant at its position is then its element even in a formula where
+        // reference functions are lifted over it (`lifting`). Lifted, the call would give a
+        // one-item array of references, whose one value is the same cell's.
+        let read_as_value = std::mem::take(&mut self.value_chain) || ctx == Ctx::Value;
         let list_operand = operand_of_list && name == "IF";
         // SWITCH's and IFS's results as an arithmetic operand of a value list keep the whole
         // reference: legacy Excel gives `SUM(SWITCH(1,1,P2:P5)*1)` the sum of the range (measured).
@@ -738,11 +763,16 @@ impl<'a> Legacy<'a> {
             // condition is one value.
             let if_result = list_operand && i > 0 && kinds.first() == Some(&Kind::Scalar) && matches!(operand, Expr::Array(_));
             self.first_of_array = !self.discarded && arg_ctx == Ctx::Value && (if_result || reduced_to_first(&name, i, param, ctx, operand));
-            self.reference_position = self.first_of_array && param == Param::Single && one_item_array(&name, operand);
-            // ARRAYTOTEXT evaluates its argument as an array.
-            self.first_match = !self.discarded && arg_ctx == Ctx::Ref && name != "ARRAYTOTEXT";
+            self.reference_position =
+                self.first_of_array && param == Param::Single && (read_as_value || !self.lifting) && one_item_array(&name, operand);
+            self.value_chain = read_as_value && name == "OFFSET" && i == 0;
+            let array_arg = array_evaluated(&name, i);
+            self.first_match = !self.discarded && arg_ctx == Ctx::Ref && !array_arg;
             let type_intersects = name == "TYPE" && arg_ctx == Ctx::Ref && type_intersected(operand);
+            let outer = self.array_evaluated;
+            self.array_evaluated |= array_arg;
             let (arg, kind) = self.expr(arg, sheet, arg_ctx, depth);
+            self.array_evaluated = outer;
             // TYPE intersects a multi-cell reference but keeps an array constant or a computed
             // array whole: a legacy `TYPE(P2:P5)` is TYPE of the cell in the formula's row (#VALUE!,
             // 16, outside the range), while `TYPE(P2:P5+0)` and `TYPE({1,2})` are 64 (measured in
@@ -769,8 +799,10 @@ impl<'a> Legacy<'a> {
             // FORMULATEXT and ISFORMULA of a multi-cell reference read its top-left cell, not the
             // cell intersected with the formula's row: legacy `FORMULATEXT(L1:L3)` in row 162 is
             // L1's formula (measured in Excel). The dynamic-array reading lifts over the cells, so
-            // its first value is the top-left one.
-            "FORMULATEXT" | "ISFORMULA" if first != Kind::Scalar && !ctx.arrays() => {
+            // its first value is the top-left one. Inside an argument evaluated as an array, only a
+            // plain reference is read so: an array of references stays one, and
+            // `ARRAYTOTEXT(FORMULATEXT(CHOOSE({1;2},U1,U3:U4)))` is `{#VALUE!;#VALUE!}` (measured).
+            "FORMULATEXT" | "ISFORMULA" if first != Kind::Scalar && !ctx.arrays() && (first == Kind::Ref || !self.array_evaluated) => {
                 self.inserted += 1;
                 return (at(Expr::Call(name, out)), Kind::Scalar);
             }
@@ -915,6 +947,18 @@ fn reduced_to_first(name: &str, i: usize, param: Param, ctx: Ctx, operand: &Expr
 /// a spill reference (`TYPE(D1#)`, read from `TYPE(_xlfn.ANCHORARRAY(D1))`, is 64, measured in Excel).
 fn type_intersected(operand: &Expr) -> bool {
     !matches!(operand, Expr::Binary(BinOp::Union, ..) | Expr::Unary(UnOp::Spill, _)) && !matches!(operand, Expr::Call(n, _) if n == "ANCHORARRAY")
+}
+
+/// Whether argument `i` of `name` is evaluated as an array the way a dynamic-array formula is
+/// (ARRAYTOTEXT's array): a FILTERXML call there gives every match, and FORMULATEXT/ISFORMULA of
+/// an array of references inside it lift over it. In a formula with such an argument, a reference
+/// function is lifted over a one-item array constant at its position anywhere in the formula
+/// unless its result is read as one value:
+/// legacy `IFERROR(ARRAYTOTEXT(ISREF(OFFSET(U1,{2},0)),1),…)` is "{FALSE}" and the fallback's
+/// `ERROR.TYPE(SHEET(INDIRECT({"U2"})))` is 7, where a bare `SHEET(INDIRECT({"U2"}))` is 1
+/// (measured in Excel).
+fn array_evaluated(name: &str, i: usize) -> bool {
+    name == "ARRAYTOTEXT" && i == 0
 }
 
 /// A one-item array constant (`{2}`) as an argument of a function that returns a reference.
