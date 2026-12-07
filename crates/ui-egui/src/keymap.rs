@@ -331,6 +331,7 @@ fn lookup_function_shortcuts(ctx: LookupContext) -> Option<Shortcut> {
     Some(match k {
         // Function keys.
         F1 if cmd && !s => run("view.collapseRibbon"),
+        F1 if ctrl && s && !alt && !mac => run("view.fullScreen"),
         F2 if (cmd || ctrl) && s => Shortcut::Dialog("comment", json!({"threaded": true})),
         F2 if plain && s => Shortcut::Dialog("comment", json!({"threaded": false})),
         F2 if cmd && !s => Shortcut::PrintPreview,

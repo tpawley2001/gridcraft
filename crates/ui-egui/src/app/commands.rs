@@ -303,8 +303,14 @@ impl SheetApp {
             "ui.printSettings" => printing::settings(&mut self.printing, p, self.services.printers.as_ref()),
             "ui.printSubmit" => self.submit_print(p.clone()),
             "ui.ribbonTab" => {
+                self.set_full_screen(false);
                 self.ui.ribbon_tab = p.get("tab").and_then(Json::as_str).unwrap_or("Home").to_string();
                 Ok(Json::Null)
+            }
+            "view.fullScreen" => {
+                let on = p.get("on").and_then(Json::as_bool).unwrap_or(!self.ui.full_screen);
+                self.set_full_screen(on);
+                Ok(json!({"on": on}))
             }
             "view.collapseRibbon" => {
                 self.ui.ribbon_collapsed = !self.ui.ribbon_collapsed;

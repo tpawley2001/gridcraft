@@ -569,4 +569,23 @@ mod viewport_command_tests {
             assert_eq!(a.viewport_commands, vec![expected], "{params} with maximized = {maximized}");
         }
     }
+
+    #[test]
+    fn full_screen_queues_the_window_change_only_when_the_mode_changes() {
+        use egui::ViewportCommand::Fullscreen;
+        let mut a = crate::SheetApp::new(gridcraft_engine::Session::new(), crate::Services::default());
+        for (start, id, params, expected, after) in [
+            (false, "view.fullScreen", serde_json::json!({}), vec![Fullscreen(true)], true),
+            (true, "view.fullScreen", serde_json::json!({}), vec![Fullscreen(false)], false),
+            (true, "view.fullScreen", serde_json::json!({"on": true}), vec![], true),
+            (false, "view.fullScreen", serde_json::json!({"on": false}), vec![], false),
+            (true, "ui.ribbonTab", serde_json::json!({"tab": "Insert"}), vec![Fullscreen(false)], false),
+        ] {
+            a.viewport_commands.clear();
+            a.ui.full_screen = start;
+            assert!(a.run(id, params.clone()).is_ok(), "{id} {params}");
+            assert_eq!(a.viewport_commands, expected, "{id} {params} from {start}");
+            assert_eq!(a.ui.full_screen, after, "{id} {params} from {start}");
+        }
+    }
 }
