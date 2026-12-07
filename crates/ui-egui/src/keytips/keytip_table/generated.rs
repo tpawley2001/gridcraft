@@ -369,6 +369,8 @@ pub const SEQUENCES: &[(&str, Entry)] = &[
     ("JCC", Entry::Finish(Action::Command("chart.changeType"))),    // Excel: Chart: Change Chart Type; containment(Change Chart Type)
     ("JTS", Entry::Finish(Action::Command("table.style"))),         // Excel: Table: table style
     ("JTV", Entry::Finish(Action::Command("table.summarizePivot"))), // Excel: Table: Summarize with PivotTable; containment(Summarize with PivotTable)
+    ("JDSF", Entry::Finish(Action::Control("shape.setFill"))), // Excel: Shape Format: Shape Fill; opens the fill palette; JD for Shape Format is most likely Excel's, unverified
+    ("JDSO", Entry::Finish(Action::Control("shape.setOutline"))), // Excel: Shape Format: Shape Outline; opens the outline palette
     ("FA", Entry::Finish(Action::Command("file.saveAs"))), // Excel: Save / Save As page; fires immediately in Excel; deeper aliases dropped as unreachable
     ("FC", Entry::Finish(Action::Command("file.close"))),  // Excel: Close workbook
     ("FEA", Entry::Finish(Action::Command("file.exportPdf"))), // Excel: Export: create PDF/XPS; Export: create PDF/XPS

@@ -144,6 +144,7 @@ mod selection;
 mod selection_fill;
 mod selection_glide;
 mod selection_scroll;
+mod shape_format_tab;
 mod sheet_navigator;
 mod sheet_tab_rename;
 mod sheet_tabs;
