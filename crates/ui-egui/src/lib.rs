@@ -192,6 +192,9 @@ pub struct UiState {
     pub high_contrast: bool,
     pub ribbon_tab: String,
     pub ribbon_collapsed: bool,
+    /// Full-screen mode (Ctrl+Shift+F1): the window covers the screen and the ribbon and status
+    /// bar are not drawn. App-wide and never saved.
+    pub full_screen: bool,
     /// Whether the current workbook window's formula bar is manually expanded. Like the ribbon
     /// tab, this is parked in `WindowUi` when another window is drawn or activated.
     pub formula_bar_expanded: bool,
@@ -264,6 +267,7 @@ impl Default for UiState {
             high_contrast: false,
             ribbon_tab: "Home".into(),
             ribbon_collapsed: false,
+            full_screen: false,
             formula_bar_expanded: false,
             formula_bar_lines: formula_bar::MAX_LINES,
             status_bar: true,
