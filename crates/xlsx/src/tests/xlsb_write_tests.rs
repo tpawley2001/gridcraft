@@ -154,7 +154,28 @@ fn formulas_round_trip_with_cached_values() {
 }
 
 #[test]
-fn array_formula_round_trips_over_its_range() {
+fn single_cell_array_formula_round_trips() {
+    let mut wb = Workbook::new();
+    let s = wb.sheet_mut(0).unwrap();
+    s.set_value(at("A1"), Value::Number(1.0));
+    s.set_value(at("A2"), Value::Number(2.0));
+    let mut arr = Formula::new("SUM(A1:A2*2)");
+    arr.array = Some(rr("C1:C1"));
+    let mut c = Cell::formula(arr);
+    c.value = Value::Number(6.0);
+    s.cells.set(at("C1"), c);
+    let back = round_trip(&wb);
+    let f = back.sheets[0].cells.get(at("C1")).and_then(|c| c.formula.clone()).expect("array formula kept");
+    assert_eq!(f.text.trim_start_matches('='), "SUM(A1:A2*2)");
+    assert_eq!(f.array, Some(rr("C1:C1")));
+    assert_eq!(back.sheets[0].value(at("C1")), Value::Number(6.0));
+}
+
+/// Measured with Excel (2026-12-06): an array formula record over more than one cell, written
+/// the way this writer wrote it, makes Excel fail to open the file. Until the multi-cell layout
+/// is verified against Excel, such a formula is saved as its values and listed as a loss.
+#[test]
+fn multi_cell_array_formula_is_saved_as_values_and_listed() {
     let mut wb = Workbook::new();
     let s = wb.sheet_mut(0).unwrap();
     s.set_value(at("A1"), Value::Number(1.0));
@@ -165,10 +186,9 @@ fn array_formula_round_trips_over_its_range() {
     c.value = Value::Number(2.0);
     s.cells.set(at("C1"), c);
     s.set_value(at("C2"), Value::Number(4.0));
+    assert_eq!(xlsb_save_losses(&wb).len(), 1, "the formula saved as its values is the one loss");
     let back = round_trip(&wb);
-    let f = back.sheets[0].cells.get(at("C1")).and_then(|c| c.formula.clone()).expect("array formula kept");
-    assert_eq!(f.text.trim_start_matches('='), "A1:A2*2");
-    assert_eq!(f.array, Some(rr("C1:C2")));
+    assert_eq!(formula_text(&back.sheets[0], "C1"), None);
     assert_eq!(back.sheets[0].value(at("C1")), Value::Number(2.0));
     assert_eq!(back.sheets[0].value(at("C2")), Value::Number(4.0));
 }
