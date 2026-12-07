@@ -958,8 +958,9 @@ fn thai_locale_tags_and_buddhist_year() {
     assert_eq!(f("[$-409]mmmm", day), "October");
     assert_eq!(f("[$-41D]mmmm", day), "October");
     assert_eq!(f("[$฿-41E]#,##0", 1234.0), "฿1,234");
-    // A lone `b` is still text.
-    assert_eq!(f("0 b", 5.0), "5 b");
+    // A lone `b` is a year code too, so beside a digit placeholder the code is rejected and
+    // shows as General.
+    assert_eq!(f("0 b", 5.0), "5");
     // Under `B2` the Hijri names win over the tag.
     assert_eq!(f("B2[$-41E]dddd", 46314.0), "الإثنين");
 }

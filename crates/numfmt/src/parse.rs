@@ -9,7 +9,8 @@ const MAX_SECTIONS: usize = 4;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum DatePart {
     Year(u8),
-    /// `bb` or `bbbb`: the Buddhist-era year (Gregorian + 543).
+    /// A run of `b`s of any length: the Buddhist-era year (Gregorian + 543). Stored as 2 for one
+    /// or two letters (two digits) and 4 for three or more (the full year).
     BuddhistYear(u8),
     Month(u8),
     Minute(u8),
@@ -408,7 +409,7 @@ fn tokenize(src: &str) -> Raw {
             }
             'B' | 'b' if buddhist_run(&cs, i) > 0 => {
                 let n = buddhist_run(&cs, i);
-                toks.push(Tok::Date(DatePart::BuddhistYear(n.min(4) as u8)));
+                toks.push(Tok::Date(DatePart::BuddhistYear(if n <= 2 { 2 } else { 4 })));
                 i += n;
                 continue;
             }
@@ -575,12 +576,64 @@ fn quoted_text(cs: &[char], i: &mut usize) -> String {
     s
 }
 
-/// The length of a Buddhist-era year code at `i`: a run of exactly two or four `b`s (any case)
-/// not followed by a digit, else 0 (a lone `b` and other runs are text).
+/// The length of a Buddhist-era year code at `i`: a run of any number of `b`s (any case), which
+/// Excel reads as one code (one or two letters: two digits; three or more: the full year). 0 when
+/// a digit follows the run (`bb1`), which the calendar-prefix arms then reject.
 fn buddhist_run(cs: &[char], i: usize) -> usize {
     let n = cs.get(i..).map_or(0, |r| r.iter().take_while(|c| matches!(c, 'b' | 'B')).count());
     let digit_after = cs.get(i + n).is_some_and(char::is_ascii_digit);
-    if matches!(n, 2 | 4) && !digit_after { n } else { 0 }
+    if digit_after { 0 } else { n }
+}
+
+/// Measured in Excel: a code whose last character is an unquoted, unescaped upper-case `B` with
+/// no upper-case `B` right before it (`B`, `bB`, `yyyy B`, `d;B`) is rejected; `BB`, `bBB` and a
+/// lower-case `b` at the end are fine.
+fn ends_with_lone_upper_b(code: &str) -> bool {
+    let mut quoted = false;
+    let mut escape = false;
+    let mut prev: Option<char> = None;
+    let mut last: Option<(char, bool)> = None;
+    for c in code.chars() {
+        let literal = quoted || escape;
+        if escape {
+            escape = false;
+        } else if c == '"' {
+            quoted = !quoted;
+        } else if !quoted && matches!(c, '\\' | '_' | '*') {
+            escape = true;
+        }
+        if let Some((l, _)) = last {
+            prev = Some(l);
+        }
+        last = Some((c, literal));
+    }
+    matches!(last, Some(('B', false))) && prev != Some('B')
+}
+
+/// Measured in Excel: a section with a date or time code (other than only `AM/PM` or `A/P`) cannot
+/// also hold a number placeholder (`0`, `#`, `?`, `%`, `@`, an exponent), in either order
+/// (`yy 0`, `0 yy`, `h:mm #`). Zeros right after a `.` that follows a date code are fractional
+/// seconds or literal text (`s.00`, `yy .0`) and are allowed.
+fn date_beside_placeholder(toks: &[Tok]) -> bool {
+    if !toks.iter().any(|t| matches!(t, Tok::Date(d) if !matches!(d, DatePart::AmPm | DatePart::AP(..)))) {
+        return false;
+    }
+    let mut seen_date = false;
+    let mut i = 0usize;
+    while let Some(t) = toks.get(i) {
+        match t {
+            Tok::Date(_) => seen_date = true,
+            Tok::Point if seen_date => {
+                while toks.get(i + 1) == Some(&Tok::Digit('0')) {
+                    i += 1;
+                }
+            }
+            Tok::Digit(_) | Tok::Percent | Tok::At | Tok::Exp { .. } => return true,
+            _ => {}
+        }
+        i += 1;
+    }
+    false
 }
 
 struct RawParts<'a> {
@@ -959,7 +1012,25 @@ fn analyze_number(mut toks: Vec<Tok>, mut sec: Section) -> Section {
 
 /// Parses a whole format code into its sections.
 pub(crate) fn parse_sections(code: &str) -> Vec<Section> {
-    split_sections(code).iter().map(|s| analyze(tokenize(s))).collect()
+    let mut sections: Vec<Section> = split_sections(code)
+        .iter()
+        .enumerate()
+        .map(|(k, s)| {
+            let raw = tokenize(s);
+            // Date codes in the fourth (text) section are left as they were; a system date or time
+            // tag replaces the section's tokens, so its own are not checked.
+            let mixed = k < 3 && raw.locale.system.is_none() && date_beside_placeholder(&raw.toks);
+            let mut sec = analyze(raw);
+            sec.invalid |= mixed;
+            sec
+        })
+        .collect();
+    if ends_with_lone_upper_b(code)
+        && let Some(last) = sections.last_mut()
+    {
+        last.invalid = true;
+    }
+    sections
 }
 
 #[cfg(test)]
