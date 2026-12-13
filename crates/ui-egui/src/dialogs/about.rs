@@ -21,7 +21,10 @@ pub(super) fn about(ui: &mut egui::Ui, d: &mut Dialog, pirate_speak: bool) {
         "Models" => crate::credits::models_ui(ui),
         _ => {
             ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(64.0, 64.0), egui::Sense::hover());
+                // Three clicks on the icon open the Hillyard ledger (crate::eggs).
+                let (rect, icon) = ui.allocate_exact_size(egui::vec2(64.0, 64.0), egui::Sense::click());
+                icon.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{} icon", brand::APP_NAME)));
+                crate::eggs::about_click(ui.ctx(), icon.clicked());
                 brand::icon::paint(ui, rect);
                 ui.add_space(8.0);
                 ui.vertical(|ui| {
@@ -40,6 +43,13 @@ pub(super) fn about(ui: &mut egui::Ui, d: &mut Dialog, pirate_speak: bool) {
             ui.label(brand::BASED_ON);
             ui.label(egui::RichText::new(brand::COPYRIGHT).weak());
             ui.hyperlink_to(brand::HOMEPAGE.trim_start_matches("https://"), brand::HOMEPAGE);
+            if crate::eggs::about_click(ui.ctx(), false) {
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new(crate::eggs::LEDGER_HEADING).strong());
+                for entry in crate::eggs::LEDGER {
+                    ui.label(entry);
+                }
+            }
         }
     }
 }

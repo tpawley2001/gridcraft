@@ -601,6 +601,7 @@ pub fn status_bar(app: &mut SheetApp, ui: &mut Ui) {
                     // Only the rightmost statistics that fit are drawn: on a narrow window the rest
                     // would paint over the mode text such as "Ready" at the left end (#4187).
                     let stats = selection_statistics(app);
+                    let year_note = sum_year_note(app, &stats);
                     let font = theme::ui_font(12.5);
                     let widths: Vec<f32> = stats.iter().map(|p| ui.painter().layout_no_wrap(p.clone(), font.clone(), t.text_dim).size().x).collect();
                     // Each label is followed by egui's automatic item spacing as well as the
@@ -623,10 +624,26 @@ pub fn status_bar(app: &mut SheetApp, ui: &mut Ui) {
                         resp.context_menu(|ui| status_bar_menu(app, ui));
                         ui.add_space(10.0);
                     }
+                    if let Some(note) = year_note
+                        && keep == span
+                        && ui.painter().layout_no_wrap(note.to_string(), font.clone(), t.text).size().x < ui.available_width() - 40.0
+                    {
+                        text(ui, egui::RichText::new(note).font(font.clone()).italics().color(t.text));
+                    }
                 });
             });
         },
     );
+}
+
+/// With pirate speak on, the note for a Sum among `stats` that shows one of Hillyard's years
+/// (`crate::eggs`).
+fn sum_year_note(app: &SheetApp, stats: &[String]) -> Option<&'static str> {
+    if !app.ui.pirate_speak {
+        return None;
+    }
+    let sum_label = format!("{}: ", app.ui.language.tr("Sum"));
+    stats.iter().find_map(|p| p.strip_prefix(sum_label.as_str())).and_then(crate::eggs::year_note)
 }
 
 /// The statistics the status bar shows for a selection of more than one cell, left to right: Average, Count,
@@ -737,6 +754,24 @@ mod tests {
         let italian: Vec<String> = parts.iter().map(|(label, value)| format!("{}: {value}", Language::It.tr(label))).collect();
         assert_eq!(super::selection_statistics(&app), italian, "each label as the right-click menu shows it");
         assert!(italian.iter().zip(&english).all(|(it, en)| it != en), "the Italian catalog translates every label: {italian:?}");
+    }
+
+    #[test]
+    fn a_sum_of_a_hillyard_year_gets_a_note_with_pirate_speak_only() {
+        let mut session = gridcraft_engine::Session::default();
+        session.new_workbook();
+        let mut app = SheetApp::new(session, Default::default());
+        for (cell, input) in [("A1", "1900"), ("A2", "32"), ("A3", "1")] {
+            app.run("cell.set", json!({"cell": cell, "input": input})).unwrap();
+        }
+        app.run("selection.set", json!({"range": "A1:A2"})).unwrap();
+        app.ui.pirate_speak = true;
+        assert!(super::sum_year_note(&app, &super::selection_statistics(&app)).is_some());
+        app.ui.pirate_speak = false;
+        assert_eq!(super::sum_year_note(&app, &super::selection_statistics(&app)), None);
+        app.ui.pirate_speak = true;
+        app.run("selection.set", json!({"range": "A1:A3"})).unwrap();
+        assert_eq!(super::sum_year_note(&app, &super::selection_statistics(&app)), None, "1933 is just a number");
     }
 
     #[test]

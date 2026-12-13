@@ -27,6 +27,8 @@ pub mod dnd;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod doc_windows;
 pub mod editor;
+/// Hidden extras for the suite's home port, Hillyard (Jolly Roger Office).
+pub mod eggs;
 pub mod equation;
 mod floating_pictures;
 pub mod fonts;
